@@ -26,6 +26,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "InputFiles.h"
+#include "RelocScan.h"
 #include "Symbols.h"
 #include "Target.h"
 #include "Thunks.h"
@@ -46,6 +47,11 @@ public:
   uint32_t calcEFlags() const override;
   RelExpr getRelExpr(RelType type, const Symbol &s,
                      const uint8_t *loc) const override;
+  template <class ELFT, class RelTy>
+  void scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels);
+  void scanSection(InputSectionBase &sec) override {
+    elf::scanSection1<AVR, ELF32LE>(*this, sec);
+  }
   bool needsThunk(RelExpr expr, RelType type, const InputFile *file,
                   uint64_t branchAddr, const Symbol &s,
                   int64_t a) const override;
@@ -54,39 +60,12 @@ public:
 };
 } // namespace
 
+// Only needed to support relocations used by relocateNonAlloc.
 RelExpr AVR::getRelExpr(RelType type, const Symbol &s,
                         const uint8_t *loc) const {
   switch (type) {
-  case R_AVR_6:
-  case R_AVR_6_ADIW:
-  case R_AVR_8:
-  case R_AVR_8_LO8:
-  case R_AVR_8_HI8:
-  case R_AVR_8_HLO8:
   case R_AVR_16:
-  case R_AVR_16_PM:
   case R_AVR_32:
-  case R_AVR_LDI:
-  case R_AVR_LO8_LDI:
-  case R_AVR_LO8_LDI_NEG:
-  case R_AVR_HI8_LDI:
-  case R_AVR_HI8_LDI_NEG:
-  case R_AVR_HH8_LDI_NEG:
-  case R_AVR_HH8_LDI:
-  case R_AVR_MS8_LDI_NEG:
-  case R_AVR_MS8_LDI:
-  case R_AVR_LO8_LDI_GS:
-  case R_AVR_LO8_LDI_PM:
-  case R_AVR_LO8_LDI_PM_NEG:
-  case R_AVR_HI8_LDI_GS:
-  case R_AVR_HI8_LDI_PM:
-  case R_AVR_HI8_LDI_PM_NEG:
-  case R_AVR_HH8_LDI_PM:
-  case R_AVR_HH8_LDI_PM_NEG:
-  case R_AVR_LDS_STS_16:
-  case R_AVR_PORT5:
-  case R_AVR_PORT6:
-  case R_AVR_CALL:
     return R_ABS;
   case R_AVR_7_PCREL:
   case R_AVR_13_PCREL:
@@ -95,6 +74,72 @@ RelExpr AVR::getRelExpr(RelType type, const Symbol &s,
     Err(ctx) << getErrorLoc(ctx, loc) << "unknown relocation (" << type.v
              << ") against symbol " << &s;
     return R_NONE;
+  }
+}
+
+template <class ELFT, class RelTy>
+void AVR::scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels) {
+  RelocScan rs(ctx, &sec);
+  sec.relocations.reserve(rels.size());
+  for (auto it = rels.begin(); it != rels.end(); ++it) {
+    const RelTy &rel = *it;
+    uint32_t symIdx = rel.getSymbol(false);
+    Symbol &sym = sec.getFile<ELFT>()->getSymbol(symIdx);
+    uint64_t offset = rel.r_offset;
+    RelType type = rel.getType(false);
+    if (sym.isUndefined() && symIdx != 0 &&
+        rs.maybeReportUndefined(cast<Undefined>(sym), offset))
+      continue;
+    int64_t addend = rs.getAddend<ELFT>(rel, type);
+    RelExpr expr;
+    switch (type) {
+    // PC-relative relocations:
+    case R_AVR_7_PCREL:
+    case R_AVR_13_PCREL:
+      rs.processR_PC(type, offset, addend, sym);
+      continue;
+
+    // Absolute relocations:
+    case R_AVR_6:
+    case R_AVR_6_ADIW:
+    case R_AVR_8:
+    case R_AVR_8_LO8:
+    case R_AVR_8_HI8:
+    case R_AVR_8_HLO8:
+    case R_AVR_16:
+    case R_AVR_16_PM:
+    case R_AVR_32:
+    case R_AVR_LDI:
+    case R_AVR_LO8_LDI:
+    case R_AVR_LO8_LDI_NEG:
+    case R_AVR_HI8_LDI:
+    case R_AVR_HI8_LDI_NEG:
+    case R_AVR_HH8_LDI_NEG:
+    case R_AVR_HH8_LDI:
+    case R_AVR_MS8_LDI_NEG:
+    case R_AVR_MS8_LDI:
+    case R_AVR_LO8_LDI_GS:
+    case R_AVR_LO8_LDI_PM:
+    case R_AVR_LO8_LDI_PM_NEG:
+    case R_AVR_HI8_LDI_GS:
+    case R_AVR_HI8_LDI_PM:
+    case R_AVR_HI8_LDI_PM_NEG:
+    case R_AVR_HH8_LDI_PM:
+    case R_AVR_HH8_LDI_PM_NEG:
+    case R_AVR_LDS_STS_16:
+    case R_AVR_PORT5:
+    case R_AVR_PORT6:
+    case R_AVR_CALL:
+      expr = R_ABS;
+      break;
+
+    default:
+      Err(ctx) << getErrorLoc(ctx, sec.content().data() + offset)
+               << "unknown relocation (" << type.v << ") against symbol "
+               << &sym;
+      continue;
+    }
+    rs.process(expr, type, offset, sym, addend);
   }
 }
 
