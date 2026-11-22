@@ -328,30 +328,16 @@ void Instruction::dropOneDbgRecord(DbgRecord *DVR) {
   getDbgMarker()->dropOneDbgRecord(DVR);
 }
 
-DbgMarker *Instruction::getDbgMarkerImpl() const {
-  return getContext().pImpl->DbgMarkers[DbgMarkerIndex];
-}
-
 void Instruction::setDbgMarker(DbgMarker *M) {
-  LLVMContextImpl &C = *getContext().pImpl;
+  LLVMContext &Ctx = getContext();
   if (!M) {
-    if (DbgMarkerIndex) {
-      C.DbgMarkers[DbgMarkerIndex] = nullptr;
-      C.FreeDbgMarkers.push_back(std::exchange(DbgMarkerIndex, 0));
-    }
-    return;
+    if (DbgMarkerIndex)
+      Ctx.pImpl->removeDbgMarker(std::exchange(DbgMarkerIndex, 0));
+  } else if (DbgMarkerIndex) {
+    Ctx.pImpl->DbgMarkers[DbgMarkerIndex] = M;
+  } else {
+    DbgMarkerIndex = Ctx.pImpl->addDbgMarker(Ctx, M);
   }
-  if (!DbgMarkerIndex) {
-    if (!C.FreeDbgMarkers.empty()) {
-      DbgMarkerIndex = C.FreeDbgMarkers.pop_back_val();
-    } else {
-      if (C.DbgMarkers.empty())
-        C.DbgMarkers.push_back(nullptr);
-      DbgMarkerIndex = C.DbgMarkers.size();
-      C.DbgMarkers.push_back(nullptr);
-    }
-  }
-  C.DbgMarkers[DbgMarkerIndex] = M;
 }
 
 bool Instruction::comesBefore(const Instruction *Other) const {
