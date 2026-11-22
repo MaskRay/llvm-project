@@ -1817,6 +1817,12 @@ public:
   /// CustomMDKindNames - Map to hold the metadata string to ID mapping.
   StringMap<unsigned> CustomMDKindNames;
 
+  /// Markers of instructions, indexed by Instruction::DbgMarkerIndex. Entry 0
+  /// is unused.
+  SmallVector<DbgMarker *, 0> DbgMarkers;
+  /// Indices of free DbgMarkers entries.
+  SmallVector<unsigned, 0> FreeDbgMarkers;
+
   /// Collection of metadata attachments in this context.
   SmallVector<MDAttachment, 0> Metadatas;
   /// Index of first free Metadatas entry, linked list via MDAttachment::Next.
