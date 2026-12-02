@@ -2640,11 +2640,52 @@ void PaddingSection::writeTo(uint8_t *buf) {
   memcpy(buf, &filler[0], end - buf);
 }
 
-// The string hash function for .gdb_index.
+namespace {
+// For k bytes, computeGdbHash multiplies the hash by mul[k] and subtracts
+// bias[k] in total.
+struct GdbHashTables {
+  uint32_t mul[9], bias[9];
+  constexpr GdbHashTables() : mul(), bias() {
+    mul[0] = 1;
+    for (int i = 1; i <= 8; ++i) {
+      mul[i] = mul[i - 1] * 67;
+      bias[i] = bias[i - 1] + 113 * mul[i - 1];
+    }
+  }
+};
+} // namespace
+constexpr GdbHashTables gdbHashTables;
+
+// Return the sum of toLower(c_i) * 67^(7-i) over the 8 bytes of x as chars,
+// lowercasing all bytes at once.
+static uint32_t gdbHash8(uint64_t x) {
+  constexpr uint64_t ones = 0x0101010101010101;
+  uint64_t low7 = x & (ones * 0x7f);
+  uint64_t upper = (low7 + ones * (0x80 - 'A')) &
+                   ~(low7 + ones * (0x80 - 'Z' - 1)) & ~x & (ones * 0x80);
+  x |= upper >> 2;
+  const uint32_t *m = gdbHashTables.mul;
+  // Extract as char to match toLower(char) in computeGdbHash.
+  auto c = [&](int i) -> uint32_t { return char(x >> (8 * i)); };
+  return ((c(0) * m[7] + c(1) * m[6]) + (c(2) * m[5] + c(3) * m[4])) +
+         ((c(4) * m[3] + c(5) * m[2]) + (c(6) * m[1] + c(7)));
+}
+
+// The string hash function for .gdb_index: h = h * 67 + toLower(c) - 113 for
+// each char c, computed eight bytes at a time.
 static uint32_t computeGdbHash(StringRef s) {
+  const GdbHashTables &t = gdbHashTables;
+  const char *p = s.data();
+  size_t n = s.size();
   uint32_t h = 0;
-  for (uint8_t c : s)
-    h = h * 67 + toLower(c) - 113;
+  for (; n >= 8; p += 8, n -= 8)
+    h = h * t.mul[8] + gdbHash8(endian::read64le(p)) - t.bias[8];
+  if (n) {
+    char tail[8] = {};
+    memcpy(tail, p, n);
+    h = h * t.mul[n] + gdbHash8(endian::read64le(tail) << (64 - 8 * n)) -
+        t.bias[n];
+  }
   return h;
 }
 
@@ -3289,46 +3330,82 @@ readAddressAreas(Ctx &ctx, DWARFContext &dwarf, InputSection *sec) {
   return ret;
 }
 
+// .gdb_index symbols are sharded by the high bits of the name hash.
+constexpr size_t gdbNumShards = 32;
+static size_t getGdbShard(const GdbIndexSection::NameAttrEntry &e) {
+  return e.name.hash() >> (32 - llvm::countr_zero(gdbNumShards));
+}
+
+namespace {
+// The name entries of a file, grouped by shard.
+struct GdbNameEntries {
+  SmallVector<GdbIndexSection::NameAttrEntry, 0> entries;
+  uint32_t shardBegin[gdbNumShards + 1];
+
+  ArrayRef<GdbIndexSection::NameAttrEntry> getShard(size_t i) const {
+    return ArrayRef(entries).slice(shardBegin[i],
+                                   shardBegin[i + 1] - shardBegin[i]);
+  }
+};
+} // namespace
+
 template <class ELFT>
-static SmallVector<GdbIndexSection::NameAttrEntry, 0>
+static GdbNameEntries
 readPubNamesAndTypes(Ctx &ctx, const LLDDwarfObj<ELFT> &obj,
                      const SmallVectorImpl<GdbIndexSection::CuEntry> &cus) {
   const LLDDWARFSection &pubNames = obj.getGnuPubnamesSection();
   const LLDDWARFSection &pubTypes = obj.getGnuPubtypesSection();
 
-  SmallVector<GdbIndexSection::NameAttrEntry, 0> ret;
+  SmallVector<GdbIndexSection::NameAttrEntry, 0> buf;
+  // Each entry takes at least 6 bytes.
+  buf.reserve((pubNames.Data.size() + pubTypes.Data.size()) / 6);
   for (const LLDDWARFSection *pub : {&pubNames, &pubTypes}) {
     DWARFDataExtractor data(obj, *pub, ELFT::Endianness == endianness::little,
                             ELFT::Is64Bits ? 8 : 4);
-    DWARFDebugPubTable table;
-    table.extract(data, /*GnuStyle=*/true, [&](Error e) {
-      Warn(ctx) << pub->sec << ": " << std::move(e);
-    });
-    for (const DWARFDebugPubTable::Set &set : table.getData()) {
-      // The value written into the constant pool is kind << 24 | cuIndex. As we
-      // don't know how many compilation units precede this object to compute
-      // cuIndex, we compute (kind << 24 | cuIndexInThisObject) instead, and add
-      // the number of preceding compilation units later.
-      uint32_t i = llvm::partition_point(cus,
-                                         [&](GdbIndexSection::CuEntry cu) {
-                                           return cu.cuOffset < set.Offset;
-                                         }) -
-                   cus.begin();
-      for (const DWARFDebugPubTable::Entry &ent : set.Entries)
-        ret.push_back({{ent.Name, computeGdbHash(ent.Name)},
-                       (ent.Descriptor.toBits() << 24) | i});
-    }
+    // The value written into the constant pool is kind << 24 | cuIndex. As we
+    // don't know how many compilation units precede this object to compute
+    // cuIndex, we compute (kind << 24 | cuIndexInThisObject) instead, and add
+    // the number of preceding compilation units later.
+    uint32_t i = 0;
+    DWARFDebugPubTable::visit(
+        data, /*GnuStyle=*/true,
+        [&](const DWARFDebugPubTable::Set &set) {
+          i = llvm::partition_point(cus,
+                                    [&](GdbIndexSection::CuEntry cu) {
+                                      return cu.cuOffset < set.Offset;
+                                    }) -
+              cus.begin();
+        },
+        [&](const DWARFDebugPubTable::Entry &ent) {
+          buf.push_back({{ent.Name, computeGdbHash(ent.Name)},
+                         uint32_t(ent.Descriptor.toBits()) << 24 | i});
+        },
+        [&](Error e) { Warn(ctx) << pub->sec << ": " << std::move(e); });
   }
+
+  // Group the entries by shard with a stable counting sort.
+  GdbNameEntries ret;
+  uint32_t pos[gdbNumShards] = {};
+  for (const GdbIndexSection::NameAttrEntry &e : buf)
+    ++pos[getGdbShard(e)];
+  uint32_t off = 0;
+  for (size_t i = 0; i != gdbNumShards; ++i) {
+    ret.shardBegin[i] = off;
+    off += std::exchange(pos[i], off);
+  }
+  ret.shardBegin[gdbNumShards] = off;
+  ret.entries = buf;
+  for (const GdbIndexSection::NameAttrEntry &e : buf)
+    ret.entries[pos[getGdbShard(e)]++] = e;
   return ret;
 }
 
 // Create a list of symbols from a given list of symbol names and types
-// by uniquifying them by name.
+// by uniquifying them by name. The CU vectors are concatenated into cuVectors.
 static std::pair<SmallVector<GdbIndexSection::GdbSymbol, 0>, size_t>
-createSymbols(
-    Ctx &ctx,
-    ArrayRef<SmallVector<GdbIndexSection::NameAttrEntry, 0>> nameAttrs,
-    const SmallVector<GdbIndexSection::GdbChunk, 0> &chunks) {
+createSymbols(Ctx &ctx, ArrayRef<GdbNameEntries> nameAttrs,
+              const SmallVector<GdbIndexSection::GdbChunk, 0> &chunks,
+              SmallVector<uint32_t, 0> &cuVectors) {
   using GdbSymbol = GdbIndexSection::GdbSymbol;
   using NameAttrEntry = GdbIndexSection::NameAttrEntry;
 
@@ -3342,64 +3419,91 @@ createSymbols(
 
   // Collect the compilation unitss for each unique name. Speed it up using
   // multi-threading as the number of symbols can be in the order of millions.
-  // Shard GdbSymbols by hash's high bits.
-  constexpr size_t numShards = 32;
-  const size_t concurrency =
-      llvm::bit_floor(std::min<size_t>(ctx.arg.threadCount, numShards));
-  const size_t shift = 32 - llvm::countr_zero(numShards);
+  // Each shard records (symbol index, CU vector element) pairs.
+  constexpr size_t numShards = gdbNumShards;
+  struct SymCu {
+    uint32_t symIdx, cu;
+  };
   auto map =
       std::make_unique<DenseMap<CachedHashStringRef, size_t>[]>(numShards);
   auto symbols = std::make_unique<SmallVector<GdbSymbol, 0>[]>(numShards);
-  parallelFor(0, concurrency, [&](size_t threadId) {
-    uint32_t i = 0;
-    for (ArrayRef<NameAttrEntry> entries : nameAttrs) {
-      for (const NameAttrEntry &ent : entries) {
-        size_t shardId = ent.name.hash() >> shift;
-        if ((shardId & (concurrency - 1)) != threadId)
-          continue;
-
+  auto pairs = std::make_unique<SmallVector<SymCu, 0>[]>(numShards);
+  parallelFor(0, numShards, [&](size_t shardId) {
+    size_t numEntries = 0;
+    for (const GdbNameEntries &f : nameAttrs)
+      numEntries += f.getShard(shardId).size();
+    pairs[shardId].reserve(numEntries);
+    for (auto [i, f] : llvm::enumerate(nameAttrs)) {
+      for (const NameAttrEntry &ent : f.getShard(shardId)) {
         uint32_t v = ent.cuIndexAndAttrs + cuIdxs[i];
         auto [it, inserted] =
             map[shardId].try_emplace(ent.name, symbols[shardId].size());
         if (inserted)
-          symbols[shardId].push_back({ent.name, {v}, 0, 0});
-        else
-          symbols[shardId][it->second].cuVector.push_back(v);
+          symbols[shardId].push_back({ent.name, 0, 0, 0, 0});
+        ++symbols[shardId][it->second].cuCount;
+        pairs[shardId].push_back({uint32_t(it->second), v});
       }
-      ++i;
     }
   });
 
-  size_t numSymbols = 0;
-  for (ArrayRef<GdbSymbol> v : ArrayRef(symbols.get(), numShards))
-    numSymbols += v.size();
-
-  // The return type is a flattened vector, so we'll copy each vector
-  // contents to Ret.
-  SmallVector<GdbSymbol, 0> ret;
-  ret.reserve(numSymbols);
-  for (SmallVector<GdbSymbol, 0> &vec :
-       MutableArrayRef(symbols.get(), numShards))
-    for (GdbSymbol &sym : vec)
-      ret.push_back(std::move(sym));
+  // Group the pairs by symbol with a stable counting sort, and compute the
+  // sizes of each shard's CU vectors and names in the constant pool.
+  size_t symBase[numShards + 1], cuBase[numShards + 1];
+  symBase[0] = cuBase[0] = 0;
+  for (size_t i = 0; i != numShards; ++i) {
+    symBase[i + 1] = symBase[i] + symbols[i].size();
+    cuBase[i + 1] = cuBase[i] + pairs[i].size();
+  }
+  cuVectors.resize_for_overwrite(cuBase[numShards]);
+  size_t cuBytes[numShards], nameBytes[numShards];
+  parallelFor(0, numShards, [&](size_t shardId) {
+    // Set cuBegin to the end of each CU vector, then fill the CU vectors
+    // backwards.
+    uint32_t end = cuBase[shardId];
+    size_t names = 0;
+    for (GdbSymbol &sym : symbols[shardId]) {
+      end += sym.cuCount;
+      sym.cuBegin = end;
+      names += sym.name.size() + 1;
+    }
+    for (auto [symIdx, v] : llvm::reverse(pairs[shardId]))
+      cuVectors[--symbols[shardId][symIdx].cuBegin] = v;
+    cuBytes[shardId] = (symbols[shardId].size() + pairs[shardId].size()) * 4;
+    nameBytes[shardId] = names;
+    pairs[shardId] = {};
+  });
 
   // CU vectors and symbol names are adjacent in the output file.
   // We can compute their offsets in the output file now.
-  size_t off = 0;
-  for (GdbSymbol &sym : ret) {
-    sym.cuVectorOff = off;
-    off += (sym.cuVector.size() + 1) * 4;
+  size_t cuOff[numShards], nameOff[numShards], off = 0;
+  for (size_t i = 0; i != numShards; ++i) {
+    cuOff[i] = off;
+    off += cuBytes[i];
   }
-  for (GdbSymbol &sym : ret) {
-    sym.nameOff = off;
-    off += sym.name.size() + 1;
+  for (size_t i = 0; i != numShards; ++i) {
+    nameOff[i] = off;
+    off += nameBytes[i];
   }
+  SmallVector<GdbSymbol, 0> ret;
+  ret.reserve(symBase[numShards]);
+  for (size_t i = 0; i != numShards; ++i)
+    ret.append(symbols[i].begin(), symbols[i].end());
+  parallelFor(0, numShards, [&](size_t shardId) {
+    size_t c = cuOff[shardId], n = nameOff[shardId];
+    for (GdbSymbol &sym : MutableArrayRef(ret).slice(
+             symBase[shardId], symBase[shardId + 1] - symBase[shardId])) {
+      sym.cuVectorOff = c;
+      c += (size_t(sym.cuCount) + 1) * 4;
+      sym.nameOff = n;
+      n += sym.name.size() + 1;
+    }
+  });
   // If off overflows, the last symbol's nameOff likely overflows.
   if (!isUInt<32>(off))
     Err(ctx) << "--gdb-index: constant pool size (" << off
              << ") exceeds UINT32_MAX";
 
-  return {ret, off};
+  return {std::move(ret), off};
 }
 
 // Returns a newly-created .gdb_index section.
@@ -3433,7 +3537,7 @@ std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
   });
 
   SmallVector<GdbChunk, 0> chunks(files.size());
-  SmallVector<SmallVector<NameAttrEntry, 0>, 0> nameAttrs(files.size());
+  SmallVector<GdbNameEntries, 0> nameAttrs(files.size());
 
   parallelForFineGrained(files.size(), [&](size_t i) {
     // To keep memory usage low, we don't want to keep cached DWARFContext, so
@@ -3454,7 +3558,7 @@ std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
   auto ret = std::make_unique<GdbIndexSection>(ctx);
   ret->chunks = std::move(chunks);
   std::tie(ret->symbols, ret->size) =
-      createSymbols(ctx, nameAttrs, ret->chunks);
+      createSymbols(ctx, nameAttrs, ret->chunks, ret->cuVectors);
 
   // Count the areas other than the constant pool.
   ret->size += sizeof(GdbIndexHeader) + ret->computeSymtabSize() * 8;
@@ -3525,9 +3629,9 @@ void GdbIndexSection::writeTo(uint8_t *buf) {
 
   // Write the CU vectors.
   for (GdbSymbol &sym : symbols) {
-    write32le(buf, sym.cuVector.size());
+    write32le(buf, sym.cuCount);
     buf += 4;
-    for (uint32_t val : sym.cuVector) {
+    for (uint32_t val : ArrayRef(cuVectors).slice(sym.cuBegin, sym.cuCount)) {
       write32le(buf, val);
       buf += 4;
     }
