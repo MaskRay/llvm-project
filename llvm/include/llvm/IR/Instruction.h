@@ -19,7 +19,9 @@
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/ilist_node.h"
 #include "llvm/IR/DebugLoc.h"
+#include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/SymbolTableListTraits.h"
+#include "llvm/IR/Type.h"
 #include "llvm/IR/User.h"
 #include "llvm/IR/Value.h"
 #include "llvm/Support/AtomicOrdering.h"
@@ -111,13 +113,26 @@ private:
   /// O(1) local dominance checks between instructions.
   mutable unsigned Order = 0;
 
-  /// Optional marker recording the position for debugging information that
-  /// takes effect immediately before this instruction. Null unless there is
-  /// debugging information present.
-  DbgMarker *DebugMarker = nullptr;
+  /// Index into the context's table of the optional marker recording the
+  /// position for debugging information that takes effect immediately before
+  /// this instruction. 0 unless there is debugging information present.
+  unsigned DbgMarkerIndex = 0;
+
+  LLVM_ABI void setDbgMarker(DbgMarker *M);
+  // Move the marker of From to this instruction, which has none.
+  void takeDbgMarker(Instruction &From) {
+    DbgMarkerIndex = std::exchange(From.DbgMarkerIndex, 0);
+  }
+
+  /// See getNumber().
+  unsigned Number = ~0u;
 
 public:
-  DbgMarker *getDbgMarker() const { return DebugMarker; }
+  DbgMarker *getDbgMarker() const {
+    return DbgMarkerIndex
+               ? getType()->getContext().DbgMarkerTable[DbgMarkerIndex]
+               : nullptr;
+  }
 
   /// Clone any debug-info attached to \p From onto this instruction. Used to
   /// copy debugging information from one block to another, when copying entire
@@ -138,7 +153,7 @@ public:
 
   /// Return a range over the DbgRecords attached to this instruction.
   iterator_range<simple_ilist<DbgRecord>::iterator> getDbgRecordRange() const {
-    return llvm::getDbgRecordRange(DebugMarker);
+    return llvm::getDbgRecordRange(getDbgMarker());
   }
 
   /// Return an iterator to the position of the "Next" DbgRecord after this
@@ -332,6 +347,15 @@ public:
   /// results are cached, so in common cases when the block remains unmodified,
   /// it takes constant time.
   LLVM_ABI bool comesBefore(const Instruction *Other) const;
+
+  /// Return the number of this instruction, unique within the parent function
+  /// and below Function::getMaxInstructionNumber(). Moving the instruction
+  /// within the function keeps the number. Inserting it (including after
+  /// removeFromParent) or moving it to another function assigns a new one.
+  unsigned getNumber() const {
+    assert(getParent() && getFunction() && "instruction is not in a function");
+    return Number;
+  }
 
   /// Get the first insertion point at which the result of this instruction
   /// is defined. This is *not* the directly following instruction in a number
@@ -1095,6 +1119,7 @@ private:
   friend class SymbolTableListTraits<Instruction, ilist_iterator_bits<true>,
                                      ilist_parent<BasicBlock>>;
   friend class BasicBlock; // For renumbering and DebugMarker.
+  friend class Function;   // For renumbering.
   friend class DbgMarker;  // For DebugMarker.
 
   // Shadow Value::setValueSubclassData with a private forwarding method so that
