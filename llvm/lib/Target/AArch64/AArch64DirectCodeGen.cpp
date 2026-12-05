@@ -190,8 +190,10 @@ private:
   void movImm(uint8_t R, int64_t V, unsigned Size) override {
     movImmReg(R, Size <= 4 ? uint32_t(V) : uint64_t(V), Size > 4);
   }
-  // Dst = Src + Off. Src may be SP.
-  void addImm(MCRegister Dst, MCRegister Src, int64_t Off) {
+  // Dst = Src + Off. Src may be SP. If two instructions are needed, Step
+  // runs between them with the magnitude the first one added.
+  void addImm(MCRegister Dst, MCRegister Src, int64_t Off,
+              function_ref<void(uint64_t)> Step = {}) {
     uint64_t Abs = Off < 0 ? -uint64_t(Off) : Off;
     unsigned Opc = Off < 0 ? AArch64::SUBXri : AArch64::ADDXri;
     if (Abs >= (1u << 24))
@@ -199,6 +201,8 @@ private:
     if (Abs >> 12) {
       ins(Opc, {reg(Dst), reg(Src), imm(Abs >> 12), imm(12)});
       Src = Dst;
+      if ((Abs & 0xfff) && Step)
+        Step(Abs & ~uint64_t(0xfff));
     }
     if ((Abs & 0xfff) || !(Abs >> 12))
       ins(Opc, {reg(Dst), reg(Src), imm(Abs & 0xfff), imm(0)});
@@ -1148,8 +1152,11 @@ void AArch64DirectCompiler::compileFNeg(const UnaryOperator &I) {
 
 void AArch64DirectCompiler::emitCallTo(const Function *Direct,
                                        const char *LibName, bool MayThrow) {
-  unsigned Flags = Direct ? ST.classifyGlobalFunctionReference(Direct, AP.TM)
-                          : unsigned(AArch64II::MO_NO_FLAG);
+  unsigned Flags = AArch64II::MO_NO_FLAG;
+  if (Direct)
+    Flags = ST.classifyGlobalFunctionReference(Direct, AP.TM);
+  else if (F.getParent()->getRtLibUseGOT())
+    Flags = AArch64II::MO_GOT;
   size_t Start;
   if (Flags == AArch64II::MO_NO_FLAG) {
     const MCSymbol *Sym = LibName ? libSym(LibName) : sym(*Direct, true);
@@ -1157,7 +1164,7 @@ void AArch64DirectCompiler::emitCallTo(const Function *Direct,
     ins(AArch64::BL,
         {MCOperand::createExpr(MCSymbolRefExpr::create(Sym, Ctx))});
   } else if (Flags == AArch64II::MO_GOT) {
-    loadGOT(AArch64::X16, sym(*Direct, false));
+    loadGOT(AArch64::X16, LibName ? libSym(LibName) : sym(*Direct, false));
     Start = Code.size();
     ins(AArch64::BLR, {reg(AArch64::X16)});
   } else {
@@ -1459,7 +1466,10 @@ void AArch64DirectCompiler::emitEpilogue(uint64_t Record, uint64_t Size) {
     recordPair(AArch64::LDPXi, Record);
     CFI.emplace_back(Code.size(),
                      MCCFIInstruction::cfiDefCfa(nullptr, DwarfSP, Size));
-    addImm(AArch64::SP, AArch64::SP, Size);
+    addImm(AArch64::SP, AArch64::SP, Size, [&](uint64_t Done) {
+      CFI.emplace_back(Code.size(),
+                       MCCFIInstruction::cfiDefCfaOffset(nullptr, Size - Done));
+    });
   }
   CFI.emplace_back(Code.size(),
                    MCCFIInstruction::cfiDefCfa(nullptr, DwarfSP, 0));
@@ -1513,7 +1523,10 @@ void AArch64DirectCompiler::emitPrologue(uint64_t Record, uint64_t Size) {
     PrologueCFI.emplace_back(Here(),
                              MCCFIInstruction::cfiDefCfaOffset(nullptr, Size));
   } else {
-    addImm(AArch64::SP, AArch64::SP, -int64_t(Size));
+    addImm(AArch64::SP, AArch64::SP, -int64_t(Size), [&](uint64_t Done) {
+      PrologueCFI.emplace_back(
+          Here(), MCCFIInstruction::cfiDefCfaOffset(nullptr, Done));
+    });
     PrologueCFI.emplace_back(Here(),
                              MCCFIInstruction::cfiDefCfaOffset(nullptr, Size));
     recordPair(AArch64::STPXi, Record);

@@ -158,7 +158,9 @@ private:
   const Argument *SRetArg = nullptr;
 
   // Encoding.
-  static void addMem(MCInst &I, const Mem &M, MCContext &Ctx) {
+  void addMem(MCInst &I, const Mem &M) {
+    if (!fitsDisp(M.Disp))
+      fail("memory offset");
     I.addOperand(MCOperand::createReg(M.Base));
     I.addOperand(MCOperand::createImm(M.Scale));
     I.addOperand(MCOperand::createReg(M.Index));
@@ -224,20 +226,20 @@ private:
     MCInst I;
     I.setOpcode(Opc);
     I.addOperand(MCOperand::createReg(A));
-    addMem(I, M, Ctx);
+    addMem(I, M);
     emit(I);
   }
   void opMR(unsigned Opc, const Mem &M, MCRegister A) {
     MCInst I;
     I.setOpcode(Opc);
-    addMem(I, M, Ctx);
+    addMem(I, M);
     I.addOperand(MCOperand::createReg(A));
     emit(I);
   }
   void opM(unsigned Opc, const Mem &M) {
     MCInst I;
     I.setOpcode(Opc);
-    addMem(I, M, Ctx);
+    addMem(I, M);
     emit(I);
   }
   void opRRM(unsigned Opc, MCRegister A, MCRegister B, const Mem &M) {
@@ -245,7 +247,7 @@ private:
     I.setOpcode(Opc);
     I.addOperand(MCOperand::createReg(A));
     I.addOperand(MCOperand::createReg(B));
-    addMem(I, M, Ctx);
+    addMem(I, M);
     emit(I);
   }
   // File[A - First] op= V, reading V in place if it is only in its slot.
@@ -261,7 +263,7 @@ private:
   void opMI(unsigned Opc, const Mem &M, int64_t Imm) {
     MCInst I;
     I.setOpcode(Opc);
-    addMem(I, M, Ctx);
+    addMem(I, M);
     I.addOperand(MCOperand::createImm(Imm));
     emitImm(I);
   }
@@ -493,13 +495,18 @@ private:
            !GV->isAbsoluteSymbolRef() && !AP.TM.isLargeGlobalValue(GV) &&
            ST.classifyGlobalReference(GV) == X86II::MO_NO_FLAG;
   }
+  // The stack alignment of a byval argument, as in the regular pipeline.
+  Align byValAlign(MaybeAlign StackAlign, MaybeAlign ParamAlign,
+                   Type *Ty) const {
+    return std::max(StackAlign.value_or(ParamAlign.value_or(
+                        ST.getTargetLowering()->getByValTypeAlignment(Ty, DL))),
+                    Align(8));
+  }
   // A direct global is addressed RIP-relative.
   bool isFixedAddress(const Value *P) override {
     return isDirectGlobal(P) || DirectCompiler::isFixedAddress(P);
   }
   void addDisp(uint8_t Dst, uint8_t Base, int64_t Disp) override {
-    if (Base == NoReg && !fitsDisp(Disp + FrameRegBias))
-      return fail("frame offset");
     opRM(X86::LEA64r, GR64[Dst],
          Base == NoReg ? frame(Disp) : Mem{GR64[Base], Disp});
   }
@@ -532,8 +539,6 @@ private:
           M.Disp += constGEPOffset(*GEP);
         else
           addIndex(*GEP, M, Tmp);
-        if (!fitsDisp(M.Disp))
-          fail("gep offset");
         return M;
       }
     }
@@ -560,8 +565,6 @@ private:
       }
       // RIP-relative addressing takes no index.
       if (M.Base == X86::RIP) {
-        if (!fitsDisp(M.Disp))
-          fail("gep offset");
         Tmp = allocGP();
         UsedVal[Tmp] = nullptr;
         opRM(X86::LEA64r, GR64[Tmp], M);
@@ -807,8 +810,10 @@ bool X86DirectCompiler::prologue() {
   int32_t StackOff = 16;
   for (const Argument &A : F.args()) {
     if (A.hasByValAttr()) {
-      uint64_t Size = DL.getTypeAllocSize(A.getParamByValType());
-      if (A.getParamAlign().valueOrOne() > Align(8) || Size > (1u << 20)) {
+      Type *Ty = A.getParamByValType();
+      uint64_t Size = DL.getTypeAllocSize(Ty);
+      Align BA = byValAlign(A.getParamStackAlign(), A.getParamAlign(), Ty);
+      if (BA > Align(16) || Size > (1u << 20)) {
         fail("byval argument");
         return false;
       }
@@ -818,8 +823,8 @@ bool X86DirectCompiler::prologue() {
       }
       ValInfo &VI = info(&A);
       VI.Kind = ValInfo::Alloca;
-      VI.Slot = StackOff;
-      StackOff += alignTo(Size, 8);
+      VI.Slot = alignTo(StackOff, BA);
+      StackOff = VI.Slot + alignTo(std::max<uint64_t>(Size, 1), 8);
       continue;
     }
     // An i128 takes two registers, or 16-byte aligned stack space.
@@ -1292,7 +1297,7 @@ void X86DirectCompiler::compileSelect(const SelectInst &I) {
     MI.addOperand(MCOperand::createReg(W ? GR64[T] : GR32[T]));
     MI.addOperand(MCOperand::createReg(W ? GR64[T] : GR32[T]));
     if (S)
-      addMem(MI, frame(S), Ctx);
+      addMem(MI, frame(S));
     else
       MI.addOperand(MCOperand::createReg(W ? GR64[E] : GR32[E]));
     MI.addOperand(MCOperand::createImm(X86::GetOppositeBranchCondition(CC)));
@@ -1458,12 +1463,10 @@ void X86DirectCompiler::emitCallTo(const Function *Direct, const char *LibName,
     MI.addOperand(MCOperand::createExpr(symExpr(Sym)));
   } else if (Flag == X86II::MO_GOTPCREL || Flag == X86II::MO_GOTPCREL_NORELAX) {
     MI.setOpcode(X86::CALL64m);
-    addMem(MI,
-           {X86::RIP, 0, MCRegister(), 1,
-            symExpr(LibName ? Sym : sym(*Direct, false),
-                    Flag == X86II::MO_GOTPCREL ? X86::S_GOTPCREL
-                                               : X86::S_GOTPCREL_NORELAX)},
-           Ctx);
+    addMem(MI, {X86::RIP, 0, MCRegister(), 1,
+                symExpr(LibName ? Sym : sym(*Direct, false),
+                        Flag == X86II::MO_GOTPCREL ? X86::S_GOTPCREL
+                                                   : X86::S_GOTPCREL_NORELAX)});
   } else {
     return fail("call reference kind");
   }
@@ -1504,12 +1507,22 @@ void X86DirectCompiler::emitCall(const Instruction &I, const Value *Callee,
     if (!classify(L.V->getType(), L.VT))
       return fail("call argument type");
     if (Attrs && Attrs->isByValArgument(Idx)) {
-      uint64_t Size = DL.getTypeAllocSize(Attrs->getParamByValType(Idx));
-      if (Attrs->getParamAlign(Idx).valueOrOne() > Align(8) || Size > 512)
+      Type *Ty = Attrs->getParamByValType(Idx);
+      uint64_t Size = DL.getTypeAllocSize(Ty);
+      Align BA = byValAlign(Attrs->getParamStackAlign(Idx),
+                            Attrs->getParamAlign(Idx), Ty);
+      if (BA > Align(16) || Size > 512)
         return fail("byval call argument");
-      L.ByValSize = std::max<uint64_t>(Size, 1);
+      Stack = alignTo(Stack, BA);
+      // An empty byval argument takes 8 bytes and copies nothing.
+      if (!Size) {
+        dropOperand(L.V);
+        Stack += 8;
+        continue;
+      }
+      L.ByValSize = Size;
       L.StackOff = Stack;
-      Stack += alignTo(L.ByValSize, 8);
+      Stack += alignTo(Size, 8);
       Locs.push_back(L);
       continue;
     }
@@ -1570,10 +1583,12 @@ void X86DirectCompiler::emitCall(const Instruction &I, const Value *Callee,
       continue;
     }
     auto *CI = dyn_cast<ConstantInt>(L.V);
-    if (CI && isInt<32>(CI->getSExtValue())) {
-      opMI(X86::MOV64mi32, M,
-           L.VT.I1 || L.Ext == ArgExt::Zero ? int64_t(CI->getZExtValue())
-                                            : CI->getSExtValue());
+    int64_t Imm = 0;
+    if (CI)
+      Imm = L.VT.I1 || L.Ext == ArgExt::Zero ? int64_t(CI->getZExtValue())
+                                             : CI->getSExtValue();
+    if (CI && isInt<32>(Imm)) {
+      opMI(X86::MOV64mi32, M, Imm);
       continue;
     }
     uint8_t R = use(L.V);
@@ -1640,8 +1655,8 @@ void X86DirectCompiler::compileThreadLocalAddress(const IntrinsicInst &I) {
       Add.setOpcode(X86::ADD64rm);
       Add.addOperand(MCOperand::createReg(GR64[R]));
       Add.addOperand(MCOperand::createReg(GR64[R]));
-      addMem(Add, {X86::RIP, 0, MCRegister(), 1, symExpr(Sym, X86::S_GOTTPOFF)},
-             Ctx);
+      addMem(Add,
+             {X86::RIP, 0, MCRegister(), 1, symExpr(Sym, X86::S_GOTTPOFF)});
       emit(Add);
     }
     return def(I, R);
@@ -1665,8 +1680,7 @@ void X86DirectCompiler::compileThreadLocalAddress(const IntrinsicInst &I) {
   if (UseGot) {
     Call.setOpcode(X86::CALL64m);
     addMem(Call,
-           {X86::RIP, 0, MCRegister(), 1, symExpr(GetAddr, X86::S_GOTPCREL)},
-           Ctx);
+           {X86::RIP, 0, MCRegister(), 1, symExpr(GetAddr, X86::S_GOTPCREL)});
   } else {
     Call.setOpcode(X86::CALL64pcrel32);
     Call.addOperand(MCOperand::createExpr(symExpr(GetAddr)));
@@ -1711,8 +1725,6 @@ void X86DirectCompiler::emitSmallMemcpy(const Value *Dst, const Value *Src,
                                         unsigned Len) {
   uint8_t TD, TS;
   Mem D = addr(Dst, TD), S = addr(Src, TS);
-  if (!fitsDisp(D.Disp + Len) || !fitsDisp(S.Disp + Len))
-    return fail("memcpy offset");
   copyMem(D, S, Len);
   keep(TS);
   keep(TD);

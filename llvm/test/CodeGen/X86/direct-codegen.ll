@@ -69,6 +69,13 @@ define void @store_agg_i1(i32 %x, ptr %p) {
   ret void
 }
 
+;; A defined i1 shift is by 0, whatever the upper bits of the amount.
+define i1 @shl_i1(i1 %a, i32 %x) {
+  %t = trunc i32 %x to i1
+  %s = shl i1 %a, %t
+  ret i1 %s
+}
+
 ;; A load used only by the next instruction is folded into a compare or a
 ;; sign extension.
 define i32 @fold_load(ptr %p, ptr %q) {
@@ -573,6 +580,11 @@ define i32 @md_load(ptr %p) !custom !1 {
 ; CHECK:         movq %rdi, %r10
 ; CHECK-NEXT:    andl $0x1, %r10d
 ; CHECK-NEXT:    movb %r10b, (%rsi)
+
+; CHECK-LABEL: <shl_i1>:
+; CHECK:         movq %rsp, %rbp
+; CHECK-NEXT:    movq %rdi, %rax
+; CHECK-NEXT:    popq %rbp
 
 ; CHECK-LABEL: <fold_load>:
 ; CHECK:         cmpl $0x0, (%rdi)

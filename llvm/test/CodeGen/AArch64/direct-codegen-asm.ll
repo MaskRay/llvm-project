@@ -39,6 +39,20 @@
 ; CHECK-NEXT:    .byte 1
 ; CHECK:       [[CSTEND]]:
 
+;; Each instruction of a two-instruction stack adjustment updates the CFA.
+; CHECK-LABEL: bigframe:
+; CHECK-NEXT:    .cfi_startproc
+; CHECK-NEXT:    sub sp, sp, #1, lsl #12
+; CHECK-NEXT:    .cfi_def_cfa_offset 4096
+; CHECK-NEXT:    sub sp, sp, #928
+; CHECK-NEXT:    .cfi_def_cfa_offset 5024
+; CHECK:         ldp x29, x30, [sp]
+; CHECK-NEXT:    .cfi_def_cfa wsp, 5024
+; CHECK-NEXT:    add sp, sp, #1, lsl #12
+; CHECK-NEXT:    .cfi_def_cfa_offset 928
+; CHECK-NEXT:    add sp, sp, #928
+; CHECK-NEXT:    .cfi_def_cfa wsp, 0
+
 declare i32 @ext(i32)
 declare i32 @__gxx_personality_v0(...)
 @_ZTIi = external constant ptr
@@ -63,4 +77,10 @@ lpad:
   %e = landingpad { ptr, i32 } catch ptr @_ZTIi
   %s = call i32 @ext(i32 0)
   resume { ptr, i32 } %e
+}
+
+define void @bigframe() uwtable {
+  %a = alloca [5000 x i8]
+  store volatile i8 0, ptr %a
+  ret void
 }

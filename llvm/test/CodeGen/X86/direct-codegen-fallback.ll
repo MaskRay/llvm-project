@@ -43,6 +43,8 @@
 ; CHECK: direct-codegen: nest: function attribute nest
 ; CHECK: direct-codegen: fn_md: function metadata
 ; CHECK: direct-codegen: inst_md: instruction metadata
+; CHECK: direct-codegen: kcfi_md: function metadata
+; CHECK: direct-codegen: load_far: memory offset
 ; CHECK: direct-codegen: pers: personality
 ; CHECK: direct-codegen: shl128: i128 operator
 ; CHECK: direct-codegen: musttail: call kind
@@ -242,7 +244,7 @@ define i64 @const_sub() {
   ret i64 sub (i64 ptrtoint (ptr @far to i64), i64 ptrtoint (ptr @label to i64))
 }
 
-define void @byval_align(ptr byval(i64) align 16 %p) {
+define void @byval_align(ptr byval(i64) align 32 %p) {
   ret void
 }
 
@@ -268,6 +270,18 @@ define i32 @inst_md(ptr %p) {
   ret i32 %v
 }
 
+define void @kcfi_md() !kcfi_type !2 {
+  ret void
+}
+
+;; The second element is beyond a 32-bit displacement.
+define i64 @load_far(ptr %p) {
+  %q = getelementptr i8, ptr %p, i64 2147483640
+  %v = load { i64, i64 }, ptr %q
+  %e = extractvalue { i64, i64 } %v, 1
+  ret i64 %e
+}
+
 define void @pers() personality ptr @label {
   ret void
 }
@@ -287,6 +301,7 @@ define i32 @musttail(i32 %x) {
 attributes #0 = { "trap-func-name"="mytrap" }
 !0 = !{i64 0, i64 4294967296}
 !1 = !{!"foo"}
+!2 = !{i32 12345678}
 
 ;--- b.ll
 ;; The regular pipeline diagnoses calls to "dontcall-error" functions.

@@ -1719,8 +1719,15 @@ void DirectCompiler::compileInst(const Instruction &I) {
       emitTrap(/*Debug=*/false);
     return;
   default:
-    if (auto *BO = dyn_cast<BinaryOperator>(&I))
+    if (auto *BO = dyn_cast<BinaryOperator>(&I)) {
+      // A defined i1 shift is by 0.
+      if (BO->isShift() && BO->getType()->isIntegerTy(1)) {
+        uint8_t A = use(BO->getOperand(0));
+        dropOperand(BO->getOperand(1));
+        return def(I, A);
+      }
       return compileBinary(*BO);
+    }
     if (auto *CI = dyn_cast<CastInst>(&I))
       return compileCast(*CI);
     return fail(I.getOpcodeName());
@@ -1851,7 +1858,8 @@ bool DirectCompiler::checkFunction() {
     failAttrs("function attribute", F.getAttributes());
     return false;
   }
-  if (F.hasMetadata(LLVMContext::MD_pcsections)) {
+  if (F.hasMetadata(LLVMContext::MD_pcsections) ||
+      F.hasMetadata(LLVMContext::MD_kcfi_type)) {
     fail("function metadata");
     return false;
   }

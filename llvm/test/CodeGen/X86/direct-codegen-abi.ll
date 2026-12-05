@@ -9,6 +9,9 @@
 declare void @varargs(i32, ...)
 declare void @take_byval(ptr byval(%big) align 8)
 declare void @seven(i64, i64, i64, i64, i64, i64, i64)
+declare void @take_byval16(i64, i64, i64, i64, i64, i64, i64, ptr byval(i128))
+declare void @take_empty(i64, i64, i64, i64, i64, i64, ptr byval({}), i64)
+declare void @seven_zext(i64, i64, i64, i64, i64, i64, i32 zeroext)
 
 ;; A variadic call passes the number of vector registers used in AL.
 ; CHECK-LABEL: <call_varargs>:
@@ -28,6 +31,51 @@ define void @call_varargs(double %d) {
 ; CHECK-NEXT:      R_X86_64_PLT32 take_byval-0x4
 define void @call_byval(ptr %p) {
   call void @take_byval(ptr byval(%big) align 8 %p)
+  ret void
+}
+
+;; A byval i128 takes 16-byte aligned stack space.
+; CHECK-LABEL: <call_byval16>:
+; CHECK:         movq $0x7, (%rsp)
+; CHECK-NEXT:    movq -0x8(%rbp), %rax
+; CHECK-NEXT:    movq (%rax), %r10
+; CHECK-NEXT:    movq %r10, 0x10(%rsp)
+; CHECK-NEXT:    movq 0x8(%rax), %r10
+; CHECK-NEXT:    movq %r10, 0x18(%rsp)
+define void @call_byval16(ptr %p) {
+  call void @take_byval16(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i64 7, ptr byval(i128) %p)
+  ret void
+}
+
+; CHECK-LABEL: <byval16_param>:
+; CHECK:         movq 0x20(%rbp), %rax
+define i64 @byval16_param(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, i64 %g, ptr byval(i128) %p) {
+  %v = load i64, ptr %p
+  ret i64 %v
+}
+
+;; An empty byval argument takes 8 bytes and its pointer is not read.
+; CHECK-LABEL: <call_empty_byval>:
+; CHECK:         subq $0x10, %rsp
+; CHECK-NEXT:    movq $0x7, 0x8(%rsp)
+; CHECK-NEXT:    movl $0x1, %edi
+define void @call_empty_byval() {
+  call void @take_empty(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, ptr byval({}) null, i64 7)
+  ret void
+}
+
+; CHECK-LABEL: <empty_param>:
+; CHECK:         movq 0x18(%rbp), %rax
+define i64 @empty_param(i64 %a, i64 %b, i64 %c, i64 %d, i64 %e, i64 %f, ptr byval({}) %p, i64 %x) {
+  ret i64 %x
+}
+
+;; A zeroext i32 is zero-extended to the 8-byte stack slot.
+; CHECK-LABEL: <call_zext_stack>:
+; CHECK:         movl $0xffffffff, %eax
+; CHECK-NEXT:    movq %rax, (%rsp)
+define void @call_zext_stack() {
+  call void @seven_zext(i64 1, i64 2, i64 3, i64 4, i64 5, i64 6, i32 zeroext -1)
   ret void
 }
 

@@ -649,3 +649,13 @@ b:
   call void @llvm.trap()
   unreachable
 }
+
+;; A defined i1 shift is by 0, whatever the upper bits of the amount.
+; CHECK-LABEL: <shl_i1>:
+; CHECK:         mov x29, sp
+; CHECK-NEXT:    ldp x29, x30, [sp], #0x10
+define i1 @shl_i1(i1 %a, i32 %x) {
+  %t = trunc i32 %x to i1
+  %s = shl i1 %a, %t
+  ret i1 %s
+}
