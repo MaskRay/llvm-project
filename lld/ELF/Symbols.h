@@ -149,6 +149,10 @@ public:
   LLVM_PREFERRED_TYPE(bool)
   uint8_t inserted : 1;
 
+  // True if a COMDAT group with this signature has been claimed.
+  LLVM_PREFERRED_TYPE(bool)
+  uint8_t comdatClaimed : 1;
+
   // Symbol visibility. This is the computed minimum visibility of all
   // observed non-DSO symbols.
   uint8_t visibility() const { return stOther & 3; }

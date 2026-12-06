@@ -57,6 +57,12 @@ public:
   // Return the symbol named `name`, creating one that is not yet in the symbol
   // table if needed. This is thread-safe while `concurrent` is true.
   Symbol *intern(llvm::CachedHashStringRef name);
+  void reserve(size_t numNames) {
+    size_t perShard = numNames / 512;
+    if (perShard > 64)
+      for (Shard &shard : shards)
+        shard.map.reserve(perShard);
+  }
   // True while worker threads run. The shards are locked only then.
   bool concurrent = false;
 
@@ -76,11 +82,6 @@ public:
 
   // Set of .so files to not link the same shared object file more than once.
   llvm::DenseMap<llvm::CachedHashStringRef, SharedFile *> soNames;
-
-  // Comdat groups define "link once" sections. If two comdat groups have the
-  // same name, only one of them is linked, and the other is ignored. This map
-  // is used to uniquify them.
-  llvm::DenseMap<llvm::CachedHashStringRef, const InputFile *> comdatGroups;
 
   // The Map of __acle_se_<sym>, <sym> pairs found in the input objects.
   // Key is the <sym> name.

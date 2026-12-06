@@ -46,6 +46,7 @@ std::optional<MemoryBufferRef> readFile(Ctx &, StringRef path);
 // Add symbols in File to the symbol table.
 void parseFile(Ctx &, InputFile *file);
 void parseFiles(Ctx &, const SmallVector<std::unique_ptr<InputFile>, 0> &);
+const InputFile *findComdatOwner(Ctx &, StringRef signature);
 
 // The root class of input files.
 class InputFile {
@@ -321,9 +322,18 @@ private:
   // If the section does not exist (which is common), the array is empty.
   ArrayRef<Elf_Word> shndxTable;
 
-  // Section indices of kept SHT_GROUP sections, recorded by parse() in
-  // ascending order, to be used by the parallel initializeSections().
+  // Section indices of kept and discarded SHT_GROUP sections, recorded by
+  // parse() in ascending order for parallel initializeSections().
   SmallVector<uint32_t, 0> keptGroups;
+  SmallVector<uint32_t, 0> discardedGroups;
+
+  // SHT_GROUP sections discovered by internSymbols(): (section index, signature
+  // symbol or null for non-COMDAT groups).
+  SmallVector<std::pair<uint32_t, Symbol *>, 0> groups;
+  bool hasSerialSections = false;
+
+public:
+  ArrayRef<uint32_t> getKeptGroups() const { return keptGroups; }
 };
 
 class BitcodeFile : public InputFile {
