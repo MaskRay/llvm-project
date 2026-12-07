@@ -148,6 +148,10 @@ public:
   LLVM_PREFERRED_TYPE(bool)
   uint8_t inserted : 1;
 
+  // True if a file keeps a COMDAT group with this signature.
+  LLVM_PREFERRED_TYPE(bool)
+  uint8_t comdatKept : 1;
+
   // Symbol visibility. This is the computed minimum visibility of all
   // observed non-DSO symbols.
   uint8_t visibility() const { return stOther & 3; }
@@ -246,7 +250,7 @@ protected:
         binding(binding), stOther(stOther), symbolKind(k), isPreemptible(false),
         isUsedInRegularObj(false), isExported(false), ltoCanOmit(false),
         traced(false), hasVersionSuffix(false), inserted(false),
-        isInIplt(false), gotInIgot(false), folded(false),
+        comdatKept(false), isInIplt(false), gotInIgot(false), folded(false),
         archSpecificBit(false), scriptDefined(false), dsoDefined(false),
         dsoProtected(false), versionScriptAssigned(false), thunkAccessed(false),
         inDynamicList(false), referenced(false), referencedAfterWrap(false) {}

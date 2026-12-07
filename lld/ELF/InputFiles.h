@@ -276,12 +276,14 @@ public:
   void parse(bool ignoreComdats = false);
   void parseLazy();
 
-  // Intern global symbol names on a worker thread and then set `interned`.
+  // Intern global symbol names and COMDAT group signatures and then set
+  // `interned`. This usually runs on a worker thread.
   void internSymbols();
   std::atomic<bool> interned = false;
 
   StringRef getShtGroupSignature(ArrayRef<Elf_Shdr> sections,
                                  const Elf_Shdr &sec);
+  const InputFile *findComdatOwner(uint32_t groupSecIdx) const;
 
   uint32_t getSectionIndex(const Elf_Sym &sym) const;
 
@@ -339,9 +341,16 @@ private:
   // If the section does not exist (which is common), the array is empty.
   ArrayRef<Elf_Word> shndxTable;
 
-  // Section indices of kept SHT_GROUP sections, recorded by parse() in
-  // ascending order, to be used by the parallel initializeSections().
-  SmallVector<uint32_t, 0> keptGroups;
+  // A COMDAT group recorded by internSymbols(), in section header order.
+  struct ComdatGroup {
+    uint32_t secIdx;
+    // Set by parse(): false if an earlier COMDAT group has the signature.
+    bool kept;
+    Symbol *signature;
+  };
+  SmallVector<ComdatGroup, 0> groups;
+  // True if parse() needs to visit the section headers.
+  bool hasSerialSections = false;
 };
 
 class BitcodeFile : public InputFile {
@@ -354,6 +363,8 @@ public:
   void postParse();
   std::unique_ptr<llvm::lto::InputFile> obj;
   std::vector<bool> keptComdats;
+  // Signatures of the kept COMDATs, for diagnostics after LTO consumes `obj`.
+  SmallVector<Symbol *, 0> keptComdatSigs;
 };
 
 // .so file.
