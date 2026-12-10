@@ -12,6 +12,7 @@
 #include "lld/Common/BPSectionOrdererBase.h"
 #include "lld/Common/CommonLinkerContext.h"
 #include "lld/Common/ErrorHandler.h"
+#include "lld/Common/Memory.h"
 #include "llvm/ADT/CachedHashString.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
@@ -29,6 +30,7 @@
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/GlobPattern.h"
 #include "llvm/Support/LibraryOptionsContext.h"
+#include "llvm/Support/Parallel.h"
 #include "llvm/Support/TarWriter.h"
 #include <atomic>
 #include <memory>
@@ -658,6 +660,16 @@ struct InStruct {
 
 struct Ctx : CommonLinkerContext {
   Config arg;
+
+  // Arenas for data that lives until the end of the link: slot 0 for threads
+  // other than executor threads, slot i+1 for executor thread i.
+  std::unique_ptr<Arena[]> arenas;
+  size_t numArenas = 0;
+  Arena &arena() {
+    unsigned i = llvm::parallel::getThreadIndex() + 1; // UINT_MAX wraps to 0
+    assert(i < numArenas);
+    return arenas[i];
+  }
   LinkerDriver driver;
   LinkerScript *script;
   std::unique_ptr<TargetInfo> target;

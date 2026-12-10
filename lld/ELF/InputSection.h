@@ -262,9 +262,16 @@ public:
   // The native ELF reloc data type is not very convenient to handle.
   // So we convert ELF reloc records to our own records in Relocations.cpp.
   // This vector contains such "cooked" relocations.
-  SmallVector<Relocation, 0> relocations;
+  ArenaVector<Relocation> relocations;
 
-  void addReloc(const Relocation &r) { relocations.push_back(r); }
+  // Scanning reserves the raw relocation count. Growing out of line keeps `r`
+  // off the slow path, so the fast path stores it field by field.
+  void addReloc(const Relocation &r) {
+    if (LLVM_UNLIKELY(relocations.full()))
+      growRelocs();
+    relocations.pushBackAssumeCapacity(r);
+  }
+  void growRelocs();
   MutableArrayRef<Relocation> relocs() { return relocations; }
   ArrayRef<Relocation> relocs() const { return relocations; }
 

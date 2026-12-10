@@ -457,12 +457,16 @@ static void implementPatch(ScanResult sr, InputSection *isec,
       patchRelType = R_ARM_JUMP24;
       patchRelAddend -= 4;
     }
+    // sr.rel is written after psec->addReloc, which must not grow isec's
+    // relocations.
+    isec->relocations.freeze();
     psec->addReloc(
         Relocation{sr.rel->expr, patchRelType, 0, patchRelAddend, sr.rel->sym});
     // Redirect the existing branch relocation to the patch.
     sr.rel->expr = R_PC;
     sr.rel->addend = -4;
     sr.rel->sym = psec->patchSym;
+    isec->relocations.unfreeze();
   } else {
     // Case 2. We do not have a relocation to the patch. Add a relocation of the
     // appropriate type to the patch at patcheeOffset.

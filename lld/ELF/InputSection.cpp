@@ -1353,6 +1353,8 @@ template <class ELFT> void InputSection::writeTo(Ctx &ctx, uint8_t *buf) {
   relocate<ELFT>(ctx, buf, buf + content().size());
 }
 
+void InputSectionBase::growRelocs() { relocations.grow(getCtx().arena()); }
+
 void InputSection::replace(InputSection *other) {
   addralign = std::max(addralign, other->addralign);
 
