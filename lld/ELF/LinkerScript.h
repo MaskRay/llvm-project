@@ -317,6 +317,8 @@ class LinkerScript final {
   Ctx &ctx;
   SmallVector<std::unique_ptr<OutputDesc>, 0> descPool;
   llvm::DenseMap<llvm::CachedHashStringRef, OutputDesc *> nameToOutputSection;
+  // Valid during processSectionCommands; see collectSectionCandidates.
+  llvm::MapVector<const SectionPattern *, SmallVector<uint32_t, 0>> candidates;
 
   StringRef getOutputSectionName(const InputSectionBase *s) const;
   void addSymbol(SymbolAssignment *cmd);
@@ -326,6 +328,7 @@ class LinkerScript final {
   void expandOutputSection(uint64_t size);
   void expandMemoryRegions(uint64_t size);
 
+  void collectSectionCandidates();
   SmallVector<InputSectionBase *, 0>
   computeInputSections(const InputSectionDescription *,
                        ArrayRef<InputSectionBase *>, const SectionBase &outCmd);

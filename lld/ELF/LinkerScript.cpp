@@ -22,6 +22,7 @@
 #include "Writer.h"
 #include "lld/Common/CommonLinkerContext.h"
 #include "lld/Common/Strings.h"
+#include "llvm/ADT/RadixTree.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/BinaryFormat/ELF.h"
@@ -612,7 +613,14 @@ LinkerScript::computeInputSections(const InputSectionDescription *cmd,
     for (const SectionPattern &pat : cmd->sectionPatterns) {
       size_t sizeBeforeCurrPat = ret.size();
 
-      for (size_t i = 0, e = sections.size(); i != e; ++i) {
+      // If collected, visit only the sections whose names match the pattern.
+      std::optional<ArrayRef<uint32_t>> cands;
+      if (sections.data() == ctx.inputSections.data())
+        if (auto it = candidates.find(&pat); it != candidates.end())
+          cands = it->second;
+      for (size_t j = 0, e = cands ? cands->size() : sections.size(); j != e;
+           ++j) {
+        size_t i = cands ? (*cands)[j] : j;
         // Skip if the section is dead, has been matched by a previous input
         // section description with non-contiguous regions disabled, or has been
         // matched by a previous pattern in this input section description.
@@ -631,7 +639,7 @@ LinkerScript::computeInputSections(const InputSectionDescription *cmd,
           continue;
 
         // Check the name early to improve performance in the common case.
-        if (!pat.sectionPat.match(sec->name))
+        if (!cands && !pat.sectionPat.match(sec->name))
           continue;
 
         if (!cmd->matchesFile(*sec->file) || pat.excludesFile(*sec->file) ||
@@ -774,6 +782,51 @@ LinkerScript::createInputSectionList(OutputSection &outCmd) {
   return ret;
 }
 
+// For each section pattern of an output section description, collect the
+// indexes into ctx.inputSections of the live sections whose names match it.
+// Exact names are looked up in a map; a glob is tried on sections whose names
+// start with its literal prefix. A pattern with an empty prefix is not
+// collected.
+void LinkerScript::collectSectionCandidates() {
+  DenseMap<CachedHashStringRef, SmallVector<uint32_t, 0>> exactNames;
+  RadixTree<StringRef,
+            SmallVector<std::pair<uint32_t, const SingleStringMatcher *>, 0>>
+      globs;
+  for (SectionCommand *cmd : sectionCommands)
+    if (auto *osd = dyn_cast<OutputDesc>(cmd))
+      for (SectionCommand *subCmd : osd->osec.commands)
+        if (auto *isd = dyn_cast<InputSectionDescription>(subCmd))
+          for (const SectionPattern &pat : isd->sectionPatterns) {
+            ArrayRef<SingleStringMatcher> pats = pat.sectionPat.getPatterns();
+            if (llvm::any_of(pats, [](auto &p) { return p.prefix().empty(); }))
+              continue;
+            uint32_t id = candidates.size();
+            candidates[&pat];
+            for (const SingleStringMatcher &p : pats) {
+              if (p.isExactMatch())
+                exactNames[CachedHashStringRef(p.prefix())].push_back(id);
+              else
+                globs.emplace(p.prefix()).first->second.emplace_back(id, &p);
+            }
+          }
+  if (candidates.empty())
+    return;
+
+  for (auto [i, sec] : llvm::enumerate(ctx.inputSections)) {
+    if (!sec->isLive())
+      continue;
+    StringRef name = sec->name;
+    if (auto it = exactNames.find(CachedHashStringRef(name));
+        it != exactNames.end())
+      for (uint32_t id : it->second)
+        candidates.begin()[id].second.push_back(i);
+    for (auto &[prefix, pats] : globs.find_prefixes(name))
+      for (auto [id, p] : pats)
+        if (p->match(name))
+          candidates.begin()[id].second.push_back(i);
+  }
+}
+
 // Create output sections described by SECTIONS commands.
 void LinkerScript::processSectionCommands() {
   auto process = [this](OutputSection *osec) {
@@ -817,6 +870,8 @@ void LinkerScript::processSectionCommands() {
     return true;
   };
 
+  collectSectionCandidates();
+
   // Process OVERWRITE_SECTIONS first so that it can overwrite the main script
   // or orphans.
   if (ctx.arg.enableNonContiguousRegions && !overwriteSections.empty())
@@ -855,6 +910,8 @@ void LinkerScript::processSectionCommands() {
       sc->sc.assigned = true;
     }
   }
+
+  candidates.clear();
 
   // Check that input sections cannot spill into or out of INSERT,
   // since the semantics are nebulous. This is also true for OVERWRITE_SECTIONS,
