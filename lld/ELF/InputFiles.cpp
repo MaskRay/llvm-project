@@ -42,9 +42,6 @@ using namespace llvm::support::endian;
 using namespace lld;
 using namespace lld::elf;
 
-// This function is explicitly instantiated in ARM.cpp, don't do it here to
-// avoid warnings with MSVC.
-
 // Returns "<internal>", "foo.a(bar.o)" or "baz.o".
 std::string elf::toStr(Ctx &ctx, const InputFile *f) {
   static std::mutex mu;
@@ -293,7 +290,8 @@ static bool isCompatible(Ctx &ctx, InputFile *file) {
   return false;
 }
 
-template <class ELFT> static void doParseFile(Ctx &ctx, InputFile *file) {
+// Add symbols in File to the symbol table.
+void elf::parseFile(Ctx &ctx, InputFile *file) {
   if (!isCompatible(ctx, file))
     return;
 
@@ -315,7 +313,7 @@ template <class ELFT> static void doParseFile(Ctx &ctx, InputFile *file) {
     ctx.objectFiles.push_back(cast<ELFFileBase>(file));
     cast<ObjFile>(file)->parse();
   } else if (auto *f = dyn_cast<SharedFile>(file)) {
-    f->parse<ELFT>();
+    f->parse();
   } else if (auto *f = dyn_cast<BitcodeFile>(file)) {
     ctx.bitcodeFiles.push_back(f);
     f->parse();
@@ -325,21 +323,12 @@ template <class ELFT> static void doParseFile(Ctx &ctx, InputFile *file) {
   }
 }
 
-// Add symbols in File to the symbol table.
-void elf::parseFile(Ctx &ctx, InputFile *file) {
-  invokeELFT(doParseFile, ctx, file);
-}
-
-// This function is explicitly instantiated in ARM.cpp. Mark it extern here,
-// to avoid warnings when building with MSVC.
-
-template <class ELFT>
-static void
-doParseFiles(Ctx &ctx,
-             const SmallVector<std::unique_ptr<InputFile>, 0> &files) {
-  // Use worker threads to intern global symbol names while the doParseFile loop
-  // below parses files. The workers use a copy of files as doParseFile may add
-  // additional files. If there is a Fatal error in doParseFile then control
+void elf::parseFiles(Ctx &ctx,
+                     const SmallVector<std::unique_ptr<InputFile>, 0> &files) {
+  llvm::TimeTraceScope timeScope("Parse input files");
+  // Use worker threads to intern global symbol names while the parseFile loop
+  // below parses files. The workers use a copy of files as parseFile may add
+  // additional files. If there is a Fatal error in parseFile then control
   // flow longjmps out of this frame while the worker threads are still running,
   // so their state remains on the heap and leaks along with ctx.
   struct InternQueue {
@@ -377,18 +366,12 @@ doParseFiles(Ctx &ctx,
           std::this_thread::yield();
       ++j;
     }
-    doParseFile<ELFT>(ctx, files[i].get());
+    parseFile(ctx, files[i].get());
   }
   queue.reset();
   ctx.symtab->concurrent = false;
   if (ctx.driver.armCmseImpLib)
     cast<ObjFile>(*ctx.driver.armCmseImpLib).importCmseSymbols();
-}
-
-void elf::parseFiles(Ctx &ctx,
-                     const SmallVector<std::unique_ptr<InputFile>, 0> &files) {
-  llvm::TimeTraceScope timeScope("Parse input files");
-  invokeELFT(doParseFiles, ctx, files);
 }
 
 // Concatenates arguments to construct a string representing an error location.
@@ -662,7 +645,6 @@ template <class ELFT> void ELFFileBase::init(InputFile::Kind k) {
   if (firstGlobal == 0 || firstGlobal > eSyms.size())
     Fatal(ctx) << this << ": invalid sh_info in symbol table";
 
-  rawSyms = eSyms.data();
   numSymbols = eSyms.size();
   if constexpr (std::is_same_v<ELFT, ELF64LE>) {
     elfSyms = eSyms.data();
@@ -1622,14 +1604,14 @@ SharedFile::SharedFile(Ctx &ctx, MemoryBufferRef m, StringRef defaultSoName)
 // vector whose nth element contains a pointer to the Elf_Verdef for version
 // identifier n. Version identifiers that are not definitions map to nullptr.
 template <typename ELFT>
-static SmallVector<const void *, 0>
+static SmallVector<SharedFile::Verdef, 0>
 parseVerdefs(const uint8_t *base, const typename ELFT::Shdr *sec) {
   if (!sec)
     return {};
 
   // Build the Verdefs array by following the chain of Elf_Verdef objects
   // from the start of the .gnu.version_d section.
-  SmallVector<const void *, 0> verdefs;
+  SmallVector<SharedFile::Verdef, 0> verdefs;
   const uint8_t *verdef = base + sec->sh_offset;
   for (unsigned i = 0, e = sec->sh_info; i != e; ++i) {
     auto *curVerdef = reinterpret_cast<const typename ELFT::Verdef *>(verdef);
@@ -1637,7 +1619,7 @@ parseVerdefs(const uint8_t *base, const typename ELFT::Shdr *sec) {
     unsigned verdefIndex = curVerdef->vd_ndx;
     if (verdefIndex >= verdefs.size())
       verdefs.resize(verdefIndex + 1);
-    verdefs[verdefIndex] = curVerdef;
+    verdefs[verdefIndex] = {curVerdef->vd_hash, curVerdef->getAux()->vda_name};
   }
   return verdefs;
 }
@@ -1708,9 +1690,8 @@ void SharedFile::parseGnuAndFeatures(const ELFFile<ELFT> &obj) {
 // files because the loader takes care of it. However, if we promote a
 // DSO symbol to point to .bss due to copy relocation, we need to keep
 // the original alignment requirements. We infer it in this function.
-template <typename ELFT>
-static uint64_t getAlignment(ArrayRef<typename ELFT::Shdr> sections,
-                             const typename ELFT::Sym &sym) {
+static uint64_t getAlignment(ArrayRef<ELF64LE::Shdr> sections,
+                             const ELF64LE::Sym &sym) {
   uint64_t ret = UINT64_MAX;
   if (sym.st_value)
     ret = 1ULL << llvm::countr_zero((uint64_t)sym.st_value);
@@ -1734,16 +1715,13 @@ static uint64_t getAlignment(ArrayRef<typename ELFT::Shdr> sections,
 // The file format for symbol versioning is perhaps a bit more complicated
 // than necessary, but you can easily understand the code if you wrap your
 // head around the data structure described above.
-template <class ELFT> void SharedFile::parse() {
-  using Elf_Dyn = typename ELFT::Dyn;
-  using Elf_Shdr = typename ELFT::Shdr;
-  using Elf_Sym = typename ELFT::Sym;
-  using Elf_Verdef = typename ELFT::Verdef;
-  using Elf_Versym = typename ELFT::Versym;
+void SharedFile::parse() {
+  using Elf_Shdr = ELF64LE::Shdr;
+  using Elf_Sym = ELF64LE::Sym;
 
-  ArrayRef<Elf_Dyn> dynamicTags;
-  const ELFFile<ELFT> obj = this->getObj<ELFT>();
-  ArrayRef<Elf_Shdr> sections = getRawShdrs<ELFT>();
+  // DT_NEEDED and DT_SONAME values.
+  SmallVector<std::pair<int64_t, uint64_t>, 0> dynamicTags;
+  ArrayRef<Elf_Shdr> sections = getELFShdrs();
 
   const Elf_Shdr *versymSec = nullptr;
   const Elf_Shdr *verdefSec = nullptr;
@@ -1756,8 +1734,17 @@ template <class ELFT> void SharedFile::parse() {
     default:
       continue;
     case SHT_DYNAMIC:
-      dynamicTags =
-          CHECK2(obj.template getSectionContentsAsArray<Elf_Dyn>(sec), this);
+      dynamicTags.clear();
+      invokeOnKind(*this, [&](auto e) {
+        using ELFT = decltype(e);
+        for (const typename ELFT::Dyn &dyn :
+             CHECK2(getObj<ELFT>()
+                        .template getSectionContentsAsArray<typename ELFT::Dyn>(
+                            getRawShdr<ELFT>(sec)),
+                    this))
+          if (dyn.d_tag == DT_NEEDED || dyn.d_tag == DT_SONAME)
+            dynamicTags.emplace_back(dyn.d_tag, dyn.getVal());
+      });
       break;
     case SHT_GNU_versym:
       versymSec = &sec;
@@ -1777,16 +1764,14 @@ template <class ELFT> void SharedFile::parse() {
   }
 
   // Search for a DT_SONAME tag to initialize this->soName.
-  for (const Elf_Dyn &dyn : dynamicTags) {
-    if (dyn.d_tag == DT_NEEDED) {
-      uint64_t val = dyn.getVal();
+  for (auto [tag, val] : dynamicTags) {
+    if (tag == DT_NEEDED) {
       if (val >= this->stringTable.size()) {
         Err(ctx) << this << ": invalid DT_NEEDED entry";
         return;
       }
       dtNeeded.push_back(this->stringTable.data() + val);
-    } else if (dyn.d_tag == DT_SONAME) {
-      uint64_t val = dyn.getVal();
+    } else {
       if (val >= this->stringTable.size()) {
         Err(ctx) << this << ": invalid DT_SONAME entry";
         return;
@@ -1813,23 +1798,31 @@ template <class ELFT> void SharedFile::parse() {
 
   ctx.sharedFiles.push_back(this);
 
-  verdefs = parseVerdefs<ELFT>(obj.base(), verdefSec);
-  std::vector<uint32_t> verneeds = parseVerneed<ELFT>(obj, verneedSec);
-  parseGnuAndFeatures<ELFT>(obj);
-
   // Parse ".gnu.version" section which is a parallel array for the symbol
   // table. If a given file doesn't have a ".gnu.version" section, we use
   // VER_NDX_GLOBAL.
   size_t size = numSymbols - firstGlobal;
   std::vector<uint16_t> versyms(size, VER_NDX_GLOBAL);
-  if (versymSec) {
-    ArrayRef<Elf_Versym> versym =
-        CHECK2(obj.template getSectionContentsAsArray<Elf_Versym>(*versymSec),
-               this)
-            .slice(firstGlobal);
-    for (size_t i = 0; i < size; ++i)
-      versyms[i] = versym[i].vs_index;
-  }
+  std::vector<uint32_t> verneeds;
+  invokeOnKind(*this, [&](auto e) {
+    using ELFT = decltype(e);
+    const ELFFile<ELFT> obj = getObj<ELFT>();
+    auto raw = [&](const Elf_Shdr *sec) {
+      return sec ? &getRawShdr<ELFT>(*sec) : nullptr;
+    };
+    verdefs = parseVerdefs<ELFT>(obj.base(), raw(verdefSec));
+    verneeds = parseVerneed<ELFT>(obj, raw(verneedSec));
+    parseGnuAndFeatures<ELFT>(obj);
+    if (versymSec) {
+      ArrayRef<typename ELFT::Versym> versym =
+          CHECK2(obj.template getSectionContentsAsArray<typename ELFT::Versym>(
+                     *raw(versymSec)),
+                 this)
+              .slice(firstGlobal);
+      for (size_t i = 0; i < size; ++i)
+        versyms[i] = versym[i].vs_index;
+    }
+  });
 
   // System libraries can have a lot of symbols with versions. Using a
   // fixed buffer for computing the versions name (foo@ver) can save a
@@ -1837,7 +1830,7 @@ template <class ELFT> void SharedFile::parse() {
   SmallString<0> versionedNameBuffer;
 
   // Add symbols to the symbol table.
-  ArrayRef<Elf_Sym> syms = getRawSyms<ELFT>().slice(firstGlobal);
+  ArrayRef<Elf_Sym> syms = getGlobalELFSyms();
   for (size_t i = 0, e = syms.size(); i != e; ++i) {
     const Elf_Sym &sym = syms[i];
 
@@ -1890,7 +1883,7 @@ template <class ELFT> void SharedFile::parse() {
       continue;
     }
 
-    uint32_t alignment = getAlignment<ELFT>(sections, sym);
+    uint32_t alignment = getAlignment(sections, sym);
     if (ver == idx) {
       auto *s = ctx.symtab->addSymbol(
           SharedSymbol{*this, name, sym.getBinding(), sym.st_other,
@@ -1905,9 +1898,7 @@ template <class ELFT> void SharedFile::parse() {
     if (ver == VER_NDX_GLOBAL)
       continue;
 
-    StringRef verName =
-        stringTable.data() +
-        reinterpret_cast<const Elf_Verdef *>(verdefs[idx])->getAux()->vda_name;
+    StringRef verName = stringTable.data() + verdefs[idx].name;
     versionedNameBuffer.clear();
     name = (name + "@" + verName).toStringRef(versionedNameBuffer);
     auto *s = ctx.symtab->addSymbol(
@@ -2219,9 +2210,3 @@ std::string elf::replaceThinLTOSuffix(Ctx &ctx, StringRef path) {
     return (path + repl).str();
   return std::string(path);
 }
-
-
-template void SharedFile::parse<ELF32LE>();
-template void SharedFile::parse<ELF32BE>();
-template void SharedFile::parse<ELF64LE>();
-template void SharedFile::parse<ELF64BE>();

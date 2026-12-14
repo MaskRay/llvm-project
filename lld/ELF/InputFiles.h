@@ -207,7 +207,7 @@ public:
     return getELFSyms().slice(firstGlobal);
   }
 
-  // The section headers and symbols in the file's own layout, for
+  // The section headers in the file's own layout, for
   // llvm::object::ELFFile<ELFT> calls, which validate in that layout.
   template <typename ELFT> ArrayRef<typename ELFT::Shdr> getRawShdrs() const {
     return {reinterpret_cast<const typename ELFT::Shdr *>(rawShdrs),
@@ -217,9 +217,6 @@ public:
   const typename ELFT::Shdr &
   getRawShdr(const llvm::object::ELF64LE::Shdr &sec) const {
     return getRawShdrs<ELFT>()[&sec - elfShdrs];
-  }
-  template <typename ELFT> ArrayRef<typename ELFT::Sym> getRawSyms() const {
-    return {reinterpret_cast<const typename ELFT::Sym *>(rawSyms), numSymbols};
   }
 
   // llvm::object::ELFFile helpers that take the ELF64LE view. Errors are
@@ -244,7 +241,6 @@ protected:
   const llvm::object::ELF64LE::Shdr *elfShdrs = nullptr;
   const llvm::object::ELF64LE::Sym *elfSyms = nullptr;
   const void *rawShdrs = nullptr;
-  const void *rawSyms = nullptr;
   uint32_t numELFShdrs = 0;
   uint32_t firstGlobal = 0;
 
@@ -368,7 +364,13 @@ public:
   SharedFile(Ctx &, MemoryBufferRef m, StringRef defaultSoName);
 
   // This is actually a vector of Elf_Verdef pointers.
-  SmallVector<const void *, 0> verdefs;
+  // Version definitions indexed by vd_ndx: vd_hash and the vda_name of the
+  // first Verdaux.
+  struct Verdef {
+    uint32_t hash = 0;
+    uint32_t name = 0;
+  };
+  SmallVector<Verdef, 0> verdefs;
 
   // Parallel to verdefs. If a version definition is referenced by a relocatable
   // file, the entry records the assigned Vernaux index in the output file and
@@ -386,7 +388,7 @@ public:
 
   static bool classof(const InputFile *f) { return f->kind() == SharedKind; }
 
-  template <typename ELFT> void parse();
+  void parse();
 
   // Used for --as-needed
   std::atomic<bool> isNeeded;
