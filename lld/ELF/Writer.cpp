@@ -375,6 +375,12 @@ void Writer::run() {
           reinterpret_cast<const char *>(buffer->getBufferStart()),
           buffer->getBufferSize());
     } else if (!ctx.e.disableOutput) {
+      // commit() unmaps the output on one thread. Drop the page table entries
+      // in parallel first.
+      const size_t chunk = 4 << 20, size = buffer->getBufferSize();
+      parallelFor(0, divideCeil(size, chunk), [&](size_t i) {
+        buffer->dontNeed(i * chunk, std::min(chunk, size - i * chunk));
+      });
       if (auto e = buffer->commit())
         Err(ctx) << "failed to write output '" << buffer->getPath()
                  << "': " << std::move(e);
