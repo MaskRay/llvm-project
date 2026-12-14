@@ -3091,7 +3091,9 @@ DebugNamesSection<ELFT>::DebugNamesSection(Ctx &ctx)
     // .debug_str is needed to get symbol names from string offsets.
     DataExtractor strExtractor(dobj.getStrSection(),
                                ELFT::Endianness == endianness::little);
-    inputChunk.section = dobj.getNamesSection();
+    // Copy only the section, not the relocations decoded into dobj.
+    inputChunk.section.sec = dobj.getNamesSection().sec;
+    inputChunk.section.Data = dobj.getNamesSection().Data;
 
     inputChunk.llvmDebugNames.emplace(namesExtractor, strExtractor);
     if (Error e = inputChunk.llvmDebugNames->extract()) {
