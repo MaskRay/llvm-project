@@ -1884,14 +1884,22 @@ bool AndroidPackedRelocationSection<ELFT>::updateAllocSize(Ctx &ctx) {
   return relocData.size() != oldSize;
 }
 
-template <class ELFT>
-RelrSection<ELFT>::RelrSection(Ctx &ctx, unsigned concurrency,
-                               bool isAArch64Auth)
+RelrSection::RelrSection(Ctx &ctx, unsigned concurrency, bool isAArch64Auth)
     : RelrBaseSection(ctx, concurrency, isAArch64Auth) {
   this->entsize = ctx.arg.wordsize;
 }
 
-template <class ELFT> bool RelrSection<ELFT>::updateAllocSize(Ctx &ctx) {
+void RelrSection::writeTo(uint8_t *buf) {
+  for (uint64_t v : relrRelocs) {
+    if (ctx.arg.is64)
+      write64(ctx, buf, v);
+    else
+      write32(ctx, buf, v);
+    buf += entsize;
+  }
+}
+
+bool RelrSection::updateAllocSize(Ctx &ctx) {
   // This function computes the contents of an SHT_RELR packed relocation
   // section.
   //
@@ -1925,7 +1933,7 @@ template <class ELFT> bool RelrSection<ELFT>::updateAllocSize(Ctx &ctx) {
   size_t oldSize = relrRelocs.size();
   relrRelocs.clear();
 
-  const size_t wordsize = sizeof(typename ELFT::uint);
+  const size_t wordsize = ctx.arg.wordsize;
 
   // Number of bits to use for the relocation offsets bitmap.
   // Must be either 63 or 31.
@@ -1941,7 +1949,7 @@ template <class ELFT> bool RelrSection<ELFT>::updateAllocSize(Ctx &ctx) {
   // as a bitmap and fold them.
   for (size_t i = 0, e = relocs.size(); i != e;) {
     // Add a leading relocation.
-    relrRelocs.push_back(Elf_Relr(offsets[i]));
+    relrRelocs.push_back(offsets[i]);
     uint64_t base = offsets[i] + wordsize;
     ++i;
 
@@ -1956,7 +1964,7 @@ template <class ELFT> bool RelrSection<ELFT>::updateAllocSize(Ctx &ctx) {
       }
       if (!bitmap)
         break;
-      relrRelocs.push_back(Elf_Relr((bitmap << 1) | 1));
+      relrRelocs.push_back((bitmap << 1) | 1);
       base += nBits * wordsize;
     }
   }
@@ -1966,7 +1974,7 @@ template <class ELFT> bool RelrSection<ELFT>::updateAllocSize(Ctx &ctx) {
   if (relrRelocs.size() < oldSize) {
     Log(ctx) << ".relr.dyn needs " << (oldSize - relrRelocs.size())
              << " padding word(s)";
-    relrRelocs.resize(oldSize, Elf_Relr(1));
+    relrRelocs.resize(oldSize, 1);
   }
 
   return relrRelocs.size() != oldSize;
@@ -4665,9 +4673,9 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
     add(*ctx.in.relaDyn);
 
     if (ctx.arg.relrPackDynRelocs) {
-      ctx.in.relrDyn = std::make_unique<RelrSection<ELFT>>(ctx, threadCount);
+      ctx.in.relrDyn = std::make_unique<RelrSection>(ctx, threadCount);
       add(*ctx.in.relrDyn);
-      ctx.in.relrAuthDyn = std::make_unique<RelrSection<ELFT>>(
+      ctx.in.relrAuthDyn = std::make_unique<RelrSection>(
           ctx, threadCount, /*isAArch64Auth=*/true);
       add(*ctx.in.relrAuthDyn);
     }
