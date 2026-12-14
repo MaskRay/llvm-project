@@ -155,6 +155,25 @@ TEST(FileOutputBuffer, Test) {
   ASSERT_EQ(File6Size, 0ULL);
   ASSERT_NO_ERROR(fs::remove(File6.str()));
 
+  // TEST 7: dontNeed keeps the written data.
+  SmallString<128> File7(TestDirectory);
+  File7.append("/file7");
+  for (unsigned Flags : {0, int(FileOutputBuffer::F_in_memory)}) {
+    {
+      Expected<std::unique_ptr<FileOutputBuffer>> BufferOrErr =
+          FileOutputBuffer::create(File7, 3 * 4096, Flags);
+      ASSERT_NO_ERROR(errorToErrorCode(BufferOrErr.takeError()));
+      std::unique_ptr<FileOutputBuffer> &Buffer = *BufferOrErr;
+      memset(Buffer->getBufferStart(), 'a', Buffer->getBufferSize());
+      Buffer->dontNeed(0, Buffer->getBufferSize());
+      ASSERT_NO_ERROR(errorToErrorCode(Buffer->commit()));
+    }
+    ErrorOr<std::unique_ptr<MemoryBuffer>> MB = MemoryBuffer::getFile(File7);
+    ASSERT_NO_ERROR(MB.getError());
+    EXPECT_EQ((*MB)->getBuffer(), std::string(3 * 4096, 'a'));
+    ASSERT_NO_ERROR(fs::remove(File7.str()));
+  }
+
   // Clean up.
   ASSERT_NO_ERROR(fs::remove(TestDirectory.str()));
 }
