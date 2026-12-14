@@ -1043,10 +1043,7 @@ public:
 // Elf_Verneed specifies the version requirements for a single DSO, and contains
 // a reference to a linked list of Elf_Vernaux data structures which define the
 // mapping from version identifiers to version names.
-template <class ELFT>
 class VersionNeedSection final : public SyntheticSection {
-  using Elf_Verneed = typename ELFT::Verneed;
-  using Elf_Vernaux = typename ELFT::Vernaux;
 
   struct Vernaux {
     uint64_t hash;
@@ -1067,6 +1064,9 @@ public:
   void writeTo(uint8_t *buf) override;
   size_t getSize() const override;
   bool isNeeded() const override;
+
+private:
+  template <class ELFT> void writeToImpl(uint8_t *buf);
 };
 
 // MergeSyntheticSection is a class that allows us to put mergeable sections

@@ -3649,12 +3649,11 @@ void elf::addVerneed(Ctx &ctx, Symbol &ss) {
   ss.versionId = file.verneedInfo[ss.versionId].id;
 }
 
-template <class ELFT>
-VersionNeedSection<ELFT>::VersionNeedSection(Ctx &ctx)
+VersionNeedSection::VersionNeedSection(Ctx &ctx)
     : SyntheticSection(ctx, ".gnu.version_r", SHT_GNU_verneed, SHF_ALLOC,
                        sizeof(uint32_t)) {}
 
-template <class ELFT> void VersionNeedSection<ELFT>::finalizeContents() {
+void VersionNeedSection::finalizeContents() {
   for (SharedFile *f : ctx.sharedFiles) {
     if (f->verneedInfo.empty())
       continue;
@@ -3691,7 +3690,11 @@ template <class ELFT> void VersionNeedSection<ELFT>::finalizeContents() {
   getParent()->info = verneeds.size();
 }
 
-template <class ELFT> void VersionNeedSection<ELFT>::writeTo(uint8_t *buf) {
+void VersionNeedSection::writeTo(uint8_t *buf) { invokeELFT(writeToImpl, buf); }
+
+template <class ELFT> void VersionNeedSection::writeToImpl(uint8_t *buf) {
+  using Elf_Verneed = typename ELFT::Verneed;
+  using Elf_Vernaux = typename ELFT::Vernaux;
   // The Elf_Verneeds need to appear first, followed by the Elf_Vernauxs.
   auto *verneed = reinterpret_cast<Elf_Verneed *>(buf);
   auto *vernaux = reinterpret_cast<Elf_Vernaux *>(verneed + verneeds.size());
@@ -3721,12 +3724,13 @@ template <class ELFT> void VersionNeedSection<ELFT>::writeTo(uint8_t *buf) {
   verneed[-1].vn_next = 0;
 }
 
-template <class ELFT> size_t VersionNeedSection<ELFT>::getSize() const {
-  return verneeds.size() * sizeof(Elf_Verneed) +
-         ctx.vernauxNum * sizeof(Elf_Vernaux);
+size_t VersionNeedSection::getSize() const {
+  // Verneed and Vernaux have the same size in ELF32 and ELF64.
+  return verneeds.size() * sizeof(ELF64LE::Verneed) +
+         ctx.vernauxNum * sizeof(ELF64LE::Vernaux);
 }
 
-template <class ELFT> bool VersionNeedSection<ELFT>::isNeeded() const {
+bool VersionNeedSection::isNeeded() const {
   return isLive() && ctx.vernauxNum != 0;
 }
 
@@ -4642,7 +4646,7 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
         add(*ctx.in.verDef);
       }
 
-      ctx.in.verNeed = std::make_unique<VersionNeedSection<ELFT>>(ctx);
+      ctx.in.verNeed = std::make_unique<VersionNeedSection>(ctx);
       add(*ctx.in.verNeed);
 
       if (ctx.arg.gnuHash) {
