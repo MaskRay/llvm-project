@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <condition_variable>
 #include <functional>
 #include <mutex>
@@ -32,8 +33,21 @@ namespace parallel {
 LLVM_ABI extern ThreadPoolStrategy strategy;
 
 #if LLVM_ENABLE_THREADS
+// Return the calling thread's index in [0, getThreadCount()) if it is an
+// executor thread, or UINT_MAX otherwise.
+#ifdef _WIN32
+// Direct access to thread_local variables from a different DLL isn't
+// possible with Windows Native TLS.
+LLVM_ABI unsigned getThreadIndex();
+#else
+// Don't access this directly, use the getThreadIndex wrapper. Unlike
+// thread_local, __thread needs no TLS wrapper call at each access.
+LLVM_ABI extern __thread unsigned threadIndex;
+inline unsigned getThreadIndex() { return threadIndex; }
+#endif
 LLVM_ABI size_t getThreadCount();
 #else
+inline unsigned getThreadIndex() { return UINT_MAX; }
 inline size_t getThreadCount() { return 1; }
 #endif
 

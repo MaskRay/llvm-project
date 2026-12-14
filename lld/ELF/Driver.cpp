@@ -1916,6 +1916,12 @@ static void readConfigs(Ctx &ctx, opt::InputArgList &args) {
   if (auto *arg = args.getLastArg(OPT_thinlto_jobs_eq))
     ctx.arg.thinLTOJobs = arg->getValue();
   ctx.arg.threadCount = parallel::strategy.compute_thread_count();
+  // One arena per executor thread plus one for other threads. Like TaskGroup,
+  // key on ThreadsRequested: with --threads=1 the executor is never started.
+  ctx.numArenas = 1;
+  if (parallel::strategy.ThreadsRequested != 1)
+    ctx.numArenas += parallel::getThreadCount();
+  ctx.arenas = std::make_unique<Arena[]>(ctx.numArenas);
 
   if (ctx.arg.ltoPartitions == 0)
     ErrAlways(ctx) << "--lto-partitions: number of threads must be > 0";

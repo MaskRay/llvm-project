@@ -120,6 +120,18 @@ TEST(Parallel, NestedParallelFor) {
   });
   EXPECT_EQ(count.load(), 512u);
 }
+
+TEST(Parallel, GetThreadIndex) {
+  EXPECT_EQ(parallel::getThreadIndex(), UINT_MAX);
+  size_t numThreads = parallel::getThreadCount();
+  std::atomic<bool> ok{true};
+  parallelFor(0, 64, [&](size_t) {
+    unsigned idx = parallel::getThreadIndex();
+    if (idx != UINT_MAX && idx >= numThreads)
+      ok.store(false, std::memory_order_relaxed);
+  });
+  EXPECT_TRUE(ok.load());
+}
 #endif
 
 #endif

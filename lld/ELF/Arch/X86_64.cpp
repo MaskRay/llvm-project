@@ -410,7 +410,7 @@ void X86_64::relaxCFIJumpTables() const {
             sec->entsize,
             sec->contentMaybeDecompress().slice(begin, end - begin));
         for (const Relocation &r : ArrayRef<Relocation>(rbegin, rend)) {
-          slice->relocations.push_back(
+          slice->addReloc(
               Relocation{r.expr, r.type, r.offset - begin, r.addend, r.sym});
         }
         replacements.push_back(slice);
@@ -643,7 +643,7 @@ template <class RelTy>
 void X86_64::scanSectionImpl(InputSectionBase &sec, Relocs<RelTy> rels,
                              unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
-  sec.relocations.reserve(rels.size());
+  sec.relocations.reserve(ctx.arena(), rels.size());
 
   for (auto it = rels.begin(); it != rels.end(); ++it) {
     const RelTy &rel = *it;

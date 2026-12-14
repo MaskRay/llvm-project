@@ -28,7 +28,13 @@ llvm::ThreadPoolStrategy parallel::strategy;
 
 #if LLVM_ENABLE_THREADS
 
+#ifdef _WIN32
 static thread_local unsigned threadIndex = UINT_MAX;
+
+unsigned parallel::getThreadIndex() { return threadIndex; }
+#else
+__thread unsigned parallel::threadIndex = UINT_MAX;
+#endif
 
 namespace {
 
