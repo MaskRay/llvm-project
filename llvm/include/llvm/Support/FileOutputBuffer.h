@@ -58,6 +58,12 @@ public:
   /// Returns size of the buffer.
   virtual size_t getBufferSize() const = 0;
 
+  /// Hint that [Offset, Offset + Size) will not be accessed before commit().
+  /// On Linux, an on-disk buffer drops the range from the page tables, so that
+  /// callers can do this part of commit()'s unmapping in parallel. The data is
+  /// kept. \p Offset must be a multiple of the page size.
+  virtual void dontNeed(size_t Offset, size_t Size) {}
+
   /// Returns path where file will show up if buffer is committed.
   StringRef getPath() const { return FinalPath; }
 

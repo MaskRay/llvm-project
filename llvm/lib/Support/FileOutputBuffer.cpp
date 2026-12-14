@@ -19,6 +19,9 @@
 
 #if !defined(_MSC_VER) && !defined(__MINGW32__)
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/mman.h>
+#endif
 #else
 #include <io.h>
 #endif
@@ -42,6 +45,13 @@ public:
   }
 
   size_t getBufferSize() const override { return Buffer.size(); }
+
+  void dontNeed(size_t Offset, size_t Size) override {
+#ifdef __linux__
+    // Dirty pages of the shared mapping stay in the page cache.
+    ::madvise(Buffer.data() + Offset, Size, MADV_DONTNEED);
+#endif
+  }
 
   Error commit() override {
     llvm::TimeTraceScope timeScope("Commit buffer to disk");
