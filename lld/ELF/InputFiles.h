@@ -222,6 +222,17 @@ public:
     return {reinterpret_cast<const typename ELFT::Sym *>(rawSyms), numSymbols};
   }
 
+  // llvm::object::ELFFile helpers that take the ELF64LE view. Errors are
+  // reported in the file's own layout.
+  Expected<StringRef> getSectionStringTable() const;
+  Expected<StringRef> getSectionName(const llvm::object::ELF64LE::Shdr &sec,
+                                     StringRef shstrtab) const;
+  Expected<ArrayRef<uint8_t>>
+  getSectionContents(const llvm::object::ELF64LE::Shdr &sec) const;
+  // The contents of an SHT_GROUP or SHT_SYMTAB_SHNDX section.
+  Expected<ArrayRef<llvm::object::ELF64LE::Word>>
+  getSectionWords(const llvm::object::ELF64LE::Shdr &sec) const;
+
   // Get cached DWARF information.
   DWARFCache *getDwarf();
 
@@ -255,29 +266,16 @@ public:
 };
 
 // .o file.
-template <class ELFT> class ObjFile : public ELFFileBase {
+class ObjFile : public ELFFileBase {
   using Elf_Shdr = llvm::object::ELF64LE::Shdr;
   using Elf_Sym = llvm::object::ELF64LE::Sym;
-  using Elf_Word = typename ELFT::Word;
-  using Elf_Rel = typename ELFT::Rel;
-  using Elf_Rela = typename ELFT::Rela;
-  using Elf_CGProfile = typename ELFT::CGProfile;
-
-  const typename ELFT::Shdr &raw(const Elf_Shdr &sec) const {
-    return this->template getRawShdr<ELFT>(sec);
-  }
+  using Elf_Word = llvm::object::ELF64LE::Word;
 
 public:
   static bool classof(const InputFile *f) { return f->kind() == ObjKind; }
 
-  llvm::object::ELFFile<ELFT> getObj() const {
-    return this->ELFFileBase::getObj<ELFT>();
-  }
-
-  ObjFile(Ctx &ctx, ELFKind ekind, MemoryBufferRef m, StringRef archiveName)
-      : ELFFileBase(ctx, ObjKind, ekind, m) {
-    this->archiveName = archiveName;
-  }
+  ObjFile(Ctx &ctx, ELFKind ekind, MemoryBufferRef m, StringRef archiveName);
+  ~ObjFile();
 
   void parse(bool ignoreComdats = false);
   void parseLazy();
@@ -314,17 +312,17 @@ public:
   // but had one or more functions with the no_split_stack attribute.
   bool someNoSplitStack = false;
 
-  void initDwarf();
+  template <class ELFT> void initDwarf();
 
   void initSectionsAndLocalSyms();
   void postParse();
   void importCmseSymbols();
 
 private:
-  void initializeSections(const llvm::object::ELFFile<ELFT> &obj);
+  void initializeSections();
   Symbol *insertGlobal(size_t i);
-  void initializeSymbols(const llvm::object::ELFFile<ELFT> &obj);
-  void initDynDbgSymbols();
+  void initializeSymbols();
+  template <class ELFT> void initDynDbgSymbols();
   void initializeJustSymbols();
 
   InputSectionBase *getRelocTarget(uint32_t idx, uint32_t info);
