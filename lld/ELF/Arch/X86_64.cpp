@@ -638,10 +638,71 @@ RelType X86_64::getDynRel(RelType type) const {
   return R_X86_64_NONE;
 }
 
+// Whether relocateAlloc rereads the relocations of sec, so the scan need not
+// record the ones isPureRel accepts. Passes that read records keep them, and
+// so do REL and CREL tables, which would be decoded again.
+static bool canOmitRecords(Ctx &ctx, const InputSectionBase &sec) {
+  auto *f = dyn_cast_or_null<ObjFile>(sec.file);
+  return f && !f->splitStack && sec.kind() == SectionBase::Regular &&
+         f->ekind == ELF64LEKind && sec.relSecIdx &&
+         f->getELFShdrs()[sec.relSecIdx].sh_type == SHT_RELA &&
+         sec.type != SHT_LLVM_CFI_JUMP_TABLE && !ctx.arg.relocatable &&
+         !ctx.arg.branchToBranch && !ctx.arg.optimizeBBJumps &&
+         !ctx.arg.emitRelocs;
+}
+
+// Whether a PC8-PC64 or PLT32 relocation is applied as R_PC (R_PLT_PC for a
+// preemptible PLT32 target) and needs nothing else from the scan.
+static bool isPureRel(Ctx &ctx, RelType type, const Symbol &sym) {
+  // A script-defined symbol may become section-relative after the scan.
+  if (sym.scriptDefined || (ctx.arg.isPic && isAbsolute(sym)))
+    return false;
+  if (type == R_X86_64_PLT32)
+    return !sym.isGnuIFunc() && !sym.isInIplt;
+  return !sym.isPreemptible;
+}
+
+#ifndef NDEBUG
+// LLD_NORECORD_CHECK=1: record everything, and have relocateAlloc check that
+// its rederivation agrees with the scan.
+static bool noRecordCheck() {
+  static bool v = getenv("LLD_NORECORD_CHECK");
+  return v;
+}
+struct NoRecordState {
+  std::mutex mu;
+  DenseMap<const InputSectionBase *, SmallVector<uint64_t, 0>> pure;
+};
+static NoRecordState &noRecordState() {
+  static NoRecordState s;
+  return s;
+}
+#else
+static constexpr bool noRecordCheck() { return false; }
+#endif
+
 void X86_64::scanSectionImpl(InputSectionBase &sec,
                              ArrayRef<ELF64LE::Rela> rels, unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
   sec.relocations.reserve(rels.size());
+  const bool omit = canOmitRecords(ctx, sec);
+  SmallVector<uint64_t, 0> pureOffsets;
+  // Return true if the relocation needs no record.
+  auto pure = [&](RelType type, uint64_t offset, Symbol &sym) {
+    if (!omit || !isPureRel(ctx, type, sym))
+      return false;
+    if (LLVM_UNLIKELY(noRecordCheck())) {
+      pureOffsets.push_back(offset);
+      return false;
+    }
+    if (type == R_X86_64_PLT32) {
+      if (sym.isPreemptible)
+        sym.setFlags(NEEDS_PLT);
+    } else if (LLVM_UNLIKELY(sym.isGnuIFunc())) {
+      sym.setFlags(HAS_DIRECT_RELOC);
+    }
+    return true;
+  };
 
   for (auto it = rels.begin(); it != rels.end(); ++it) {
     const ELF64LE::Rela &rel = *it;
@@ -675,7 +736,8 @@ void X86_64::scanSectionImpl(InputSectionBase &sec,
     case R_X86_64_PC16:
     case R_X86_64_PC32:
     case R_X86_64_PC64:
-      rs.processR_PC(type, offset, addend, sym);
+      if (!pure(type, offset, sym))
+        rs.processR_PC(type, offset, addend, sym);
       continue;
 
       // GOT-generating relocations:
@@ -706,7 +768,8 @@ void X86_64::scanSectionImpl(InputSectionBase &sec,
 
       // PLT-generating relocation:
     case R_X86_64_PLT32:
-      rs.processR_PLT_PC(type, offset, addend, sym);
+      if (!pure(type, offset, sym))
+        rs.processR_PLT_PC(type, offset, addend, sym);
       continue;
 
       // TLS relocations:
@@ -764,6 +827,12 @@ void X86_64::scanSectionImpl(InputSectionBase &sec,
   if (ctx.arg.branchToBranch)
     llvm::stable_sort(sec.relocs(),
                       [](auto &l, auto &r) { return l.offset < r.offset; });
+#ifndef NDEBUG
+  if (noRecordCheck() && omit) {
+    std::lock_guard<std::mutex> lock(noRecordState().mu);
+    noRecordState().pure[&sec] = std::move(pureOffsets);
+  }
+#endif
 }
 
 void X86_64::scanSection(InputSectionBase &sec, unsigned shard) {
@@ -1509,6 +1578,63 @@ void X86_64::relocateAlloc(InputSection &sec, uint8_t *buf) const {
     applyJumpInstrMod(buf + sec.jumpInstrMod->offset,
                       sec.jumpInstrMod->original, sec.jumpInstrMod->size);
   }
+  if (!canOmitRecords(ctx, sec))
+    return;
+
+  // Apply the relocations the scan did not record.
+  SmallVector<ELF64LE::Rela, 0> storage;
+  ArrayRef<ELF64LE::Rela> rels = sec.relas(storage);
+#ifndef NDEBUG
+  SmallVector<uint64_t, 0> derived;
+#endif
+  for (size_t i = 0, e = rels.size(); i != e; ++i) {
+    const ELF64LE::Rela &r = rels[i];
+    RelType type = r.getType(false);
+    switch (type) {
+    case R_X86_64_PC8:
+    case R_X86_64_PC16:
+    case R_X86_64_PC32:
+    case R_X86_64_PC64:
+    case R_X86_64_PLT32:
+      break;
+    case R_X86_64_TLSGD:
+    case R_X86_64_TLSLD:
+      // Relaxed in an executable: the scan skipped the __tls_get_addr call.
+      if (!ctx.arg.shared)
+        ++i;
+      continue;
+    default:
+      continue;
+    }
+    Symbol &sym = sec.file->getSymbol(r.getSymbol(false));
+    if (!isPureRel(ctx, type, sym))
+      continue;
+    Relocation rel{type == R_X86_64_PLT32 && sym.isPreemptible ? R_PLT_PC
+                                                               : R_PC,
+                   type, r.r_offset, r.r_addend, &sym};
+#ifndef NDEBUG
+    if (noRecordCheck()) {
+      derived.push_back(rel.offset);
+      auto it = llvm::find_if(sec.relocs(), [&](const Relocation &x) {
+        return x.offset == rel.offset && x.type == rel.type;
+      });
+      if (it == sec.relocs().end() || it->expr != rel.expr ||
+          it->addend != rel.addend || it->sym != rel.sym)
+        Err(ctx) << &sec << ": norecord mismatch at 0x" << utohexstr(rel.offset)
+                 << " " << rel.type;
+      continue;
+    }
+#endif
+    relocate(buf + rel.offset, rel,
+             sec.getRelocTargetVA(ctx, rel, secAddr + rel.offset));
+  }
+#ifndef NDEBUG
+  if (noRecordCheck()) {
+    std::lock_guard<std::mutex> lock(noRecordState().mu);
+    if (noRecordState().pure.lookup(&sec) != derived)
+      Err(ctx) << &sec << ": norecord scan/write disagree";
+  }
+#endif
 }
 
 static std::optional<uint64_t> getControlTransferAddend(InputSection &is,
