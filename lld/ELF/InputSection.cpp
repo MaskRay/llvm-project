@@ -59,7 +59,7 @@ InputSectionBase::InputSectionBase(InputFile *file, StringRef name,
                                    Kind sectionKind)
     : SectionBase(sectionKind, file, name, type, flags, link, info, addralign,
                   entsize),
-      bss(0), decodedCrel(0), keepUnique(0), nopFiller(0),
+      bss(0), decodedCrel(0), keepUnique(0), nopFiller(0), implicitAddends(0),
       content_(data.data()), size(data.size()) {
   // In order to reduce memory allocation, we assume that mergeable and
   // .eh_frame sections are smaller than 4 GiB.
@@ -136,6 +136,67 @@ void InputSectionBase::decompress() const {
              size);
   content_ = buf;
   compressed = false;
+}
+
+template <class ELFT>
+static void decodeRelas(const InputSectionBase &sec,
+                        SmallVectorImpl<ELF64LE::Rela> &out) {
+  Ctx &ctx = sec.file->ctx;
+  const bool isMips64EL = ctx.arg.isMips64EL;
+  auto add = [&](uint64_t offset, uint32_t symIdx, RelType type,
+                 int64_t addend) {
+    ELF64LE::Rela &r = out.emplace_back();
+    r.r_offset = offset;
+    r.setSymbolAndType(symIdx, type, isMips64EL);
+    r.r_addend = addend;
+  };
+  const RelsOrRelas<ELFT> rels = sec.relsOrRelas<ELFT>();
+  out.clear();
+  if (rels.areRelocsCrel()) {
+    out.reserve(rels.crels.size());
+    for (const auto &r : rels.crels)
+      add(r.r_offset, r.r_symidx, r.r_type, r.r_addend);
+  } else if (rels.areRelocsRel()) {
+    out.reserve(rels.rels.size());
+    for (const typename ELFT::Rel &r : rels.rels)
+      add(r.r_offset, r.getSymbol(isMips64EL), r.getType(isMips64EL), 0);
+  } else {
+    out.reserve(rels.relas.size());
+    for (const typename ELFT::Rela &r : rels.relas)
+      add(r.r_offset, r.getSymbol(isMips64EL), r.getType(isMips64EL),
+          r.r_addend);
+  }
+}
+
+ArrayRef<ELF64LE::Rela>
+InputSectionBase::relas(SmallVectorImpl<ELF64LE::Rela> &storage) const {
+  if (relSecIdx == 0)
+    return {};
+  auto *f = cast<ELFFileBase>(file);
+  if (LLVM_LIKELY(f->ekind == ELF64LEKind)) {
+    const ELF64LE::Shdr &shdr = f->getELFShdrs<ELF64LE>()[relSecIdx];
+    if (LLVM_LIKELY(shdr.sh_type == SHT_RELA))
+      return {reinterpret_cast<const ELF64LE::Rela *>(f->mb.getBufferStart() +
+                                                      shdr.sh_offset),
+              size_t(shdr.sh_size / sizeof(ELF64LE::Rela))};
+  }
+  switch (f->ekind) {
+  case ELF32LEKind:
+    decodeRelas<ELF32LE>(*this, storage);
+    break;
+  case ELF32BEKind:
+    decodeRelas<ELF32BE>(*this, storage);
+    break;
+  case ELF64LEKind:
+    decodeRelas<ELF64LE>(*this, storage);
+    break;
+  case ELF64BEKind:
+    decodeRelas<ELF64BE>(*this, storage);
+    break;
+  default:
+    llvm_unreachable("unknown ELFKind");
+  }
+  return storage;
 }
 
 template <class ELFT>
