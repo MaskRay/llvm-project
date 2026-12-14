@@ -3104,8 +3104,8 @@ DebugNamesSection<ELFT>::DebugNamesSection(Ctx &ctx)
     : DebugNamesBaseSection(ctx) {
   init([&](InputFile *f, InputChunk &inputChunk, OutputChunk &chunk) {
     auto *file = cast<ObjFile>(f);
-    DWARFContext dwarf(std::make_unique<LLDDwarfObj<ELFT>>(file));
-    auto &dobj = static_cast<const LLDDwarfObj<ELFT> &>(dwarf.getDWARFObj());
+    DWARFContext dwarf(std::make_unique<LLDDwarfObj>(file));
+    auto &dobj = static_cast<const LLDDwarfObj &>(dwarf.getDWARFObj());
     chunk.infoSec = dobj.getInfoSection();
     DWARFDataExtractor namesExtractor(dobj, dobj.getNamesSection(),
                                       ELFT::Endianness == endianness::little,
@@ -3314,7 +3314,7 @@ readAddressAreas(Ctx &ctx, DWARFContext &dwarf, InputSection *sec) {
 
 template <class ELFT>
 static SmallVector<GdbIndexSection::NameAttrEntry, 0>
-readPubNamesAndTypes(Ctx &ctx, const LLDDwarfObj<ELFT> &obj,
+readPubNamesAndTypes(Ctx &ctx, const LLDDwarfObj &obj,
                      const SmallVectorImpl<GdbIndexSection::CuEntry> &cus) {
   const LLDDWARFSection &pubNames = obj.getGnuPubnamesSection();
   const LLDDWARFSection &pubTypes = obj.getGnuPubtypesSection();
@@ -3432,7 +3432,7 @@ std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
   llvm::TimeTraceScope timeScope("Create gdb index");
 
   // Collect InputFiles with .debug_info. See the comment in
-  // LLDDwarfObj<ELFT>::LLDDwarfObj. If we do lightweight parsing in the future,
+  // LLDDwarfObj::LLDDwarfObj. If we do lightweight parsing in the future,
   // note that isec->data() may uncompress the full content, which should be
   // parallelized.
   SetVector<InputFile *> files;
@@ -3463,8 +3463,8 @@ std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
     // To keep memory usage low, we don't want to keep cached DWARFContext, so
     // avoid getDwarf() here.
     ObjFile *file = cast<ObjFile>(files[i]);
-    DWARFContext dwarf(std::make_unique<LLDDwarfObj<ELFT>>(file));
-    auto &dobj = static_cast<const LLDDwarfObj<ELFT> &>(dwarf.getDWARFObj());
+    DWARFContext dwarf(std::make_unique<LLDDwarfObj>(file));
+    auto &dobj = static_cast<const LLDDwarfObj &>(dwarf.getDWARFObj());
 
     // If the are multiple compile units .debug_info (very rare ld -r --unique),
     // this only picks the last one. Other address ranges are lost.

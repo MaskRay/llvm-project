@@ -444,9 +444,9 @@ static void handleSectionGroup(Ctx &ctx, ArrayRef<InputSectionBase *> sections,
     prev->nextInSectionGroup = head;
 }
 
-template <class ELFT> void ObjFile::initDwarf() {
+void ObjFile::initDwarf() {
   dwarf = std::make_unique<DWARFCache>(std::make_unique<DWARFContext>(
-      std::make_unique<LLDDwarfObj<ELFT>>(this), "",
+      std::make_unique<LLDDwarfObj>(this), "",
       [&](Error err) { Warn(ctx) << getName() + ": " << std::move(err); },
       [&](Error warning) {
         Warn(ctx) << getName() << ": " << std::move(warning);
@@ -455,20 +455,7 @@ template <class ELFT> void ObjFile::initDwarf() {
 
 DWARFCache *ELFFileBase::getDwarf() {
   assert(fileKind == ObjKind);
-  llvm::call_once(initDwarf, [this]() {
-    switch (ekind) {
-    default:
-      llvm_unreachable("");
-    case ELF32LEKind:
-      return cast<ObjFile>(this)->initDwarf<ELF32LE>();
-    case ELF32BEKind:
-      return cast<ObjFile>(this)->initDwarf<ELF32BE>();
-    case ELF64LEKind:
-      return cast<ObjFile>(this)->initDwarf<ELF64LE>();
-    case ELF64BEKind:
-      return cast<ObjFile>(this)->initDwarf<ELF64BE>();
-    }
-  });
+  llvm::call_once(initDwarf, [this]() { cast<ObjFile>(this)->initDwarf(); });
   return dwarf.get();
 }
 
