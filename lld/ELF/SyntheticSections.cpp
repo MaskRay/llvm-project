@@ -1588,17 +1588,23 @@ void RelocationBaseSection::computeRels() {
     });
 }
 
-template <class ELFT>
-RelocationSection<ELFT>::RelocationSection(Ctx &ctx, StringRef name,
-                                           bool combreloc, unsigned concurrency)
+RelocationSection::RelocationSection(Ctx &ctx, StringRef name, bool combreloc,
+                                     unsigned concurrency)
     : RelocationBaseSection(ctx, name, ctx.arg.isRela ? SHT_RELA : SHT_REL,
                             ctx.arg.isRela ? DT_RELA : DT_REL,
                             ctx.arg.isRela ? DT_RELASZ : DT_RELSZ, combreloc,
                             concurrency) {
-  this->entsize = ctx.arg.isRela ? sizeof(Elf_Rela) : sizeof(Elf_Rel);
+  this->entsize =
+      ctx.arg.isRela
+          ? (ctx.arg.is64 ? sizeof(ELF64LE::Rela) : sizeof(ELF32LE::Rela))
+          : (ctx.arg.is64 ? sizeof(ELF64LE::Rel) : sizeof(ELF32LE::Rel));
 }
 
-template <class ELFT> void RelocationSection<ELFT>::writeTo(uint8_t *buf) {
+void RelocationSection::writeTo(uint8_t *buf) { invokeELFT(writeToImpl, buf); }
+
+template <class ELFT> void RelocationSection::writeToImpl(uint8_t *buf) {
+  using Elf_Rel = typename ELFT::Rel;
+  using Elf_Rela = typename ELFT::Rela;
   computeRels();
   // Write relative relocations first for DT_REL[A]COUNT.
   for (const DynamicReloc &rel :
@@ -1634,8 +1640,7 @@ void RelrBaseSection::mergeRels() {
 
 void RelrBaseSection::finalizeContents() { mergeRels(); }
 
-template <class ELFT>
-AndroidPackedRelocationSection<ELFT>::AndroidPackedRelocationSection(
+AndroidPackedRelocationSection::AndroidPackedRelocationSection(
     Ctx &ctx, StringRef name, unsigned concurrency)
     : RelocationBaseSection(
           ctx, name, ctx.arg.isRela ? SHT_ANDROID_RELA : SHT_ANDROID_REL,
@@ -1645,8 +1650,16 @@ AndroidPackedRelocationSection<ELFT>::AndroidPackedRelocationSection(
   this->entsize = 1;
 }
 
+bool AndroidPackedRelocationSection::updateAllocSize(Ctx &ctx) {
+  bool changed;
+  invokeELFT(changed = updateAllocSizeImpl, ctx);
+  return changed;
+}
+
 template <class ELFT>
-bool AndroidPackedRelocationSection<ELFT>::updateAllocSize(Ctx &ctx) {
+bool AndroidPackedRelocationSection::updateAllocSizeImpl(Ctx &ctx) {
+  using Elf_Rel = typename ELFT::Rel;
+  using Elf_Rela = typename ELFT::Rela;
   // This function computes the contents of an Android-format packed relocation
   // section.
   //
@@ -4637,10 +4650,10 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
     }
 
     if (ctx.arg.androidPackDynRelocs)
-      ctx.in.relaDyn = std::make_unique<AndroidPackedRelocationSection<ELFT>>(
+      ctx.in.relaDyn = std::make_unique<AndroidPackedRelocationSection>(
           ctx, relaDynName, threadCount);
     else
-      ctx.in.relaDyn = std::make_unique<RelocationSection<ELFT>>(
+      ctx.in.relaDyn = std::make_unique<RelocationSection>(
           ctx, relaDynName, /*combreloc=*/true, threadCount);
 
     if (ctx.hasDynsym) {
@@ -4733,7 +4746,7 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
 
   // We always need to add rel[a].plt to output if it has entries.
   // Even for static linking it can contain R_[*]_IRELATIVE relocations.
-  ctx.in.relaPlt = std::make_unique<RelocationSection<ELFT>>(
+  ctx.in.relaPlt = std::make_unique<RelocationSection>(
       ctx, ctx.arg.isRela ? ".rela.plt" : ".rel.plt", /*sort=*/false,
       /*threadCount=*/1);
   add(*ctx.in.relaPlt);

@@ -549,22 +549,18 @@ protected:
   bool combreloc;
 };
 
-template <class ELFT>
 class RelocationSection final : public RelocationBaseSection {
-  using Elf_Rel = typename ELFT::Rel;
-  using Elf_Rela = typename ELFT::Rela;
 
 public:
   RelocationSection(Ctx &, StringRef name, bool combreloc,
                     unsigned concurrency);
   void writeTo(uint8_t *buf) override;
+
+private:
+  template <class ELFT> void writeToImpl(uint8_t *buf);
 };
 
-template <class ELFT>
 class AndroidPackedRelocationSection final : public RelocationBaseSection {
-  using Elf_Rel = typename ELFT::Rel;
-  using Elf_Rela = typename ELFT::Rela;
-
 public:
   AndroidPackedRelocationSection(Ctx &, StringRef name, unsigned concurrency);
 
@@ -575,6 +571,7 @@ public:
   }
 
 private:
+  template <class ELFT> bool updateAllocSizeImpl(Ctx &);
   SmallVector<char, 0> relocData;
 };
 
