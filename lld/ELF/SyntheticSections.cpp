@@ -3099,20 +3099,16 @@ void DebugNamesBaseSection::init(
   hdr.UnitLength = size - 4;
 }
 
-template <class ELFT>
-DebugNamesSection<ELFT>::DebugNamesSection(Ctx &ctx)
-    : DebugNamesBaseSection(ctx) {
+DebugNamesSection::DebugNamesSection(Ctx &ctx) : DebugNamesBaseSection(ctx) {
   init([&](InputFile *f, InputChunk &inputChunk, OutputChunk &chunk) {
     auto *file = cast<ObjFile>(f);
     DWARFContext dwarf(std::make_unique<LLDDwarfObj>(file));
     auto &dobj = static_cast<const LLDDwarfObj &>(dwarf.getDWARFObj());
     chunk.infoSec = dobj.getInfoSection();
     DWARFDataExtractor namesExtractor(dobj, dobj.getNamesSection(),
-                                      ELFT::Endianness == endianness::little,
-                                      ELFT::Is64Bits ? 8 : 4);
+                                      dobj.isLittleEndian(), ctx.arg.wordsize);
     // .debug_str is needed to get symbol names from string offsets.
-    DataExtractor strExtractor(dobj.getStrSection(),
-                               ELFT::Endianness == endianness::little);
+    DataExtractor strExtractor(dobj.getStrSection(), dobj.isLittleEndian());
     // Copy only the section, not the relocations decoded into dobj.
     inputChunk.section.sec = dobj.getNamesSection().sec;
     inputChunk.section.Data = dobj.getNamesSection().Data;
@@ -3123,7 +3119,8 @@ DebugNamesSection<ELFT>::DebugNamesSection(Ctx &ctx)
     }
     parseDebugNames(
         ctx, inputChunk, chunk, namesExtractor, strExtractor,
-        [&chunk, namesData = dobj.getNamesSection().Data.data()](
+        [&chunk, namesData = dobj.getNamesSection().Data.data(),
+         endianness = ctx.arg.endianness](
             uint32_t numCus, const DWARFDebugNames::Header &hdr,
             const DWARFDebugNames::DWARFDebugNamesOffsets &locs) {
           // Read CU offsets, which are relocated by .debug_info + X
@@ -3138,15 +3135,14 @@ DebugNamesSection<ELFT>::DebugNamesSection(Ctx &ctx)
           SmallVector<uint32_t, 0> entryOffsets;
           entryOffsets.resize_for_overwrite(hdr.NameCount);
           for (uint32_t &offset : entryOffsets)
-            offset = endian::readNext<uint32_t, ELFT::Endianness, unaligned>(p);
+            offset = endian::readNext<uint32_t, unaligned>(p, endianness);
           return entryOffsets;
         });
   });
 }
 
-template <class ELFT>
-void DebugNamesSection<ELFT>::getNameRelocs(
-    const InputSection &sec, DenseMap<uint32_t, uint32_t> &relocs) {
+void DebugNamesSection::getNameRelocs(const InputSection &sec,
+                                      DenseMap<uint32_t, uint32_t> &relocs) {
   SmallVector<ELF64LE::Rela, 0> storage;
   for (const ELF64LE::Rela &rel : sec.relas(storage)) {
     Symbol &sym = sec.file->getRelocTargetSym(rel);
@@ -3154,7 +3150,7 @@ void DebugNamesSection<ELFT>::getNameRelocs(
   }
 }
 
-template <class ELFT> void DebugNamesSection<ELFT>::finalizeContents() {
+void DebugNamesSection::finalizeContents() {
   // Get relocations of .debug_names sections.
   auto relocs = std::make_unique<DenseMap<uint32_t, uint32_t>[]>(numChunks);
   parallelFor(0, numChunks, [&](size_t i) {
@@ -3174,7 +3170,9 @@ template <class ELFT> void DebugNamesSection<ELFT>::finalizeContents() {
   });
 }
 
-template <class ELFT> void DebugNamesSection<ELFT>::writeTo(uint8_t *buf) {
+void DebugNamesSection::writeTo(uint8_t *buf) { invokeELFT(writeToImpl, buf); }
+
+template <class ELFT> void DebugNamesSection::writeToImpl(uint8_t *buf) {
   [[maybe_unused]] const uint8_t *const beginBuf = buf;
   // Write the header.
   endian::writeNext<uint32_t, ELFT::Endianness>(buf, hdr.UnitLength);
@@ -3312,7 +3310,6 @@ readAddressAreas(Ctx &ctx, DWARFContext &dwarf, InputSection *sec) {
   return ret;
 }
 
-template <class ELFT>
 static SmallVector<GdbIndexSection::NameAttrEntry, 0>
 readPubNamesAndTypes(Ctx &ctx, const LLDDwarfObj &obj,
                      const SmallVectorImpl<GdbIndexSection::CuEntry> &cus) {
@@ -3321,8 +3318,7 @@ readPubNamesAndTypes(Ctx &ctx, const LLDDwarfObj &obj,
 
   SmallVector<GdbIndexSection::NameAttrEntry, 0> ret;
   for (const LLDDWARFSection *pub : {&pubNames, &pubTypes}) {
-    DWARFDataExtractor data(obj, *pub, ELFT::Endianness == endianness::little,
-                            ELFT::Is64Bits ? 8 : 4);
+    DWARFDataExtractor data(obj, *pub, obj.isLittleEndian(), ctx.arg.wordsize);
     // The value written into the constant pool is kind << 24 | cuIndex. As we
     // don't know how many compilation units precede this object to compute
     // cuIndex, we compute (kind << 24 | cuIndexInThisObject) instead, and add
@@ -3427,7 +3423,6 @@ createSymbols(
 }
 
 // Returns a newly-created .gdb_index section.
-template <class ELFT>
 std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
   llvm::TimeTraceScope timeScope("Create gdb index");
 
@@ -3471,8 +3466,7 @@ std::unique_ptr<GdbIndexSection> GdbIndexSection::create(Ctx &ctx) {
     chunks[i].sec = dobj.getInfoSection();
     chunks[i].compilationUnits = readCuList(dwarf);
     chunks[i].addressAreas = readAddressAreas(ctx, dwarf, chunks[i].sec);
-    nameAttrs[i] =
-        readPubNamesAndTypes<ELFT>(ctx, dobj, chunks[i].compilationUnits);
+    nameAttrs[i] = readPubNamesAndTypes(ctx, dobj, chunks[i].compilationUnits);
   });
 
   auto ret = std::make_unique<GdbIndexSection>(ctx);
@@ -4765,12 +4759,12 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
   }
 
   if (ctx.arg.debugNames) {
-    ctx.in.debugNames = std::make_unique<DebugNamesSection<ELFT>>(ctx);
+    ctx.in.debugNames = std::make_unique<DebugNamesSection>(ctx);
     add(*ctx.in.debugNames);
   }
 
   if (ctx.arg.gdbIndex) {
-    ctx.in.gdbIndex = GdbIndexSection::create<ELFT>(ctx);
+    ctx.in.gdbIndex = GdbIndexSection::create(ctx);
     add(*ctx.in.gdbIndex);
   }
 

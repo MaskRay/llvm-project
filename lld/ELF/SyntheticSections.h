@@ -915,7 +915,6 @@ protected:
 
 // Complement DebugNamesBaseSection for ELFT-aware code: reading offsets,
 // relocating string offsets, and writeTo.
-template <class ELFT>
 class DebugNamesSection final : public DebugNamesBaseSection {
 public:
   DebugNamesSection(Ctx &);
@@ -926,6 +925,7 @@ public:
                      llvm::DenseMap<uint32_t, uint32_t> &relocs);
 
 private:
+  template <class ELFT> void writeToImpl(uint8_t *buf);
   static void readOffsets(InputChunk &inputChunk, OutputChunk &chunk,
                           llvm::DWARFDataExtractor &namesExtractor,
                           llvm::DataExtractor &strExtractor);
@@ -964,7 +964,6 @@ public:
   };
 
   GdbIndexSection(Ctx &);
-  template <typename ELFT>
   static std::unique_ptr<GdbIndexSection> create(Ctx &);
   void writeTo(uint8_t *buf) override;
   size_t getSize() const override { return size; }
