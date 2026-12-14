@@ -400,7 +400,7 @@ public:
                  StringRef name);
   static bool classof(const SectionBase *s) { return s->kind() == EHFrame; }
   template <class ELFT> void split();
-  template <class ELFT, class RelTy> void preprocessRelocs(Relocs<RelTy> rels);
+  void preprocessRelocs();
 
   // Splittable sections are handled as a sequence of data
   // rather than a single large blob of data.
@@ -455,8 +455,7 @@ public:
   // Each section knows how to relocate itself. These functions apply
   // relocations, assuming that `buf` points to this section's copy in
   // the mmap'ed output buffer.
-  template <class ELFT, class RelTy>
-  void relocateNonAlloc(Ctx &, uint8_t *buf, Relocs<RelTy> rels);
+  template <unsigned bits> void relocateNonAlloc(Ctx &, uint8_t *buf);
   template <class ELFT> void relocate(Ctx &, uint8_t *buf, uint8_t *bufEnd);
 
   // Points to the canonical section. If ICF folds two sections, repl pointer of
