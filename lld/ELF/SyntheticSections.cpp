@@ -1151,11 +1151,10 @@ static unsigned getVerDefNum(Ctx &ctx) {
   return namedVersionDefs(ctx).size() + 1;
 }
 
-template <class ELFT>
-DynamicSection<ELFT>::DynamicSection(Ctx &ctx)
+DynamicSection::DynamicSection(Ctx &ctx)
     : SyntheticSection(ctx, ".dynamic", SHT_DYNAMIC, SHF_ALLOC | SHF_WRITE,
                        ctx.arg.wordsize) {
-  this->entsize = ELFT::Is64Bits ? 16 : 8;
+  this->entsize = ctx.arg.is64 ? 16 : 8;
 
   // .dynamic section is not writable on MIPS and on Fuchsia OS
   // which passes -z rodynamic.
@@ -1186,9 +1185,7 @@ static uint64_t addRelaSz(Ctx &ctx, const RelocationBaseSection &relaDyn) {
 static uint64_t addPltRelSz(Ctx &ctx) { return ctx.in.relaPlt->getSize(); }
 
 // Add remaining entries to complete .dynamic contents.
-template <class ELFT>
-std::vector<std::pair<int32_t, uint64_t>>
-DynamicSection<ELFT>::computeContents() {
+std::vector<std::pair<int32_t, uint64_t>> DynamicSection::computeContents() {
   std::vector<std::pair<int32_t, uint64_t>> entries;
 
   auto addInt = [&](int32_t tag, uint64_t val) {
@@ -1269,7 +1266,7 @@ DynamicSection<ELFT>::computeContents() {
 
     bool isRela = ctx.arg.isRela;
     addInt(isRela ? DT_RELAENT : DT_RELENT,
-           isRela ? sizeof(Elf_Rela) : sizeof(Elf_Rel));
+           ctx.arg.wordsize * (isRela ? 3 : 2));
 
     // MIPS dynamic loader does not support RELCOUNT tag.
     // The problem is in the tight relation between dynamic
@@ -1287,13 +1284,13 @@ DynamicSection<ELFT>::computeContents() {
     addInt(ctx.arg.useAndroidRelrTags ? DT_ANDROID_RELRSZ : DT_RELRSZ,
            ctx.in.relrDyn->getParent()->size);
     addInt(ctx.arg.useAndroidRelrTags ? DT_ANDROID_RELRENT : DT_RELRENT,
-           sizeof(Elf_Relr));
+           ctx.arg.wordsize);
   }
   if (ctx.in.relrAuthDyn && ctx.in.relrAuthDyn->getParent() &&
       !ctx.in.relrAuthDyn->relocs.empty()) {
     addInSec(DT_AARCH64_AUTH_RELR, *ctx.in.relrAuthDyn);
     addInt(DT_AARCH64_AUTH_RELRSZ, ctx.in.relrAuthDyn->getParent()->size);
-    addInt(DT_AARCH64_AUTH_RELRENT, sizeof(Elf_Relr));
+    addInt(DT_AARCH64_AUTH_RELRENT, ctx.arg.wordsize);
   }
   if (ctx.in.relaPlt->isNeeded()) {
     addInSec(DT_JMPREL, *ctx.in.relaPlt);
@@ -1358,7 +1355,7 @@ DynamicSection<ELFT>::computeContents() {
   }
 
   addInSec(DT_SYMTAB, *ctx.in.dynSymTab);
-  addInt(DT_SYMENT, sizeof(Elf_Sym));
+  addInt(DT_SYMENT, ctx.arg.is64 ? sizeof(ELF64LE::Sym) : sizeof(ELF32LE::Sym));
   addInSec(DT_STRTAB, *ctx.in.dynStrTab);
   addInt(DT_STRSZ, ctx.in.dynStrTab->getSize());
   if (!ctx.arg.zText)
@@ -1445,13 +1442,16 @@ DynamicSection<ELFT>::computeContents() {
   return entries;
 }
 
-template <class ELFT> void DynamicSection<ELFT>::finalizeContents() {
+void DynamicSection::finalizeContents() {
   if (OutputSection *sec = ctx.in.dynStrTab->getParent())
     getParent()->link = sec->sectionIndex;
   this->size = computeContents().size() * this->entsize;
 }
 
-template <class ELFT> void DynamicSection<ELFT>::writeTo(uint8_t *buf) {
+void DynamicSection::writeTo(uint8_t *buf) { invokeELFT(writeToImpl, buf); }
+
+template <class ELFT> void DynamicSection::writeToImpl(uint8_t *buf) {
+  LLVM_ELF_IMPORT_TYPES_ELFT(ELFT)
   auto *p = reinterpret_cast<Elf_Dyn *>(buf);
 
   for (std::pair<int32_t, uint64_t> kv : computeContents()) {
@@ -1528,7 +1528,7 @@ void RelocationBaseSection::mergeRels() {
 
 void RelocationBaseSection::finalizeContents() {
   mergeRels();
-  // Cache the count for DT_RELACOUNT. DynamicSection<ELFT>::computeContents
+  // Cache the count for DT_RELACOUNT. DynamicSection::computeContents
   // uses ctx.arg.zCombreloc (not the per-section combreloc) to decide whether
   // to emit DT_RELACOUNT, so this must match.
   if (combreloc)
@@ -4635,7 +4635,7 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
 
     if (ctx.arg.relocatable)
       break;
-    ctx.in.dynamic = std::make_unique<DynamicSection<ELFT>>(ctx);
+    ctx.in.dynamic = std::make_unique<DynamicSection>(ctx);
 
     if (hasMemtag(ctx)) {
       if (ctx.arg.memtagAndroidNote) {

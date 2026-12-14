@@ -455,8 +455,7 @@ private:
   RelExpr expr;
 };
 
-template <class ELFT> class DynamicSection final : public SyntheticSection {
-  LLVM_ELF_IMPORT_TYPES_ELFT(ELFT)
+class DynamicSection final : public SyntheticSection {
 
 public:
   DynamicSection(Ctx &);
@@ -465,6 +464,7 @@ public:
   size_t getSize() const override { return size; }
 
 private:
+  template <class ELFT> void writeToImpl(uint8_t *buf);
   std::vector<std::pair<int32_t, uint64_t>> computeContents();
 };
 
