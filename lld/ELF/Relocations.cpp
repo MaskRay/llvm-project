@@ -219,12 +219,10 @@ template <class ELFT> static bool isReadOnly(SharedSymbol &ss) {
 // Otherwise, they would refer to different places at runtime.
 template <class ELFT>
 static SmallPtrSet<SharedSymbol *, 4> getSymbolsAt(Ctx &ctx, SharedSymbol &ss) {
-  using Elf_Sym = typename ELFT::Sym;
-
   const auto &file = cast<SharedFile>(*ss.file);
 
   SmallPtrSet<SharedSymbol *, 4> ret;
-  for (const Elf_Sym &s : file.template getGlobalELFSyms<ELFT>()) {
+  for (const ELF64LE::Sym &s : file.getGlobalELFSyms()) {
     if (s.st_shndx == SHN_UNDEF || s.st_shndx == SHN_ABS ||
         s.getType() == STT_TLS || s.st_value != ss.value)
       continue;
@@ -391,19 +389,19 @@ static void maybeReportDiscarded(Ctx &ctx, ELFSyncStream &msg, Undefined &sym) {
   auto *file = dyn_cast<ObjFile<ELFT>>(sym.file);
   if (!file || !sym.discardedSecIdx)
     return;
-  ArrayRef<typename ELFT::Shdr> objSections =
-      file->template getELFShdrs<ELFT>();
+  ArrayRef<ELF64LE::Shdr> objSections = file->getELFShdrs();
 
   if (sym.type == ELF::STT_SECTION) {
     msg << "relocation refers to a discarded section: ";
-    msg << CHECK2(
-        file->getObj().getSectionName(objSections[sym.discardedSecIdx]), file);
+    msg << CHECK2(file->getObj().getSectionName(
+                      file->template getRawShdrs<ELFT>()[sym.discardedSecIdx]),
+                  file);
   } else {
     msg << "relocation refers to a symbol in a discarded section: " << &sym;
   }
   msg << "\n>>> defined in " << file;
 
-  Elf_Shdr_Impl<ELFT> elfSec = objSections[sym.discardedSecIdx - 1];
+  const ELF64LE::Shdr &elfSec = objSections[sym.discardedSecIdx - 1];
   if (elfSec.sh_type != SHT_GROUP)
     return;
 
