@@ -1304,7 +1304,7 @@ public:
   void writeTo(uint8_t *buf) override;
 };
 
-template <class ELFT> void createSyntheticSections(Ctx &);
+void createSyntheticSections(Ctx &);
 InputSection *createInterpSection(Ctx &);
 MergeInputSection *createCommentSection(Ctx &);
 void splitSections(Ctx &);

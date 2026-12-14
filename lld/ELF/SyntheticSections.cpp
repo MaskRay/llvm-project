@@ -4571,7 +4571,7 @@ static OutputSection *findSection(Ctx &ctx, StringRef name) {
   return nullptr;
 }
 
-template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
+void elf::createSyntheticSections(Ctx &ctx) {
   // Add the .interp section first because it is not a SyntheticSection.
   // The removeUnusedSyntheticSections() function relies on the
   // SyntheticSections coming last.
@@ -4797,8 +4797,6 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
   }
 }
 
-
-
 template void elf::writeEhdr<ELF32LE>(Ctx &, uint8_t *Buf);
 template void elf::writeEhdr<ELF32BE>(Ctx &, uint8_t *Buf);
 template void elf::writeEhdr<ELF64LE>(Ctx &, uint8_t *Buf);
@@ -4809,7 +4807,3 @@ template void elf::writePhdrs<ELF32BE>(Ctx &, uint8_t *Buf);
 template void elf::writePhdrs<ELF64LE>(Ctx &, uint8_t *Buf);
 template void elf::writePhdrs<ELF64BE>(Ctx &, uint8_t *Buf);
 
-template void elf::createSyntheticSections<ELF32LE>(Ctx &);
-template void elf::createSyntheticSections<ELF32BE>(Ctx &);
-template void elf::createSyntheticSections<ELF64LE>(Ctx &);
-template void elf::createSyntheticSections<ELF64BE>(Ctx &);
