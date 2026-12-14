@@ -1897,6 +1897,19 @@ void SharedFile::parse() {
   }
 }
 
+bool SharedFile::isReadOnly(uint64_t addr) const {
+  return invokeOnKind(*this, [&](auto e) {
+    using ELFT = decltype(e);
+    for (const typename ELFT::Phdr &phdr :
+         check(getObj<ELFT>().program_headers()))
+      if ((phdr.p_type == PT_LOAD || phdr.p_type == PT_GNU_RELRO) &&
+          !(phdr.p_flags & PF_W) && addr >= phdr.p_vaddr &&
+          addr < phdr.p_vaddr + phdr.p_memsz)
+        return true;
+    return false;
+  });
+}
+
 static ELFKind getBitcodeELFKind(const Triple &t) {
   if (t.isLittleEndian())
     return t.isArch64Bit() ? ELF64LEKind : ELF32LEKind;

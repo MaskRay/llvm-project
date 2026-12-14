@@ -390,6 +390,9 @@ public:
 
   void parse();
 
+  // Whether addr is in a read-only PT_LOAD or PT_GNU_RELRO segment.
+  bool isReadOnly(uint64_t addr) const;
+
   // Used for --as-needed
   std::atomic<bool> isNeeded;
 

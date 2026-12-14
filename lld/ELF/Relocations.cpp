@@ -198,26 +198,12 @@ static RelExpr fromPlt(RelExpr expr) {
 }
 
 // Returns true if a given shared symbol is in a read-only segment in a DSO.
-template <class ELFT> static bool isReadOnly(SharedSymbol &ss) {
-  using Elf_Phdr = typename ELFT::Phdr;
-
-  // Determine if the symbol is read-only by scanning the DSO's program headers.
-  const auto &file = cast<SharedFile>(*ss.file);
-  for (const Elf_Phdr &phdr :
-       check(file.template getObj<ELFT>().program_headers()))
-    if ((phdr.p_type == ELF::PT_LOAD || phdr.p_type == ELF::PT_GNU_RELRO) &&
-        !(phdr.p_flags & ELF::PF_W) && ss.value >= phdr.p_vaddr &&
-        ss.value < phdr.p_vaddr + phdr.p_memsz)
-      return true;
-  return false;
-}
 
 // Returns symbols at the same offset as a given symbol, including SS itself.
 //
 // If two or more symbols are at the same offset, and at least one of
 // them are copied by a copy relocation, all of them need to be copied.
 // Otherwise, they would refer to different places at runtime.
-template <class ELFT>
 static SmallPtrSet<SharedSymbol *, 4> getSymbolsAt(Ctx &ctx, SharedSymbol &ss) {
   const auto &file = cast<SharedFile>(*ss.file);
 
@@ -301,7 +287,7 @@ static void replaceWithDefined(Ctx &ctx, Symbol &sym, SectionBase &sec,
 // to the variable in .bss. This kind of issue is sometimes very hard to
 // debug. What's a solution? Instead of exporting a variable V from a DSO,
 // define an accessor getV().
-template <class ELFT> static void addCopyRelSymbol(Ctx &ctx, SharedSymbol &ss) {
+static void addCopyRelSymbol(Ctx &ctx, SharedSymbol &ss) {
   // Copy relocation against zero-sized symbol doesn't make sense.
   uint64_t symSize = ss.getSize();
   if (symSize == 0 || ss.alignment == 0)
@@ -309,7 +295,7 @@ template <class ELFT> static void addCopyRelSymbol(Ctx &ctx, SharedSymbol &ss) {
 
   // See if this symbol is in a read-only segment. If so, preserve the symbol's
   // memory protection by reserving space in the .bss.rel.ro section.
-  bool isRO = isReadOnly<ELFT>(ss);
+  bool isRO = cast<SharedFile>(ss.file)->isReadOnly(ss.value);
   BssSection *sec = make<BssSection>(ctx, isRO ? ".bss.rel.ro" : ".bss",
                                      symSize, ss.alignment);
   OutputSection *osec = (isRO ? ctx.in.bssRelRo : ctx.in.bss)->getParent();
@@ -326,7 +312,7 @@ template <class ELFT> static void addCopyRelSymbol(Ctx &ctx, SharedSymbol &ss) {
   // Look through the DSO's dynamic symbol table for aliases and create a
   // dynamic symbol for each one. This causes the copy relocation to correctly
   // interpose any aliases.
-  for (SharedSymbol *sym : getSymbolsAt<ELFT>(ctx, ss))
+  for (SharedSymbol *sym : getSymbolsAt(ctx, ss))
     replaceWithDefined(ctx, *sym, *sec, 0, sym->size);
 
   ctx.in.relaDyn->addSymbolReloc(ctx.target->copyRel, *sec, 0, ss);
@@ -1307,7 +1293,7 @@ void elf::postScanRelocations(Ctx &ctx) {
                   ctx.target->pltRel, sym);
     if (flags & NEEDS_COPY) {
       if (sym.isObject()) {
-        invokeELFT(addCopyRelSymbol, ctx, cast<SharedSymbol>(sym));
+        addCopyRelSymbol(ctx, cast<SharedSymbol>(sym));
         // NEEDS_COPY is cleared for sym and its aliases so that in
         // later iterations aliases won't cause redundant copies.
         assert(!sym.hasFlag(NEEDS_COPY));
