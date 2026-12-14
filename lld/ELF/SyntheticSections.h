@@ -673,13 +673,13 @@ protected:
   llvm::DenseMap<OutputSection *, size_t> sectionIndexMap;
 };
 
-template <class ELFT>
 class SymbolTableSection final : public SymbolTableBaseSection {
-  using Elf_Sym = typename ELFT::Sym;
-
 public:
   SymbolTableSection(Ctx &, StringTableSection &strTabSec);
   void writeTo(uint8_t *buf) override;
+
+private:
+  template <class ELFT> void writeToImpl(uint8_t *buf);
 };
 
 class SymtabShndxSection final : public SyntheticSection {

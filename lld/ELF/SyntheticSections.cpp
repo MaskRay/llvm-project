@@ -2113,11 +2113,9 @@ size_t SymbolTableBaseSection::getSymbolIndex(const Symbol &sym) {
   return symbolIndexMap.lookup(&sym);
 }
 
-template <class ELFT>
-SymbolTableSection<ELFT>::SymbolTableSection(Ctx &ctx,
-                                             StringTableSection &strTabSec)
+SymbolTableSection::SymbolTableSection(Ctx &ctx, StringTableSection &strTabSec)
     : SymbolTableBaseSection(ctx, strTabSec) {
-  this->entsize = sizeof(Elf_Sym);
+  this->entsize = ctx.arg.is64 ? sizeof(ELF64LE::Sym) : sizeof(ELF32LE::Sym);
 }
 
 static BssSection *getCommonSec(bool relocatable, Symbol *sym) {
@@ -2137,8 +2135,11 @@ static uint32_t getSymSectionIndex(Symbol *sym) {
   return SHN_ABS;
 }
 
+void SymbolTableSection::writeTo(uint8_t *buf) { invokeELFT(writeToImpl, buf); }
+
 // Write the internal symbol table contents to the output symbol table.
-template <class ELFT> void SymbolTableSection<ELFT>::writeTo(uint8_t *buf) {
+template <class ELFT> void SymbolTableSection::writeToImpl(uint8_t *buf) {
+  using Elf_Sym = typename ELFT::Sym;
   // The first entry is a null entry as per the ELF spec.
   buf += sizeof(Elf_Sym);
 
@@ -4573,8 +4574,7 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
 
   if (ctx.arg.strip != StripPolicy::All) {
     ctx.in.strTab = std::make_unique<StringTableSection>(ctx, ".strtab", false);
-    ctx.in.symTab =
-        std::make_unique<SymbolTableSection<ELFT>>(ctx, *ctx.in.strTab);
+    ctx.in.symTab = std::make_unique<SymbolTableSection>(ctx, *ctx.in.strTab);
     ctx.in.symTabShndx = std::make_unique<SymtabShndxSection>(ctx);
   }
 
@@ -4606,7 +4606,7 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
     ctx.in.dynStrTab =
         std::make_unique<StringTableSection>(ctx, ".dynstr", true);
     ctx.in.dynSymTab =
-        std::make_unique<SymbolTableSection<ELFT>>(ctx, *ctx.in.dynStrTab);
+        std::make_unique<SymbolTableSection>(ctx, *ctx.in.dynStrTab);
 
     if (ctx.arg.relocatable)
       break;
@@ -4779,10 +4779,6 @@ template <class ELFT> void elf::createSyntheticSections(Ctx &ctx) {
 }
 
 
-template class elf::SymbolTableSection<ELF32LE>;
-template class elf::SymbolTableSection<ELF32BE>;
-template class elf::SymbolTableSection<ELF64LE>;
-template class elf::SymbolTableSection<ELF64BE>;
 
 template void elf::writeEhdr<ELF32LE>(Ctx &, uint8_t *Buf);
 template void elf::writeEhdr<ELF32BE>(Ctx &, uint8_t *Buf);
