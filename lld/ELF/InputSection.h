@@ -394,7 +394,7 @@ public:
   EhInputSection(ObjFile &f, const llvm::object::ELF64LE::Shdr &header,
                  StringRef name);
   static bool classof(const SectionBase *s) { return s->kind() == EHFrame; }
-  template <class ELFT> void split();
+  template <llvm::endianness E> void split();
   void preprocessRelocs();
 
   // Splittable sections are handled as a sequence of data

@@ -1315,7 +1315,7 @@ public:
 template <class ELFT> void createSyntheticSections(Ctx &);
 InputSection *createInterpSection(Ctx &);
 MergeInputSection *createCommentSection(Ctx &);
-template <class ELFT> void splitSections(Ctx &);
+void splitSections(Ctx &);
 void combineEhSections(Ctx &);
 
 bool hasMemtag(Ctx &);
