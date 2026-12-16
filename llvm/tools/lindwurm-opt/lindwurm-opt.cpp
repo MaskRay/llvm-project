@@ -54,6 +54,10 @@ static cl::opt<bool> DumpFlow(
     "dump-flow",
     cl::desc("Prepare each function for register allocation and print its "
              "liveness and lookahead instead of the module"));
+static cl::opt<bool> DumpExtensions(
+    "dump-extensions",
+    cl::desc("Print what is known of the bits above each value in its "
+             "register instead of the module"));
 static cl::opt<bool> DumpAnalysis(
     "dump-analysis",
     cl::desc("Print the place in the dominator tree, the loop and the "
@@ -82,6 +86,7 @@ static const std::pair<StringLiteral, PassFn> Passes[] = {
      }},
     // A stage of x86.regalloc.x86_allocate_registers.
     {"x86.regalloc.x86_prepare_allocation", prepareX86Allocation},
+    {"x86.regalloc.x86_allocate_registers", allocateX86Registers},
 };
 
 static PassFn lookupPass(StringRef Name) {
@@ -176,6 +181,11 @@ int main(int argc, char **argv) {
   if (DumpFlow) {
     for (auto &F : M->Functions)
       dumpX86AllocationFlow(*F, *Tgt, outs());
+    return 0;
+  }
+  if (DumpExtensions) {
+    for (auto &F : M->Functions)
+      dumpX86Extensions(*F, outs());
     return 0;
   }
   if (DumpAnalysis) {

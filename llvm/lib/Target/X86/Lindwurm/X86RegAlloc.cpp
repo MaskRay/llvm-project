@@ -547,37 +547,698 @@ static DenseSet<const Value *> findNarrowReads(const X86Moves &Moves,
   return Candidates;
 }
 
-void lindwurm::prepareX86Allocation(MIFunction &F, const X86Target &Tgt) {
-  const RegisterTable &Regs = Tgt.getRegisters();
-  std::unique_ptr<MCSubtargetInfo> STI = Tgt.createSubtargetInfo(F.Attributes);
+// Incoming edges in the order of their sources, the classes with xmm16 to
+// xmm31, each value in the class its readers accept, and the values that are
+// read only as 32 bits: an argument becomes a narrow value, a result goes
+// into Moves, since its type says what its instruction writes.
+static void narrowValues(MIFunction &F, const X86Target &Tgt,
+                         const MCSubtargetInfo &STI, X86Moves &Moves) {
   // Of edges that run equally often, a join takes the first.
   sortIncomingEdges(F);
-  widenEvexClasses(F, Tgt, *STI);
-  narrowToUseClasses(F, Tgt, *STI);
-
-  X86Moves Moves(Tgt, F, *STI);
-  // An argument that is read only narrow is a narrow value from here on; of
-  // the results, their types say what their instructions write.
+  widenEvexClasses(F, Tgt, STI);
+  narrowToUseClasses(F, Tgt, STI);
+  widenSignExtendedX86Arguments(F);
   for (const Value *V : findNarrowReads(Moves, F)) {
     if (isa<Block>(V->Owner))
       const_cast<Value *>(V)->Type.SubReg = X86::sub_32bit;
     else
       Moves.Narrow.insert(V);
   }
+}
 
+// The units of the registers that allocation hands out none of.
+static RegUnits getUnallocatable(const MIFunction &F, const X86Target &Tgt) {
+  const RegisterTable &Regs = Tgt.getRegisters();
   // R16 to R31 are APX, which no supported processor has.
   RegUnits Unallocatable = Regs.getUnits(X86::RSP) | Regs.getUnits(X86::RIP);
   for (unsigned Reg = X86::R16; Reg <= X86::R31; ++Reg)
     Unallocatable |= Regs.getUnits(Reg);
   if (Tgt.reservesFramePointer(F))
     Unallocatable |= Regs.getUnits(X86::RBP);
-  // High-byte reads and addresses that take no REX prefix.
+  return Unallocatable;
+}
+
+// Copies for high-byte reads and addresses that take no REX prefix.
+static void constrainClasses(MIFunction &F, X86Moves &Moves,
+                             const RegUnits &Unallocatable) {
   constrainOperandClasses(
       F,
       [&](Operation &Before, Value &V, unsigned Class) -> Value & {
         return Moves.makeCopy(Before, V, Class);
       },
       [&](const Value &V) { return Moves.getCopyClass(V); }, Unallocatable, 4);
+}
+
+void lindwurm::prepareX86Allocation(MIFunction &F, const X86Target &Tgt) {
+  std::unique_ptr<MCSubtargetInfo> STI = Tgt.createSubtargetInfo(F.Attributes);
+  X86Moves Moves(Tgt, F, *STI);
+  narrowValues(F, Tgt, *STI, Moves);
+  constrainClasses(F, Moves, getUnallocatable(F, Tgt));
+}
+
+// The value of the register that Op, an instruction without register
+// operands, sets to an integer, as an unsigned number; false for any other.
+static bool getRegisterConstant(const Operation &Op, uint64_t &Constant) {
+  bool Wide = false;
+  switch (Op.Name->MCOpcode) {
+  // The constants of instructions that clobber the flags.
+  case X86::MOV32r0:
+    Constant = 0;
+    return true;
+  case X86::MOV32r1:
+    Constant = 1;
+    return true;
+  case X86::MOV32r_1:
+    Constant = 0xFFFFFFFF;
+    return true;
+  case X86::MOV64ri32:
+  case X86::MOV64ri:
+    Wide = true;
+    [[fallthrough]];
+  case X86::MOV32ri: {
+    const Property &Source =
+        Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field];
+    // The address of a symbol is no number yet.
+    if (Source.IsAddress)
+      return false;
+    Constant = Wide ? uint64_t(Source.Int) : uint32_t(Source.Int);
+    return true;
+  }
+  default:
+    return false;
+  }
+}
+
+static unsigned getSlotStore(uint64_t Bytes) {
+  switch (Bytes) {
+  case 4:
+    return X86::MOV32mr;
+  case 8:
+    return X86::MOV64mr;
+  case 16:
+    return X86::MOVUPSmr;
+  case 32:
+    return X86::VMOVUPSYmr;
+  case 64:
+    return X86::VMOVUPSZmr;
+  default:
+    llvm_unreachable("no store for a slot of this size");
+  }
+}
+
+static unsigned getSlotLoad(uint64_t Bytes) {
+  switch (Bytes) {
+  case 4:
+    return X86::MOV32rm;
+  case 8:
+    return X86::MOV64rm;
+  case 16:
+    return X86::MOVUPSrm;
+  case 32:
+    return X86::VMOVUPSYrm;
+  case 64:
+    return X86::VMOVUPSZrm;
+  default:
+    llvm_unreachable("no load for a slot of this size");
+  }
+}
+
+// Let the register operands and results of a move take Class.
+static void widenMoved(Operation &Op, unsigned Class) {
+  if (Class == NoClass)
+    return;
+  for (Operand *O : Op.Operands)
+    if (O->C.Kind == Constraint::RegClass)
+      O->C.Class = Class;
+  for (Value *R : Op.Results)
+    if (R->Type.Kind == Constraint::RegClass)
+      R->Type.Class = Class;
+}
+
+// The slot of allocation that the memory operand of Op addresses, if it is
+// nothing else; null for an incoming slot of an argument, which nothing
+// stores to.
+static StackObject *getSpillSlot(const Operation &Op) {
+  const AddressMode &Mode =
+      Op.Props[Op.Name->findSpec(OperandSpec::Address)->Field].Address;
+  if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::StackAddress ||
+      Mode.Address.Offset != 0 || Mode.Base != -1 || Mode.Index != -1)
+    return nullptr;
+  StackObject *Slot = Mode.Address.Object;
+  return Slot && !Slot->HasIncomingOffset ? Slot : nullptr;
+}
+
+static bool isIntegerComparison(unsigned Opcode) {
+  switch (Opcode) {
+  case X86::CMP8rr:
+  case X86::CMP16rr:
+  case X86::CMP32rr:
+  case X86::CMP64rr:
+    return true;
+  default:
+    return false;
+  }
+}
+
+namespace {
+class X86RegAllocTarget : public RegAllocTarget {
+  const X86Target &Tgt;
+  const RegisterTable &Regs;
+  MIFunction &F;
+  const MCSubtargetInfo &STI;
+  X86Moves Moves;
+  // The narrow values that an instruction reads as a whole register, which
+  // it could read from their slot instead: the slot keeps 8 bytes.
+  DenseSet<const Value *> Whole;
+  // The class of the values each slot holds.
+  DenseMap<const StackObject *, unsigned> SlotClasses;
+  // The frame-ready state, which the stack accesses read.
+  Value *FrameState = nullptr;
+  // The traps that keep the caller's values of the callee-saved registers.
+  const OperationName *TrapKeep, *UnreachableKeep;
+
+  Value &getFrameState();
+  bool isNarrowMove(const Value &V) const {
+    return Moves.Narrow.count(&V) || X86Moves::isNarrow(V);
+  }
+  // The class of V if it reaches xmm16 to xmm31.
+  static unsigned getExtendedClass(const Value &V) {
+    if (V.Type.Kind == Constraint::RegClass &&
+        (V.Type.Class == X86::VR128XRegClassID ||
+         V.Type.Class == X86::VR256XRegClassID))
+      return V.Type.Class;
+    return NoClass;
+  }
+  static AddressMode getSlotAddress(StackObject &Slot) {
+    AddressMode Mode;
+    Mode.HasAddress = true;
+    Mode.Address.Reloc = Relocation::StackAddress;
+    Mode.Address.SymbolKind = ConstantAddress::Slot;
+    Mode.Address.Object = &Slot;
+    return Mode;
+  }
+
+public:
+  X86RegAllocTarget(const X86Target &Tgt, MIFunction &F,
+                    const MCSubtargetInfo &STI);
+
+  Value &makeCopy(Operation &Before, Value &V, unsigned Class) override {
+    return Moves.makeCopy(Before, V, Class);
+  }
+  Value &rematerialize(Operation &Before, Value &V) override;
+  void getCommutations(const Operation &Op,
+                       SmallVectorImpl<Commutation> &Swaps) override {
+    SmallVector<std::pair<unsigned, unsigned>, 2> Pairs;
+    getX86Commutations(Op, Pairs);
+    for (auto [Index0, Index1] : Pairs)
+      Swaps.push_back(
+          {Index0, Index1, isPlainX86Commutation(Op, Index0, Index1)});
+  }
+  void commute(Operation &Op, const Commutation &Swap) override {
+    RegAllocTarget::commute(Op, Swap);
+    adjustX86Commutation(Tgt, Op, Swap.Index0, Swap.Index1);
+  }
+  StackObject &makeSpillSlot(const Value &V) override;
+  Value &spill(Operation &Before, Value &V, StackObject &Slot) override;
+  Value &reload(Operation &Before, StackObject &Slot) override;
+  bool spillConstant(Operation &Before, Value &V, StackObject &Slot) override;
+  bool swap(Operation &Before, Value &First, Value &Second,
+            std::pair<Value *, Value *> &Swapped) override;
+  Operation *foldReload(Operation &Op, unsigned Index, StackObject &Slot,
+                        ArrayRef<unsigned> Dying, ArrayRef<unsigned> LivingOn,
+                        DenseMap<unsigned, unsigned> &Moved) override;
+  bool foldsReload(const Operation &Op, unsigned Index) override {
+    return foldsX86Reload(Tgt, Op, Index);
+  }
+  Operation *foldConstant(Operation &Op, unsigned Index, Value &Constant,
+                          DenseMap<unsigned, unsigned> &Moved) override {
+    return foldX86Constant(Tgt, Op, Index, Constant, Moved);
+  }
+  bool isConstantPoolLoad(const Operation &Op) override {
+    return isX86ConstantPoolLoad(Op);
+  }
+  bool classify(const Operation &Op, ValueTransfer &Transfer) override;
+  unsigned getCopyClass(const Value &V) override {
+    return Moves.getCopyClass(V);
+  }
+  // A 64-bit immediate: `movabs` takes ten bytes, a copy three.
+  bool isCopyCheaper(const Value &V) override {
+    const Operation *Def = V.getDefiningOperation();
+    return Def && Def->Name->MCOpcode == X86::MOV64ri;
+  }
+  unsigned getWiderResult(const Value &V) override {
+    return ::getWiderResult(Tgt, V, STI);
+  }
+  unsigned getWrittenClass(const Value &V) override {
+    for (const OperandSpec &Spec : V.getDefiningOperation()->Name->Specs)
+      if (Spec.Kind == OperandSpec::WriteRegister &&
+          Spec.Index == int(V.Number))
+        return makeX86ResultConstraint(Spec).Class;
+    llvm_unreachable("the opcode declares no register for this result");
+  }
+  Constraint getStandInType(const Value &V, unsigned Class) override {
+    Constraint Type = RegAllocTarget::getStandInType(V, Class);
+    if (Moves.Narrow.count(&V))
+      Type.SubReg = X86::sub_32bit;
+    return Type;
+  }
+  Operation &makeJump(Block &B) override {
+    Operation &Jump = buildX86Operation(Tgt, F, X86::JMP_1, {});
+    B.Operations.push_back(F.Alloc, &Jump);
+    Jump.Parent = &B;
+    return Jump;
+  }
+};
+} // namespace
+
+X86RegAllocTarget::X86RegAllocTarget(const X86Target &Tgt, MIFunction &F,
+                                     const MCSubtargetInfo &STI)
+    : Tgt(Tgt), Regs(Tgt.getRegisters()), F(F), STI(STI), Moves(Tgt, F, STI),
+      TrapKeep(Tgt.lookupOperation("TRAP_KEEP")),
+      UnreachableKeep(Tgt.lookupOperation("UNREACHABLE_KEEP")) {
+  narrowValues(F, Tgt, STI, Moves);
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations)
+      if (foldsX86WholeRegister(Tgt, *Op->Name))
+        for (Operand *O : Op->Operands)
+          if (O->C.Kind == Constraint::RegClass && !O->C.SubReg &&
+              X86Moves::isNarrow(*O->get()))
+            Whole.insert(O->get());
+
+  Unallocatable = getUnallocatable(F, Tgt);
+  UnallocatableModeled.push_back(X86::RSP);
+  if (Tgt.reservesFramePointer(F))
+    UnallocatableModeled.push_back(X86::RBP);
+  constrainClasses(F, Moves, Unallocatable);
+
+  bool HasEvex =
+      STI.hasFeature(X86::FeatureAVX512) && STI.hasFeature(X86::FeatureVLX);
+  // What allocation hands out, to measure the room of a loop in.
+  PressureBanks.resize(2);
+  PressureBanks[0].Name = "GPR";
+  for (MCPhysReg Reg : Regs.getMembers(X86::GR64RegClassID))
+    if (!Regs.getUnits(Reg).intersects(Unallocatable))
+      PressureBanks[0].Registers.push_back(Reg);
+  PressureBanks[1].Name = "XMM";
+  PressureBanks[1].Registers =
+      Regs.getMembers(HasEvex ? X86::VR128XRegClassID : X86::VR128RegClassID);
+  // VEX encodes xmm0 to xmm15 in fewer bytes: a value that may be in xmm16 to
+  // xmm31 as well takes one of them until four are left for the values that
+  // only VEX instructions read.
+  if (HasEvex) {
+    CheaperRegisters[X86::VR128XRegClassID] = {X86::VR128RegClassID, 4};
+    CheaperRegisters[X86::VR256XRegClassID] = {X86::VR256RegClassID, 4};
+  }
+}
+
+Value &X86RegAllocTarget::getFrameState() {
+  if (FrameState)
+    return *FrameState;
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations)
+      if (Op->Name == &GenericOp::FrameSetup)
+        return *(FrameState = Op->Results[0]);
+  Block &Entry = F.getEntry();
+  Value *State = nullptr;
+  for (Value *Argument : Entry.Arguments)
+    if (Argument->Type.isState()) {
+      State = Argument;
+      break;
+    }
+  if (!State) {
+    for (Operation *Op : Entry.Operations)
+      if (Op->Name == &GenericOp::ArbitraryState)
+        State = Op->Results[0];
+    if (!State) {
+      Operation &Arbitrary = F.createOperation(GenericOp::ArbitraryState);
+      State = &Arbitrary.addResult(Constraint::state());
+      Entry.Operations.insert(F.Alloc, 0, &Arbitrary);
+      Arbitrary.Parent = &Entry;
+    }
+  }
+  Operation &Setup = F.createOperation(GenericOp::FrameSetup);
+  Setup.addOperand(Constraint::state(), State);
+  FrameState = &Setup.addResult(Constraint::state());
+  unsigned Position = 0;
+  while (Position != Entry.Operations.size() &&
+         Entry.Operations[Position]->hasTrait(Trait::Unscheduled))
+    ++Position;
+  Entry.Operations.insert(F.Alloc, Position, &Setup);
+  Setup.Parent = &Entry;
+  return *FrameState;
+}
+
+Value &X86RegAllocTarget::rematerialize(Operation &Before, Value &V) {
+  const Operation &Def = *V.getDefiningOperation();
+  // The flags may be live here: a constant whose instruction clobbers them
+  // comes back as `mov $imm`.
+  switch (Def.Name->MCOpcode) {
+  case X86::MOV32r0:
+  case X86::MOV32r1:
+  case X86::MOV32r_1: {
+    uint64_t Constant;
+    getRegisterConstant(Def, Constant);
+    Operation &Op = buildX86Operation(Tgt, F, X86::MOV32ri, {});
+    Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field].Int =
+        int32_t(Constant);
+    insertBefore(Before, Op);
+    return *Op.Results[0];
+  }
+  default:
+    break;
+  }
+  Operation &Clone = F.cloneOperation(Def);
+  Value &Result = *Clone.Results[V.Number];
+  Result.Type.Reg = 0;
+  insertBefore(Before, Clone);
+  return Result;
+}
+
+StackObject &X86RegAllocTarget::makeSpillSlot(const Value &V) {
+  // The whole register as it is modeled, the upper lanes of an XMM register
+  // included; a general purpose value that is read only narrow takes 4 bytes.
+  uint64_t Size = Moves.getVectorBytes(V);
+  if (!Size)
+    Size = isNarrowMove(V) && !Whole.count(&V) ? 4 : 8;
+  // AVX-512 F alone stores 16 lanes.
+  if (!Moves.WideMasks && Moves.isMask(V))
+    Size = 2;
+  StackObject &Slot = F.createStackObject(Size, std::min<uint64_t>(Size, 16));
+  Slot.DoesNotEscape = true;
+  Slot.Model = StackModel::DirectAccesses;
+  if (unsigned Class = Moves.getCopyClass(V); Class != NoClass)
+    SlotClasses[&Slot] = Class;
+  return Slot;
+}
+
+Value &X86RegAllocTarget::spill(Operation &Before, Value &V,
+                                StackObject &Slot) {
+  // The size of the slot says how much is stored: one of 4 bytes belongs to a
+  // narrow value, and whatever else is stored there carries its bits.
+  unsigned Extended = getExtendedClass(V);
+  unsigned Opcode;
+  if (Moves.isMask(V))
+    Opcode = Slot.Size == 2 ? X86::KMOVWmk : X86::KMOVQmk;
+  else if (Extended != NoClass)
+    Opcode =
+        Extended == X86::VR256XRegClassID ? X86::VMOVUPSYmr : X86::VMOVUPSmr;
+  else
+    Opcode = getSlotStore(Slot.Size);
+  AddressMode Mode = getSlotAddress(Slot);
+  Operation &Op =
+      buildX86Operation(Tgt, F, Opcode, {&V}, &getFrameState(), &Mode);
+  widenMoved(Op, Extended);
+  insertBefore(Before, Op);
+  return *Op.Results[Op.Name->findSpec(OperandSpec::WriteState)->Index];
+}
+
+Value &X86RegAllocTarget::reload(Operation &Before, StackObject &Slot) {
+  // In the class of the values the slot holds: xmm16 to xmm31 for those that
+  // may be there, a mask register for a mask.
+  unsigned Class = NoClass;
+  if (auto It = SlotClasses.find(&Slot); It != SlotClasses.end())
+    if (isMaskClass(It->second) || It->second == X86::VR128XRegClassID ||
+        It->second == X86::VR256XRegClassID)
+      Class = It->second;
+  unsigned Opcode;
+  if (Class == NoClass)
+    Opcode = getSlotLoad(Slot.Size);
+  else if (isMaskClass(Class))
+    Opcode = Slot.Size == 2 ? X86::KMOVWkm : X86::KMOVQkm;
+  else
+    Opcode = Class == X86::VR256XRegClassID ? X86::VMOVUPSYrm : X86::VMOVUPSrm;
+  // The order of instructions is final, so the load depends on the frame
+  // alone, not on the store that filled the slot.
+  AddressMode Mode = getSlotAddress(Slot);
+  Operation &Op =
+      buildX86Operation(Tgt, F, Opcode, {}, &getFrameState(), &Mode);
+  widenMoved(Op, Class);
+  insertBefore(Before, Op);
+  return *Op.Results[Op.Name->findSpec(OperandSpec::WriteRegister)->Index];
+}
+
+bool X86RegAllocTarget::spillConstant(Operation &Before, Value &V,
+                                      StackObject &Slot) {
+  uint64_t Constant;
+  if (!getRegisterConstant(*V.getDefiningOperation(), Constant))
+    return false;
+  // An immediate of 32 bits, sign-extended for a slot of 8 bytes.
+  unsigned Opcode;
+  int64_t Source;
+  if (Slot.Size == 4) {
+    Opcode = X86::MOV32mi;
+    Source = int32_t(Constant);
+  } else if (Slot.Size == 8) {
+    Opcode = X86::MOV64mi32;
+    Source = int64_t(Constant);
+    if (!isInt<32>(Source))
+      return false;
+  } else {
+    return false;
+  }
+  AddressMode Mode = getSlotAddress(Slot);
+  Operation &Op =
+      buildX86Operation(Tgt, F, Opcode, {}, &getFrameState(), &Mode);
+  Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field].Int = Source;
+  insertBefore(Before, Op);
+  return true;
+}
+
+bool X86RegAllocTarget::swap(Operation &Before, Value &First, Value &Second,
+                             std::pair<Value *, Value *> &Swapped) {
+  // Vector and mask registers have no exchange.
+  if (Moves.isMask(First) || Moves.isMask(Second) ||
+      Moves.getVectorBytes(First) || Moves.getVectorBytes(Second))
+    return false;
+  unsigned Opcode = isNarrowMove(First) && isNarrowMove(Second) ? X86::XCHG32rr
+                                                                : X86::XCHG64rr;
+  Operation &Op = buildX86Operation(Tgt, F, Opcode, {&First, &Second});
+  insertBefore(Before, Op);
+  // Each result is tied to the register of its operand: the first holds what
+  // the second operand did.
+  Swapped = {Op.Results[Op.Name->findMCOperand(1)->Index],
+             Op.Results[Op.Name->findMCOperand(0)->Index]};
+  return true;
+}
+
+Operation *X86RegAllocTarget::foldReload(Operation &Op, unsigned Index,
+                                         StackObject &Slot,
+                                         ArrayRef<unsigned> Dying,
+                                         ArrayRef<unsigned> LivingOn,
+                                         DenseMap<unsigned, unsigned> &Moved) {
+  if (Op.Name == TrapKeep || Op.Name == UnreachableKeep)
+    return &foldX86Trap(Op, Index, Slot, Moved);
+  // The slot is read at the operation, as a reload in front of it would have.
+  ConstantAddress Address = getSlotAddress(Slot).Address;
+  Value &State = getFrameState();
+  if (Operation *Folded =
+          foldX86Operand(Tgt, Op, Index, Address, State, &Moved))
+    return Folded;
+  unsigned Opcode = Op.Name->MCOpcode;
+  if (Opcode == X86::LEA64_32r || Opcode == X86::LEA64r)
+    return foldX86Lea(Tgt, Op, Index, Address, State, Dying,
+                      is_contained(LivingOn, unsigned(X86::EFLAGS)), Moved);
+  // An integer comparison reads its left operand from memory with its
+  // operands swapped, where every reader of the flags has a condition for
+  // that.
+  if (!isIntegerComparison(Opcode))
+    return nullptr;
+  SmallVector<Commutation, 2> Swaps;
+  getCommutations(Op, Swaps);
+  if (Swaps.empty() || (Index != Swaps[0].Index0 && Index != Swaps[0].Index1))
+    return nullptr;
+  Commutation Swap = Swaps[0];
+  unsigned Other = Index == Swap.Index0 ? Swap.Index1 : Swap.Index0;
+  commute(Op, Swap);
+  DenseMap<unsigned, unsigned> Swapped;
+  Operation *Folded = foldX86Operand(Tgt, Op, Other, Address, State, &Swapped);
+  if (!Folded) {
+    commute(Op, Swap);
+    return nullptr;
+  }
+  // The indices are those of the operation as it was.
+  for (auto [Old, New] : Swapped)
+    Moved[Old == Swap.Index0   ? Swap.Index1
+          : Old == Swap.Index1 ? Swap.Index0
+                               : Old] = New;
+  return Folded;
+}
+
+bool X86RegAllocTarget::classify(const Operation &Op, ValueTransfer &Transfer) {
+  const OperationName &Name = *Op.Name;
+  auto Source = [&] {
+    return find_if(Name.Specs,
+                   [](const OperandSpec &S) {
+                     return S.Kind == OperandSpec::ReadRegister &&
+                            S.MCOperand >= 0;
+                   })
+        ->Index;
+  };
+  auto Result = [&] {
+    return Name.findSpec(OperandSpec::WriteRegister)->Index;
+  };
+  Transfer = ValueTransfer();
+  switch (Name.MCOpcode) {
+  case X86::MOV32rr:
+    Transfer.Bits = 32;
+    [[fallthrough]];
+  case X86::MOV64rr:
+  case X86::MOVAPSrr:
+  case X86::VMOVAPSrr:
+  case X86::VMOVAPSYrr:
+  case X86::VMOVAPSZrr:
+  case X86::KMOVQkk:
+  case X86::KMOVWkk:
+    Transfer.Kind = ValueTransfer::Move;
+    Transfer.Moves.push_back({Source(), Result()});
+    return true;
+  case X86::XCHG32rr:
+    Transfer.Bits = 32;
+    [[fallthrough]];
+  case X86::XCHG64rr:
+    // The first result gets what the second operand held.
+    Transfer.Kind = ValueTransfer::Move;
+    Transfer.Moves.push_back(
+        {Name.findMCOperand(2)->Index, Name.findMCOperand(1)->Index});
+    Transfer.Moves.push_back(
+        {Name.findMCOperand(3)->Index, Name.findMCOperand(0)->Index});
+    return true;
+  case X86::MOV32mr:
+    Transfer.Bits = 32;
+    [[fallthrough]];
+  case X86::MOV64mr:
+  case X86::MOVUPSmr:
+  case X86::VMOVUPSmr:
+  case X86::VMOVUPSYmr:
+  case X86::VMOVUPSZmr:
+  case X86::KMOVQmk:
+  case X86::KMOVWmk:
+    Transfer.Kind = ValueTransfer::SlotStore;
+    Transfer.Slot = getSpillSlot(Op);
+    Transfer.Moves.push_back({Source(), 0});
+    return Transfer.Slot;
+  case X86::MOV32mi:
+    Transfer.Bits = 32;
+    [[fallthrough]];
+  case X86::MOV64mi32: {
+    const Property &Constant =
+        Op.Props[Name.findSpec(OperandSpec::Immediate)->Field];
+    Transfer.Kind = ValueTransfer::SlotConstant;
+    Transfer.Slot = getSpillSlot(Op);
+    Transfer.Constant =
+        Transfer.Bits ? uint32_t(Constant.Int) : uint64_t(Constant.Int);
+    return Transfer.Slot && !Constant.IsAddress;
+  }
+  case X86::MOV32rm:
+    Transfer.Bits = 32;
+    [[fallthrough]];
+  case X86::MOV64rm:
+  case X86::MOVUPSrm:
+  case X86::VMOVUPSrm:
+  case X86::VMOVUPSYrm:
+  case X86::VMOVUPSZrm:
+  case X86::KMOVQkm:
+  case X86::KMOVWkm:
+    Transfer.Kind = ValueTransfer::SlotLoad;
+    Transfer.Slot = getSpillSlot(Op);
+    Transfer.Moves.push_back({0, Result()});
+    return Transfer.Slot;
+  default:
+    return false;
+  }
+}
+
+// Give the SSE copies and stack accesses that allocation inserted their VEX
+// forms where the function has AVX. The destination of a VEX form is untied.
+static void useVexMoves(MIFunction &F, const X86Target &Tgt,
+                        const MCSubtargetInfo &STI) {
+  if (!STI.hasFeature(X86::FeatureAVX))
+    return;
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations) {
+      unsigned Vex = getVexMove(Op->Name->MCOpcode);
+      if (!Vex)
+        continue;
+      Op->Name = Tgt.getOperation(Vex);
+      for (Operand *O : Op->Operands)
+        if (O->C.Kind == Constraint::RegClass)
+          O->C.TiedTo = -1;
+      for (Value *R : Op->Results)
+        if (R->Type.Kind == Constraint::RegClass)
+          R->Type.TiedTo = -1;
+    }
+}
+
+// The AVX-512 form of a zero or all-ones pseudo, which reaches xmm16 to
+// xmm31; null for any other opcode.
+static const OperationName *getEvexConstant(const X86Target &Tgt,
+                                            const OperationName &Name) {
+  switch (Name.MCOpcode) {
+  case X86::V_SET0:
+    return Tgt.getOperation(X86::AVX512_128_SET0);
+  case X86::V_SETALLONES:
+    return Tgt.getOperation(X86::AVX512_128_SETALLONES);
+  case X86::AVX2_SETALLONES:
+    return Tgt.getOperation(X86::AVX512_256_SETALLONES);
+  default:
+    return Name.Name == "AVX_SET0" ? Tgt.lookupOperation("AVX512_256_SET0")
+                                   : nullptr;
+  }
+}
+
+// Give the classes of their EVEX forms to the instructions that allocation
+// put in xmm16 to xmm31 outside their classes: its copies, reloads and
+// recreated values take their class from the value they stand in for, but a
+// register from where they go. Runs when the moves are VEX ones.
+static void admitExtendedRegisters(MIFunction &F, const X86Target &Tgt,
+                                   const MCSubtargetInfo &STI) {
+  if (!STI.hasFeature(X86::FeatureAVX512) || !STI.hasFeature(X86::FeatureVLX))
+    return;
+  const RegisterTable &Regs = Tgt.getRegisters();
+  // The registers that only EVEX instructions reach.
+  RegUnits Extended = (Regs.getClassUnits(X86::VR128XRegClassID) |
+                       Regs.getClassUnits(X86::VR256XRegClassID)) &
+                      ~(Regs.getClassUnits(X86::VR128RegClassID) |
+                        Regs.getClassUnits(X86::VR256RegClassID));
+  auto IsExtended = [&](unsigned Reg) {
+    return Reg && Regs.getUnits(Reg).intersects(Extended);
+  };
+  auto IsOutside = [&](const Constraint &C, const Value &V) {
+    unsigned Reg = V.Type.assignedReg();
+    return C.Kind == Constraint::RegClass && IsExtended(Reg) &&
+           !Regs.contains(C.Class, Reg);
+  };
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations) {
+      if (const OperationName *Constant = getEvexConstant(Tgt, *Op->Name)) {
+        // The class of the result may be the wide one already.
+        if (any_of(Op->Results, [&](const Value *R) {
+              return IsExtended(R->Type.assignedReg());
+            })) {
+          Op->Name = Constant;
+          for (Value *R : Op->Results)
+            widenValue(*R);
+        }
+        continue;
+      }
+      if (none_of(
+              Op->Operands,
+              [&](const Operand *O) { return IsOutside(O->C, *O->get()); }) &&
+          none_of(Op->Results,
+                  [&](const Value *R) { return IsOutside(R->Type, *R); }))
+        continue;
+      if (const OperationName *Evex = getX86EvexForm(Tgt, *Op->Name, STI))
+        widenOperation(*Op, *Evex);
+    }
+}
+
+void lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt) {
+  std::unique_ptr<MCSubtargetInfo> STI = Tgt.createSubtargetInfo(F.Attributes);
+  X86RegAllocTarget Target(Tgt, F, *STI);
+  allocateRegisters(F, Target);
+  useVexMoves(F, Tgt, *STI);
+  admitExtendedRegisters(F, Tgt, *STI);
+  F.Properties |= FunctionProperty::RegistersAssigned;
 }
 
 void lindwurm::dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,

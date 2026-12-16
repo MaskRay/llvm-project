@@ -125,6 +125,16 @@ void placeOperations(MIFunction &F, const X86Target &Tgt);
 void getX86Commutations(const Operation &Op,
                         SmallVectorImpl<std::pair<unsigned, unsigned>> &Swaps);
 
+// Whether swapping the two operands of Op is all that commuting them takes.
+bool isPlainX86Commutation(const Operation &Op, unsigned Index0,
+                           unsigned Index1);
+// Change what swapping the operands Index0 and Index1 of Op, one of the pairs
+// of getX86Commutations(), needs changed with them: the condition of a
+// conditional move, those that the readers of a comparison test, the opcode of
+// a multiply-add.
+void adjustX86Commutation(const X86Target &Tgt, Operation &Op, unsigned Index0,
+                          unsigned Index1);
+
 // Order the operations of each block: the order of the normal scheduler,
 // then, unless Kind says otherwise, an order found by register demand, with
 // the pairs the processor fuses kept adjacent.
@@ -151,6 +161,53 @@ Operation *recomputeX86Flags(const X86Target &Tgt, Operation &Op,
 // instructions in its place of which the one that sets the flags can; the new
 // flags, which all readers then read, or null with nothing changed.
 Value *prepareX86FlagRematerialization(const X86Target &Tgt, Value &Flags);
+
+// Make each block argument of at most 32 bits whose register is known to
+// hold its sign beyond bit 31 a value of the whole register: its readers take
+// all of it, and a 32-bit copy, store or reload would clear the upper half.
+void widenSignExtendedX86Arguments(MIFunction &F);
+// Print what is known of the bits above each register value of F, for
+// comparing with another implementation's.
+void dumpX86Extensions(MIFunction &F, raw_ostream &OS);
+
+// Give every register value of F a register: prepareX86Allocation(), the
+// allocation itself, and the VEX and EVEX forms of what it inserted.
+void allocateX86Registers(MIFunction &F, const X86Target &Tgt);
+
+// Read operand Index of Op at Address, in State, instead of from a register:
+// put the memory form in the place of Op and return it, or null with nothing
+// changed if there is none that reads the value alone and whole. A register
+// tested against itself becomes a comparison of memory with zero. The
+// register results keep their identity. Moved gets the new index of each
+// other register operand.
+Operation *foldX86Operand(const X86Target &Tgt, Operation &Op, unsigned Index,
+                          const ConstantAddress &Address, Value &State,
+                          DenseMap<unsigned, unsigned> *Moved = nullptr);
+// Whether foldX86Operand() has a form that reads operand Index of Op from a
+// stack slot, also an integer comparison with its operands swapped.
+bool foldsX86Reload(const X86Target &Tgt, const Operation &Op, unsigned Index);
+// Whether a memory form of Name reads 64 bits in place of a register.
+bool foldsX86WholeRegister(const X86Target &Tgt, const OperationName &Name);
+// As foldX86Operand(), reading what the definition of Constant loads: an
+// entry of the constant pool, where the form reads exactly it, or an argument
+// in its incoming stack slot, where the form reads no more.
+Operation *foldX86Constant(const X86Target &Tgt, Operation &Op, unsigned Index,
+                           const Value &Constant,
+                           DenseMap<unsigned, unsigned> &Moved);
+// Whether Op is a whole load of an entry of the constant pool.
+bool isX86ConstantPoolLoad(const Operation &Op);
+// Make the address computation Op, the sum of two registers of which operand
+// Index is read at Address instead, an addition of memory to the other
+// register, which Dying has to name; null with nothing changed where it is
+// none, or the flags live on across it.
+Operation *foldX86Lea(const X86Target &Tgt, Operation &Op, unsigned Index,
+                      const ConstantAddress &Address, Value &State,
+                      ArrayRef<unsigned> Dying, bool FlagsLiveOn,
+                      DenseMap<unsigned, unsigned> &Moved);
+// Have Op, a trap that keeps the caller's values of the callee-saved registers
+// alive, read Slot in place of its operand Index, which then reads nothing.
+Operation &foldX86Trap(Operation &Op, unsigned Index, StackObject &Slot,
+                       DenseMap<unsigned, unsigned> &Moved);
 
 // Read a constant from the pool in the instruction that uses it where that is
 // its only use and in its block, and a scalar one in all its readers in loops

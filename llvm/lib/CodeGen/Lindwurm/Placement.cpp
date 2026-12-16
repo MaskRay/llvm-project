@@ -91,11 +91,6 @@ struct Placement {
 };
 } // namespace
 
-static bool isFrameReady(const Value &V) {
-  Operation *Def = V.getDefiningOperation();
-  return Def && Def->Name == &GenericOp::FrameSetup;
-}
-
 // Whether Op has to stay in its block. Anything that takes part in the state
 // chain does: every block has a state argument of its own, and what orders
 // against memory, may trap or has an effect must not run on paths it was not
@@ -111,7 +106,7 @@ bool Placement::isPinned(const Operation &Op) const {
     if (!V)
       return true;
     if (V->Type.isState()) {
-      if (!isArbitrary(V) && !isFrameReady(*V))
+      if (!isArbitrary(V) && !isFrameReady(V))
         return true;
     } else if (isUnspillable(V->Type)) {
       return true;

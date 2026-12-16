@@ -2,6 +2,7 @@ add_llvm_component_library(LLVMLindwurm
   Analysis.cpp
   ClassConstraints.cpp
   CSE.cpp
+  DeadCode.cpp
   FalseDependencies.cpp
   IR.cpp
   Liveness.cpp
@@ -10,7 +11,17 @@ add_llvm_component_library(LLVMLindwurm
   MIRPrinter.cpp
   Placement.cpp
   Pressure.cpp
+  RegAlloc.cpp
+  RegAllocBlock.cpp
+  RegAllocEdges.cpp
+  RegAllocEntry.cpp
+  RegAllocFilledStores.cpp
+  RegAllocFinish.cpp
   RegAllocFlow.cpp
+  RegAllocLoopInvariants.cpp
+  RegAllocLoops.cpp
+  RegAllocOperation.cpp
+  RegAllocSpill.cpp
   Registers.cpp
   Scheduler.cpp
   Verifier.cpp

@@ -1,0 +1,54 @@
+// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// Teach the rotate the dying XOR/header operand register before assignment,
+// so its result feeds the tied use without two avoidable backedge copies.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+x = import x86
+// Teach the rotate the dying XOR/header operand register before assignment,
+func @tied_edge_hint scheduled {
+  attributes "target-features"="+bmi2"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
+    x.JMP_1
+    > ^loop %0, %1, %2, %5
+  ^exit.0(%13:state):
+    x.RET64
+    > ^exit %13, %24, %6, %7, %8, %9, %10, %11, %12
+  ^loop(%14:state, %15:x.gr64, %16:x.gr64, %17:x.gr64):
+    %18:state = x.MOV32mr [(#2)] %14:state, %15:x.gr64<sub_32bit>, %4:x.gr64
+    %19:x.gr64<sub_32bit> = x.RORX32ri [25] %16:x.gr64<sub_32bit>
+    %20:x.gr64<sub_32bit>, %21:x.eflags = x.XOR32rr %19:x.gr64<sub_32bit>, %3:x.gr64<sub_32bit>
+    %22:x.gr64<sub_32bit>, %23:x.eflags = x.ADD32ri [4294967295] %17:x.gr64<sub_32bit>
+    %24:x.gr64<sub_32bit> = x.LEA64_32r [5(#0)] %20:x.gr64
+    x.JCC_1 [$x.equal] %23:x.eflags
+    > ^exit.0 %18
+    > ^loop_loop
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %18, %20, %24, %22
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @tied_edge_hint scheduled registers_assigned {
+//   attributes "target-features"="+bmi2"
+//   ^entry(%0:state, %1:x.rdi<sub_32bit>, %2:x.rsi<sub_32bit>, %3:x.rdx<sub_32bit>, %4:x.rcx, %5:x.r8<sub_32bit>, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
+//     %13:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %2:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^loop %0, %1, %13, %5, %3, %4
+//   ^exit.0(%14:state):
+//     x.RET64
+//     > ^exit %14, %27, %6, %7, %8, %9, %10, %11, %12
+//   ^loop(%15:state, %16:x.gr64<sub_32bit>[x.rdi], %17:x.gr64<sub_32bit>[x.rax], %18:x.gr64<sub_32bit>[x.r8], %19:x.gr64<sub_32bit>[x.rdx], %20:x.gr64[x.rcx]):
+//     %21:state = x.MOV32mr [(#2)] %15:state, %16:x.gr64<sub_32bit>, %20:x.gr64
+//     %22:x.gr64<sub_32bit>[x.rdi] = x.RORX32ri [25] %17:x.gr64<sub_32bit>
+//     %23:x.gr64<sub_32bit>[x.rdi], %24:x.eflags = x.XOR32rr %22:x.gr64<sub_32bit>, %19:x.gr64<sub_32bit>
+//     %25:x.gr64<sub_32bit>[x.r8], %26:x.eflags = x.ADD32ri [4294967295] %18:x.gr64<sub_32bit>
+//     %27:x.gr64<sub_32bit>[x.rax] = x.LEA64_32r [5(#0)] %23:x.gr64
+//     x.JCC_1 [$x.equal] %26:x.eflags
+//     > ^exit.0 %21
+//     > ^loop_loop
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %21, %23, %27, %25, %19, %20
+//   ^exit(%28:state, %29:x.rax, %30:x.rsp, %31:x.rbx, %32:x.rbp, %33:x.r12, %34:x.r13, %35:x.r14, %36:x.r15):
+// }
+// ```

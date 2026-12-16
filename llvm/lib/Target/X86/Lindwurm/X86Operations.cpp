@@ -23,6 +23,7 @@
 #include "MCTargetDesc/X86MCTargetDesc.h"
 #include "X86Lindwurm.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSwitch.h"
 #include "llvm/CodeGen/TargetOpcodes.h"
 #include "llvm/MC/MCInstrDesc.h"

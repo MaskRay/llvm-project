@@ -427,6 +427,10 @@ public:
 // live and whose read takes any bits.
 bool isArbitrary(const Value *V);
 
+// Whether V is the state that FrameSetup defines. Reading it only says that
+// the frame exists: it confines an operation to no block.
+bool isFrameReady(const Value *V);
+
 // Whether B is the block that the abnormal edges of calls that return twice
 // lead to. Nothing is emitted for it.
 bool isDispatchBlock(const Block &B);
@@ -449,6 +453,14 @@ void sortIntoDefinitionOrder(MIFunction &F);
 // Order the incoming edges of each block by their sources, as the blocks are
 // listed, and by their place there: the order that parsing a dump gives.
 void sortIncomingEdges(MIFunction &F);
+
+// Put a new block without arguments, listed behind the source, on Edge. Edge
+// then leaves the new block, with its operands and its place among the
+// incoming edges of its destination, and a new edge has its place among the
+// outgoing edges of the source. An uncommitted arbitrary value that only Edge
+// reads moves into the new block, and so does the label of a blockaddress that
+// the source jumps to. The caller adds the terminator.
+Block &splitEdge(MIFunction &F, BlockEdge &Edge);
 
 // What MIR needs to know of a target.
 class Target {

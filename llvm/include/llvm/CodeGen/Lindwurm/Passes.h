@@ -43,6 +43,10 @@ public:
   const LiveValues &getLiveOut(const Block &B) const {
     return Blocks.find(&B)->second.LiveOut;
   }
+  // For a block made after the analysis.
+  void set(const Block &B, LiveValues LiveIn, LiveValues LiveOut) {
+    Blocks[&B] = {std::move(LiveIn), std::move(LiveOut)};
+  }
 };
 
 // From the values live behind Op to those live in front of it.
@@ -234,6 +238,12 @@ void checkUnspillableLifetimes(const MIFunction &F,
 // Check the invariants of MIR that hold at every stage. Returns the first
 // violation, or an empty string.
 std::string verifyFunction(const MIFunction &F);
+
+// Remove the operations and block arguments that nothing with an effect
+// needs, on scheduled or unscheduled MIR, before or after allocation; whether
+// any went. An operation has an effect if it is a terminator, kept,
+// unscheduled or clobbering, has no results, or takes part in the state chain.
+bool removeDeadCode(MIFunction &F);
 
 // A copy of V in front of Before for a register of Class, or of the class of
 // V with NoClass.

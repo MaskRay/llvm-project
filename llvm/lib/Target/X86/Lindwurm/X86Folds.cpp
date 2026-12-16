@@ -330,15 +330,44 @@ static bool isWrite(OperandSpec::KindTy Kind) {
          Kind == OperandSpec::WriteRegister;
 }
 
-// Read operand Index of Op at Address, in State, instead of from a register:
-// put the memory form in the place of Op and return it, or null if there is
-// none that reads the value alone and whole. The register results keep their
-// identity.
-static Operation *foldOperand(const X86Target &Tgt, Operation &Op,
-                              unsigned Index, const ConstantAddress &Address,
-                              Value &State) {
-  MemoryForm Form = getMemoryForm(Tgt, Op, Index);
+// The comparison of memory with zero that sets the flags of a register tested
+// against itself; 0 for any other opcode.
+static unsigned selfTestFold(unsigned Opcode) {
+  switch (Opcode) {
+  case X86::TEST8rr:
+    return X86::CMP8mi;
+  case X86::TEST16rr:
+    return X86::CMP16mi;
+  case X86::TEST32rr:
+    return X86::CMP32mi;
+  case X86::TEST64rr:
+    return X86::CMP64mi32;
+  default:
+    return 0;
+  }
+}
+
+Operation *lindwurm::foldX86Operand(const X86Target &Tgt, Operation &Op,
+                                    unsigned Index,
+                                    const ConstantAddress &Address,
+                                    Value &State,
+                                    DenseMap<unsigned, unsigned> *Moved) {
+  // A register tested against itself is read from memory once.
+  const Value *V = Op.Operands[Index]->get();
+  bool SelfTest = selfTestFold(Op.Name->MCOpcode) &&
+                  count_if(Op.Operands,
+                           [&](const Operand *O) { return O->get() == V; }) > 1;
+  MemoryForm Form;
+  if (SelfTest)
+    Form = {Tgt.getOperation(selfTestFold(Op.Name->MCOpcode)),
+            Tgt.getRegisters().getClassSizeInBits(
+                sourceSpec(*Op.Name, Index)->RegOrClass)};
+  else
+    Form = getMemoryForm(Tgt, Op, Index);
   if (!Form.Name)
+    return nullptr;
+  // A slot of a narrow value holds no more than its bytes.
+  if (Address.Object && Form.Bits > 8 * Address.Object->Size)
     return nullptr;
   // The high byte is at offset 1, and a read around the value goes past it.
   const Constraint &Folded = Op.Operands[Index]->C;
@@ -349,16 +378,21 @@ static Operation *foldOperand(const X86Target &Tgt, Operation &Op,
   const OperationName &Register = *Op.Name, &Memory = *Form.Name;
   MIFunction &F = Op.getFunction();
   Operation &New = F.createOperation(Memory);
-  const OperandSpec *FoldedSpec = sourceSpec(Register, Index);
-  SmallVector<const OperandSpec *, 4> Sources = explicitSources(Register);
-  Sources.erase(find(Sources, FoldedSpec));
+  // The comparison of a self-test reads no register and compares with zero.
+  const OperandSpec *FoldedSpec = nullptr;
+  SmallVector<const OperandSpec *, 4> Sources;
+  if (!SelfTest) {
+    FoldedSpec = sourceSpec(Register, Index);
+    Sources = explicitSources(Register);
+    Sources.erase(find(Sources, FoldedSpec));
+  }
   // The address takes five operands of the instruction in place of one.
   for (const OperandSpec &Spec : Memory.Specs) {
     if (Spec.Kind == OperandSpec::Address) {
       AddressMode &Mode = New.Props[Spec.Field].Address;
       Mode.HasAddress = true;
       Mode.Address = Address;
-    } else if (Spec.Field >= 0 && Spec.MCOperand >= 0) {
+    } else if (!SelfTest && Spec.Field >= 0 && Spec.MCOperand >= 0) {
       int MCOperand = Spec.MCOperand < FoldedSpec->MCOperand
                           ? Spec.MCOperand
                           : Spec.MCOperand - 4;
@@ -383,6 +417,8 @@ static Operation *foldOperand(const X86Target &Tgt, Operation &Op,
     }
     const Operand &Old = *Op.Operands[Source->Index];
     Operand &O = New.addOperand(makeX86OperandConstraint(*Spec), Old.get());
+    if (Moved)
+      (*Moved)[Source->Index] = O.Number;
     // As the operand of the register form read the XMM or YMM register
     // inside a wider value.
     if (Old.C.Kind == Constraint::RegClass &&
@@ -439,6 +475,23 @@ static unsigned poolLoadBits(const Operation &Load, bool &Scalar) {
   default:
     return 0;
   }
+}
+
+// The address that a whole load from the constant pool reads, in the arbitrary
+// state, with the access in bits and whether it is a scalar; null for any
+// other operation.
+static const AddressMode *getPoolRead(const Operation &Load, unsigned &Bits,
+                                      bool &Scalar) {
+  Bits = poolLoadBits(Load, Scalar);
+  if (!Bits || Load.Operands.size() != 1 ||
+      !isArbitrary(Load.Operands[0]->get()))
+    return nullptr;
+  const AddressMode &Mode =
+      Load.Props[Load.Name->findSpec(OperandSpec::Address)->Field].Address;
+  if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::RipRel ||
+      Mode.Base != -1 || Mode.Index != -1)
+    return nullptr;
+  return &Mode;
 }
 
 // The blocks whose innermost loop holds an operation that overwrites every
@@ -500,19 +553,14 @@ void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
                                             B->Operations.end());
     for (Operation *Load : Operations) {
       bool Scalar;
-      unsigned Bits = poolLoadBits(*Load, Scalar);
+      unsigned Bits;
       // The pool is read in the arbitrary state, as its readers then are, so
       // nothing leaves the state chain.
-      if (!Bits || Load->Operands.size() != 1 ||
-          !isArbitrary(Load->Operands[0]->get()))
+      const AddressMode *Read = getPoolRead(*Load, Bits, Scalar);
+      if (!Read)
         continue;
+      const AddressMode &Mode = *Read;
       Value &State = *Load->Operands[0]->get();
-      const AddressMode &Mode =
-          Load->Props[Load->Name->findSpec(OperandSpec::Address)->Field]
-              .Address;
-      if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::RipRel ||
-          Mode.Base != -1 || Mode.Index != -1)
-        continue;
       Value &Result =
           *Load->Results[Load->Name->findSpec(OperandSpec::WriteRegister)
                              ->Index];
@@ -534,7 +582,7 @@ void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
             continue;
         }
         for (Operand *Use : Readers) {
-          [[maybe_unused]] Operation *Folded = foldOperand(
+          [[maybe_unused]] Operation *Folded = foldX86Operand(
               Tgt, *Use->getOperation(), Use->Number, Mode.Address, State);
           assert(Folded && "a reader that scalarPoolReaders() accepted");
         }
@@ -542,8 +590,8 @@ void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
         Operand *Use = Result.getSingleUse();
         if (!Use || !Use->getOperation() || Use->getOperation()->Parent != B ||
             Use->getOperation()->hasTrait(Trait::Unscheduled) ||
-            !foldOperand(Tgt, *Use->getOperation(), Use->Number, Mode.Address,
-                         State))
+            !foldX86Operand(Tgt, *Use->getOperation(), Use->Number,
+                            Mode.Address, State))
           continue;
       }
       removeOperation(*Load);
@@ -710,6 +758,217 @@ void lindwurm::foldComparedLoads(MIFunction &F, const X86Target &Tgt) {
           }))
         foldComparedLoad(Tgt, *Op);
   }
+}
+
+bool lindwurm::isX86ConstantPoolLoad(const Operation &Op) {
+  unsigned Bits;
+  bool Scalar;
+  return getPoolRead(Op, Bits, Scalar);
+}
+
+// The address that a load of an argument from its incoming stack slot reads,
+// if it depends on the frame alone, with the access in bits; null for any
+// other operation.
+static const AddressMode *getArgumentRead(const Operation &Load,
+                                          unsigned &Bits) {
+  switch (Load.Name->MCOpcode) {
+  case X86::MOVSSrm:
+  case X86::VMOVSSrm:
+    Bits = 32;
+    break;
+  case X86::MOV64rm:
+  case X86::MOVSDrm:
+  case X86::VMOVSDrm:
+    Bits = 64;
+    break;
+  case X86::MOVUPSrm:
+  case X86::VMOVUPSrm:
+    Bits = 128;
+    break;
+  default:
+    return nullptr;
+  }
+  if (Load.Operands.empty() || !all_of(Load.Operands, [](const Operand *O) {
+        return isFrameReady(O->get());
+      }))
+    return nullptr;
+  const AddressMode &Mode =
+      Load.Props[Load.Name->findSpec(OperandSpec::Address)->Field].Address;
+  if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::StackAddress ||
+      Mode.Address.Offset != 0 || Mode.Base != -1 || Mode.Index != -1 ||
+      !Mode.Address.Object || !Mode.Address.Object->HasIncomingOffset)
+    return nullptr;
+  return &Mode;
+}
+
+// The bits that the memory form of Op reads in place of its operand Index,
+// read alone; 0 where there is none or the operand reads a part of its value,
+// but for LowPart, which admits a low part: it is at the start of the bytes.
+static unsigned getMemoryFormBits(const X86Target &Tgt, const Operation &Op,
+                                  unsigned Index, bool LowPart = false) {
+  MemoryForm Form = getMemoryForm(Tgt, Op, Index);
+  const Constraint &C = Op.Operands[Index]->C;
+  if (!Form.Name || C.Kind != Constraint::RegClass || C.OuterClass != NoClass ||
+      (C.SubReg && (!LowPart || C.SubReg == X86::sub_8bit_hi)))
+    return 0;
+  return Form.Bits;
+}
+
+Operation *lindwurm::foldX86Constant(const X86Target &Tgt, Operation &Op,
+                                     unsigned Index, const Value &Constant,
+                                     DenseMap<unsigned, unsigned> &Moved) {
+  const Operation *Load = Constant.getDefiningOperation();
+  if (!Load)
+    return nullptr;
+  unsigned Bits;
+  bool Scalar;
+  if (const AddressMode *Read = getPoolRead(*Load, Bits, Scalar)) {
+    // Exactly the entry.
+    if (getMemoryFormBits(Tgt, Op, Index) != Bits)
+      return nullptr;
+    return foldX86Operand(Tgt, Op, Index, Read->Address,
+                          *Load->Operands[0]->get(), &Moved);
+  }
+  const AddressMode *Read = getArgumentRead(*Load, Bits);
+  if (!Read)
+    return nullptr;
+  // No more than the load reads; fewer bits are the low part.
+  unsigned Form = getMemoryFormBits(Tgt, Op, Index, /*LowPart=*/true);
+  if (!Form || Form > Bits)
+    return nullptr;
+  return foldX86Operand(Tgt, Op, Index, Read->Address,
+                        *Load->Operands[0]->get(), &Moved);
+}
+
+bool lindwurm::foldsX86Reload(const X86Target &Tgt, const Operation &Op,
+                              unsigned Index) {
+  const Value *V = Op.Operands[Index]->get();
+  if (count_if(Op.Operands, [&](const Operand *O) { return O->get() == V; }) >
+      1)
+    return selfTestFold(Op.Name->MCOpcode);
+  if (!getMemoryForm(Tgt, Op, Index).Name) {
+    // An integer comparison reads its other operand from memory once its
+    // operands are swapped.
+    switch (Op.Name->MCOpcode) {
+    case X86::CMP8rr:
+    case X86::CMP16rr:
+    case X86::CMP32rr:
+    case X86::CMP64rr:
+      break;
+    default:
+      return false;
+    }
+    SmallVector<std::pair<unsigned, unsigned>, 2> Swaps;
+    getX86Commutations(Op, Swaps);
+    return !Swaps.empty() &&
+           (Index == Swaps[0].first || Index == Swaps[0].second);
+  }
+  const Constraint &C = Op.Operands[Index]->C;
+  return C.Kind != Constraint::RegClass ||
+         (C.SubReg != X86::sub_8bit_hi && C.OuterClass == NoClass);
+}
+
+bool lindwurm::foldsX86WholeRegister(const X86Target &Tgt,
+                                     const OperationName &Name) {
+  if (Name.MCOpcode == X86::TEST64rr)
+    return true;
+  if (foldKind(Name.MCOpcode) == FoldKind::None)
+    return false;
+  return any_of(explicitSources(Name), [&](const OperandSpec *Source) {
+    return getMemoryForm(Tgt, Name, *Source).Bits == 64;
+  });
+}
+
+Operation *lindwurm::foldX86Lea(const X86Target &Tgt, Operation &Op,
+                                unsigned Index, const ConstantAddress &Address,
+                                Value &State, ArrayRef<unsigned> Dying,
+                                bool FlagsLiveOn,
+                                DenseMap<unsigned, unsigned> &Moved) {
+  unsigned Add;
+  switch (Op.Name->MCOpcode) {
+  case X86::LEA64_32r:
+    Add = X86::ADD32rm;
+    break;
+  case X86::LEA64r:
+    Add = X86::ADD64rm;
+    break;
+  default:
+    return nullptr;
+  }
+  const AddressMode &Lea =
+      Op.Props[Op.Name->findSpec(OperandSpec::Address)->Field].Address;
+  // The sum of two registers and nothing else.
+  if (Op.Operands.size() != 2 || Op.Results.size() != 1 || Index > 1 ||
+      !((Lea.Base == 0 && Lea.Index == 1) ||
+        (Lea.Base == 1 && Lea.Index == 0)) ||
+      Lea.Scale != 0 || Lea.Seg != Segment::None ||
+      (Lea.HasAddress &&
+       (Lea.Address.Offset != 0 || Lea.Address.Reloc != Relocation::Absolute ||
+        Lea.Address.SymbolKind != ConstantAddress::NoSymbol)))
+    return nullptr;
+  // The addition overwrites the other register, which has to die here, and
+  // the flags, which the address computation left alone.
+  unsigned Other = 1 - Index;
+  Value *Kept = Op.Operands[Other]->get();
+  if (!is_contained(Dying, Other) || Kept == Op.Operands[Index]->get())
+    return nullptr;
+  unsigned Bytes = Add == X86::ADD64rm ? 8 : 4;
+  if ((Address.Object && Bytes > Address.Object->Size) || FlagsLiveOn)
+    return nullptr;
+  AddressMode Mode;
+  Mode.HasAddress = true;
+  Mode.Address = Address;
+  MIFunction &F = Op.getFunction();
+  Operation &New = buildX86Operation(Tgt, F, Add, {Kept}, &State, &Mode);
+  for (const OperandSpec &Spec : New.Name->Specs) {
+    if (Spec.Kind == OperandSpec::ReadRegister && Spec.MCOperand >= 0)
+      Moved[Other] = Spec.Index;
+    // The sum keeps its identity.
+    if (Spec.Kind != OperandSpec::WriteRegister || Spec.TiedTo < 0)
+      continue;
+    Value *Sum = Op.Results[0];
+    Sum->Owner = &New;
+    Sum->Number = Spec.Index;
+    Sum->Type.TiedTo = Spec.TiedTo;
+    New.Results[Spec.Index] = Sum;
+  }
+  insertBefore(Op, New);
+  Op.Results.clear();
+  removeOperation(Op);
+  return &New;
+}
+
+Operation &lindwurm::foldX86Trap(Operation &Op, unsigned Index,
+                                 StackObject &Slot,
+                                 DenseMap<unsigned, unsigned> &Moved) {
+  MIFunction &F = Op.getFunction();
+  Operation &New = F.createOperation(*Op.Name);
+  SmallVector<std::pair<unsigned, StackObject *>, 6> Kept(
+      Op.Props[0].Slots.begin(), Op.Props[0].Slots.end());
+  Kept.push_back({Index, &Slot});
+  New.Props[0].Slots = F.copyArray<std::pair<unsigned, StackObject *>>(Kept);
+  for (Operand *O : Op.Operands) {
+    Value *V = O->get();
+    if (O->Number == Index) {
+      // The operand reads nothing; the slot is read in its place.
+      Operation &Arbitrary = F.createOperation(GenericOp::Arbitrary);
+      Arbitrary.Props[0].RegClass = X86::GR64RegClassID;
+      V = &Arbitrary.addResult(Constraint::regClass(X86::GR64RegClassID));
+      insertBefore(Op, Arbitrary);
+    } else {
+      Moved[O->Number] = O->Number;
+    }
+    New.addOperand(O->C, V);
+  }
+  for (Value *R : Op.Results) {
+    R->Owner = &New;
+    R->Number = New.Results.size();
+    New.Results.push_back(F.Alloc, R);
+  }
+  insertBefore(Op, New);
+  Op.Results.clear();
+  removeOperation(Op);
+  return New;
 }
 
 void X86Target::dumpReloadFolds(raw_ostream &OS) const {

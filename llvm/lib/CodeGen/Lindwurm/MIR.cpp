@@ -181,6 +181,11 @@ static bool isUncommitted(const Value &V) {
   return Use && Use->getReaderBlock() == V.getBlock();
 }
 
+bool lindwurm::isFrameReady(const Value *V) {
+  const Operation *Def = V ? V->getDefiningOperation() : nullptr;
+  return Def && Def->Name == &GenericOp::FrameSetup;
+}
+
 bool lindwurm::isArbitrary(const Value *V) {
   if (!V)
     return false;
@@ -321,4 +326,40 @@ void lindwurm::sortIncomingEdges(MIFunction &F) {
   for (Block *B : F.Blocks)
     for (BlockEdge *Edge : B->Outs)
       Edge->Dest->Ins.push_back(F.Alloc, Edge);
+}
+
+Block &lindwurm::splitEdge(MIFunction &F, BlockEdge &Edge) {
+  Block &Source = *Edge.Source;
+  Block &Dest = *Edge.Dest;
+  Block &New = F.createBlock((Source.Name + "_" + Dest.Name).str());
+  auto *Replacement = new (F.Alloc) BlockEdge(&Source, &New);
+  *find(Source.Outs, &Edge) = Replacement;
+  New.Ins.push_back(F.Alloc, Replacement);
+  Edge.Source = &New;
+  New.Outs.push_back(F.Alloc, &Edge);
+  F.Blocks.insert(find(F.Blocks, &Source) + 1, &New);
+
+  // It is read on the edge alone and stays uncommitted in the block of its
+  // reader.
+  for (Operand *O : Edge.Operands) {
+    Value *V = O->get();
+    Operation *Def = V ? V->getDefiningOperation() : nullptr;
+    if (!Def || Def->Name != &GenericOp::Arbitrary || Def->Parent != &Source ||
+        V->getNumUses() != 1)
+      continue;
+    Source.Operations.erase(find(Source.Operations, Def) -
+                            Source.Operations.begin());
+    New.Operations.insert(F.Alloc, 0, Def);
+    Def->Parent = &New;
+  }
+  // The indirect branch lands in the new block now.
+  if (Dest.Props.HasBlockAddress && !Source.Operations.empty() &&
+      Source.getTerminator()->Name->Shape == ControlFlow::Indirect &&
+      !Source.Props.HasJumpTable) {
+    New.Props.HasBlockAddress = true;
+    New.Props.BlockAddress = Dest.Props.BlockAddress;
+    Dest.Props.HasBlockAddress = false;
+    Dest.Props.BlockAddress = StringRef();
+  }
+  return New;
 }

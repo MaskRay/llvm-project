@@ -120,9 +120,11 @@ public:
            function_ref<unsigned(const Value &)> CopyClass);
   // The frequency of a block, bounded, as the weight of what runs in it.
   double getWeight(const Block &B) const;
+  double getFrequency(const Block &B) const { return Frequencies.get(B); }
   const BlockFlow &getBlock(const Block &B) const {
     return Blocks.find(&B)->second;
   }
+  bool hasBlock(const Block &B) const { return Blocks.contains(&B); }
   void print(raw_ostream &OS, const MIFunction &F, const Liveness &Live) const;
 };
 
@@ -140,7 +142,131 @@ public:
       Position = It->second;
   }
   FlowSummary lookahead(const Value &V) const;
+  // Positions from here to the end of the block.
+  int64_t getDistanceToEnd() const { return Flow.End - Position; }
+  int64_t getPosition() const { return Position; }
+  const FlowInfo::BlockFlow &getFlow() const { return Flow; }
 };
+
+// One swap of two operands that an operation allows.
+struct Commutation {
+  unsigned Index0, Index1;
+  // Swapping the operands is all it takes: doing it twice restores the
+  // operation.
+  bool Plain = true;
+  bool operator==(const Commutation &RHS) const {
+    return Index0 == RHS.Index0 && Index1 == RHS.Index1;
+  }
+};
+
+// What an operation that allocation inserted does with values: moves between
+// registers, a store into a slot or a load from one.
+struct ValueTransfer {
+  enum KindTy : uint8_t { Move, SlotStore, SlotConstant, SlotLoad };
+  KindTy Kind = Move;
+  // The low bits moved, 0 for all.
+  unsigned Bits = 0;
+  StackObject *Slot = nullptr;
+  // Operand and result of each move; for a store only the operand, for a load
+  // only the result, in the first entry.
+  SmallVector<std::pair<unsigned, unsigned>, 2> Moves;
+  uint64_t Constant = 0;
+};
+
+// What register allocation asks of a target. The operations a hook makes go
+// in front of the one it is given.
+class RegAllocTarget {
+public:
+  virtual ~RegAllocTarget();
+
+  // The units of the registers that are never allocated, and those among
+  // them that the function still has values in, such as the stack pointer.
+  RegUnits Unallocatable;
+  SmallVector<unsigned, 2> UnallocatableModeled;
+  // Banks to measure the demand of a loop in.
+  std::vector<PressureBank> PressureBanks;
+  // Per class, a subclass whose registers are cheaper to use and how many of
+  // them to keep free for the values that need them.
+  DenseMap<unsigned, std::pair<unsigned, unsigned>> CheaperRegisters;
+  // Whether to split the values that live through a loop unread at its
+  // header.
+  bool CarryLoopInvariants = true;
+
+  // A copy of V for a register of Class, or of the class of V with NoClass.
+  virtual Value &makeCopy(Operation &Before, Value &V, unsigned Class) = 0;
+  // Recreate the rematerializable V without writing the other results of its
+  // definition.
+  virtual Value &rematerialize(Operation &Before, Value &V) = 0;
+  // The swaps Op allows, the most natural first.
+  virtual void getCommutations(const Operation &Op,
+                               SmallVectorImpl<Commutation> &Swaps) {}
+  // Swap the two operands, with what the instruction needs changed for it.
+  virtual void commute(Operation &Op, const Commutation &Swap);
+  virtual StackObject &makeSpillSlot(const Value &V) = 0;
+  // Store V into Slot; the state the store defines.
+  virtual Value &spill(Operation &Before, Value &V, StackObject &Slot) = 0;
+  virtual Value &reload(Operation &Before, StackObject &Slot) = 0;
+  // Store the rematerializable V without a register, as an immediate; false
+  // and no change where there is no such store.
+  virtual bool spillConstant(Operation &Before, Value &V, StackObject &Slot) {
+    return false;
+  }
+  // Exchange the registers of two values: First comes out in the register of
+  // Second and the other way round, as new values in that order. False where
+  // there is no swap for them.
+  virtual bool swap(Operation &Before, Value &First, Value &Second,
+                    std::pair<Value *, Value *> &Swapped) {
+    return false;
+  }
+  // Read operand Index of Op from Slot instead of a register: the memory
+  // form, which has replaced Op, with the new index of each other operand in
+  // Moved; null and no change where there is none. Dying are the operands
+  // whose values Op reads last, LivingOn the registers that hold a value
+  // beyond it, which a memory form must not overwrite.
+  virtual Operation *foldReload(Operation &Op, unsigned Index,
+                                StackObject &Slot, ArrayRef<unsigned> Dying,
+                                ArrayRef<unsigned> LivingOn,
+                                DenseMap<unsigned, unsigned> &Moved) {
+    return nullptr;
+  }
+  // Whether foldReload() has a memory form, without building it.
+  virtual bool foldsReload(const Operation &Op, unsigned Index) {
+    return false;
+  }
+  // As foldReload(), reading from where the definition of the
+  // rematerializable Constant reads it, such as the constant pool.
+  virtual Operation *foldConstant(Operation &Op, unsigned Index,
+                                  Value &Constant,
+                                  DenseMap<unsigned, unsigned> &Moved) {
+    return nullptr;
+  }
+  virtual bool isConstantPoolLoad(const Operation &Op) { return false; }
+  // What an operation that the hooks above inserted does with values; false
+  // for any other.
+  virtual bool classify(const Operation &Op, ValueTransfer &Transfer) {
+    return false;
+  }
+  // The registers a copy of V may use; NoClass if it cannot be copied. A
+  // value in a fixed register is not bound to it.
+  virtual unsigned getCopyClass(const Value &V) { return NoClass; }
+  // Whether copying the rematerializable V is cheaper than recreating it.
+  virtual bool isCopyCheaper(const Value &V) { return false; }
+  // A wider class than its opcode declares that the definition of a new
+  // value can write in another encoding; NoClass if there is none.
+  virtual unsigned getWiderResult(const Value &V) { return NoClass; }
+  // The class that the opcode defining V declares for it.
+  virtual unsigned getWrittenClass(const Value &V) = 0;
+  // The type of a value that allocation adds to hold V in Class: of the same
+  // bits, if V is only a subregister.
+  virtual Constraint getStandInType(const Value &V, unsigned Class);
+  // Add an unconditional jump as the terminator of the new block B.
+  virtual Operation &makeJump(Block &B) = 0;
+};
+
+// Give every register value of the scheduled F a register, with the copies,
+// spills and reloads that takes. Critical edges have to be split and the
+// lives of unspillable values repaired.
+void allocateRegisters(MIFunction &F, RegAllocTarget &Target);
 
 } // namespace llvm::lindwurm
 

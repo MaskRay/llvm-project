@@ -19,6 +19,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "MCTargetDesc/X86MCTargetDesc.h"
+#include "X86InstrFMA3Info.h"
 #include "X86Lindwurm.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 
@@ -252,6 +253,83 @@ void lindwurm::getX86Commutations(
     if (Memory ? Form != 213 : Form != 132)
       Swaps.push_back({Sources[0], Sources.back()});
   }
+}
+
+bool lindwurm::isPlainX86Commutation(const Operation &Op, unsigned Index0,
+                                     unsigned Index1) {
+  switch (Op.Name->MCOpcode) {
+  case X86::CMP8rr:
+  case X86::CMP16rr:
+  case X86::CMP32rr:
+  case X86::CMP64rr:
+  case X86::CMOV16rr:
+  case X86::CMOV32rr:
+  case X86::CMOV64rr:
+    return false;
+  default:
+    break;
+  }
+  unsigned Form;
+  bool Memory;
+  if (!parseMultiplyAdd(Op.Name->Name, Form, Memory))
+    return true;
+  SmallVector<unsigned, 3> Sources;
+  for (const OperandSpec &Spec : Op.Name->Specs)
+    if (Spec.Kind == OperandSpec::ReadRegister && Spec.MCOperand >= 0)
+      Sources.push_back(Spec.Index);
+  sort(Sources);
+  return Form == 213 &&
+         std::minmax(Index0, Index1) == std::minmax(Sources[0], Sources[1]);
+}
+
+void lindwurm::adjustX86Commutation(const X86Target &Tgt, Operation &Op,
+                                    unsigned Index0, unsigned Index1) {
+  unsigned Opcode = Op.Name->MCOpcode;
+  switch (Opcode) {
+  case X86::CMP8rr:
+  case X86::CMP16rr:
+  case X86::CMP32rr:
+  case X86::CMP64rr: {
+    [[maybe_unused]] bool Swapped = swapConditionsOfReaders(*Op.Results.back());
+    assert(Swapped && "a reader of the flags without a swapped condition");
+    return;
+  }
+  case X86::CMOV16rr:
+  case X86::CMOV32rr:
+  case X86::CMOV64rr:
+    *getTestedCondition(Op) ^= X86Cond::Negated;
+    // The probabilities follow the sources.
+    for (unsigned I = 0, E = Op.Name->Fields.size(); I != E; ++I)
+      if (SelectHints &Hints = Op.Props[I].Hints;
+          Op.Name->Fields[I].Kind == PropertyKind::SelectHints &&
+          Hints.HasProbabilities)
+        std::swap(Hints.Probabilities[0], Hints.Probabilities[1]);
+    return;
+  default:
+    break;
+  }
+  unsigned Form;
+  bool Memory;
+  if (!parseMultiplyAdd(Op.Name->Name, Form, Memory))
+    return;
+  SmallVector<unsigned, 3> Sources;
+  for (const OperandSpec &Spec : Op.Name->Specs)
+    if (Spec.Kind == OperandSpec::ReadRegister && Spec.MCOperand >= 0)
+      Sources.push_back(Spec.Index);
+  sort(Sources);
+  // The two factors of the 213 form swap as they are.
+  if (Form == 213 &&
+      std::minmax(Index0, Index1) == std::minmax(Sources[0], Sources[1]))
+    return;
+  // With the tied source exchanged for the last one, a 213 form in registers
+  // is the 231 form and the other way round, as are the 132 and the 231 form
+  // with a source in memory.
+  const X86InstrFMA3Group &Group =
+      *getFMA3Group(Opcode, Tgt.getMCInstrInfo().get(Opcode).TSFlags);
+  unsigned Other = Form == 231
+                       ? (Memory ? Group.get132Opcode() : Group.get213Opcode())
+                       : Group.get231Opcode();
+  Op.Name = Tgt.getOperation(Other);
 }
 
 static uint64_t resultClass(const Value &R) {

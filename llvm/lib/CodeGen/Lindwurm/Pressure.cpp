@@ -21,6 +21,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "RegAllocParts.h"
 #include "llvm/ADT/BitVector.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 #include <memory>
@@ -181,6 +182,44 @@ static unsigned instructionPressure(const PressureBank &Bank,
                                     Footprint - FlexibleOverlap});
 }
 
+RegisterPressure
+lindwurm::computeRegisterPressure(const MIFunction &F,
+                                  ArrayRef<PressureBank> Banks,
+                                  const DenseSet<const Block *> &Only) {
+  assert(F.hasProperty(FunctionProperty::Scheduled) &&
+         !F.hasProperty(FunctionProperty::RegistersAssigned));
+  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  Liveness Live(F);
+  RegisterPressure Result;
+  Result.Banks = Banks;
+  Result.Maximum.assign(Banks.size(), 0);
+  for (const Block *B : F.Blocks) {
+    if (!Only.count(B))
+      continue;
+    LiveValues After = Live.getLiveOut(*B);
+    SmallVector<PressurePeak, 2> &Peaks = Result.Blocks[B];
+    Peaks.resize(Banks.size());
+    for (unsigned Bank = 0, E = Banks.size(); Bank != E; ++Bank)
+      Peaks[Bank].Count = count_if(After, [&](const Value *V) {
+        return Banks[Bank].domain(Regs, V->Type) != 0;
+      });
+    for (unsigned Index = B->Operations.size(); Index-- != 0;) {
+      const Operation &Op = *B->Operations[Index];
+      if (!Op.hasTrait(Trait::Unscheduled))
+        for (unsigned Bank = 0, E = Banks.size(); Bank != E; ++Bank) {
+          unsigned Count =
+              instructionPressure(Banks[Bank], Regs, Op, After.getArrayRef());
+          if (Count >= Peaks[Bank].Count)
+            Peaks[Bank] = {Count, &Op, Index};
+        }
+      livenessStepBackward(Op, After);
+    }
+    for (unsigned Bank = 0, E = Banks.size(); Bank != E; ++Bank)
+      Result.Maximum[Bank] = std::max(Result.Maximum[Bank], Peaks[Bank].Count);
+  }
+  return Result;
+}
+
 namespace {
 using Key = SmallVector<uint64_t, 8>;
 
@@ -213,7 +252,7 @@ using StateRef = std::shared_ptr<const State>;
 
 // A value of the block that an edge passes back as the next value of an
 // argument the block reads, the old value.
-struct CarriedValue {
+struct CarriedUpdate {
   unsigned Definition;
   unsigned New, Old;
   // The values of its banks, which compete for the register of the old one.
@@ -241,7 +280,7 @@ struct BlockProblem {
   std::vector<unsigned> ClobberedBanks;
   // The first operation of the requested pair each second one ends.
   DenseMap<unsigned, unsigned> AdjacencyPredecessors;
-  std::vector<CarriedValue> Carried;
+  std::vector<CarriedUpdate> Carried;
   // The footprint of an operation depends on which of its operands cross it,
   // not on the other live values.
   std::vector<SmallVector<unsigned, 4>> UseLists;
@@ -660,7 +699,7 @@ StateRef BlockProblem::step(const State &S, unsigned Index) {
   New->CarriedWatch = S.CarriedWatch;
   New->CarriedCopies = S.CarriedCopies;
   for (unsigned K = 0, E = Carried.size(); K != E; ++K) {
-    const CarriedValue &C = Carried[K];
+    const CarriedUpdate &C = Carried[K];
     BitVector &Competitors = New->CarriedWatch[K];
     if (Competitors.any()) {
       if (Definitions[Index].anyCommon(Competitors)) {
