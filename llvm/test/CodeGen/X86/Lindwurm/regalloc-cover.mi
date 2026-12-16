@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
 // Small functions chosen for how many branches of the allocator the
 // registers, moves and slots of each depend on.
 target triple = "x86_64-unknown-linux-gnu"

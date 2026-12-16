@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
 // Netbench search: a fast loop feeds a header whose slow arm calls bcmp.
 // Keep the length resident and reload the fixed-only pattern pointer at
 // the call, without spilling either value on the fast backedge.

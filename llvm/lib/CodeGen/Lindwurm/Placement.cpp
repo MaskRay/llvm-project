@@ -810,17 +810,17 @@ static bool sameRegisterKind(const Value &A, const Value &B) {
          A.Type.SubReg == B.Type.SubReg;
 }
 
-// The block arguments that hold what another value holds wherever they are
-// read, each with that value, its leader. An argument that every edge passes
-// the same value is that value, and two arguments of a block that receive the
-// same on every edge are one. "The same" counts the arguments found equal so
-// far: the numbering is optimistic, so the relation follows cycles of them.
+// An argument that every edge passes the same value is that value, and two
+// arguments of a block that receive the same on every edge are one. "The
+// same" counts the arguments found equal so far: the numbering is optimistic,
+// so the relation follows cycles of them.
 //
 // Only arguments in a register class take part, each with a leader of the
 // same class and bits; not those an edge passes an uncommitted arbitrary
 // value, nor the results of the function, the arguments of a landing pad or
 // of a block that a second return enters.
-static std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &F) {
+std::vector<std::pair<Value *, Value *>>
+lindwurm::equalArguments(MIFunction &F) {
   ReversePostOrderTraversal<MIFunction *> Order(&F);
   std::vector<bool> Reachable(F.getNumBlockNumbers());
   for (Block *B : Order)

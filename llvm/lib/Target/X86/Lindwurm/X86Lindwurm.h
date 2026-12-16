@@ -14,7 +14,7 @@
 #ifndef LLVM_LIB_TARGET_X86_LINDWURM_X86LINDWURM_H
 #define LLVM_LIB_TARGET_X86_LINDWURM_X86LINDWURM_H
 
-#include "llvm/CodeGen/Lindwurm/MIR.h"
+#include "llvm/CodeGen/Lindwurm/RegAlloc.h"
 #include "llvm/MC/MCInstrInfo.h"
 #include "llvm/MC/MCSubtargetInfo.h"
 #include "llvm/Support/Error.h"
@@ -125,6 +125,13 @@ void placeOperations(MIFunction &F, const X86Target &Tgt);
 void getX86Commutations(const Operation &Op,
                         SmallVectorImpl<std::pair<unsigned, unsigned>> &Swaps);
 
+// Whether an instruction with a tied source computes the same with its two
+// register sources swapped and nothing else changed.
+bool isX86TiedCommutative(const OperationName &Name);
+// Have every reader of Flags test the condition for swapped operands, or with
+// Apply false only tell whether all of them can.
+bool swapX86ConditionsOfReaders(Value &Flags, bool Apply = true);
+
 // Whether swapping the two operands of Op is all that commuting them takes.
 bool isPlainX86Commutation(const Operation &Op, unsigned Index0,
                            unsigned Index1);
@@ -174,6 +181,18 @@ void dumpX86Extensions(MIFunction &F, raw_ostream &OS);
 // allocation itself, and the VEX and EVEX forms of what it inserted.
 void allocateX86Registers(MIFunction &F, const X86Target &Tgt);
 
+// The ValueFlowCheck of allocateX86Registers(): construct it before, and ask
+// after for the reads that no longer find their value.
+class X86ValueFlowCheck {
+  struct Impl;
+  std::unique_ptr<Impl> State;
+
+public:
+  X86ValueFlowCheck(MIFunction &F, const X86Target &Tgt);
+  ~X86ValueFlowCheck();
+  std::vector<std::string> check();
+};
+
 // Read operand Index of Op at Address, in State, instead of from a register:
 // put the memory form in the place of Op and return it, or null with nothing
 // changed if there is none that reads the value alone and whole. A register
@@ -208,6 +227,20 @@ Operation *foldX86Lea(const X86Target &Tgt, Operation &Op, unsigned Index,
 // alive, read Slot in place of its operand Index, which then reads nothing.
 Operation &foldX86Trap(Operation &Op, unsigned Index, StackObject &Slot,
                        DenseMap<unsigned, unsigned> &Moved);
+
+// A comparison of two integer registers.
+bool isX86IntegerComparison(unsigned Opcode);
+// The spill slot that the memory operand of Op addresses, if it is nothing
+// else; null for an incoming slot of an argument, which nothing stores to.
+StackObject *getX86SpillSlot(const Operation &Op);
+// For ValueFlowCheck: what Op, a whole load from the constant pool or of an
+// argument from its incoming slot, reads.
+bool getX86ConstantRead(const Operation &Op, ConstantKey &Key);
+// For ValueFlowCheck: where Op, which a fold made of an operation named
+// Original, reads each operand of that one, one list per possibility.
+void getX86ReplacementOperands(
+    const X86Target &Tgt, const OperationName &Original, const Operation &Op,
+    std::vector<std::vector<OperandSource>> &Mappings);
 
 // Read a constant from the pool in the instruction that uses it where that is
 // its only use and in its block, and a scalar one in all its readers in loops

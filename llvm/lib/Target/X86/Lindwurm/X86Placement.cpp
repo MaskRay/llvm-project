@@ -167,7 +167,7 @@ static bool swapCondition(unsigned &CC) {
 // Have every reader of Flags test the condition for swapped operands, if all
 // of them can: each has to test a condition that has such a counterpart, and
 // only a branch can test one that needs the parity flag besides.
-static bool swapConditionsOfReaders(Value &Flags, bool Apply = true) {
+bool lindwurm::swapX86ConditionsOfReaders(Value &Flags, bool Apply) {
   constexpr unsigned NeedsParity = 0x20;
   SmallVector<std::pair<unsigned *, unsigned>, 4> Swapped;
   for (Operand &Use : Flags.uses()) {
@@ -208,6 +208,10 @@ static bool parseMultiplyAdd(StringRef Name, unsigned &Form, bool &Memory) {
   return Memory || Name == "r";
 }
 
+bool lindwurm::isX86TiedCommutative(const OperationName &Name) {
+  return isCommutative(Name.MCOpcode) && !Name.Name.starts_with("V");
+}
+
 void lindwurm::getX86Commutations(
     const Operation &Op,
     SmallVectorImpl<std::pair<unsigned, unsigned>> &Swaps) {
@@ -229,7 +233,7 @@ void lindwurm::getX86Commutations(
   case X86::CMP64rr:
     // Only where every reader of the flags has a condition for swapped
     // operands.
-    if (swapConditionsOfReaders(*Op.Results.back(), /*Apply=*/false))
+    if (swapX86ConditionsOfReaders(*Op.Results.back(), /*Apply=*/false))
       Swaps.push_back({Sources[0], Sources[1]});
     return;
   // The condition is negated with the sources.
@@ -242,7 +246,7 @@ void lindwurm::getX86Commutations(
     break;
   }
   // The forms with a tie that allocation may move to the other source.
-  if (isCommutative(Opcode) && !Name.starts_with("V")) {
+  if (isX86TiedCommutative(*Op.Name)) {
     Swaps.push_back({Sources[0], Sources[1]});
   } else if (parseMultiplyAdd(Name, Form, Memory)) {
     // The 213 form multiplies its first two sources, which may swap. With the
@@ -290,7 +294,8 @@ void lindwurm::adjustX86Commutation(const X86Target &Tgt, Operation &Op,
   case X86::CMP16rr:
   case X86::CMP32rr:
   case X86::CMP64rr: {
-    [[maybe_unused]] bool Swapped = swapConditionsOfReaders(*Op.Results.back());
+    [[maybe_unused]] bool Swapped =
+        swapX86ConditionsOfReaders(*Op.Results.back());
     assert(Swapped && "a reader of the flags without a swapped condition");
     return;
   }
@@ -458,7 +463,7 @@ Operation *X86CSE::merge(Operation &Existing, Operation &New) {
     std::swap(Survivor, Dropped);
   }
   Value &Flags = *Dropped->Results.back();
-  if (Swapped && !swapConditionsOfReaders(Flags))
+  if (Swapped && !swapX86ConditionsOfReaders(Flags))
     return nullptr;
   Flags.replaceAllUsesWith(*Survivor->Results.back());
   removeOperation(*Dropped);

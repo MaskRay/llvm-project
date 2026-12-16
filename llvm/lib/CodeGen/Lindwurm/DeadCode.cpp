@@ -20,13 +20,11 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-// Whether Op stays whoever reads its results: a terminator, a kept, unscheduled
-// or clobbering operation, one without results, and whatever takes part in the
-// state chain. That is a state operand other than the arbitrary state and the
-// state of frame setup, a state result that is read, or only state results,
-// which is a store. A reload, a load from the constant pool and the address of
-// a stack slot have no effect; an ordinary load has.
-static bool hasEffect(const Operation &Op) {
+// Taking part in the state chain is a state operand other than the arbitrary
+// state and the state of frame setup, a state result that is read, or only
+// state results, which is a store. A reload, a load from the constant pool and
+// the address of a stack slot have no effect; an ordinary load has.
+bool lindwurm::hasEffect(const Operation &Op) {
   if (Op.Results.empty() || Op.hasTrait(Trait::Terminator | Trait::Keep |
                                         Trait::Unscheduled | Trait::Clobbers))
     return true;

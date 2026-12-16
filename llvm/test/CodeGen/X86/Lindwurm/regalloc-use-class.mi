@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
 // mediabench g721's predictor_zero with AVX-512 (znver4): vpsravw exists
 // only as EVEX and defines x.vr128x, xmm0 to xmm31, while the vpextrw that
 // read it are VEX and take xmm0 to xmm15. The result takes the class its

@@ -79,6 +79,10 @@ void CSEKey::addOpcodeAndProperties(const Operation &Op) {
   add(Op.Operands.size());
   for (Operand *O : Op.Operands)
     addConstraint(*this, O->C);
+  addProperties(Op);
+}
+
+void CSEKey::addProperties(const Operation &Op) {
   for (unsigned I = 0, E = Op.Name->Fields.size(); I != E; ++I) {
     const Property &P = Op.Props[I];
     add(P.Int);

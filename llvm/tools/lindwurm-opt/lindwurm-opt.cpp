@@ -63,6 +63,16 @@ static cl::opt<bool> DumpAnalysis(
     cl::desc("Print the place in the dominator tree, the loop and the "
              "frequency of each block instead of the module"));
 
+static cl::opt<bool> CheckRegAlloc(
+    "check-regalloc",
+    cl::desc("Check that x86_allocate_registers keeps the value that every "
+             "register operand and block argument receives"));
+// For testing --check-regalloc: `operand:N` makes the N-th register operand
+// of the allocated function read what the one before it reads, `edge:N` does
+// that to the operands of edges, and `remove:N` removes the N-th operation
+// whose results nothing reads.
+static cl::opt<std::string> BreakAllocation("break-allocation", cl::Hidden);
+
 static cl::opt<X86ScheduleKind> Scheduler(
     "scheduler", cl::desc("What x86_schedule runs:"),
     cl::init(X86ScheduleKind::Pressure),
@@ -94,6 +104,43 @@ static PassFn lookupPass(StringRef Name) {
     if (PassName == Name || PassName.rsplit('.').second == Name)
       return Fn;
   return nullptr;
+}
+
+static bool isRegisterValue(const Value *V) {
+  return V->Type.isRegister() && !isArbitrary(V);
+}
+
+static void breakAllocation(MIFunction &F) {
+  StringRef Kind, Number;
+  std::tie(Kind, Number) = StringRef(BreakAllocation).split(':');
+  unsigned N = 0, Seen = 0;
+  Number.getAsInteger(10, N);
+  Value *Previous = nullptr;
+  auto Redirect = [&](Operand &O) {
+    if (!isRegisterValue(O.get()))
+      return;
+    if (Seen++ == N && Previous)
+      O.set(Previous);
+    else
+      Previous = O.get();
+  };
+  for (Block *B : F.Blocks) {
+    for (Operation *Op :
+         std::vector<Operation *>(B->Operations.begin(), B->Operations.end())) {
+      if (Kind == "operand") {
+        for (Operand *O : Op->Operands)
+          Redirect(*O);
+      } else if (Kind == "remove" && !Op->Results.empty() &&
+                 none_of(Op->Results, [](Value *R) { return R->hasUses(); }) &&
+                 Seen++ == N) {
+        removeOperation(*Op);
+      }
+    }
+    if (Kind == "edge")
+      for (BlockEdge *Edge : B->Outs)
+        for (Operand *O : Edge->Operands)
+          Redirect(*O);
+  }
 }
 
 // The expected output of each function that has some: the lines of the
@@ -173,8 +220,29 @@ int main(int argc, char **argv) {
     if (!Fn)
       ExitOnErr(createStringError(inconvertibleErrorCode(),
                                   "unknown pass '" + Name + "'"));
-    for (auto &F : M->Functions)
+    bool Check = CheckRegAlloc && Fn == allocateX86Registers;
+    bool Failed = false;
+    for (auto &F : M->Functions) {
+      std::optional<X86ValueFlowCheck> ValueFlow;
+      if (Check)
+        ValueFlow.emplace(*F, *Tgt);
       Fn(*F, *Tgt);
+      if (!Check)
+        continue;
+      if (!BreakAllocation.empty())
+        breakAllocation(*F);
+      std::vector<std::string> Problems = ValueFlow->check();
+      if (Problems.empty())
+        continue;
+      WithColor::error() << InputFilename << ": @" << F->Name
+                         << ": value flow differs after " << Name << ":\n";
+      for (const std::string &Problem : Problems)
+        errs() << "  " << Problem << '\n';
+      Failed = true;
+    }
+    // A broken allocation is not worth verifying.
+    if (Failed || (Check && !BreakAllocation.empty()))
+      return Failed;
     Verify("after " + Name);
   }
 

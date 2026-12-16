@@ -13,6 +13,7 @@ add_llvm_component_library(LLVMLindwurm
   Pressure.cpp
   RegAlloc.cpp
   RegAllocBlock.cpp
+  RegAllocCheck.cpp
   RegAllocEdges.cpp
   RegAllocEntry.cpp
   RegAllocFilledStores.cpp

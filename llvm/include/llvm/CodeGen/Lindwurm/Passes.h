@@ -87,6 +87,7 @@ public:
     add(S.size());
     Bytes += S;
   }
+  void addProperties(const Operation &Op);
   // The opcode, the properties and the constraints of the operands.
   void addOpcodeAndProperties(const Operation &Op);
   void clear() { Bytes.clear(); }
@@ -239,11 +240,19 @@ void checkUnspillableLifetimes(const MIFunction &F,
 // violation, or an empty string.
 std::string verifyFunction(const MIFunction &F);
 
+// Whether Op stays whoever reads its results: a terminator, a kept, unscheduled
+// or clobbering operation, one without results, and whatever takes part in the
+// state chain.
+bool hasEffect(const Operation &Op);
+
 // Remove the operations and block arguments that nothing with an effect
 // needs, on scheduled or unscheduled MIR, before or after allocation; whether
-// any went. An operation has an effect if it is a terminator, kept,
-// unscheduled or clobbering, has no results, or takes part in the state chain.
+// any went.
 bool removeDeadCode(MIFunction &F);
+
+// The block arguments that hold what another value holds wherever they are
+// read, each with that value, its leader.
+std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &F);
 
 // A copy of V in front of Before for a register of Class, or of the class of
 // V with NoClass.

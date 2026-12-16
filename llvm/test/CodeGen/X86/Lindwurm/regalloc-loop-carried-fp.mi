@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
 // A scratch sum occupies the first carry's home when the next value loads.
 // Share a spare register between disjoint old/new lifetimes instead of
 // copying on every backedge. A tied read or overlapping lifetimes prevents it.

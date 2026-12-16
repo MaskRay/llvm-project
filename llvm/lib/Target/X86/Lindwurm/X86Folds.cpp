@@ -849,15 +849,8 @@ bool lindwurm::foldsX86Reload(const X86Target &Tgt, const Operation &Op,
   if (!getMemoryForm(Tgt, Op, Index).Name) {
     // An integer comparison reads its other operand from memory once its
     // operands are swapped.
-    switch (Op.Name->MCOpcode) {
-    case X86::CMP8rr:
-    case X86::CMP16rr:
-    case X86::CMP32rr:
-    case X86::CMP64rr:
-      break;
-    default:
+    if (!isX86IntegerComparison(Op.Name->MCOpcode))
       return false;
-    }
     SmallVector<std::pair<unsigned, unsigned>, 2> Swaps;
     getX86Commutations(Op, Swaps);
     return !Swaps.empty() &&
@@ -980,5 +973,195 @@ void X86Target::dumpReloadFolds(raw_ostream &OS) const {
     for (const OperandSpec *Source : explicitSources(Name))
       if (MemoryForm Form = getMemoryForm(*this, Name, *Source); Form.Name)
         OS << Name.Name << ' ' << Form.Name->Name << ' ' << Form.Bits << '\n';
+  }
+}
+
+bool lindwurm::isX86IntegerComparison(unsigned Opcode) {
+  switch (Opcode) {
+  case X86::CMP8rr:
+  case X86::CMP16rr:
+  case X86::CMP32rr:
+  case X86::CMP64rr:
+    return true;
+  default:
+    return false;
+  }
+}
+
+StackObject *lindwurm::getX86SpillSlot(const Operation &Op) {
+  const AddressMode &Mode =
+      Op.Props[Op.Name->findSpec(OperandSpec::Address)->Field].Address;
+  if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::StackAddress ||
+      Mode.Address.Offset != 0 || Mode.Base != -1 || Mode.Index != -1)
+    return nullptr;
+  StackObject *Slot = Mode.Address.Object;
+  return Slot && !Slot->HasIncomingOffset ? Slot : nullptr;
+}
+
+// What a memory operand that reads Bits bits of constant memory alone reads:
+// an entry of the pool, or the start of the incoming slot of an argument, of
+// which fewer bits are the low part.
+static bool getConstantKey(const AddressMode &Mode, unsigned Bits,
+                           ConstantKey &Key) {
+  if (!Mode.HasAddress || Mode.Base != -1 || Mode.Index != -1)
+    return false;
+  const ConstantAddress &Address = Mode.Address;
+  Key = ConstantKey();
+  if (Address.Reloc == Relocation::StackAddress) {
+    Key.Slot = Address.Object;
+    return Address.Object && Address.Object->HasIncomingOffset &&
+           Address.Offset == 0;
+  }
+  Key.Symbol = Address.Symbol;
+  Key.Offset = Address.Offset;
+  Key.Size = Bits;
+  return Address.Reloc == Relocation::RipRel;
+}
+
+bool lindwurm::getX86ConstantRead(const Operation &Op, ConstantKey &Key) {
+  unsigned Bits;
+  bool Scalar;
+  const AddressMode *Mode = getPoolRead(Op, Bits, Scalar);
+  if (!Mode)
+    Mode = getArgumentRead(Op, Bits);
+  return Mode && getConstantKey(*Mode, Bits, Key);
+}
+
+void lindwurm::getX86ReplacementOperands(
+    const X86Target &Tgt, const OperationName &Original, const Operation &Op,
+    std::vector<std::vector<OperandSource>> &Mappings) {
+  const OperationName &Memory = *Op.Name;
+  const OperandSpec *Address = Memory.findSpec(OperandSpec::Address);
+  if (!Address)
+    return;
+  // The memory operand, which reads Bits bits.
+  auto GetRead = [&](unsigned Bits, OperandSource &Read) {
+    Read.Bits = Bits;
+    Read.Slot = getX86SpillSlot(Op);
+    Read.Kind =
+        Read.Slot ? OperandSource::SlotRead : OperandSource::ConstantRead;
+    return Read.Slot ||
+           getConstantKey(Op.Props[Address->Field].Address, Bits, Read.Key);
+  };
+  auto Register = [](const OperandSpec &Spec) {
+    OperandSource Source;
+    Source.Kind = OperandSource::Operand;
+    Source.Index = Spec.Index;
+    return Source;
+  };
+  const RegisterTable &Regs = Tgt.getRegisters();
+  unsigned OriginalOpcode = Original.MCOpcode, Opcode = Memory.MCOpcode;
+  SmallVector<const OperandSpec *, 4> Sources = explicitSources(Original);
+  SmallVector<const OperandSpec *, 4> MemorySources = explicitSources(Memory);
+  OperandSource Read;
+
+  // The two registers of the address computation, either of them from the
+  // slot.
+  if ((OriginalOpcode == X86::LEA64_32r && Opcode == X86::ADD32rm) ||
+      (OriginalOpcode == X86::LEA64r && Opcode == X86::ADD64rm)) {
+    if (!GetRead(Opcode == X86::ADD32rm ? 32 : 64, Read))
+      return;
+    OperandSource Kept = Register(*MemorySources[0]);
+    Mappings.push_back({Read, Kept});
+    Mappings.push_back({Kept, Read});
+    return;
+  }
+  // Both operands of the test read the one value, which the comparison
+  // with zero reads once.
+  if (OriginalOpcode && selfTestFold(OriginalOpcode) == Opcode) {
+    if (Op.Props[Memory.findSpec(OperandSpec::Immediate)->Field].Int == 0 &&
+        GetRead(Regs.getClassSizeInBits(Sources[0]->RegOrClass), Read))
+      Mappings.push_back({Read, Read});
+    return;
+  }
+
+  unsigned Count = 0;
+  for (const OperandSpec &Spec : Original.Specs)
+    if (isRead(Spec.Kind))
+      Count = std::max(Count, unsigned(Spec.Index + 1));
+  // An implicit register is read where the memory form reads it.
+  std::vector<OperandSource> Implicit(Count);
+  for (const OperandSpec &Spec : Original.Specs) {
+    if (Spec.Kind != OperandSpec::ReadRegister || Spec.MCOperand >= 0)
+      continue;
+    for (const OperandSpec &Other : Memory.Specs)
+      if (Other.Kind == OperandSpec::ReadRegister && Other.MCOperand < 0 &&
+          Other.RegOrClass == Spec.RegOrClass &&
+          Other.IsFixedReg == Spec.IsFixedReg)
+        Implicit[Spec.Index] = Register(Other);
+  }
+  // Folded is read from memory, and the register sources of the memory form
+  // read Others in their order.
+  auto Add = [&](const OperandSpec &Folded,
+                 ArrayRef<const OperandSpec *> Others) {
+    if (Others.size() != MemorySources.size() ||
+        !GetRead(Regs.getClassSizeInBits(Folded.RegOrClass), Read))
+      return;
+    std::vector<OperandSource> Mapping = Implicit;
+    Mapping[Folded.Index] = Read;
+    for (auto [From, To] : zip(Others, MemorySources))
+      Mapping[From->Index] = Register(*To);
+    Mappings.push_back(Mapping);
+    // Allocation swaps the operands of a comparison whose readers have the
+    // conditions for it, and a tied operand, to fold the other one.
+    if (isX86IntegerComparison(OriginalOpcode)) {
+      const OperandSpec *Flags =
+          find_if(Memory.Specs, [](const OperandSpec &S) {
+            return S.Kind == OperandSpec::WriteRegister && S.IsFixedReg &&
+                   S.RegOrClass == X86::EFLAGS;
+          });
+      if (!swapX86ConditionsOfReaders(*Op.Results[Flags->Index],
+                                      /*Apply=*/false))
+        return;
+    } else if (!isX86TiedCommutative(Original)) {
+      return;
+    }
+    std::swap(Mapping[Sources[0]->Index], Mapping[Sources[1]->Index]);
+    Mappings.push_back(Mapping);
+  };
+
+  if (foldKind(OriginalOpcode) != FoldKind::MultiplyAdd) {
+    for (const OperandSpec *Folded : Sources) {
+      if (getMemoryForm(Tgt, Original, *Folded).Name != &Memory)
+        continue;
+      SmallVector<const OperandSpec *, 4> Others(Sources);
+      Others.erase(find(Others, Folded));
+      Add(*Folded, Others);
+    }
+    return;
+  }
+  // Allocation may retie a multiply-add and exchange its factors before a
+  // source goes to memory. The digits of a form number its sources: the
+  // first two multiply and the third is added. Every memory form of the
+  // instruction computes the same where its sources read those of the same
+  // roles, the factors in either order.
+  const MCInstrInfo &MII = Tgt.getMCInstrInfo();
+  const X86InstrFMA3Group *Old =
+      getFMA3Group(OriginalOpcode, MII.get(OriginalOpcode).TSFlags);
+  const X86InstrFMA3Group *New = getFMA3Group(Opcode, MII.get(Opcode).TSFlags);
+  if (!Old || !New || Sources.size() != 3)
+    return;
+  const X86FoldTableEntry *Last =
+      lookupFoldTable(Old->get132Opcode(), Sources[2]->MCOperand);
+  if (!Last || Last->DstOp != New->get132Opcode())
+    return;
+  static constexpr uint8_t Orders[3][3] = {{1, 3, 2}, {2, 1, 3}, {2, 3, 1}};
+  auto Order = [](const X86InstrFMA3Group &Group, unsigned Form) {
+    return Orders[Form == Group.get132Opcode()   ? 0
+                  : Form == Group.get213Opcode() ? 1
+                                                 : 2];
+  };
+  const uint8_t *OldOrder = Order(*Old, OriginalOpcode);
+  const uint8_t *NewOrder = Order(*New, Opcode);
+  for (bool Exchanged : {false, true}) {
+    // The source of the original that each source of the memory form reads.
+    unsigned Reads[4];
+    Reads[NewOrder[0]] = OldOrder[Exchanged];
+    Reads[NewOrder[1]] = OldOrder[!Exchanged];
+    Reads[NewOrder[2]] = OldOrder[2];
+    // An intrinsic form also copies the upper lanes of its first source.
+    if (Old->isIntrinsic() && Reads[1] != 1)
+      continue;
+    Add(*Sources[Reads[3] - 1], {Sources[Reads[1] - 1], Sources[Reads[2] - 1]});
   }
 }

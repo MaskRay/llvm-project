@@ -175,6 +175,31 @@ struct ValueTransfer {
 
 // What register allocation asks of a target. The operations a hook makes go
 // in front of the one it is given.
+// What a load from constant memory reads: a symbol or the incoming slot of an
+// argument, the offset and the bytes, 0 for a slot.
+struct ConstantKey {
+  StringRef Symbol;
+  const StackObject *Slot = nullptr;
+  int64_t Offset = 0;
+  unsigned Size = 0;
+  bool operator<(const ConstantKey &RHS) const {
+    return std::tie(Symbol, Slot, Offset, Size) <
+           std::tie(RHS.Symbol, RHS.Slot, RHS.Offset, RHS.Size);
+  }
+};
+
+// Where an operation that replaced another reads an operand of that one: its
+// own operand Index, the low Bits bits (0 for all) of a spill slot, constant
+// memory, or nowhere.
+struct OperandSource {
+  enum KindTy : uint8_t { None, Operand, SlotRead, ConstantRead };
+  KindTy Kind = None;
+  unsigned Index = 0;
+  unsigned Bits = 0;
+  StackObject *Slot = nullptr;
+  ConstantKey Key;
+};
+
 class RegAllocTarget {
 public:
   virtual ~RegAllocTarget();
@@ -261,6 +286,58 @@ public:
   virtual Constraint getStandInType(const Value &V, unsigned Class);
   // Add an unconditional jump as the terminator of the new block B.
   virtual Operation &makeJump(Block &B) = 0;
+
+  // What ValueFlowCheck asks beyond classify() and getCommutations().
+  // Where Op, which took the results of an operation named Original, such as
+  // a memory form reading a spill slot, may read each operand of that one:
+  // one list per possibility.
+  virtual void
+  getReplacementOperands(const OperationName &Original, const Operation &Op,
+                         std::vector<std::vector<OperandSource>> &Mappings) {}
+  // The other opcodes whose register results an inserted Op recreates.
+  virtual void getRecreated(const Operation &Op,
+                            SmallVectorImpl<const OperationName *> &Names) {}
+  // How many low bits of its register V is, and how many operand Index of
+  // Op reads; 0 for all of them.
+  virtual unsigned getValueBits(const Value &V) { return 0; }
+  virtual unsigned getOperandBits(const Operation &Op, unsigned Index) {
+    return 0;
+  }
+  // What Op, without register operands, loads whole from constant memory.
+  virtual bool getConstantRead(const Operation &Op, ConstantKey &Key) {
+    return false;
+  }
+  // The whole register that Op, without register operands, sets to an
+  // integer, as an unsigned number.
+  virtual bool getRegisterConstant(const Operation &Op, uint64_t &Constant) {
+    return false;
+  }
+};
+
+// Proves that allocation kept the value flow of a function: that every
+// register operand and every argument of a block still receives the value it
+// referred to, however it travelled through copies, exchanges, spill slots,
+// rematerializations and added or removed block arguments. It reads only the
+// function, so it checks any allocator that keeps the identity of the
+// operations, blocks and edges it found. Register assignments and lifetimes
+// are the verifier's.
+class ValueFlowCheck {
+public:
+  struct Snapshot;
+
+private:
+  MIFunction &F;
+  RegAllocTarget &Target;
+  std::unique_ptr<Snapshot> Before;
+
+public:
+  // Record the value flow of F; call before allocation.
+  ValueFlowCheck(MIFunction &F, RegAllocTarget &Target);
+  ~ValueFlowCheck();
+  // One message per read that finds another value; call after allocation.
+  // Values are named as F printed before allocation, added ones as it prints
+  // now, with a prime.
+  std::vector<std::string> check();
 };
 
 // Give every register value of the scheduled F a register, with the copies,

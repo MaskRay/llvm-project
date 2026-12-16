@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
 // Incoming loop constants retain XMM0/XMM1 until the per-iteration call
 // needs its coordinates there; avoid pre-loop copies solely for call args.
 target triple = "x86_64-unknown-linux-gnu"
