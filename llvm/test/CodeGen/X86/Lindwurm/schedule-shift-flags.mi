@@ -1,0 +1,94 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// A separate comparison clobbers the shift's flags before a successor reads
+// them. Reconstruct TEST of the saved result; do not repeat the tied shift.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+x = import x86
+
+func @shr32_flags_in_successor {
+  ^entry(%s:state, %x:x.rdi, %path:x.rsi, %rsp:x.rsp, %rbx:x.rbx, %rbp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+    %shift:x.gr64<sub_32bit>, %flags:x.eflags = x.SHR32ri [7] %x:x.gr64<sub_32bit>
+    %other:x.eflags = x.TEST32rr %path:x.gr64<sub_32bit>, %path:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %other:x.eflags
+    > ^next %s
+    > ^no %s
+  ^next(%sn:state):
+    x.JCC_1 [$x.not_equal] %flags:x.eflags
+    > ^yes %sn
+    > ^no %sn
+  ^yes(%sy:state):
+    x.RET64
+    > ^exit %sy, %shift, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+  ^no(%sf:state):
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %sf, %zero, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+  ^exit(%se:state, %result:x.rax, %esp:x.rsp, %ebx:x.rbx, %ebp:x.rbp, %e12:x.r12, %e13:x.r13, %e14:x.r14, %e15:x.r15):
+}
+// ```output
+// func @shr32_flags_in_successor scheduled {
+//   ^entry(%s:state, %x:x.rdi, %path:x.rsi, %rsp:x.rsp, %rbx:x.rbx, %rbp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+//     %shift:x.gr64<sub_32bit>, %flags:x.eflags = x.SHR32ri [7] %x:x.gr64<sub_32bit>
+//     %other:x.eflags = x.TEST32rr %path:x.gr64<sub_32bit>, %path:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %other:x.eflags
+//     > ^next %s
+//     > ^no %s
+//   ^next(%sn:state):
+//     %0:x.eflags = x.TEST32rr %shift:x.gr64<sub_32bit>, %shift:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.not_equal] %0:x.eflags
+//     > ^yes %sn
+//     > ^no %sn
+//   ^yes(%sy:state):
+//     x.RET64
+//     > ^exit %sy, %shift, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+//   ^no(%sf:state):
+//     %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %sf, %zero, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+//   ^exit(%se:state, %result:x.rax, %esp:x.rsp, %ebx:x.rbx, %ebp:x.rbp, %e12:x.r12, %e13:x.r13, %e14:x.r14, %e15:x.r15):
+// }
+// ```
+
+func @sar64_flags_in_successor {
+  ^entry(%s:state, %x:x.rdi, %path:x.rsi, %rsp:x.rsp, %rbx:x.rbx, %rbp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+    %shift:x.gr64, %flags:x.eflags = x.SAR64ri [63] %x:x.gr64
+    %other:x.eflags = x.TEST32rr %path:x.gr64<sub_32bit>, %path:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %other:x.eflags
+    > ^next %s
+    > ^no %s
+  ^next(%sn:state):
+    x.JCC_1 [$x.sign] %flags:x.eflags
+    > ^yes %sn
+    > ^no %sn
+  ^yes(%sy:state):
+    x.RET64
+    > ^exit %sy, %shift, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+  ^no(%sf:state):
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %sf, %zero, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+  ^exit(%se:state, %result:x.rax, %esp:x.rsp, %ebx:x.rbx, %ebp:x.rbp, %e12:x.r12, %e13:x.r13, %e14:x.r14, %e15:x.r15):
+}
+// ```output
+// func @sar64_flags_in_successor scheduled {
+//   ^entry(%s:state, %x:x.rdi, %path:x.rsi, %rsp:x.rsp, %rbx:x.rbx, %rbp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+//     %shift:x.gr64, %flags:x.eflags = x.SAR64ri [63] %x:x.gr64
+//     %other:x.eflags = x.TEST32rr %path:x.gr64<sub_32bit>, %path:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %other:x.eflags
+//     > ^next %s
+//     > ^no %s
+//   ^next(%sn:state):
+//     %0:x.eflags = x.TEST64rr %shift:x.gr64, %shift:x.gr64
+//     x.JCC_1 [$x.sign] %0:x.eflags
+//     > ^yes %sn
+//     > ^no %sn
+//   ^yes(%sy:state):
+//     x.RET64
+//     > ^exit %sy, %shift, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+//   ^no(%sf:state):
+//     %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %sf, %zero, %rsp, %rbx, %rbp, %r12, %r13, %r14, %r15
+//   ^exit(%se:state, %result:x.rax, %esp:x.rsp, %ebx:x.rbx, %ebp:x.rbp, %e12:x.r12, %e13:x.r13, %e14:x.r14, %e15:x.r15):
+// }
+// ```

@@ -15,7 +15,10 @@
 
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SetVector.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/CodeGen/Lindwurm/Analysis.h"
 #include "llvm/CodeGen/Lindwurm/MIR.h"
+#include <functional>
 
 namespace llvm::lindwurm {
 
@@ -61,6 +64,169 @@ unsigned breakFalseDependencies(
     function_ref<bool(Operation &Op, unsigned &Reg, unsigned &Preferred)>
         Clearance,
     function_ref<void(Operation &Op, unsigned Reg)> InsertBreak);
+
+// What makes operations equal for common subexpression elimination: those
+// with the same bytes are candidates for merging.
+class CSEKey {
+  SmallString<128> Bytes;
+
+public:
+  void add(uint64_t V) {
+    Bytes.append(reinterpret_cast<const char *>(&V),
+                 reinterpret_cast<const char *>(&V) + sizeof(V));
+  }
+  void addPointer(const void *P) { add(uint64_t(uintptr_t(P))); }
+  void addString(StringRef S) {
+    add(S.size());
+    Bytes += S;
+  }
+  // The opcode, the properties and the constraints of the operands.
+  void addOpcodeAndProperties(const Operation &Op);
+  void clear() { Bytes.clear(); }
+  StringRef str() const { return Bytes; }
+};
+
+class CSEPolicy {
+public:
+  virtual ~CSEPolicy();
+  // Put into Key what Op is equal by; false keeps Op out.
+  virtual bool getKey(const Operation &Op, CSEKey &Key) const = 0;
+  // Make one operation stand for both, redirecting the uses of the other and
+  // removing it; the survivor, or null to decline. Existing was seen first
+  // and is in a block that dominates that of New, or in the same one; New may
+  // survive only in the same one.
+  virtual Operation *merge(Operation &Existing, Operation &New) = 0;
+};
+
+// Equal opcodes, operand values and properties make equal operations; the one
+// seen first stays. Terminators, kept and distinct operations stay out.
+class StructuralCSE : public CSEPolicy {
+public:
+  bool getKey(const Operation &Op, CSEKey &Key) const override;
+  Operation *merge(Operation &Existing, Operation &New) override;
+};
+
+// Let every use of a result of Op read that result of Replacement instead,
+// and remove Op.
+void replaceOperation(Operation &Op, Operation &Replacement);
+
+// Merge the operations that Policy finds equal. Blocks are visited in
+// Preorder, that of the dominator tree, and an operation merges only with an
+// earlier one whose block dominates its own. Reconsider says whether a merge
+// changed its survivor enough to offer it again to the operations of its key
+// that Policy declined before.
+void eliminateCommonSubexpressions(
+    const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy,
+    function_ref<bool(Operation &Survivor)> Reconsider = nullptr);
+
+// Put every operation that is free to move into the block that suits it:
+// hoist each to the deepest definition among its operands, merge common
+// subexpressions with Policy and the block arguments that then hold what
+// another value holds, and sink each to the least frequent block that still
+// dominates its uses. A constant gets a definition for each group of its uses
+// that one definition above would not serve on every path. Operations that
+// nothing reads are removed.
+//
+// Values in the registers of Unspillable cannot cross a block boundary.
+// Reconsider names the operations that CSE offers again once a merge has
+// moved them. LongLatency names the operations that, with what computes from
+// them, stay above the last call before their use where frequencies tie.
+void placeOperations(MIFunction &F, const RegUnits &Unspillable,
+                     CSEPolicy &Policy,
+                     function_ref<bool(const Operation &)> Reconsider,
+                     function_ref<bool(const Operation &)> LongLatency);
+
+// Disjoint whole registers that the same values compete for.
+struct PressureBank {
+  StringRef Name;
+  std::vector<MCPhysReg> Registers;
+
+  // The registers that share a unit with Units, one bit each.
+  uint64_t mask(const RegisterTable &Regs, const RegUnits &Units) const;
+  // The registers a value of this type, or an operand with this constraint,
+  // may be in.
+  uint64_t domain(const RegisterTable &Regs, const Constraint &C) const;
+};
+
+struct ScheduleOptions {
+  // Registers the allocator cannot save, such as a flags register: no value
+  // of one may be live across a write of it or, but for AcrossEdges, into
+  // another block.
+  ArrayRef<MCPhysReg> Unspillable;
+  // Registers the allocator does not assign, such as the stack pointer: their
+  // values pass between blocks, but every read of one comes before the next
+  // definition.
+  ArrayRef<MCPhysReg> SingleRegisters;
+  // Insert in front of Before a cheaper, repeatable computation of the
+  // unspillable result of Original; null, with nothing changed, if there is
+  // none.
+  function_ref<Operation *(Operation &Original, Operation &Before)> Recompute;
+  // Turn the producer of Result into one that can be repeated, in its place,
+  // and redirect the uses of the old results; the new value of Result, or
+  // null with nothing changed.
+  function_ref<Value *(Value &Result)> Prepare;
+  // Let an unspillable value stay live into the block whose only predecessor
+  // defines it, where nothing writes the register in between.
+  bool AcrossEdges = false;
+  // If given, a reader of a loop-carried value that its next value depends on
+  // already stays where the order puts it when reading it first would leave
+  // more values waiting than a bank holds.
+  ArrayRef<PressureBank> CarriedReaderBanks;
+};
+
+// Order the operations of each block of the placed F so that register
+// pressure stays low, with unscheduled operations first and the terminator
+// last, and repair the lifetimes of the unspillable registers.
+void scheduleFunction(MIFunction &F, const ScheduleOptions &Options);
+
+// Whether the target wants Second, which reads a result of First in its
+// block, right behind First: a pair such as a comparison and a branch that
+// the processor fuses.
+using ShouldScheduleAdjacent =
+    function_ref<bool(const Operation &First, const Operation &Second)>;
+// Make First, the first operation of such a pair, read the result of Mover, an
+// instruction between the pair, in place of the value Mover computes it from,
+// where the target can express the same access that way. Returns what undoes
+// it, or null with nothing changed.
+using RebaseRead =
+    function_ref<std::function<void()>(Operation &First, Operation &Mover)>;
+// The pairs of operands of an operation that register allocation may swap.
+using CanCommute =
+    function_ref<void(const Operation &Op,
+                      SmallVectorImpl<std::pair<unsigned, unsigned>> &Swaps)>;
+
+// In the scheduled F, move the first operation of each pair that Policy
+// requests down to the second where no instruction between them reads it and
+// the register demand allows: a bank that fits may fill up, one beyond its
+// capacity keeps its peak, and no loop edge gets a copy.
+void scheduleAdjacent(MIFunction &F, ArrayRef<PressureBank> Banks,
+                      ArrayRef<MCPhysReg> Unspillable,
+                      ShouldScheduleAdjacent Policy,
+                      RebaseRead Rebase = nullptr);
+
+// Reorder the blocks of the scheduled, unallocated F where a bounded search
+// finds an order that needs fewer spills, copies or saved registers without
+// raising the peak demand of a bank above that of the given order and its
+// capacity. Policy, Commute and Rebase may be null.
+void schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
+                      ArrayRef<MCPhysReg> Unspillable,
+                      ShouldScheduleAdjacent Policy, CanCommute Commute,
+                      RebaseRead Rebase);
+
+// Where the reader of the flags of a producer waits for a chain of operations
+// that the producer does not depend on, the producer would issue behind the
+// chain. Move each producer of one of Registers that has no other result in
+// use and touches neither the flags nor memory up past what its first reader
+// in the block depends on, with the operations right in front of it that only
+// feed it. Pairs that Policy wants adjacent stay.
+void hoistFlagProducers(MIFunction &F, ArrayRef<MCPhysReg> Registers,
+                        ShouldScheduleAdjacent Policy);
+
+// Abort unless no write of one of Registers falls into the live range of one
+// of its values, and no value lives into another block but as AcrossEdges
+// allows.
+void checkUnspillableLifetimes(const MIFunction &F,
+                               ArrayRef<MCPhysReg> Registers, bool AcrossEdges);
 
 // Check the invariants of MIR that hold at every stage. Returns the first
 // violation, or an empty string.

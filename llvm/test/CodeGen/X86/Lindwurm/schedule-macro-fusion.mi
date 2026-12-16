@@ -1,0 +1,159 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @list_sum {
+  attributes "target-cpu"="x86-64"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.xmm0, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    %12:x.vr128 = x.V_SET0
+    x.JCC_1 [$x.equal] %11:x.eflags
+    > ^entry_exit.0
+    > ^loop.preheader %0
+  ^entry_exit.0:
+    x.RET64
+    > ^exit %0, %12, %4, %5, %6, %7, %8, %9, %10
+  ^loop.preheader(%13:state):
+    x.JMP_1
+    > ^loop %13, %1, %12
+  ^loop.loopexit(%14:state):
+    x.RET64
+    > ^exit %14, %16, %4, %5, %6, %7, %8, %9, %10
+  ^select.end(%15:state, %16:x.vr128):
+    %17:x.eflags = x.TEST64rr %20:x.gr64, %20:x.gr64
+    %18:state = g.state_join %15:state, %19:state
+    %19:state, %20:x.gr64 = x.MOV64rm [(#1)] %15:state, %22:x.gr64
+    x.JCC_1 [$x.equal] %17:x.eflags
+    > ^loop.loopexit %18
+    > ^select.end_loop
+  ^select.end_loop:
+    x.JMP_1
+    > ^loop %18, %20, %16
+  ^loop(%21:state, %22:x.gr64, %23:x.vr128):
+    %24:state, %25:x.eflags = x.CMP64mr [8(#2)] %21:state, %2:x.gr64, %22:x.gr64
+    %26:state = g.state_join %21:state, %24:state
+    x.JCC_1 [$x.equal] %25:x.eflags
+    > ^select.true %26
+    > ^loop_select.end
+  ^loop_select.end:
+    x.JMP_1
+    > ^select.end %26, %23
+  ^select.true(%27:state) no_edge_hoist:
+    %28:x.vr128 = x.ADDSSrr %23:x.vr128, %3:x.vr128
+    x.JMP_1
+    > ^select.end %27, %28
+  ^exit(%29:state, %30:x.xmm0, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+}
+// ```output
+// func @list_sum scheduled {
+//   attributes "target-cpu"="x86-64"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.xmm0, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.vr128 = x.V_SET0
+//     %12:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+//     x.JCC_1 [$x.equal] %12:x.eflags
+//     > ^entry_exit.0
+//     > ^loop.preheader %0
+//   ^entry_exit.0:
+//     x.RET64
+//     > ^exit %0, %11, %4, %5, %6, %7, %8, %9, %10
+//   ^loop.preheader(%13:state):
+//     x.JMP_1
+//     > ^loop %13, %1, %11
+//   ^loop.loopexit(%14:state):
+//     x.RET64
+//     > ^exit %14, %16, %4, %5, %6, %7, %8, %9, %10
+//   ^select.end(%15:state, %16:x.vr128):
+//     %17:state, %18:x.gr64 = x.MOV64rm [(#1)] %15:state, %22:x.gr64
+//     %19:state = g.state_join %15:state, %17:state
+//     %20:x.eflags = x.TEST64rr %18:x.gr64, %18:x.gr64
+//     x.JCC_1 [$x.equal] %20:x.eflags
+//     > ^loop.loopexit %19
+//     > ^select.end_loop
+//   ^select.end_loop:
+//     x.JMP_1
+//     > ^loop %19, %18, %16
+//   ^loop(%21:state, %22:x.gr64, %23:x.vr128):
+//     %24:state, %25:x.eflags = x.CMP64mr [8(#2)] %21:state, %2:x.gr64, %22:x.gr64
+//     %26:state = g.state_join %21:state, %24:state
+//     x.JCC_1 [$x.equal] %25:x.eflags
+//     > ^select.true %26
+//     > ^loop_select.end
+//   ^loop_select.end:
+//     x.JMP_1
+//     > ^select.end %26, %23
+//   ^select.true(%27:state) no_edge_hoist:
+//     %28:x.vr128 = x.ADDSSrr %23:x.vr128, %3:x.vr128
+//     x.JMP_1
+//     > ^select.end %27, %28
+//   ^exit(%29:state, %30:x.xmm0, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+// }
+// ```
+func @byte_flags {
+  attributes "target-cpu"="x86-64"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %0, %11, %3, %11
+  ^exit.0(%12:state):
+    x.RET64
+    > ^exit %12, %14, %4, %5, %6, %7, %8, %9, %10
+  ^latch(%13:state, %14:x.gr64):
+    %15:x.eflags = x.CMP64rr %2:x.gr64, %16:x.gr64
+    %16:x.gr64 = x.LEA64r [1(#0)] %18:x.gr64
+    x.JCC_1 [$x.equal] %15:x.eflags
+    > ^exit.0 %13
+    > ^latch_loop
+  ^latch_loop:
+    x.JMP_1
+    > ^loop %13, %16, %22, %14
+  ^loop(%17:state, %18:x.gr64, %19:x.gr64, %20:x.gr64):
+    %21:state, %22:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1,#2)] %17:state, %1:x.gr64, %18:x.gr64
+    %23:x.eflags = x.TEST32ri [1] %19:x.gr64<sub_32bit>
+    x.JCC_1 [$x.not_equal] %23:x.eflags
+    > ^yes %21
+    > ^no %21
+  ^yes(%24:state):
+    %25:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %20:x.gr64, %22:x.gr64
+    x.JMP_1
+    > ^latch %24, %25
+  ^no(%26:state):
+    x.JMP_1
+    > ^latch %26, %20
+  ^exit(%27:state, %28:x.rax, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
+}
+// ```output
+// func @byte_flags scheduled {
+//   attributes "target-cpu"="x86-64"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^loop %0, %11, %3, %11
+//   ^exit.0(%12:state):
+//     x.RET64
+//     > ^exit %12, %14, %4, %5, %6, %7, %8, %9, %10
+//   ^latch(%13:state, %14:x.gr64):
+//     %15:x.gr64 = x.LEA64r [1(#0)] %18:x.gr64
+//     %16:x.eflags = x.CMP64rr %2:x.gr64, %15:x.gr64
+//     x.JCC_1 [$x.equal] %16:x.eflags
+//     > ^exit.0 %13
+//     > ^latch_loop
+//   ^latch_loop:
+//     x.JMP_1
+//     > ^loop %13, %15, %22, %14
+//   ^loop(%17:state, %18:x.gr64, %19:x.gr64, %20:x.gr64):
+//     %21:state, %22:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1,#2)] %17:state, %1:x.gr64, %18:x.gr64
+//     %23:x.eflags = x.TEST32ri [1] %19:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.not_equal] %23:x.eflags
+//     > ^yes %21
+//     > ^no %21
+//   ^yes(%24:state):
+//     %25:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %20:x.gr64, %22:x.gr64
+//     x.JMP_1
+//     > ^latch %24, %25
+//   ^no(%26:state):
+//     x.JMP_1
+//     > ^latch %26, %20
+//   ^exit(%27:state, %28:x.rax, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
+// }
+// ```

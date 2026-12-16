@@ -1,0 +1,162 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// Two lanes of an XXH64 round: each loop-carried accumulator is read by the
+// lea that adds its lane's product and passed back after the second
+// multiply. The pressure scheduler keeps each lane together: computing both
+// lanes' rotations first leaves the first rotation live in the register the
+// old accumulator freed when the new one is defined, so the back edge would
+// copy. The constants and the
+// callee-saved values pass through the loop unread and do not count as its
+// pressure.
+// A rotated loop's header compares its counter and computes the next one,
+// which the rest of the loop carries to the back edge. The compare reads
+// the old counter first, though putting the lea in front would fuse the
+// compare with its branch: a fused pair saves a decode, a copy on the back
+// edge costs an instruction every iteration.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @lanes {
+  ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %m1:x.gr64 = x.MOV64ri [11400714785074694791]
+    %m2:x.gr64 = x.MOV64ri [14029467366897019727]
+    %k0:x.gr64 = x.MOV64ri [1609587929392839161]
+    %k1:x.gr64 = x.MOV64ri [9650029242287828579]
+    %k2:x.gr64 = x.MOV64ri [2870177450012600261]
+    x.JMP_1
+    > ^loop %0, %p, %a0, %b0
+  ^loop(%s:state, %q:x.gr64, %a:x.gr64, %b:x.gr64):
+    %s1:state, %ta:x.gr64, %fa:x.eflags = x.IMUL64rm [(#2)] %s:state, %m2:x.gr64, %q:x.gr64
+    %sa:x.gr64 = x.LEA64r [(#0,#1)] %ta:x.gr64, %a:x.gr64
+    %va:x.gr64 = x.RORX64ri [33] %sa:x.gr64
+    %na:x.gr64, %ga:x.eflags = x.IMUL64rr %va:x.gr64, %m1:x.gr64
+    %s2:state, %tb:x.gr64, %fb:x.eflags = x.IMUL64rm [8(#2)] %s:state, %m2:x.gr64, %q:x.gr64
+    %sb:x.gr64 = x.LEA64r [(#0,#1)] %tb:x.gr64, %b:x.gr64
+    %vb:x.gr64 = x.RORX64ri [33] %sb:x.gr64
+    %nb:x.gr64, %gb:x.eflags = x.IMUL64rr %vb:x.gr64, %m1:x.gr64
+    %next:x.gr64 = x.LEA64r [16(#0)] %q:x.gr64
+    %c:x.eflags = x.CMP64rr %next:x.gr64, %end:x.gr64
+    %sj:state = g.state_join %s1:state, %s2:state
+    x.JCC_1 [$x.below] %c:x.eflags
+    > ^loop_loop
+    > ^done %sj
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %sj, %next, %na, %nb
+  ^done(%ds:state):
+    %r0:x.gr64, %r0_flags:x.eflags = x.XOR64rr %va:x.gr64, %vb:x.gr64
+    %r1:x.gr64, %r1_flags:x.eflags = x.XOR64rr %r0:x.gr64, %na:x.gr64
+    %r2:x.gr64, %r2_flags:x.eflags = x.XOR64rr %r1:x.gr64, %nb:x.gr64
+    %r3:x.gr64, %r3_flags:x.eflags = x.XOR64rr %r2:x.gr64, %k0:x.gr64
+    %r4:x.gr64, %r4_flags:x.eflags = x.XOR64rr %r3:x.gr64, %k1:x.gr64
+    %r5:x.gr64, %r5_flags:x.eflags = x.XOR64rr %r4:x.gr64, %k2:x.gr64
+    x.RET64
+    > ^exit %ds, %r5, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%es:state, %ret:x.rax, %e3:x.rsp, %e4:x.rbx, %e5:x.rbp, %e6:x.r12, %e7:x.r13, %e8:x.r14, %e9:x.r15):
+}
+// ```output
+// func @lanes scheduled {
+//   ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
+//     %m2:x.gr64 = x.MOV64ri [14029467366897019727]
+//     %m1:x.gr64 = x.MOV64ri [11400714785074694791]
+//     %k0:x.gr64 = x.MOV64ri [1609587929392839161]
+//     %k1:x.gr64 = x.MOV64ri [9650029242287828579]
+//     %k2:x.gr64 = x.MOV64ri [2870177450012600261]
+//     x.JMP_1
+//     > ^loop %0, %p, %a0, %b0
+//   ^loop(%s:state, %q:x.gr64, %a:x.gr64, %b:x.gr64):
+//     %s1:state, %ta:x.gr64, %fa:x.eflags = x.IMUL64rm [(#2)] %s:state, %m2:x.gr64, %q:x.gr64
+//     %sa:x.gr64 = x.LEA64r [(#0,#1)] %ta:x.gr64, %a:x.gr64
+//     %va:x.gr64 = x.RORX64ri [33] %sa:x.gr64
+//     %na:x.gr64, %ga:x.eflags = x.IMUL64rr %va:x.gr64, %m1:x.gr64
+//     %s2:state, %tb:x.gr64, %fb:x.eflags = x.IMUL64rm [8(#2)] %s:state, %m2:x.gr64, %q:x.gr64
+//     %sb:x.gr64 = x.LEA64r [(#0,#1)] %tb:x.gr64, %b:x.gr64
+//     %vb:x.gr64 = x.RORX64ri [33] %sb:x.gr64
+//     %nb:x.gr64, %gb:x.eflags = x.IMUL64rr %vb:x.gr64, %m1:x.gr64
+//     %sj:state = g.state_join %s1:state, %s2:state
+//     %next:x.gr64 = x.LEA64r [16(#0)] %q:x.gr64
+//     %c:x.eflags = x.CMP64rr %next:x.gr64, %end:x.gr64
+//     x.JCC_1 [$x.below] %c:x.eflags
+//     > ^loop_loop
+//     > ^done %sj
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %sj, %next, %na, %nb
+//   ^done(%ds:state):
+//     %r0:x.gr64, %r0_flags:x.eflags = x.XOR64rr %va:x.gr64, %vb:x.gr64
+//     %r1:x.gr64, %r1_flags:x.eflags = x.XOR64rr %r0:x.gr64, %na:x.gr64
+//     %r2:x.gr64, %r2_flags:x.eflags = x.XOR64rr %r1:x.gr64, %nb:x.gr64
+//     %r3:x.gr64, %r3_flags:x.eflags = x.XOR64rr %r2:x.gr64, %k0:x.gr64
+//     %r4:x.gr64, %r4_flags:x.eflags = x.XOR64rr %r3:x.gr64, %k1:x.gr64
+//     %r5:x.gr64, %r5_flags:x.eflags = x.XOR64rr %r4:x.gr64, %k2:x.gr64
+//     x.RET64
+//     > ^exit %ds, %r5, %1, %2, %3, %4, %5, %6, %7
+//   ^exit(%es:state, %ret:x.rax, %e3:x.rsp, %e4:x.rbx, %e5:x.rbp, %e6:x.r12, %e7:x.r13, %e8:x.r14, %e9:x.r15):
+// }
+// ```
+func @rotated_counter {
+  attributes "target-cpu"="x86-64" "target-features"="+macrofusion"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+    %5:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^head %0, %5
+  ^head(%6:state, %7:x.gr64):
+    %8:x.eflags = x.CMP32rr %7:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %9:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %7:x.gr64
+    x.JCC_1 [$x.less] %8:x.eflags
+    > ^body %6
+    > ^head_exit %6
+  ^head_exit(%10:state):
+    x.RET64
+    > ^exit %10, %9, %4
+  ^body(%11:state):
+    %12:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64
+    x.JCC_1 [$x.equal] %12:x.eflags
+    > ^store %11
+    > ^skip %11
+  ^store(%13:state):
+    %14:state = x.MOV32mr [(#2)] %13:state, %9:x.gr64<sub_32bit>, %2:x.gr64
+    x.JMP_1
+    > ^latch %14
+  ^skip(%15:state):
+    x.JMP_1
+    > ^latch %15
+  ^latch(%16:state):
+    x.JMP_1
+    > ^head %16, %9
+  ^exit(%17:state, %18:x.rax, %19:x.rsp):
+}
+// ```output
+// func @rotated_counter scheduled {
+//   attributes "target-cpu"="x86-64" "target-features"="+macrofusion"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+//     %5:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^head %0, %5
+//   ^head(%6:state, %7:x.gr64):
+//     %8:x.eflags = x.CMP32rr %7:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     %9:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %7:x.gr64
+//     x.JCC_1 [$x.less] %8:x.eflags
+//     > ^body %6
+//     > ^head_exit %6
+//   ^head_exit(%10:state):
+//     x.RET64
+//     > ^exit %10, %9, %4
+//   ^body(%11:state):
+//     %12:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64
+//     x.JCC_1 [$x.equal] %12:x.eflags
+//     > ^store %11
+//     > ^skip %11
+//   ^store(%13:state):
+//     %14:state = x.MOV32mr [(#2)] %13:state, %9:x.gr64<sub_32bit>, %2:x.gr64
+//     x.JMP_1
+//     > ^latch %14
+//   ^skip(%15:state):
+//     x.JMP_1
+//     > ^latch %15
+//   ^latch(%16:state):
+//     x.JMP_1
+//     > ^head %16, %9
+//   ^exit(%17:state, %18:x.rax, %19:x.rsp):
+// }
+// ```

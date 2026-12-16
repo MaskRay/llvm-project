@@ -172,3 +172,66 @@ func @unassigned scheduled registers_assigned {
     > ^exit %0, %2
   ^exit(%4:state, %5:x.rax):
 }
+
+// CHECK: error: {{.*}}: @sibling as read: block ^right: {{.*}}defined in block ^left, which does not dominate the use
+func @sibling {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal] %3:x.eflags
+    > ^left %0
+    > ^right %0
+  ^left(%4:state):
+    %5:x.gr64 = x.LEA64r [1(#0)] %1:x.gr64
+    x.RET64
+    > ^exit %4, %5, %2
+  ^right(%6:state):
+    x.RET64
+    > ^exit %6, %5, %2
+  ^exit(%7:state, %8:x.rax, %9:x.rsp):
+}
+
+// CHECK: error: {{.*}}: @late as read: block ^entry: {{.*}}used before x.LEA64r defines it
+func @late scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = x.LEA64r [1(#0)] %4:x.gr64
+    %4:x.gr64 = x.LEA64r [1(#0)] %1:x.gr64
+    x.RET64
+    > ^exit %0, %3, %2
+  ^exit(%5:state, %6:x.rax, %7:x.rsp):
+}
+
+// A terminator is last, so nothing in its block reads its results, scheduled
+// or not.
+// CHECK: error: {{.*}}: @before_invoke as read: block ^entry: {{.*}}used before x.CALL64pcrel32_INVOKE defines it
+func @before_invoke {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = g.arbitrary [x.gr64]
+    %4:x.gr64 = x.LEA64r [1(#0)] %6:x.gr64
+    %5:state, %6:x.rax = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x1] %0:state, %1:x.rdi
+    > ^done %5
+    > ^pad %5, %3
+  ^done(%7:state):
+    x.RET64
+    > ^exit %7, %4, %2
+  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+    x.RET64
+    > ^exit %8, %9, %2
+  ^exit(%10:state, %11:x.rax, %12:x.rsp):
+}
+
+// CHECK: error: {{.*}}: @invoke_result_on_pad as read: block ^pad: {{.*}}an invoke's results exist only on its normal edge
+func @invoke_result_on_pad {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = g.arbitrary [x.gr64]
+    %5:state, %6:x.rax = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x1] %0:state, %1:x.rdi
+    > ^done %5
+    > ^pad %5, %3
+  ^done(%7:state):
+    x.RET64
+    > ^exit %7, %6, %2
+  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+    %4:x.gr64 = x.LEA64r [1(#0)] %6:x.gr64
+    x.RET64
+    > ^exit %8, %4, %2
+  ^exit(%10:state, %11:x.rax, %12:x.rsp):
+}

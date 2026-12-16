@@ -1,6 +1,6 @@
 // RUN: lindwurm-opt --check --run-pass=x86.false_dependencies.x86_break_false_dependencies %s
 // Unused upper lanes of VEX scalar instructions under AVX-512 (znver4),
-// where allocation may put a value into xmm16 to xmm31 (x86/evex.py): the
+// where allocation may put a value into xmm16 to xmm31: the
 // operand's class admits those only where the instruction takes its EVEX
 // opcode, so a source there gives it that opcode right away, and the MIR
 // after this pass passes the verifier (oggenc's _book_unquantize).

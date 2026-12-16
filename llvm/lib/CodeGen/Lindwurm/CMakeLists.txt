@@ -1,11 +1,16 @@
 add_llvm_component_library(LLVMLindwurm
+  Analysis.cpp
+  CSE.cpp
   FalseDependencies.cpp
   IR.cpp
   Liveness.cpp
   MIR.cpp
   MIRParser.cpp
   MIRPrinter.cpp
+  Placement.cpp
+  Pressure.cpp
   Registers.cpp
+  Scheduler.cpp
   Verifier.cpp
 
   ADDITIONAL_HEADER_DIRS

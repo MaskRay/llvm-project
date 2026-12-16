@@ -1,0 +1,86 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+
+// A scalar pool entry cannot replace the full packed memory read.
+func @scalar_pool_wide_user {
+  constant_pool {
+    @wide_k = private constant float 8.000000e+00, align 4
+  }
+  ^entry(%state:state, %x:x.vr128):
+    %arbitrary:state = g.arbitrary_state
+    %loaded:state, %constant:x.vr128 = x.VMOVSSrm [@wide_k@RIPREL] %arbitrary:state
+    %result:x.vr128 = x.VADDPSrr %x:x.vr128, %constant:x.vr128
+    x.RET64
+    > ^exit %state, %result
+  ^exit(%state_out:state, %result_out:x.xmm0):
+}
+// ```output
+// func @scalar_pool_wide_user {
+//   constant_pool {
+//     @wide_k = private constant float 8.000000e+00, align 4
+//   }
+//   ^entry(%state:state, %x:x.vr128):
+//     %arbitrary:state = g.arbitrary_state
+//     %loaded:state, %constant:x.vr128 = x.VMOVSSrm [@wide_k@RIPREL] %arbitrary:state
+//     %result:x.vr128 = x.VADDPSrr %x:x.vr128, %constant:x.vr128
+//     x.RET64
+//     > ^exit %state, %result
+//   ^exit(%state_out:state, %result_out:x.xmm0):
+// }
+// ```
+
+// Even an immutable symbol's ordered read must stay in the state chain.
+func @scalar_pool_ordered {
+  constant_pool {
+    @ordered_k = private constant double 8.000000e+00, align 8
+  }
+  ^entry(%state:state, %x:x.vr128):
+    %loaded:state, %constant:x.vr128 = x.VMOVSDrm [@ordered_k@RIPREL] %state:state
+    %result:x.vr128 = x.VDIVSDrr %x:x.vr128, %constant:x.vr128
+    x.RET64
+    > ^exit %loaded, %result
+  ^exit(%state_out:state, %result_out:x.xmm0):
+}
+// ```output
+// func @scalar_pool_ordered {
+//   constant_pool {
+//     @ordered_k = private constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%state:state, %x:x.vr128):
+//     %loaded:state, %constant:x.vr128 = x.VMOVSDrm [@ordered_k@RIPREL] %state:state
+//     %result:x.vr128 = x.VDIVSDrr %x:x.vr128, %constant:x.vr128
+//     x.RET64
+//     > ^exit %loaded, %result
+//   ^exit(%state_out:state, %result_out:x.xmm0):
+// }
+// ```
+
+// A one-use scalar whose complete read already sits beside its reader folds.
+func @scalar_pool_local {
+  constant_pool {
+    @local_k = private constant double 8.000000e+00, align 8
+  }
+  ^entry(%state:state, %x:x.vr128):
+    %arbitrary:state = g.arbitrary_state
+    %loaded:state, %constant:x.vr128 = x.VMOVSDrm [@local_k@RIPREL] %arbitrary:state
+    %result:x.vr128 = x.VDIVSDrr %x:x.vr128, %constant:x.vr128
+    x.RET64
+    > ^exit %state, %result
+  ^exit(%state_out:state, %result_out:x.xmm0):
+}
+// ```output
+// func @scalar_pool_local {
+//   constant_pool {
+//     @local_k = private constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%state:state, %x:x.vr128):
+//     %arbitrary:state = g.arbitrary_state
+//     %0:state, %result:x.vr128 = x.VDIVSDrm [@local_k@RIPREL] %arbitrary:state, %x:x.vr128
+//     x.RET64
+//     > ^exit %state, %result
+//   ^exit(%state_out:state, %result_out:x.xmm0):
+// }
+// ```

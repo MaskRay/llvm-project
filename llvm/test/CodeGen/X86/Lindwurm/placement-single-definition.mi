@@ -1,0 +1,187 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// Default placement keeps one definition of 3*a while preserving conditional
+// stores and needed ? 3*a : a returns. duplicate_loop carries the definition
+// and both branch inputs across its loop and subsequent join.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+x = import x86
+// Two alternative demanded paths and two clean paths. A use before the join
+// prevents the computation from simply sinking into the join block.
+func @duplicate_join {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
+    %12:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %1:x.gr64, %1:x.gr64
+    %13:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %13:x.eflags
+    > ^left %0
+    > ^right %0
+  ^join(%14:state):
+    x.RET64
+    > ^exit %14, %12, %5, %6, %7, %8, %9, %10, %11
+  ^clean(%15:state):
+    x.RET64
+    > ^exit %15, %1, %5, %6, %7, %8, %9, %10, %11
+  ^first(%16:state):
+    %17:state = x.MOV32mr [(#2)] %16:state, %12:x.gr64<sub_32bit>, %4:x.gr64
+    x.JMP_1
+    > ^join %17
+  ^second(%18:state):
+    x.JMP_1
+    > ^join %18
+  ^left(%19:state):
+    %20:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %20:x.eflags
+    > ^first %19
+    > ^left_clean
+  ^left_clean:
+    x.JMP_1
+    > ^clean %19
+  ^right(%21:state):
+    %22:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %22:x.eflags
+    > ^second %21
+    > ^right_clean
+  ^right_clean:
+    x.JMP_1
+    > ^clean %21
+  ^exit(%23:state, %24:x.rax, %25:x.rsp, %26:x.rbx, %27:x.rbp, %28:x.r12, %29:x.r13, %30:x.r14, %31:x.r15):
+}
+// ```output
+// func @duplicate_join {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
+//     %12:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+//     %13:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %1:x.gr64, %1:x.gr64
+//     %14:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal] %12:x.eflags
+//     > ^left %0
+//     > ^right %0
+//   ^join(%15:state):
+//     x.RET64
+//     > ^exit %15, %13, %5, %6, %7, %8, %9, %10, %11
+//   ^clean(%16:state):
+//     x.RET64
+//     > ^exit %16, %1, %5, %6, %7, %8, %9, %10, %11
+//   ^first(%17:state):
+//     %18:state = x.MOV32mr [(#2)] %17:state, %13:x.gr64<sub_32bit>, %4:x.gr64
+//     x.JMP_1
+//     > ^join %18
+//   ^second(%19:state):
+//     x.JMP_1
+//     > ^join %19
+//   ^left(%20:state):
+//     x.JCC_1 [$x.not_equal] %14:x.eflags
+//     > ^first %20
+//     > ^left_clean
+//   ^left_clean:
+//     x.JMP_1
+//     > ^clean %20
+//   ^right(%21:state):
+//     x.JCC_1 [$x.not_equal] %14:x.eflags
+//     > ^second %21
+//     > ^right_clean
+//   ^right_clean:
+//     x.JMP_1
+//     > ^clean %21
+//   ^exit(%22:state, %23:x.rax, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
+// }
+// ```
+// The first demand is in a loop. Its copy belongs in the preheader, and the
+// loop exit must carry that definition to the later demand without repeating it.
+func @duplicate_loop {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
+    %13:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %1:x.gr64, %1:x.gr64
+    %14:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %14:x.eflags
+    > ^left %0
+    > ^right %0
+  ^join(%15:state):
+    x.RET64
+    > ^exit %15, %13, %6, %7, %8, %9, %10, %11, %12
+  ^clean(%16:state):
+    x.RET64
+    > ^exit %16, %1, %6, %7, %8, %9, %10, %11, %12
+  ^second(%17:state):
+    x.JMP_1
+    > ^join %17
+  ^loop.loopexit(%18:state):
+    x.JMP_1
+    > ^join %18
+  ^left(%19:state):
+    %20:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %20:x.eflags
+    > ^preheader %19
+    > ^left_clean
+  ^left_clean:
+    x.JMP_1
+    > ^clean %19
+  ^preheader(%21:state):
+    x.JMP_1
+    > ^loop %21, %5
+  ^right(%22:state):
+    %23:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal] %23:x.eflags
+    > ^second %22
+    > ^right_clean
+  ^right_clean:
+    x.JMP_1
+    > ^clean %22
+  ^loop(%24:state, %25:x.gr64):
+    %26:x.gr64<sub_32bit>, %27:x.eflags = x.ADD32ri [4294967295] %25:x.gr64<sub_32bit>
+    %28:state = x.MOV32mr [(#2)] %24:state, %13:x.gr64<sub_32bit>, %4:x.gr64
+    x.JCC_1 [$x.equal] %27:x.eflags
+    > ^loop.loopexit %28
+    > ^loop_loop
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %28, %26
+  ^exit(%29:state, %30:x.rax, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+}
+// ```output
+// func @duplicate_loop {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
+//     %13:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+//     %14:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %1:x.gr64, %1:x.gr64
+//     %15:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal] %13:x.eflags
+//     > ^left %0
+//     > ^right %0
+//   ^join(%16:state):
+//     x.RET64
+//     > ^exit %16, %14, %6, %7, %8, %9, %10, %11, %12
+//   ^clean(%17:state):
+//     x.RET64
+//     > ^exit %17, %1, %6, %7, %8, %9, %10, %11, %12
+//   ^second(%18:state):
+//     x.JMP_1
+//     > ^join %18
+//   ^loop.loopexit(%19:state):
+//     x.JMP_1
+//     > ^join %19
+//   ^left(%20:state):
+//     x.JCC_1 [$x.not_equal] %15:x.eflags
+//     > ^preheader %20
+//     > ^left_clean
+//   ^left_clean:
+//     x.JMP_1
+//     > ^clean %20
+//   ^preheader(%21:state):
+//     x.JMP_1
+//     > ^loop %21, %5
+//   ^right(%22:state):
+//     x.JCC_1 [$x.not_equal] %15:x.eflags
+//     > ^second %22
+//     > ^right_clean
+//   ^right_clean:
+//     x.JMP_1
+//     > ^clean %22
+//   ^loop(%23:state, %24:x.gr64):
+//     %25:state = x.MOV32mr [(#2)] %23:state, %14:x.gr64<sub_32bit>, %4:x.gr64
+//     %26:x.gr64<sub_32bit>, %27:x.eflags = x.ADD32ri [4294967295] %24:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %27:x.eflags
+//     > ^loop.loopexit %25
+//     > ^loop_loop
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %25, %26
+//   ^exit(%28:state, %29:x.rax, %30:x.rsp, %31:x.rbx, %32:x.rbp, %33:x.r12, %34:x.r13, %35:x.r14, %36:x.r15):
+// }
+// ```

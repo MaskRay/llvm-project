@@ -76,7 +76,7 @@ bool lindwurm::parseRelocation(StringRef Name, Relocation &R) {
 Target::~Target() = default;
 
 Block &MIFunction::createBlock(StringRef Name) {
-  auto *B = new (Alloc) Block(*this);
+  auto *B = new (Alloc) Block(*this, NumBlockNumbers++);
   std::string Unique = Name.str();
   if (BlockNames.count(Unique)) {
     unsigned &Suffix = BlockNameSuffixes[Name];
@@ -95,6 +95,16 @@ Operation &MIFunction::createOperation(const OperationName &Name) {
     std::uninitialized_default_construct_n(Op->Props, N);
   }
   return *Op;
+}
+
+Operation &MIFunction::cloneOperation(const Operation &Op) {
+  Operation &Clone = createOperation(*Op.Name);
+  std::copy_n(Op.Props, Op.Name->Fields.size(), Clone.Props);
+  for (Operand *O : Op.Operands)
+    Clone.addOperand(O->C, O->get());
+  for (Value *R : Op.Results)
+    Clone.addResult(R->Type);
+  return Clone;
 }
 
 StackObject &MIFunction::createStackObject(uint64_t Size, uint64_t Alignment) {
@@ -179,6 +189,24 @@ bool lindwurm::isArbitrary(const Value *V) {
     return false;
   return Def->Name == &GenericOp::ArbitraryState ||
          (Def->Name == &GenericOp::Arbitrary && isUncommitted(*V));
+}
+
+RegUnits lindwurm::getClobberedUnits(const Operation &Op,
+                                     const RegisterTable &Regs) {
+  RegUnits Units;
+  for (const Value *R : Op.Results)
+    if (R->Type.Kind == Constraint::FixedReg)
+      Units |= Regs.getUnits(R->Type.Reg);
+  ArrayRef<PropertyField> Fields = Op.Name->Fields;
+  for (unsigned I = 0, E = Fields.size(); I != E; ++I)
+    if (Fields[I].Kind == PropertyKind::Clobbers)
+      Units |= Op.Props[I].Units;
+  return Units;
+}
+
+bool lindwurm::isDispatchBlock(const Block &B) {
+  return !B.Operations.empty() &&
+         B.Operations.back()->Name == &GenericOp::AbnormalDispatch;
 }
 
 namespace {
@@ -270,4 +298,17 @@ lindwurm::printedOperations(const MIFunction &F) {
   for (Block *B : F.Blocks)
     Order.emplace_back(B->Operations.begin(), B->Operations.end());
   return Order;
+}
+
+void lindwurm::sortIntoDefinitionOrder(MIFunction &F) {
+  std::vector<std::vector<Operation *>> Order = definitionOrder(F);
+  for (unsigned I = 0, E = F.Blocks.size(); I != E; ++I) {
+    assert(Order[I].size() == F.Blocks[I]->Operations.size());
+    std::copy(Order[I].begin(), Order[I].end(),
+              F.Blocks[I]->Operations.begin());
+    F.Blocks[I]->Ins.clear();
+  }
+  for (Block *B : F.Blocks)
+    for (BlockEdge *Edge : B->Outs)
+      Edge->Dest->Ins.push_back(F.Alloc, Edge);
 }

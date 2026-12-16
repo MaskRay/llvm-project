@@ -1,0 +1,562 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare double @touch(double)
+declare float @touch_float(float)
+@shared_quotient = internal global double 0.000000e+00
+declare double @pool_calls(i32) #0
+declare float @pool_calls_float(i32) #0
+declare double @pool_no_calls(i32) #0
+declare double @pool_shared(i32) #0
+declare double @pool_left_sub(i32) #0
+declare double @pool_local(double) #0
+declare double @pool_sse(i32) #1
+attributes #0 = { "target-features"="+avx" }
+attributes #1 = { "target-features"="-avx" }
+}
+g = import generic
+x = import x86
+func @pool_calls {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_calls.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
+    @const.pool_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %11:state, %12:x.vr128 = x.VMOVSDrm [@const.pool_calls.f64.3ff0000000000000@RIPREL] %13:state
+    %13:state = g.arbitrary_state
+    %14:state, %15:x.vr128 = x.VMOVSDrm [@const.pool_calls.f64.4020000000000000@RIPREL] %13:state
+    %16:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %17:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^outer %0, %16, %17
+  ^done(%19:state):
+    x.RET64
+    > ^exit %19, %24, %2, %3, %4, %5, %6, %7, %8
+  ^inner(%20:state, %21:x.gr64, %22:x.vr128, %23:x.vr128):
+    %24:x.vr128 = x.VADDSDrr %23:x.vr128, %26:x.vr128
+    %25:state, %26:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %20:state, %28:x.xmm0, %9:state
+    %27:x.eflags = x.CMP32ri [2] %29:x.gr64<sub_32bit>
+    %28:x.vr128 = x.VDIVSDrr %31:x.vr128, %15:x.vr128
+    %29:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %21:x.gr64
+    %30:x.vr128 = x.VADDSDrr %22:x.vr128, %12:x.vr128
+    %31:x.vr128 = x.VADDSDrr %38:x.vr128, %22:x.vr128
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %27:x.eflags
+    > ^inner_inner
+    > ^row_done %25
+  ^inner_inner:
+    x.JMP_1
+    > ^inner %25, %29, %30, %24
+  ^row_done(%32:state):
+    %33:x.eflags = x.CMP32rr %36:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %34:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %36:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %33:x.eflags
+    > ^row_done_outer
+    > ^done %32
+  ^row_done_outer:
+    x.JMP_1
+    > ^outer %32, %34, %24
+  ^outer(%35:state, %36:x.gr64, %37:x.vr128):
+    %38:x.vr128 = x.VDIVSDrr %39:x.vr128, %15:x.vr128
+    %arb18_1:x.vr128 = g.arbitrary [x.vr128]
+    %39:x.vr128 = x.VCVTSI2SDrr %arb18_1:x.vr128, %36:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^inner %35, %10, %12, %37
+  ^exit(%40:state, %41:x.xmm0, %42:x.rsp, %43:x.rbx, %44:x.rbp, %45:x.r12, %46:x.r13, %47:x.r14, %48:x.r15):
+}
+// ```output
+// func @pool_calls {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_calls.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
+//     @const.pool_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:state, %14:x.vr128 = x.VMOVSDrm [@const.pool_calls.f64.3ff0000000000000@RIPREL] %12:state
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^outer %0, %9, %10
+//   ^done(%16:state):
+//     x.RET64
+//     > ^exit %16, %26, %2, %3, %4, %5, %6, %7, %8
+//   ^inner(%17:state, %18:x.gr64, %19:x.vr128, %20:x.vr128):
+//     %21:x.vr128 = x.VADDSDrr %38:x.vr128, %19:x.vr128
+//     %22:state, %23:x.vr128 = x.VDIVSDrm [@const.pool_calls.f64.4020000000000000@RIPREL] %12:state, %21:x.vr128
+//     %24:state, %25:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %23:x.xmm0, %11:state
+//     %26:x.vr128 = x.VADDSDrr %20:x.vr128, %25:x.vr128
+//     %27:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %18:x.gr64
+//     %28:x.eflags = x.CMP32ri [2] %27:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %28:x.eflags
+//     > ^inner_inner
+//     > ^row_done %24
+//   ^inner_inner:
+//     %29:x.vr128 = x.VADDSDrr %19:x.vr128, %14:x.vr128
+//     x.JMP_1
+//     > ^inner %24, %27, %29, %26
+//   ^row_done(%30:state):
+//     %31:x.eflags = x.CMP32rr %34:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %31:x.eflags
+//     > ^row_done_outer
+//     > ^done %30
+//   ^row_done_outer:
+//     %32:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %34:x.gr64
+//     x.JMP_1
+//     > ^outer %30, %32, %26
+//   ^outer(%33:state, %34:x.gr64, %35:x.vr128):
+//     %arb18_1:x.vr128 = g.arbitrary [x.vr128]
+//     %36:x.vr128 = x.VCVTSI2SDrr %arb18_1:x.vr128, %34:x.gr64<sub_32bit>
+//     %37:state, %38:x.vr128 = x.VDIVSDrm [@const.pool_calls.f64.4020000000000000@RIPREL] %12:state, %36:x.vr128
+//     x.JMP_1
+//     > ^inner %33, %15, %14, %35
+//   ^exit(%39:state, %40:x.xmm0, %41:x.rsp, %42:x.rbx, %43:x.rbp, %44:x.r12, %45:x.r13, %46:x.r14, %47:x.r15):
+// }
+// ```
+func @pool_calls_float {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_calls_float.f32.41000000 = private unnamed_addr constant float 8.000000e+00, align 4
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %11:state, %12:x.vr128 = x.VMOVSSrm [@const.pool_calls_float.f32.41000000@RIPREL] %13:state
+    %13:state = g.arbitrary_state
+    %14:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %15:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^outer %0, %14, %15
+  ^done(%17:state):
+    x.RET64
+    > ^exit %17, %21, %2, %3, %4, %5, %6, %7, %8
+  ^inner(%18:state, %19:x.gr64, %20:x.vr128):
+    %21:x.vr128 = x.VADDSSrr %20:x.vr128, %23:x.vr128
+    %22:state, %23:x.xmm0 = x.CALL64pcrel32 [@touch_float@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %18:state, %25:x.xmm0, %9:state
+    %24:x.eflags = x.CMP32ri [2] %26:x.gr64<sub_32bit>
+    %25:x.vr128 = x.VDIVSSrr %27:x.vr128, %12:x.vr128
+    %26:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %19:x.gr64
+    %27:x.vr128 = x.VADDSSrr %36:x.vr128, %28:x.vr128
+    %arb16_1:x.vr128 = g.arbitrary [x.vr128]
+    %28:x.vr128 = x.VCVTSI2SSrr %arb16_1:x.vr128, %29:x.gr64<sub_32bit>
+    %29:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %19:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %24:x.eflags
+    > ^inner_inner
+    > ^row_done %22
+  ^inner_inner:
+    x.JMP_1
+    > ^inner %22, %26, %21
+  ^row_done(%30:state):
+    %31:x.eflags = x.CMP32rr %34:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %32:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %34:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %31:x.eflags
+    > ^row_done_outer
+    > ^done %30
+  ^row_done_outer:
+    x.JMP_1
+    > ^outer %30, %32, %21
+  ^outer(%33:state, %34:x.gr64, %35:x.vr128):
+    %36:x.vr128 = x.VDIVSSrr %37:x.vr128, %12:x.vr128
+    %arb16_2:x.vr128 = g.arbitrary [x.vr128]
+    %37:x.vr128 = x.VCVTSI2SSrr %arb16_2:x.vr128, %34:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^inner %33, %10, %35
+  ^exit(%38:state, %39:x.xmm0, %40:x.rsp, %41:x.rbx, %42:x.rbp, %43:x.r12, %44:x.r13, %45:x.r14, %46:x.r15):
+}
+// ```output
+// func @pool_calls_float {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_calls_float.f32.41000000 = private unnamed_addr constant float 8.000000e+00, align 4
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^outer %0, %9, %10
+//   ^done(%14:state):
+//     x.RET64
+//     > ^exit %14, %25, %2, %3, %4, %5, %6, %7, %8
+//   ^inner(%15:state, %16:x.gr64, %17:x.vr128):
+//     %arb16_1:x.vr128 = g.arbitrary [x.vr128]
+//     %18:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %16:x.gr64
+//     %19:x.vr128 = x.VCVTSI2SSrr %arb16_1:x.vr128, %18:x.gr64<sub_32bit>
+//     %20:x.vr128 = x.VADDSSrr %35:x.vr128, %19:x.vr128
+//     %21:state, %22:x.vr128 = x.VDIVSSrm [@const.pool_calls_float.f32.41000000@RIPREL] %12:state, %20:x.vr128
+//     %23:state, %24:x.xmm0 = x.CALL64pcrel32 [@touch_float@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %15:state, %22:x.xmm0, %11:state
+//     %25:x.vr128 = x.VADDSSrr %17:x.vr128, %24:x.vr128
+//     %26:x.eflags = x.CMP32ri [2] %18:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %26:x.eflags
+//     > ^inner_inner
+//     > ^row_done %23
+//   ^inner_inner:
+//     x.JMP_1
+//     > ^inner %23, %18, %25
+//   ^row_done(%27:state):
+//     %28:x.eflags = x.CMP32rr %31:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %28:x.eflags
+//     > ^row_done_outer
+//     > ^done %27
+//   ^row_done_outer:
+//     %29:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %31:x.gr64
+//     x.JMP_1
+//     > ^outer %27, %29, %25
+//   ^outer(%30:state, %31:x.gr64, %32:x.vr128):
+//     %arb16_2:x.vr128 = g.arbitrary [x.vr128]
+//     %33:x.vr128 = x.VCVTSI2SSrr %arb16_2:x.vr128, %31:x.gr64<sub_32bit>
+//     %34:state, %35:x.vr128 = x.VDIVSSrm [@const.pool_calls_float.f32.41000000@RIPREL] %12:state, %33:x.vr128
+//     x.JMP_1
+//     > ^inner %30, %13, %32
+//   ^exit(%36:state, %37:x.xmm0, %38:x.rsp, %39:x.rbx, %40:x.rbp, %41:x.r12, %42:x.r13, %43:x.r14, %44:x.r15):
+// }
+// ```
+func @pool_no_calls {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_no_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state, %10:x.vr128 = x.VMOVSDrm [@const.pool_no_calls.f64.4020000000000000@RIPREL] %11:state
+    %11:state = g.arbitrary_state
+    %12:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %13:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^loop %0, %12, %13
+  ^done(%15:state):
+    x.RET64
+    > ^exit %15, %17, %2, %3, %4, %5, %6, %7, %8
+  ^body(%16:state):
+    %17:x.vr128 = x.VADDSDrr %23:x.vr128, %19:x.vr128
+    %18:x.eflags = x.CMP32rr %20:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %19:x.vr128 = x.VDIVSDrr %24:x.vr128, %10:x.vr128
+    %20:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %22:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %18:x.eflags
+    > ^body_loop
+    > ^done %16
+  ^body_loop:
+    x.JMP_1
+    > ^loop %16, %20, %17
+  ^loop(%21:state, %22:x.gr64, %23:x.vr128):
+    %24:x.vr128 = x.VDIVSDrr %25:x.vr128, %10:x.vr128
+    %arb14_1:x.vr128 = g.arbitrary [x.vr128]
+    %25:x.vr128 = x.VCVTSI2SDrr %arb14_1:x.vr128, %26:x.gr64<sub_32bit>
+    %26:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %22:x.gr64
+    x.JMP_1
+    > ^body %21
+  ^exit(%27:state, %28:x.xmm0, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
+}
+// ```output
+// func @pool_no_calls {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_no_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.arbitrary_state
+//     %12:state, %13:x.vr128 = x.VMOVSDrm [@const.pool_no_calls.f64.4020000000000000@RIPREL] %11:state
+//     x.JMP_1
+//     > ^loop %0, %9, %10
+//   ^done(%14:state):
+//     x.RET64
+//     > ^exit %14, %20, %2, %3, %4, %5, %6, %7, %8
+//   ^body(%15:state):
+//     %arb14_1:x.vr128 = g.arbitrary [x.vr128]
+//     %16:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %23:x.gr64
+//     %17:x.vr128 = x.VCVTSI2SDrr %arb14_1:x.vr128, %16:x.gr64<sub_32bit>
+//     %18:x.vr128 = x.VDIVSDrr %17:x.vr128, %13:x.vr128
+//     %19:x.vr128 = x.VDIVSDrr %18:x.vr128, %13:x.vr128
+//     %20:x.vr128 = x.VADDSDrr %24:x.vr128, %19:x.vr128
+//     %21:x.eflags = x.CMP32rr %16:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %21:x.eflags
+//     > ^body_loop
+//     > ^done %15
+//   ^body_loop:
+//     x.JMP_1
+//     > ^loop %15, %16, %20
+//   ^loop(%22:state, %23:x.gr64, %24:x.vr128):
+//     x.JMP_1
+//     > ^body %22
+//   ^exit(%25:state, %26:x.xmm0, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+// }
+// ```
+func @pool_shared {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_shared.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %11:x.vr128 = x.V_SET0
+    %12:state, %13:x.vr128 = x.VMOVSDrm [@const.pool_shared.f64.4020000000000000@RIPREL] %14:state
+    %14:state = g.arbitrary_state
+    x.JMP_1
+    > ^loop %0, %10, %11
+  ^done(%16:state):
+    x.RET64
+    > ^exit %16, %20, %2, %3, %4, %5, %6, %7, %8
+  ^loop(%17:state, %18:x.gr64, %19:x.vr128):
+    %20:x.vr128 = x.VADDSDrr %19:x.vr128, %23:x.vr128
+    %21:x.eflags = x.CMP32rr %24:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %22:state, %23:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %25:x.xmm0, %9:state
+    %24:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %18:x.gr64
+    %25:x.vr128 = x.VADDSDrr %26:x.vr128, %13:x.vr128
+    %26:x.vr128 = x.VDIVSDrr %27:x.vr128, %13:x.vr128
+    %arb15_1:x.vr128 = g.arbitrary [x.vr128]
+    %27:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %28:x.gr64<sub_32bit>
+    %28:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %18:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %21:x.eflags
+    > ^loop_loop
+    > ^done %22
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %22, %24, %20
+  ^exit(%29:state, %30:x.xmm0, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+}
+// ```output
+// func @pool_shared {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_shared.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:state, %14:x.vr128 = x.VMOVSDrm [@const.pool_shared.f64.4020000000000000@RIPREL] %12:state
+//     x.JMP_1
+//     > ^loop %0, %9, %10
+//   ^done(%15:state):
+//     x.RET64
+//     > ^exit %15, %25, %2, %3, %4, %5, %6, %7, %8
+//   ^loop(%16:state, %17:x.gr64, %18:x.vr128):
+//     %arb15_1:x.vr128 = g.arbitrary [x.vr128]
+//     %19:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %17:x.gr64
+//     %20:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %19:x.gr64<sub_32bit>
+//     %21:x.vr128 = x.VDIVSDrr %20:x.vr128, %14:x.vr128
+//     %22:x.vr128 = x.VADDSDrr %21:x.vr128, %14:x.vr128
+//     %23:state, %24:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %16:state, %22:x.xmm0, %11:state
+//     %25:x.vr128 = x.VADDSDrr %18:x.vr128, %24:x.vr128
+//     %26:x.eflags = x.CMP32rr %19:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %26:x.eflags
+//     > ^loop_loop
+//     > ^done %23
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %23, %19, %25
+//   ^exit(%27:state, %28:x.xmm0, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
+// }
+// ```
+func @pool_left_sub {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_left_sub.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.vr128 = x.VMOVSDrm [@const.pool_left_sub.f64.4020000000000000@RIPREL] %12:state
+    %12:state = g.arbitrary_state
+    %13:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %14:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^outer %0, %13, %14
+  ^done(%16:state):
+    x.RET64
+    > ^exit %16, %18, %2, %3, %4, %5, %6, %7, %8
+  ^inner(%17:state):
+    %18:x.vr128 = x.VADDSDrr %26:x.vr128, %21:x.vr128
+    %19:x.eflags = x.CMP32rr %22:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %20:state, %21:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %23:x.xmm0, %9:state
+    %22:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %25:x.gr64
+    %23:x.vr128 = x.VSUBSDrr %11:x.vr128, %27:x.vr128
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %19:x.eflags
+    > ^inner_outer
+    > ^done %20
+  ^inner_outer:
+    x.JMP_1
+    > ^outer %20, %22, %18
+  ^outer(%24:state, %25:x.gr64, %26:x.vr128):
+    %27:x.vr128 = x.VDIVSDrr %28:x.vr128, %11:x.vr128
+    %arb15_1:x.vr128 = g.arbitrary [x.vr128]
+    %28:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %29:x.gr64<sub_32bit>
+    %29:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %25:x.gr64
+    %30:state = x.VMOVSDmr [@shared_quotient@RIPREL] %24:state, %27:x.vr128
+    x.JMP_1
+    > ^inner %30
+  ^exit(%31:state, %32:x.xmm0, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
+}
+// ```output
+// func @pool_left_sub {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_left_sub.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:state, %14:x.vr128 = x.VMOVSDrm [@const.pool_left_sub.f64.4020000000000000@RIPREL] %12:state
+//     x.JMP_1
+//     > ^outer %0, %9, %10
+//   ^done(%15:state):
+//     x.RET64
+//     > ^exit %15, %19, %2, %3, %4, %5, %6, %7, %8
+//   ^inner(%16:state):
+//     %17:state, %18:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %16:state, %27:x.xmm0, %11:state
+//     %19:x.vr128 = x.VADDSDrr %23:x.vr128, %18:x.vr128
+//     %20:x.eflags = x.CMP32rr %24:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %20:x.eflags
+//     > ^inner_outer
+//     > ^done %17
+//   ^inner_outer:
+//     x.JMP_1
+//     > ^outer %17, %24, %19
+//   ^outer(%21:state, %22:x.gr64, %23:x.vr128):
+//     %arb15_1:x.vr128 = g.arbitrary [x.vr128]
+//     %24:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %22:x.gr64
+//     %25:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %24:x.gr64<sub_32bit>
+//     %26:x.vr128 = x.VDIVSDrr %25:x.vr128, %14:x.vr128
+//     %27:x.vr128 = x.VSUBSDrr %14:x.vr128, %26:x.vr128
+//     %28:state = x.VMOVSDmr [@shared_quotient@RIPREL] %21:state, %26:x.vr128
+//     x.JMP_1
+//     > ^inner %28
+//   ^exit(%29:state, %30:x.xmm0, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+// }
+// ```
+func @pool_local {
+  attributes "target-features"="+avx"
+  constant_pool {
+    @const.pool_local.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state, %10:x.vr128 = x.VDIVSDrm [@const.pool_local.f64.4020000000000000@RIPREL] %11:state, %1:x.vr128
+    %11:state = g.arbitrary_state
+    x.RET64
+    > ^exit %0, %10, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%12:state, %13:x.xmm0, %14:x.rsp, %15:x.rbx, %16:x.rbp, %17:x.r12, %18:x.r13, %19:x.r14, %20:x.r15):
+}
+// ```output
+// func @pool_local {
+//   attributes "target-features"="+avx"
+//   constant_pool {
+//     @const.pool_local.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.arbitrary_state
+//     %10:state, %11:x.vr128 = x.VDIVSDrm [@const.pool_local.f64.4020000000000000@RIPREL] %9:state, %1:x.vr128
+//     x.RET64
+//     > ^exit %0, %11, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%12:state, %13:x.xmm0, %14:x.rsp, %15:x.rbx, %16:x.rbp, %17:x.r12, %18:x.r13, %19:x.r14, %20:x.r15):
+// }
+// ```
+func @pool_sse {
+  attributes "target-features"="-avx"
+  constant_pool {
+    @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
+    @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %11:state, %12:x.vr128 = x.MOVSDrm [@const.pool_sse.f64.3ff0000000000000@RIPREL] %13:state
+    %13:state = g.arbitrary_state
+    %14:state, %15:x.vr128 = x.MOVSDrm [@const.pool_sse.f64.4020000000000000@RIPREL] %13:state
+    %16:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %17:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^outer %0, %16, %17
+  ^done(%18:state):
+    x.RET64
+    > ^exit %18, %23, %2, %3, %4, %5, %6, %7, %8
+  ^inner(%19:state, %20:x.gr64, %21:x.vr128, %22:x.vr128):
+    %23:x.vr128 = x.ADDSDrr %22:x.vr128, %25:x.vr128
+    %24:state, %25:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %19:state, %27:x.xmm0, %9:state
+    %26:x.eflags = x.CMP32ri [2] %28:x.gr64<sub_32bit>
+    %27:x.vr128 = x.DIVSDrr %30:x.vr128, %15:x.vr128
+    %28:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %20:x.gr64
+    %29:x.vr128 = x.ADDSDrr %21:x.vr128, %12:x.vr128
+    %30:x.vr128 = x.ADDSDrr %37:x.vr128, %21:x.vr128
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %26:x.eflags
+    > ^inner_inner
+    > ^row_done %24
+  ^inner_inner:
+    x.JMP_1
+    > ^inner %24, %28, %29, %23
+  ^row_done(%31:state):
+    %32:x.eflags = x.CMP32rr %35:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    %33:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %35:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %32:x.eflags
+    > ^row_done_outer
+    > ^done %31
+  ^row_done_outer:
+    x.JMP_1
+    > ^outer %31, %33, %23
+  ^outer(%34:state, %35:x.gr64, %36:x.vr128):
+    %37:x.vr128 = x.DIVSDrr %38:x.vr128, %15:x.vr128
+    %38:x.vr128 = x.CVTSI2SDrr %35:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^inner %34, %10, %12, %36
+  ^exit(%39:state, %40:x.xmm0, %41:x.rsp, %42:x.rbx, %43:x.rbp, %44:x.r12, %45:x.r13, %46:x.r14, %47:x.r15):
+}
+// ```output
+// func @pool_sse {
+//   attributes "target-features"="-avx"
+//   constant_pool {
+//     @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
+//     @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     %10:x.vr128 = x.V_SET0
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:state, %14:x.vr128 = x.MOVSDrm [@const.pool_sse.f64.3ff0000000000000@RIPREL] %12:state
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^outer %0, %9, %10
+//   ^done(%16:state):
+//     x.RET64
+//     > ^exit %16, %26, %2, %3, %4, %5, %6, %7, %8
+//   ^inner(%17:state, %18:x.gr64, %19:x.vr128, %20:x.vr128):
+//     %21:x.vr128 = x.ADDSDrr %38:x.vr128, %19:x.vr128
+//     %22:state, %23:x.vr128 = x.DIVSDrm [@const.pool_sse.f64.4020000000000000@RIPREL] %12:state, %21:x.vr128
+//     %24:state, %25:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %23:x.xmm0, %11:state
+//     %26:x.vr128 = x.ADDSDrr %20:x.vr128, %25:x.vr128
+//     %27:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %18:x.gr64
+//     %28:x.eflags = x.CMP32ri [2] %27:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %28:x.eflags
+//     > ^inner_inner
+//     > ^row_done %24
+//   ^inner_inner:
+//     %29:x.vr128 = x.ADDSDrr %19:x.vr128, %14:x.vr128
+//     x.JMP_1
+//     > ^inner %24, %27, %29, %26
+//   ^row_done(%30:state):
+//     %31:x.eflags = x.CMP32rr %34:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %31:x.eflags
+//     > ^row_done_outer
+//     > ^done %30
+//   ^row_done_outer:
+//     %32:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %34:x.gr64
+//     x.JMP_1
+//     > ^outer %30, %32, %26
+//   ^outer(%33:state, %34:x.gr64, %35:x.vr128):
+//     %36:x.vr128 = x.CVTSI2SDrr %34:x.gr64<sub_32bit>
+//     %37:state, %38:x.vr128 = x.DIVSDrm [@const.pool_sse.f64.4020000000000000@RIPREL] %12:state, %36:x.vr128
+//     x.JMP_1
+//     > ^inner %33, %15, %14, %35
+//   ^exit(%39:state, %40:x.xmm0, %41:x.rsp, %42:x.rbx, %43:x.rbp, %44:x.r12, %45:x.r13, %46:x.r14, %47:x.r15):
+// }
+// ```

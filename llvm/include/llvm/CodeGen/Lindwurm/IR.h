@@ -20,11 +20,14 @@
 #define LLVM_CODEGEN_LINDWURM_IR_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/ADT/iterator.h"
 #include "llvm/ADT/iterator_range.h"
 #include "llvm/CodeGen/Lindwurm/Registers.h"
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/Casting.h"
+#include "llvm/Support/raw_ostream.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -81,6 +84,13 @@ public:
     Data[I] = V;
     ++Size;
   }
+  void erase(unsigned I) {
+    assert(I < Size);
+    std::memmove(static_cast<void *>(Data + I), Data + I + 1,
+                 (Size - I - 1) * sizeof(T));
+    --Size;
+  }
+  void clear() { Size = 0; }
 };
 
 // What a value is, or what an operand requires of the value it reads.
@@ -177,20 +187,30 @@ public:
   Value(ValueProducer *Owner, unsigned Number, Constraint Type)
       : Owner(Owner), Number(Number), Type(Type) {}
 
-  class use_iterator {
+  class use_iterator
+      : public iterator_facade_base<use_iterator, std::forward_iterator_tag,
+                                    Operand> {
     Operand *O;
 
   public:
-    explicit use_iterator(Operand *O) : O(O) {}
+    explicit use_iterator(Operand *O = nullptr) : O(O) {}
     Operand &operator*() const { return *O; }
     inline use_iterator &operator++();
-    bool operator!=(const use_iterator &RHS) const { return O != RHS.O; }
+    use_iterator operator++(int) {
+      use_iterator Copy = *this;
+      ++*this;
+      return Copy;
+    }
+    bool operator==(const use_iterator &RHS) const { return O == RHS.O; }
   };
   iterator_range<use_iterator> uses() const {
     return {use_iterator(UseHead), use_iterator(nullptr)};
   }
   bool hasUses() const { return NumUses != 0; }
+  unsigned getNumUses() const { return NumUses; }
   Operand *getSingleUse() const { return NumUses == 1 ? UseHead : nullptr; }
+  // Have every use read New instead; they follow the uses New has.
+  void replaceAllUsesWith(Value &New);
 
   // The defining operation, or null for a block argument.
   inline Operation *getDefiningOperation() const;
@@ -272,7 +292,12 @@ struct BlockProperties {
 };
 
 class Block : public ValueProducer {
+  static Block *getSource(BlockEdge *E) { return E->Source; }
+  static Block *getDest(BlockEdge *E) { return E->Dest; }
+
 public:
+  // Unique among the blocks the function ever had.
+  const unsigned Number;
   ArenaVector<BlockEdge *> Ins;
   ArenaVector<BlockEdge *> Outs;
   ArenaVector<Value *> Arguments;
@@ -281,9 +306,23 @@ public:
   StringRef Name;
   BlockProperties Props;
 
-  explicit Block(MIFunction &Fn) : ValueProducer(BlockKind, Fn) {}
+  Block(MIFunction &Fn, unsigned Number)
+      : ValueProducer(BlockKind, Fn), Number(Number) {}
   static bool classof(const ValueProducer *P) {
     return P->getKind() == BlockKind;
+  }
+
+  // For the generic graph algorithms.
+  void printAsOperand(raw_ostream &OS, bool = true) const { OS << Name; }
+
+  using pred_iterator = mapped_iterator<BlockEdge **, Block *(*)(BlockEdge *)>;
+  using succ_iterator = pred_iterator;
+  // One per edge: a block is repeated for parallel edges.
+  iterator_range<pred_iterator> predecessors() const {
+    return map_range(make_range(Ins.begin(), Ins.end()), getSource);
+  }
+  iterator_range<succ_iterator> successors() const {
+    return map_range(make_range(Outs.begin(), Outs.end()), getDest);
   }
 
   Operation *getTerminator() const;
@@ -328,6 +367,16 @@ inline Block *Operand::getReaderBlock() const {
 
 // Insert the detached New in front of Before.
 void insertBefore(Operation &Before, Operation &New);
+// Put the detached New into B, in front of its terminator.
+void insertAtEnd(Block &B, Operation &New);
+// Move Op into B, in front of its terminator.
+void moveToEnd(Operation &Op, Block &B);
+// Take Op, whose results nothing reads, out of its block and the use lists of
+// what it reads. It is detached for good: Parent stays null.
+void removeOperation(Operation &Op);
+// Drop Arg from its block with the operand that feeds it on every incoming
+// edge. Its uses stay: the caller owes them another value.
+void removeBlockArgument(Value &Arg);
 
 } // namespace llvm::lindwurm
 

@@ -1,0 +1,182 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare void @pressure_butterfly(ptr noalias, ptr noalias readonly, i64) "target-cpu"="haswell"
+}
+g = import generic
+x = import x86
+func @pressure_butterfly {
+  attributes "target-cpu"="haswell"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64
+    %12:state = g.arbitrary_state
+    x.JCC_1 [$x.equal, probabilities=(0x30000000, 0x50000000)] %11:x.eflags
+    > ^entry_done
+    > ^setup %0
+  ^entry_done:
+    x.JMP_1
+    > ^done %0
+  ^done(%13:state):
+    x.RET64
+    > ^exit %13, %4, %5, %6, %7, %8, %9, %10
+  ^setup(%14:state):
+    %15:state, %16:x.vr128 = x.VMOVSDrm [32(#1)] %14:state, %2:x.gr64
+    %17:state, %18:x.vr128 = x.VMOVSDrm [40(#1)] %14:state, %2:x.gr64
+    %19:state = g.state_join %21:state, %23:state, %25:state, %27:state, %15:state, %17:state
+    %20:x.gr64 = x.LEA64r [56(#0)] %1:x.gr64
+    %21:state, %22:x.vr128 = x.VMOVSDrm [(#1)] %14:state, %2:x.gr64
+    %23:state, %24:x.vr128 = x.VMOVSDrm [8(#1)] %14:state, %2:x.gr64
+    %25:state, %26:x.vr128 = x.VMOVSDrm [16(#1)] %14:state, %2:x.gr64
+    %27:state, %28:x.vr128 = x.VMOVSDrm [24(#1)] %14:state, %2:x.gr64
+    %29:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %19, %20, %29
+  ^loop.loopexit(%30:state):
+    x.JMP_1
+    > ^done %30
+  ^loop(%31:state, %32:x.gr64, %33:x.gr64):
+    %34:x.eflags = x.CMP64rr %35:x.gr64, %3:x.gr64
+    %35:x.gr64 = x.LEA64r [1(#0)] %33:x.gr64
+    %36:state = x.VMOVSDmr [(#2)] %61:state, %37:x.vr128, %32:x.gr64
+    %37:x.vr128 = x.VFMADD213SDr %16:x.vr128, %38:x.vr128, %39:x.vr128
+    %38:x.vr128 = x.VADDSDrr %40:x.vr128, %41:x.vr128
+    %39:x.vr128 = x.VMULSDrr %18:x.vr128, %42:x.vr128
+    %40:x.vr128 = x.VSUBSDrr %44:x.vr128, %46:x.vr128
+    %41:x.vr128 = x.VSUBSDrr %48:x.vr128, %50:x.vr128
+    %42:x.vr128 = x.VSUBSDrr %51:x.vr128, %52:x.vr128
+    %43:state, %44:x.vr128 = x.VMOVSDrm [-48(#1)] %31:state, %32:x.gr64
+    %45:state, %46:x.vr128 = x.VMOVSDrm [-16(#1)] %31:state, %32:x.gr64
+    %47:state, %48:x.vr128 = x.VMOVSDrm [-40(#1)] %31:state, %32:x.gr64
+    %49:state, %50:x.vr128 = x.VMOVSDrm [-8(#1)] %31:state, %32:x.gr64
+    %51:x.vr128 = x.VSUBSDrr %54:x.vr128, %56:x.vr128
+    %52:x.vr128 = x.VSUBSDrr %58:x.vr128, %60:x.vr128
+    %53:state, %54:x.vr128 = x.VMOVSDrm [-56(#1)] %31:state, %32:x.gr64
+    %55:state, %56:x.vr128 = x.VMOVSDrm [-24(#1)] %31:state, %32:x.gr64
+    %57:state, %58:x.vr128 = x.VMOVSDrm [-32(#1)] %31:state, %32:x.gr64
+    %59:state, %60:x.vr128 = x.VMOVSDrm [(#1)] %31:state, %32:x.gr64
+    %61:state = x.VMOVSDmr [-8(#2)] %64:state, %62:x.vr128, %32:x.gr64
+    %62:x.vr128 = x.VFMSUB213SDr %16:x.vr128, %42:x.vr128, %63:x.vr128
+    %63:x.vr128 = x.VMULSDrr %18:x.vr128, %38:x.vr128
+    %64:state = x.VMOVSDmr [-16(#2)] %69:state, %65:x.vr128, %32:x.gr64
+    %65:x.vr128 = x.VFMADD213SDr %26:x.vr128, %66:x.vr128, %67:x.vr128
+    %66:x.vr128 = x.VSUBSDrr %40:x.vr128, %41:x.vr128
+    %67:x.vr128 = x.VMULSDrr %28:x.vr128, %68:x.vr128
+    %68:x.vr128 = x.VADDSDrr %51:x.vr128, %52:x.vr128
+    %69:state = x.VMOVSDmr [-24(#2)] %72:state, %70:x.vr128, %32:x.gr64
+    %70:x.vr128 = x.VFMSUB213SDr %26:x.vr128, %68:x.vr128, %71:x.vr128
+    %71:x.vr128 = x.VMULSDrr %28:x.vr128, %66:x.vr128
+    %72:state = x.VMOVSDmr [-32(#2)] %81:state, %73:x.vr128, %32:x.gr64
+    %73:x.vr128 = x.VFMADD213SDr %22:x.vr128, %74:x.vr128, %75:x.vr128
+    %74:x.vr128 = x.VSUBSDrr %76:x.vr128, %77:x.vr128
+    %75:x.vr128 = x.VMULSDrr %24:x.vr128, %78:x.vr128
+    %76:x.vr128 = x.VADDSDrr %44:x.vr128, %46:x.vr128
+    %77:x.vr128 = x.VADDSDrr %58:x.vr128, %60:x.vr128
+    %78:x.vr128 = x.VSUBSDrr %79:x.vr128, %80:x.vr128
+    %79:x.vr128 = x.VADDSDrr %54:x.vr128, %56:x.vr128
+    %80:x.vr128 = x.VADDSDrr %48:x.vr128, %50:x.vr128
+    %81:state = x.VMOVSDmr [-40(#2)] %84:state, %82:x.vr128, %32:x.gr64
+    %82:x.vr128 = x.VFMSUB213SDr %22:x.vr128, %78:x.vr128, %83:x.vr128
+    %83:x.vr128 = x.VMULSDrr %24:x.vr128, %74:x.vr128
+    %84:state = x.VMOVSDmr [-48(#2)] %86:state, %85:x.vr128, %32:x.gr64
+    %85:x.vr128 = x.VADDSDrr %76:x.vr128, %77:x.vr128
+    %86:state = x.VMOVSDmr [-56(#2)] %87:state, %88:x.vr128, %32:x.gr64
+    %87:state = g.state_join %53:state, %43:state, %47:state, %57:state, %55:state, %45:state, %49:state, %59:state
+    %88:x.vr128 = x.VADDSDrr %79:x.vr128, %80:x.vr128
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %34:x.eflags
+    > ^loop_loop
+    > ^loop.loopexit %36
+  ^loop_loop:
+    %89:x.gr64 = x.LEA64r [64(#0)] %32:x.gr64
+    x.JMP_1
+    > ^loop %36, %89, %35
+  ^exit(%90:state, %91:x.rsp, %92:x.rbx, %93:x.rbp, %94:x.r12, %95:x.r13, %96:x.r14, %97:x.r15):
+}
+// ```output
+// func @pressure_butterfly scheduled {
+//   attributes "target-cpu"="haswell"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:state = g.arbitrary_state
+//     %12:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x30000000, 0x50000000)] %12:x.eflags
+//     > ^entry_done
+//     > ^setup %0
+//   ^entry_done:
+//     x.JMP_1
+//     > ^done %0
+//   ^done(%13:state):
+//     x.RET64
+//     > ^exit %13, %4, %5, %6, %7, %8, %9, %10
+//   ^setup(%14:state):
+//     %15:x.gr64 = x.LEA64r [56(#0)] %1:x.gr64
+//     %16:state, %17:x.vr128 = x.VMOVSDrm [(#1)] %14:state, %2:x.gr64
+//     %18:state, %19:x.vr128 = x.VMOVSDrm [8(#1)] %14:state, %2:x.gr64
+//     %20:state, %21:x.vr128 = x.VMOVSDrm [16(#1)] %14:state, %2:x.gr64
+//     %22:state, %23:x.vr128 = x.VMOVSDrm [24(#1)] %14:state, %2:x.gr64
+//     %24:state, %25:x.vr128 = x.VMOVSDrm [32(#1)] %14:state, %2:x.gr64
+//     %26:state, %27:x.vr128 = x.VMOVSDrm [40(#1)] %14:state, %2:x.gr64
+//     %28:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %29:state = g.state_join %16:state, %18:state, %20:state, %22:state, %24:state, %26:state
+//     x.JMP_1
+//     > ^loop %29, %15, %28
+//   ^loop.loopexit(%30:state):
+//     x.JMP_1
+//     > ^done %30
+//   ^loop(%31:state, %32:x.gr64, %33:x.gr64):
+//     %34:state, %35:x.vr128 = x.VMOVSDrm [-24(#1)] %31:state, %32:x.gr64
+//     %36:state, %37:x.vr128 = x.VMOVSDrm [-56(#1)] %31:state, %32:x.gr64
+//     %38:x.vr128 = x.VADDSDrr %37:x.vr128, %35:x.vr128
+//     %39:x.vr128 = x.VSUBSDrr %37:x.vr128, %35:x.vr128
+//     %40:state, %41:x.vr128 = x.VMOVSDrm [(#1)] %31:state, %32:x.gr64
+//     %42:state, %43:x.vr128 = x.VMOVSDrm [-32(#1)] %31:state, %32:x.gr64
+//     %44:x.vr128 = x.VADDSDrr %43:x.vr128, %41:x.vr128
+//     %45:x.vr128 = x.VSUBSDrr %43:x.vr128, %41:x.vr128
+//     %46:state, %47:x.vr128 = x.VMOVSDrm [-8(#1)] %31:state, %32:x.gr64
+//     %48:state, %49:x.vr128 = x.VMOVSDrm [-40(#1)] %31:state, %32:x.gr64
+//     %50:x.vr128 = x.VADDSDrr %49:x.vr128, %47:x.vr128
+//     %51:x.vr128 = x.VSUBSDrr %38:x.vr128, %50:x.vr128
+//     %52:x.vr128 = x.VADDSDrr %38:x.vr128, %50:x.vr128
+//     %53:state, %54:x.vr128 = x.VMOVSDrm [-16(#1)] %31:state, %32:x.gr64
+//     %55:state, %56:x.vr128 = x.VMOVSDrm [-48(#1)] %31:state, %32:x.gr64
+//     %57:state = g.state_join %36:state, %55:state, %48:state, %42:state, %34:state, %53:state, %46:state, %40:state
+//     %58:state = x.VMOVSDmr [-56(#2)] %57:state, %52:x.vr128, %32:x.gr64
+//     %59:x.vr128 = x.VADDSDrr %56:x.vr128, %54:x.vr128
+//     %60:x.vr128 = x.VSUBSDrr %56:x.vr128, %54:x.vr128
+//     %61:x.vr128 = x.VSUBSDrr %59:x.vr128, %44:x.vr128
+//     %62:x.vr128 = x.VADDSDrr %59:x.vr128, %44:x.vr128
+//     %63:state = x.VMOVSDmr [-48(#2)] %58:state, %62:x.vr128, %32:x.gr64
+//     %64:x.vr128 = x.VSUBSDrr %49:x.vr128, %47:x.vr128
+//     %65:x.vr128 = x.VMULSDrr %19:x.vr128, %61:x.vr128
+//     %66:x.vr128 = x.VFMSUB213SDr %17:x.vr128, %51:x.vr128, %65:x.vr128
+//     %67:state = x.VMOVSDmr [-40(#2)] %63:state, %66:x.vr128, %32:x.gr64
+//     %68:x.vr128 = x.VMULSDrr %19:x.vr128, %51:x.vr128
+//     %69:x.vr128 = x.VFMADD213SDr %17:x.vr128, %61:x.vr128, %68:x.vr128
+//     %70:state = x.VMOVSDmr [-32(#2)] %67:state, %69:x.vr128, %32:x.gr64
+//     %71:x.vr128 = x.VADDSDrr %39:x.vr128, %45:x.vr128
+//     %72:x.vr128 = x.VSUBSDrr %39:x.vr128, %45:x.vr128
+//     %73:x.vr128 = x.VSUBSDrr %60:x.vr128, %64:x.vr128
+//     %74:x.vr128 = x.VADDSDrr %60:x.vr128, %64:x.vr128
+//     %75:x.vr128 = x.VMULSDrr %23:x.vr128, %73:x.vr128
+//     %76:x.vr128 = x.VFMSUB213SDr %21:x.vr128, %71:x.vr128, %75:x.vr128
+//     %77:state = x.VMOVSDmr [-24(#2)] %70:state, %76:x.vr128, %32:x.gr64
+//     %78:x.vr128 = x.VMULSDrr %23:x.vr128, %71:x.vr128
+//     %79:x.vr128 = x.VFMADD213SDr %21:x.vr128, %73:x.vr128, %78:x.vr128
+//     %80:state = x.VMOVSDmr [-16(#2)] %77:state, %79:x.vr128, %32:x.gr64
+//     %81:x.vr128 = x.VMULSDrr %27:x.vr128, %74:x.vr128
+//     %82:x.vr128 = x.VFMSUB213SDr %25:x.vr128, %72:x.vr128, %81:x.vr128
+//     %83:state = x.VMOVSDmr [-8(#2)] %80:state, %82:x.vr128, %32:x.gr64
+//     %84:x.vr128 = x.VMULSDrr %27:x.vr128, %72:x.vr128
+//     %85:x.vr128 = x.VFMADD213SDr %25:x.vr128, %74:x.vr128, %84:x.vr128
+//     %86:state = x.VMOVSDmr [(#2)] %83:state, %85:x.vr128, %32:x.gr64
+//     %87:x.gr64 = x.LEA64r [1(#0)] %33:x.gr64
+//     %88:x.eflags = x.CMP64rr %87:x.gr64, %3:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %88:x.eflags
+//     > ^loop_loop
+//     > ^loop.loopexit %86
+//   ^loop_loop:
+//     %89:x.gr64 = x.LEA64r [64(#0)] %32:x.gr64
+//     x.JMP_1
+//     > ^loop %86, %89, %87
+//   ^exit(%90:state, %91:x.rsp, %92:x.rbx, %93:x.rbp, %94:x.r12, %95:x.r13, %96:x.r14, %97:x.r15):
+// }
+// ```

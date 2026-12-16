@@ -1,0 +1,136 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// Placement's CSE pairs a comparison's CMP with the SUB that computes the same
+// difference, so that the branch or select uses the SUB's flags.
+// This works for either LLVM instruction order,
+// and for equality, unsigned and signed comparisons at both widths; the
+// address matcher keeps such a subtraction a SUB (shared_flags).
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @shared_flags {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64 = x.LEA64r [(#0,#1)] %12:x.gr64, %2:x.gr64
+    %11:x.eflags = x.CMP64ri32 [7] %1:x.gr64
+    %12:x.gr64, %13:x.eflags = x.SUB64ri32 [7] %1:x.gr64
+    x.JCC_1 [$x.equal] %11:x.eflags
+    > ^yes %0
+    > ^no %0
+  ^yes(%14:state):
+    x.RET64
+    > ^exit %14, %10, %3, %4, %5, %6, %7, %8, %9
+  ^no(%15:state):
+    x.RET64
+    > ^exit %15, %2, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+}
+// ```output
+// func @shared_flags {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64, %11:x.eflags = x.SUB64ri32 [7] %1:x.gr64
+//     x.JCC_1 [$x.equal] %11:x.eflags
+//     > ^yes %0
+//     > ^no %0
+//   ^yes(%12:state):
+//     %13:x.gr64 = x.LEA64r [(#0,#1)] %10:x.gr64, %2:x.gr64
+//     x.RET64
+//     > ^exit %12, %13, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%14:state):
+//     x.RET64
+//     > ^exit %14, %2, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%15:state, %16:x.rax, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+// }
+// ```
+func @sub_flags_shared {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64<sub_32bit>, %11:x.eflags = x.SUB32ri [7] %1:x.gr64<sub_32bit>
+    %12:x.eflags = x.CMP32ri [7] %1:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %12:x.eflags
+    > ^yes %0
+    > ^no %0
+  ^yes(%13:state):
+    x.RET64
+    > ^exit %13, %10, %3, %4, %5, %6, %7, %8, %9
+  ^no(%14:state):
+    x.RET64
+    > ^exit %14, %2, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%15:state, %16:x.rax, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+}
+// ```output
+// func @sub_flags_shared {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit>, %11:x.eflags = x.SUB32ri [7] %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %11:x.eflags
+//     > ^yes %0
+//     > ^no %0
+//   ^yes(%12:state):
+//     x.RET64
+//     > ^exit %12, %10, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%13:state):
+//     x.RET64
+//     > ^exit %13, %2, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%14:state, %15:x.rax, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
+// }
+// ```
+func @sub_compare_first {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64<sub_32bit>, %11:x.eflags = x.SUB32ri [7] %1:x.gr64<sub_32bit>
+    %12:x.eflags = x.CMP32ri [7] %1:x.gr64<sub_32bit>
+    x.JCC_1 [$x.below] %12:x.eflags
+    > ^yes %0
+    > ^no %0
+  ^yes(%13:state):
+    x.RET64
+    > ^exit %13, %10, %3, %4, %5, %6, %7, %8, %9
+  ^no(%14:state):
+    x.RET64
+    > ^exit %14, %2, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%15:state, %16:x.rax, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+}
+// ```output
+// func @sub_compare_first {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit>, %11:x.eflags = x.SUB32ri [7] %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below] %11:x.eflags
+//     > ^yes %0
+//     > ^no %0
+//   ^yes(%12:state):
+//     x.RET64
+//     > ^exit %12, %10, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%13:state):
+//     x.RET64
+//     > ^exit %13, %2, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%14:state, %15:x.rax, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
+// }
+// ```
+func @sub64_flags_shared {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64, %11:x.eflags = x.SUB64ri32 [7] %1:x.gr64
+    %12:x.eflags = x.CMP64ri32 [7] %1:x.gr64
+    x.JCC_1 [$x.less] %12:x.eflags
+    > ^yes %0
+    > ^no %0
+  ^yes(%13:state):
+    x.RET64
+    > ^exit %13, %10, %3, %4, %5, %6, %7, %8, %9
+  ^no(%14:state):
+    x.RET64
+    > ^exit %14, %2, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%15:state, %16:x.rax, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+}
+// ```output
+// func @sub64_flags_shared {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64, %11:x.eflags = x.SUB64ri32 [7] %1:x.gr64
+//     x.JCC_1 [$x.less] %11:x.eflags
+//     > ^yes %0
+//     > ^no %0
+//   ^yes(%12:state):
+//     x.RET64
+//     > ^exit %12, %10, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%13:state):
+//     x.RET64
+//     > ^exit %13, %2, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%14:state, %15:x.rax, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
+// }
+// ```

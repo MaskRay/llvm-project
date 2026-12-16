@@ -1,0 +1,725 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Reading memory in the instruction that uses the value: the memory form of an
+// instruction in place of a load into a register and the register form.
+//
+// * A constant from the constant pool that placement left in the block of its
+//   only reader becomes that reader's memory operand, `paddd .Lconst(%rip)`
+//   in place of a `movups` to a register. One that several instructions read,
+//   or that left a loop, stays in its register. A scalar constant is also read
+//   from memory by all its readers in loops that clobber every XMM register,
+//   where a register could not keep it anyway.
+// * A load whose only reader is an integer comparison in its block is read by
+//   the comparison, which CSE makes possible where it merges the comparisons
+//   of several blocks into one.
+//
+//===----------------------------------------------------------------------===//
+
+#include "MCTargetDesc/X86MCTargetDesc.h"
+#include "X86InstrFMA3Info.h"
+#include "X86InstrFoldTables.h"
+#include "X86Lindwurm.h"
+#include "llvm/CodeGen/Lindwurm/Analysis.h"
+
+using namespace llvm;
+using namespace llvm::lindwurm;
+
+namespace {
+enum class FoldKind {
+  None,
+  // The last register source may come from memory.
+  LastSource,
+  // A multiply-add reads its addend or a multiplicand from memory.
+  MultiplyAdd,
+};
+} // namespace
+
+// Which register sources of an instruction may be read from memory instead.
+// LLVM's folding tables know many more; these are the ones in use.
+static FoldKind foldKind(unsigned Opcode) {
+#define X86_LINDWURM_PACKED(Name)                                              \
+  case X86::Name##rr:                                                          \
+  case X86::V##Name##rr:                                                       \
+  case X86::V##Name##Yrr:
+#define X86_LINDWURM_PACKED_512(Name)                                          \
+  X86_LINDWURM_PACKED(Name)                                                    \
+  case X86::V##Name##Zrr:
+#define X86_LINDWURM_SCALAR(Name)                                              \
+  case X86::Name##rr:                                                          \
+  case X86::V##Name##rr:
+#define X86_LINDWURM_VEX(Name)                                                 \
+  case X86::V##Name##rr:                                                       \
+  case X86::V##Name##Yrr:                                                      \
+  case X86::V##Name##Zrr:
+#define X86_LINDWURM_EVEX(Name, Suffix)                                        \
+  case X86::V##Name##Z128##Suffix:                                             \
+  case X86::V##Name##Z256##Suffix:                                             \
+  case X86::V##Name##Z##Suffix:
+#define X86_LINDWURM_LANES(Name, Suffix)                                       \
+  X86_LINDWURM_EVEX(Name##B, Suffix)                                           \
+  X86_LINDWURM_EVEX(Name##W, Suffix)                                           \
+  X86_LINDWURM_EVEX(Name##D, Suffix)                                           \
+  X86_LINDWURM_EVEX(Name##Q, Suffix)
+#define X86_LINDWURM_FMA(Name)                                                 \
+  case X86::Name##SSr:                                                         \
+  case X86::Name##SSZr:                                                        \
+  case X86::Name##SDr:                                                         \
+  case X86::Name##SDZr:                                                        \
+  case X86::Name##PSr:                                                         \
+  case X86::Name##PSYr:                                                        \
+  case X86::Name##PSZr:                                                        \
+  case X86::Name##PDr:                                                         \
+  case X86::Name##PDYr:                                                        \
+  case X86::Name##PDZr:
+#define X86_LINDWURM_FMAS(Name)                                                \
+  X86_LINDWURM_FMA(Name##213)                                                  \
+  X86_LINDWURM_FMA(Name##231)
+  switch (Opcode) {
+  case X86::ADD32rr:
+  case X86::ADD64rr:
+  case X86::SUB32rr:
+  case X86::SUB64rr:
+  // Byte booleans are combined with AND8; a spilled one is read from the low
+  // byte of its slot.
+  case X86::AND8rr:
+  case X86::AND32rr:
+  case X86::AND64rr:
+  case X86::ANDN32rr:
+  case X86::ANDN64rr:
+  case X86::OR32rr:
+  case X86::OR64rr:
+  case X86::XOR32rr:
+  case X86::XOR64rr:
+  case X86::IMUL32rr:
+  case X86::IMUL64rr:
+  case X86::CMP32rr:
+  case X86::CMP64rr:
+  // The register an immediate is compared with.
+  case X86::CMP8ri:
+  case X86::CMP16ri:
+  case X86::CMP32ri:
+  case X86::CMP64ri32:
+  case X86::TEST8ri:
+  case X86::TEST16ri:
+  case X86::TEST32ri:
+  case X86::TEST64ri32:
+    X86_LINDWURM_SCALAR(ADDSS)
+    X86_LINDWURM_SCALAR(ADDSD)
+    X86_LINDWURM_SCALAR(SUBSS)
+    X86_LINDWURM_SCALAR(SUBSD)
+    X86_LINDWURM_SCALAR(MULSS)
+    X86_LINDWURM_SCALAR(MULSD)
+    X86_LINDWURM_SCALAR(DIVSS)
+    X86_LINDWURM_SCALAR(DIVSD)
+    X86_LINDWURM_SCALAR(UCOMISS)
+    X86_LINDWURM_SCALAR(UCOMISD)
+    X86_LINDWURM_PACKED_512(ADDPS)
+    X86_LINDWURM_PACKED_512(ADDPD)
+    X86_LINDWURM_PACKED_512(SUBPS)
+    X86_LINDWURM_PACKED_512(SUBPD)
+    X86_LINDWURM_PACKED_512(MULPS)
+    X86_LINDWURM_PACKED_512(MULPD)
+    X86_LINDWURM_PACKED_512(DIVPS)
+    X86_LINDWURM_PACKED_512(DIVPD)
+    X86_LINDWURM_PACKED_512(MINPS)
+    X86_LINDWURM_PACKED_512(MINPD)
+    X86_LINDWURM_PACKED_512(MAXPS)
+    X86_LINDWURM_PACKED_512(MAXPD)
+    X86_LINDWURM_PACKED_512(ANDPS)
+    X86_LINDWURM_PACKED_512(ANDNPS)
+    X86_LINDWURM_PACKED_512(ORPS)
+    X86_LINDWURM_PACKED_512(XORPS)
+    X86_LINDWURM_PACKED_512(PACKSSDW)
+    X86_LINDWURM_PACKED_512(PACKSSWB)
+    X86_LINDWURM_PACKED_512(PACKUSDW)
+    X86_LINDWURM_PACKED_512(PACKUSWB)
+    X86_LINDWURM_PACKED_512(PADDB)
+    X86_LINDWURM_PACKED_512(PADDW)
+    X86_LINDWURM_PACKED_512(PADDD)
+    X86_LINDWURM_PACKED_512(PADDQ)
+    X86_LINDWURM_PACKED_512(PADDSB)
+    X86_LINDWURM_PACKED_512(PADDSW)
+    X86_LINDWURM_PACKED_512(PADDUSB)
+    X86_LINDWURM_PACKED_512(PADDUSW)
+    X86_LINDWURM_PACKED_512(PSUBB)
+    X86_LINDWURM_PACKED_512(PSUBW)
+    X86_LINDWURM_PACKED_512(PSUBD)
+    X86_LINDWURM_PACKED_512(PSUBQ)
+    X86_LINDWURM_PACKED_512(PSUBSB)
+    X86_LINDWURM_PACKED_512(PSUBSW)
+    X86_LINDWURM_PACKED_512(PSUBUSB)
+    X86_LINDWURM_PACKED_512(PSUBUSW)
+    X86_LINDWURM_PACKED_512(PAVGB)
+    X86_LINDWURM_PACKED_512(PAVGW)
+    X86_LINDWURM_PACKED_512(PCMPEQB)
+    X86_LINDWURM_PACKED_512(PCMPEQW)
+    X86_LINDWURM_PACKED_512(PCMPEQD)
+    X86_LINDWURM_PACKED_512(PCMPEQQ)
+    X86_LINDWURM_PACKED_512(PCMPGTB)
+    X86_LINDWURM_PACKED_512(PCMPGTW)
+    X86_LINDWURM_PACKED_512(PCMPGTD)
+    X86_LINDWURM_PACKED_512(PCMPGTQ)
+    X86_LINDWURM_PACKED_512(PMADDUBSW)
+    X86_LINDWURM_PACKED_512(PMADDWD)
+    X86_LINDWURM_PACKED_512(PMAXSB)
+    X86_LINDWURM_PACKED_512(PMAXSW)
+    X86_LINDWURM_PACKED_512(PMAXSD)
+    X86_LINDWURM_PACKED_512(PMAXUB)
+    X86_LINDWURM_PACKED_512(PMAXUW)
+    X86_LINDWURM_PACKED_512(PMAXUD)
+    X86_LINDWURM_PACKED_512(PMINSB)
+    X86_LINDWURM_PACKED_512(PMINSW)
+    X86_LINDWURM_PACKED_512(PMINSD)
+    X86_LINDWURM_PACKED_512(PMINUB)
+    X86_LINDWURM_PACKED_512(PMINUW)
+    X86_LINDWURM_PACKED_512(PMINUD)
+    X86_LINDWURM_PACKED_512(PMULDQ)
+    X86_LINDWURM_PACKED_512(PMULUDQ)
+    X86_LINDWURM_PACKED_512(PMULHRSW)
+    X86_LINDWURM_PACKED_512(PMULHUW)
+    X86_LINDWURM_PACKED_512(PMULHW)
+    X86_LINDWURM_PACKED_512(PMULLW)
+    X86_LINDWURM_PACKED_512(PMULLD)
+    X86_LINDWURM_PACKED_512(PSADBW)
+    X86_LINDWURM_PACKED_512(PSHUFB)
+    X86_LINDWURM_PACKED_512(PUNPCKLDQ)
+    X86_LINDWURM_PACKED(HADDPS)
+    X86_LINDWURM_PACKED(HADDPD)
+    X86_LINDWURM_PACKED(HSUBPS)
+    X86_LINDWURM_PACKED(HSUBPD)
+    X86_LINDWURM_PACKED(PHADDW)
+    X86_LINDWURM_PACKED(PHADDD)
+    X86_LINDWURM_PACKED(PHADDSW)
+    X86_LINDWURM_PACKED(PHSUBW)
+    X86_LINDWURM_PACKED(PHSUBD)
+    X86_LINDWURM_PACKED(PHSUBSW)
+    X86_LINDWURM_PACKED(PSIGNB)
+    X86_LINDWURM_PACKED(PSIGNW)
+    X86_LINDWURM_PACKED(PSIGND)
+    X86_LINDWURM_VEX(PERMILPS)
+    X86_LINDWURM_VEX(PERMILPD)
+    X86_LINDWURM_VEX(PSLLVD)
+    X86_LINDWURM_VEX(PSLLVQ)
+    X86_LINDWURM_VEX(PSRLVD)
+    X86_LINDWURM_VEX(PSRLVQ)
+    X86_LINDWURM_VEX(PSRAVD)
+    X86_LINDWURM_EVEX(PMULLQ, rr)
+    X86_LINDWURM_EVEX(PMULTISHIFTQB, rr)
+    X86_LINDWURM_EVEX(PROLVD, rr)
+    X86_LINDWURM_EVEX(PROLVQ, rr)
+    X86_LINDWURM_EVEX(PRORVD, rr)
+    X86_LINDWURM_EVEX(PRORVQ, rr)
+    // Comparisons and bit tests into a mask register.
+    X86_LINDWURM_LANES(PCMP, rri)
+    X86_LINDWURM_LANES(PCMPU, rri)
+    X86_LINDWURM_LANES(PTESTM, rr)
+    X86_LINDWURM_LANES(PTESTNM, rr)
+    return FoldKind::LastSource;
+    X86_LINDWURM_FMAS(VFMADD)
+    X86_LINDWURM_FMAS(VFMSUB)
+    X86_LINDWURM_FMAS(VFNMADD)
+    X86_LINDWURM_FMAS(VFNMSUB)
+    return FoldKind::MultiplyAdd;
+  default:
+    return FoldKind::None;
+  }
+#undef X86_LINDWURM_PACKED
+#undef X86_LINDWURM_PACKED_512
+#undef X86_LINDWURM_SCALAR
+#undef X86_LINDWURM_VEX
+#undef X86_LINDWURM_EVEX
+#undef X86_LINDWURM_LANES
+#undef X86_LINDWURM_FMA
+#undef X86_LINDWURM_FMAS
+}
+
+// The register sources an opcode names, in the order of the instruction.
+static SmallVector<const OperandSpec *, 4>
+explicitSources(const OperationName &Name) {
+  SmallVector<const OperandSpec *, 4> Sources;
+  for (const OperandSpec &Spec : Name.Specs)
+    if (Spec.Kind == OperandSpec::ReadRegister && Spec.MCOperand >= 0)
+      Sources.push_back(&Spec);
+  sort(Sources, [](const OperandSpec *A, const OperandSpec *B) {
+    return A->MCOperand < B->MCOperand;
+  });
+  return Sources;
+}
+
+namespace {
+struct MemoryForm {
+  const OperationName *Name = nullptr;
+  // What it reads at the address.
+  unsigned Bits = 0;
+};
+} // namespace
+
+// The form of Name that reads register source Source from memory instead.
+static MemoryForm getMemoryForm(const X86Target &Tgt, const OperationName &Name,
+                                const OperandSpec &Source) {
+  unsigned Opcode = Name.MCOpcode;
+  FoldKind Kind = foldKind(Opcode);
+  if (Kind == FoldKind::None || Source.IsFixedReg)
+    return {};
+  SmallVector<const OperandSpec *, 4> Sources = explicitSources(Name);
+  unsigned FromEnd = Sources.end() - find(Sources, &Source);
+  unsigned Folded;
+  if (FromEnd == 1) {
+    Folded = lookupFoldTable(Opcode, Source.MCOperand)->DstOp;
+  } else if (Kind == FoldKind::MultiplyAdd && FromEnd == 2) {
+    // The 231 form multiplies its last two sources, which may swap. The 213
+    // form multiplies its first two and adds the last; with a multiplicand
+    // in memory that is the 132 form.
+    const MCInstrInfo &MII = Tgt.getMCInstrInfo();
+    Folded = lookupFoldTable(Opcode, Source.MCOperand + 1)->DstOp;
+    if (getFMA3Group(Opcode, MII.get(Opcode).TSFlags)->get213Opcode() == Opcode)
+      Folded = getFMA3Group(Folded, MII.get(Folded).TSFlags)->get132Opcode();
+  } else {
+    return {};
+  }
+  return {Tgt.getOperation(Folded),
+          Tgt.getRegisters().getClassSizeInBits(Source.RegOrClass)};
+}
+
+static const OperandSpec *sourceSpec(const OperationName &Name,
+                                     unsigned Index) {
+  for (const OperandSpec &Spec : Name.Specs)
+    if (Spec.Kind == OperandSpec::ReadRegister && Spec.Index == int(Index))
+      return &Spec;
+  return nullptr;
+}
+
+// The form of Op that reads its operand Index from memory instead, alone.
+static MemoryForm getMemoryForm(const X86Target &Tgt, const Operation &Op,
+                                unsigned Index) {
+  // Folding one of two reads would still need the register for the other.
+  const Value *V = Op.Operands[Index]->get();
+  if (count_if(Op.Operands, [&](const Operand *O) { return O->get() == V; }) >
+      1)
+    return {};
+  const OperandSpec *Source = sourceSpec(*Op.Name, Index);
+  return Source ? getMemoryForm(Tgt, *Op.Name, *Source) : MemoryForm();
+}
+
+template <typename PredicateT>
+static SmallVector<const OperandSpec *, 8>
+specsByIndex(const OperationName &Name, PredicateT Predicate) {
+  SmallVector<const OperandSpec *, 8> Specs;
+  for (const OperandSpec &Spec : Name.Specs)
+    if (Spec.Index >= 0 && Predicate(Spec.Kind))
+      Specs.push_back(&Spec);
+  sort(Specs, [](const OperandSpec *A, const OperandSpec *B) {
+    return A->Index < B->Index;
+  });
+  return Specs;
+}
+
+static bool isRead(OperandSpec::KindTy Kind) {
+  return Kind == OperandSpec::ReadState || Kind == OperandSpec::ReadRegister;
+}
+
+static bool isWrite(OperandSpec::KindTy Kind) {
+  return Kind == OperandSpec::WriteState ||
+         Kind == OperandSpec::AntiDependencyState ||
+         Kind == OperandSpec::WriteRegister;
+}
+
+// Read operand Index of Op at Address, in State, instead of from a register:
+// put the memory form in the place of Op and return it, or null if there is
+// none that reads the value alone and whole. The register results keep their
+// identity.
+static Operation *foldOperand(const X86Target &Tgt, Operation &Op,
+                              unsigned Index, const ConstantAddress &Address,
+                              Value &State) {
+  MemoryForm Form = getMemoryForm(Tgt, Op, Index);
+  if (!Form.Name)
+    return nullptr;
+  // The high byte is at offset 1, and a read around the value goes past it.
+  const Constraint &Folded = Op.Operands[Index]->C;
+  if (Folded.Kind == Constraint::RegClass &&
+      (Folded.SubReg == X86::sub_8bit_hi || Folded.OuterClass != NoClass))
+    return nullptr;
+
+  const OperationName &Register = *Op.Name, &Memory = *Form.Name;
+  MIFunction &F = Op.getFunction();
+  Operation &New = F.createOperation(Memory);
+  const OperandSpec *FoldedSpec = sourceSpec(Register, Index);
+  SmallVector<const OperandSpec *, 4> Sources = explicitSources(Register);
+  Sources.erase(find(Sources, FoldedSpec));
+  // The address takes five operands of the instruction in place of one.
+  for (const OperandSpec &Spec : Memory.Specs) {
+    if (Spec.Kind == OperandSpec::Address) {
+      AddressMode &Mode = New.Props[Spec.Field].Address;
+      Mode.HasAddress = true;
+      Mode.Address = Address;
+    } else if (Spec.Field >= 0 && Spec.MCOperand >= 0) {
+      int MCOperand = Spec.MCOperand < FoldedSpec->MCOperand
+                          ? Spec.MCOperand
+                          : Spec.MCOperand - 4;
+      New.Props[Spec.Field] =
+          Op.Props[Register.findMCOperand(MCOperand)->Field];
+    }
+  }
+  unsigned NextSource = 0;
+  for (const OperandSpec *Spec : specsByIndex(Memory, isRead)) {
+    if (Spec->Kind == OperandSpec::ReadState) {
+      New.addOperand(Constraint::state(), &State);
+      continue;
+    }
+    const OperandSpec *Source;
+    if (Spec->MCOperand >= 0) {
+      Source = Sources[NextSource++];
+    } else {
+      Source = find_if(Register.Specs, [&](const OperandSpec &S) {
+        return S.Kind == OperandSpec::ReadRegister && S.MCOperand < 0 &&
+               S.RegOrClass == Spec->RegOrClass;
+      });
+    }
+    const Operand &Old = *Op.Operands[Source->Index];
+    Operand &O = New.addOperand(makeX86OperandConstraint(*Spec), Old.get());
+    // As the operand of the register form read the XMM or YMM register
+    // inside a wider value.
+    if (Old.C.Kind == Constraint::RegClass &&
+        (Old.C.SubReg == X86::sub_xmm || Old.C.SubReg == X86::sub_ymm)) {
+      O.C.Class = Old.C.Class;
+      O.C.SubReg = Old.C.SubReg;
+    }
+  }
+  SmallVector<const OperandSpec *, 8> OldResults =
+      specsByIndex(Register, [](OperandSpec::KindTy Kind) {
+        return Kind == OperandSpec::WriteRegister;
+      });
+  unsigned NextResult = 0;
+  for (const OperandSpec *Spec : specsByIndex(Memory, isWrite)) {
+    if (Spec->Kind != OperandSpec::WriteRegister) {
+      New.addResult(Constraint::state());
+      continue;
+    }
+    Value *Result = Op.Results[OldResults[NextResult++]->Index];
+    Result->Owner = &New;
+    Result->Number = New.Results.size();
+    New.Results.push_back(F.Alloc, Result);
+    if (Result->Type.Kind == Constraint::RegClass)
+      Result->Type.TiedTo = Spec->TiedTo;
+    if (Spec->TiedTo >= 0)
+      New.Operands[Spec->TiedTo]->C.TiedTo = Result->Number;
+  }
+  insertBefore(Op, New);
+  Op.Results.clear();
+  removeOperation(Op);
+  return &New;
+}
+
+// What a whole load from the constant pool reads: the access in bits and
+// whether it is a scalar; 0 for any other operation.
+static unsigned poolLoadBits(const Operation &Load, bool &Scalar) {
+  Scalar = false;
+  switch (Load.Name->MCOpcode) {
+  case X86::MOVSSrm:
+  case X86::VMOVSSrm:
+    Scalar = true;
+    return 32;
+  case X86::MOVSDrm:
+  case X86::VMOVSDrm:
+    Scalar = true;
+    return 64;
+  case X86::MOVUPSrm:
+  case X86::VMOVUPSrm:
+    return 128;
+  case X86::VMOVUPSYrm:
+    return 256;
+  case X86::VMOVUPSZrm:
+    return 512;
+  default:
+    return 0;
+  }
+}
+
+// The blocks whose innermost loop holds an operation that overwrites every
+// XMM register, itself or in a loop within.
+static DenseSet<const Block *> clobberingLoopBlocks(const MIFunction &F,
+                                                    const RegisterTable &Regs) {
+  ArrayRef<MCPhysReg> Bank = Regs.getMembers(X86::VR128RegClassID);
+  auto ClobbersBank = [&](const Operation &Op) {
+    RegUnits Units = getClobberedUnits(Op, Regs);
+    return all_of(Bank, [&](MCPhysReg Reg) {
+      return Regs.getUnits(Reg).intersects(Units);
+    });
+  };
+  DenseSet<const Block *> Result;
+  std::unique_ptr<LoopTree> LT;
+  DenseSet<const Loop *> Affected;
+  for (Block *B : F.Blocks) {
+    if (none_of(B->Operations,
+                [&](const Operation *Op) { return ClobbersBank(*Op); }))
+      continue;
+    if (!LT)
+      LT = std::make_unique<LoopTree>(F);
+    for (const Loop *L = LT->getLoopFor(*B);
+         L && L->Parent && Affected.insert(L).second;)
+      L = L->Parent;
+  }
+  if (LT)
+    for (Block *B : LT->Blocks)
+      if (Affected.count(LT->getLoopFor(*B)))
+        Result.insert(B);
+  return Result;
+}
+
+// The readers of the scalar constant Result if each can read Bits of memory
+// in its place: one per block, and none that would widen the read.
+static bool scalarPoolReaders(const X86Target &Tgt, const Value &Result,
+                              unsigned Bits,
+                              SmallVectorImpl<Operand *> &Readers) {
+  DenseSet<const Block *> Blocks;
+  for (Operand &Use : Result.uses()) {
+    Operation *Reader = Use.getOperation();
+    if (!Reader || Reader->hasTrait(Trait::Unscheduled) ||
+        !Blocks.insert(Reader->Parent).second)
+      return false;
+    MemoryForm Form = getMemoryForm(Tgt, *Reader, Use.Number);
+    if (!Form.Name || Form.Bits != Bits || Use.C.Kind != Constraint::RegClass ||
+        Use.C.OuterClass != NoClass || Use.C.SubReg)
+      return false;
+    Readers.push_back(&Use);
+  }
+  return !Readers.empty();
+}
+
+void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
+  std::optional<DenseSet<const Block *>> Clobbering;
+  SmallVector<Operand *, 4> Readers;
+  for (Block *B : F.Blocks) {
+    SmallVector<Operation *, 32> Operations(B->Operations.begin(),
+                                            B->Operations.end());
+    for (Operation *Load : Operations) {
+      bool Scalar;
+      unsigned Bits = poolLoadBits(*Load, Scalar);
+      // The pool is read in the arbitrary state, as its readers then are, so
+      // nothing leaves the state chain.
+      if (!Bits || Load->Operands.size() != 1 ||
+          !isArbitrary(Load->Operands[0]->get()))
+        continue;
+      Value &State = *Load->Operands[0]->get();
+      const AddressMode &Mode =
+          Load->Props[Load->Name->findSpec(OperandSpec::Address)->Field]
+              .Address;
+      if (!Mode.HasAddress || Mode.Address.Reloc != Relocation::RipRel ||
+          Mode.Base != -1 || Mode.Index != -1)
+        continue;
+      Value &Result =
+          *Load->Results[Load->Name->findSpec(OperandSpec::WriteRegister)
+                             ->Index];
+      if (any_of(Load->Results,
+                 [&](const Value *R) { return R != &Result && R->hasUses(); }))
+        continue;
+      if (Scalar) {
+        Readers.clear();
+        if (!scalarPoolReaders(Tgt, Result, Bits, Readers))
+          continue;
+        bool Local =
+            Readers.size() == 1 && Readers[0]->getOperation()->Parent == B;
+        if (!Local) {
+          if (!Clobbering)
+            Clobbering = clobberingLoopBlocks(F, Tgt.getRegisters());
+          if (any_of(Readers, [&](const Operand *Use) {
+                return !Clobbering->count(Use->getOperation()->Parent);
+              }))
+            continue;
+        }
+        for (Operand *Use : Readers) {
+          [[maybe_unused]] Operation *Folded = foldOperand(
+              Tgt, *Use->getOperation(), Use->Number, Mode.Address, State);
+          assert(Folded && "a reader that scalarPoolReaders() accepted");
+        }
+      } else {
+        Operand *Use = Result.getSingleUse();
+        if (!Use || !Use->getOperation() || Use->getOperation()->Parent != B ||
+            Use->getOperation()->hasTrait(Trait::Unscheduled) ||
+            !foldOperand(Tgt, *Use->getOperation(), Use->Number, Mode.Address,
+                         State))
+          continue;
+      }
+      removeOperation(*Load);
+    }
+  }
+}
+
+namespace {
+// A comparison of a register that a load of its exact width wrote, and the
+// comparison of memory that both make.
+struct ComparedLoad {
+  unsigned Load, Compare, Memory;
+  // The load is the left operand.
+  bool MemoryLeft;
+};
+} // namespace
+
+static const ComparedLoad ComparedLoads[] = {
+    {X86::MOVZX32rm8, X86::CMP8rr, X86::CMP8rm, false},
+    {X86::MOVZX32rm8, X86::CMP8rr, X86::CMP8mr, true},
+    {X86::MOVZX32rm8, X86::CMP8ri, X86::CMP8mi, true},
+    {X86::MOVZX32rm8, X86::TEST8rr, X86::TEST8mr, true},
+    {X86::MOVZX32rm8, X86::TEST8ri, X86::TEST8mi, true},
+    {X86::MOVZX32rm16, X86::CMP16rr, X86::CMP16rm, false},
+    {X86::MOVZX32rm16, X86::CMP16rr, X86::CMP16mr, true},
+    {X86::MOVZX32rm16, X86::CMP16ri, X86::CMP16mi, true},
+    {X86::MOVZX32rm16, X86::TEST16rr, X86::TEST16mr, true},
+    {X86::MOVZX32rm16, X86::TEST16ri, X86::TEST16mi, true},
+    {X86::MOV32rm, X86::CMP32rr, X86::CMP32rm, false},
+    {X86::MOV32rm, X86::CMP32rr, X86::CMP32mr, true},
+    {X86::MOV32rm, X86::CMP32ri, X86::CMP32mi, true},
+    {X86::MOV32rm, X86::TEST32rr, X86::TEST32mr, true},
+    {X86::MOV32rm, X86::TEST32ri, X86::TEST32mi, true},
+    {X86::MOV64rm, X86::CMP64rr, X86::CMP64rm, false},
+    {X86::MOV64rm, X86::CMP64rr, X86::CMP64mr, true},
+    {X86::MOV64rm, X86::CMP64ri32, X86::CMP64mi32, true},
+    {X86::MOV64rm, X86::TEST64rr, X86::TEST64mr, true},
+    {X86::MOV64rm, X86::TEST64ri32, X86::TEST64mi32, true},
+};
+
+// Whether one of Values is computed from a result of Op in its block.
+static bool dependsOn(ArrayRef<Value *> Values, const Operation &Op) {
+  DenseSet<const Operation *> Seen;
+  SmallVector<const Operation *, 8> Work;
+  for (Value *V : Values)
+    Work.push_back(V->getDefiningOperation());
+  while (!Work.empty()) {
+    const Operation *Def = Work.pop_back_val();
+    if (!Def || Def->Parent != Op.Parent)
+      continue;
+    if (Def == &Op)
+      return true;
+    if (!Seen.insert(Def).second)
+      continue;
+    for (const Operand *O : Def->Operands)
+      Work.push_back(O->get()->getDefiningOperation());
+  }
+  return false;
+}
+
+static bool hasAntiDependencyResult(const OperationName &Name) {
+  return Name.findSpec(OperandSpec::AntiDependencyState);
+}
+
+static void foldComparedLoad(const X86Target &Tgt, Operation &Compare) {
+  const OperationName &Name = *Compare.Name;
+  if (Compare.hasTrait(Trait::Unscheduled) || Compare.Results.size() != 1)
+    return;
+  SmallVector<const OperandSpec *, 4> Sources = explicitSources(Name);
+  for (bool MemoryLeft : {true, false}) {
+    if (!MemoryLeft && Sources.size() != 2)
+      continue;
+    const OperandSpec &Spec = *Sources[MemoryLeft ? 0 : 1];
+    Operand &Use = *Compare.Operands[Spec.Index];
+    Operation *Load = Use.get()->getDefiningOperation();
+    if (!Load || Load->Parent != Compare.Parent)
+      continue;
+    const ComparedLoad *Entry = find_if(ComparedLoads, [&](auto &E) {
+      return E.Load == Load->Name->MCOpcode && E.Compare == Name.MCOpcode &&
+             E.MemoryLeft == MemoryLeft;
+    });
+    if (Entry == std::end(ComparedLoads))
+      continue;
+    const OperationName &Memory = *Tgt.getOperation(Entry->Memory);
+    if (Load->hasTrait(Trait::Unscheduled) || Load->Results.size() != 2 ||
+        !hasAntiDependencyResult(*Load->Name) ||
+        !hasAntiDependencyResult(Memory))
+      continue;
+    Value &Loaded =
+        *Load->Results[Load->Name->findSpec(OperandSpec::WriteRegister)->Index];
+    if (Use.get() != &Loaded || Loaded.getNumUses() != 1)
+      continue;
+    // The comparison has to read the whole of what the load wrote for it.
+    Constraint Default = makeX86OperandConstraint(Spec);
+    if (Use.C.Kind != Constraint::RegClass ||
+        Default.Kind != Constraint::RegClass || Use.C.Class != Default.Class ||
+        Use.C.SubReg != Default.SubReg || Use.C.OuterClass != NoClass)
+      continue;
+    SmallVector<Value *, 2> Others;
+    for (Operand *O : Compare.Operands)
+      if (O != &Use)
+        Others.push_back(O->get());
+    // The comparison takes the place of the load in the state chain, which
+    // it may unless what it compares the load with depends on the load.
+    if (dependsOn(Others, *Load))
+      continue;
+
+    MIFunction &F = Compare.getFunction();
+    Operation &Folded = F.createOperation(Memory);
+    const AddressMode &Mode =
+        Load->Props[Load->Name->findSpec(OperandSpec::Address)->Field].Address;
+    Value *State =
+        Load->Operands[Load->Name->findSpec(OperandSpec::ReadState)->Index]
+            ->get();
+    Value *Base = Mode.Base >= 0 ? Load->Operands[Mode.Base]->get() : nullptr;
+    Value *Index =
+        Mode.Index >= 0 ? Load->Operands[Mode.Index]->get() : nullptr;
+    Folded.addOperand(Constraint::state(), State);
+    if (const OperandSpec *Immediate = Memory.findSpec(OperandSpec::Immediate))
+      Folded.Props[Immediate->Field] =
+          Compare.Props[Name.findSpec(OperandSpec::Immediate)->Field];
+    else
+      Folded.addOperand(
+          makeX86OperandConstraint(*Memory.findSpec(OperandSpec::ReadRegister)),
+          Others.front());
+    const PropertyField &Field =
+        Memory.Fields[Memory.findSpec(OperandSpec::Address)->Field];
+    AddressMode &NewMode =
+        Folded.Props[Memory.findSpec(OperandSpec::Address)->Field].Address;
+    NewMode = Mode;
+    NewMode.Base = NewMode.Index = -1;
+    if (Base) {
+      NewMode.Base = Folded.Operands.size();
+      Folded.addOperand(Constraint::regClass(Field.BaseClass), Base);
+    }
+    if (Index) {
+      NewMode.Index = Folded.Operands.size();
+      Folded.addOperand(Constraint::regClass(Field.IndexClass), Index);
+    }
+    Value *NewState = nullptr, *Flags = nullptr;
+    for (const OperandSpec *Result : specsByIndex(Memory, isWrite)) {
+      if (Result->Kind == OperandSpec::WriteRegister)
+        Flags = &Folded.addResult(makeX86ResultConstraint(*Result));
+      else
+        NewState = &Folded.addResult(Constraint::state());
+    }
+    insertBefore(Compare, Folded);
+    Compare.Results[0]->replaceAllUsesWith(*Flags);
+    Load->Results[Load->Name->findSpec(OperandSpec::AntiDependencyState)->Index]
+        ->replaceAllUsesWith(*NewState);
+    removeOperation(Compare);
+    removeOperation(*Load);
+    return;
+  }
+}
+
+void lindwurm::foldComparedLoads(MIFunction &F, const X86Target &Tgt) {
+  for (Block *B : F.Blocks) {
+    SmallVector<Operation *, 32> Operations(B->Operations.begin(),
+                                            B->Operations.end());
+    for (Operation *Op : Operations)
+      if (Op->Parent == B && any_of(ComparedLoads, [&](const ComparedLoad &E) {
+            return E.Compare == Op->Name->MCOpcode;
+          }))
+        foldComparedLoad(Tgt, *Op);
+  }
+}
+
+void X86Target::dumpReloadFolds(raw_ostream &OS) const {
+  const MCInstrInfo &MII = getMCInstrInfo();
+  for (unsigned Opcode = 1, E = MII.getNumOpcodes(); Opcode != E; ++Opcode) {
+    if (foldKind(Opcode) == FoldKind::None)
+      continue;
+    const OperationName &Name = *getOperation(Opcode);
+    for (const OperandSpec *Source : explicitSources(Name))
+      if (MemoryForm Form = getMemoryForm(*this, Name, *Source); Form.Name)
+        OS << Name.Name << ' ' << Form.Name->Name << ' ' << Form.Bits << '\n';
+  }
+}

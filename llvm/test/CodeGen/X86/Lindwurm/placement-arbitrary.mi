@@ -1,0 +1,101 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// A freeze of undef that two reads share is one committed ARBITRARY
+// instance: an ordinary definition, which
+// placement sinks into the only block that reads it in committed_sinks, as it
+// would any other operation. freeze_shared keeps its instance in its block;
+// freeze_once's single read keeps its uncommitted instance with it.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare i32 @freeze_once(i32)
+declare i32 @freeze_shared(i32, i32)
+declare i32 @committed_sinks(i1, i32, i32)
+}
+g = import generic
+x = import x86
+func @freeze_once {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %1:x.gr64, %10:x.gr64
+    %10:x.gr64 = g.arbitrary [x.gr64]
+    x.RET64
+    > ^exit %0, %9, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%11:state, %12:x.rax, %13:x.rsp, %14:x.rbx, %15:x.rbp, %16:x.r12, %17:x.r13, %18:x.r14, %19:x.r15):
+}
+// ```output
+// func @freeze_once {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.gr64 = g.arbitrary [x.gr64]
+//     %10:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %1:x.gr64, %9:x.gr64
+//     x.RET64
+//     > ^exit %0, %10, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%11:state, %12:x.rax, %13:x.rsp, %14:x.rbx, %15:x.rbp, %16:x.r12, %17:x.r13, %18:x.r14, %19:x.r15):
+// }
+// ```
+func @freeze_shared {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %13:x.gr64, %19:x.gr64
+    %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %12:state, %13:x.rax<sub_32bit>, %14:x.rdx<sub_32bit>, %15:x.eflags = x.DIV32r %0:state, %1:x.rax<sub_32bit>, %11:x.rdx<sub_32bit>, %21:x.gr64<sub_32bit>
+    %16:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %17:state, %18:x.rax<sub_32bit>, %19:x.rdx<sub_32bit>, %20:x.eflags = x.DIV32r %12:state, %2:x.rax<sub_32bit>, %16:x.rdx<sub_32bit>, %21:x.gr64<sub_32bit>
+    %21:x.gr64 = g.arbitrary [x.gr64]
+    x.RET64
+    > ^exit %17, %10, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%22:state, %23:x.rax, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
+}
+// ```output
+// func @freeze_shared {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %11:x.gr64 = g.arbitrary [x.gr64]
+//     %12:state, %13:x.rax<sub_32bit>, %14:x.rdx<sub_32bit>, %15:x.eflags = x.DIV32r %0:state, %1:x.rax<sub_32bit>, %10:x.rdx<sub_32bit>, %11:x.gr64<sub_32bit>
+//     %16:state, %17:x.rax<sub_32bit>, %18:x.rdx<sub_32bit>, %19:x.eflags = x.DIV32r %12:state, %2:x.rax<sub_32bit>, %10:x.rdx<sub_32bit>, %11:x.gr64<sub_32bit>
+//     %20:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %13:x.gr64, %18:x.gr64
+//     x.RET64
+//     > ^exit %16, %20, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%21:state, %22:x.rax, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
+// }
+// ```
+func @committed_sinks {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %12:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+    %13:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %14:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %15:x.gr64 = g.arbitrary [x.gr64]
+    x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %12:x.eflags
+    > ^then %0
+    > ^else %0
+  ^then(%16:state):
+    %17:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %19:x.gr64, %24:x.gr64
+    %18:state, %19:x.rax<sub_32bit>, %20:x.rdx<sub_32bit>, %21:x.eflags = x.DIV32r %16:state, %2:x.rax<sub_32bit>, %13:x.rdx<sub_32bit>, %15:x.gr64<sub_32bit>
+    %22:state, %23:x.rax<sub_32bit>, %24:x.rdx<sub_32bit>, %25:x.eflags = x.DIV32r %18:state, %3:x.rax<sub_32bit>, %14:x.rdx<sub_32bit>, %15:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %22, %17, %4, %5, %6, %7, %8, %9, %10
+  ^else(%26:state):
+    x.RET64
+    > ^exit %26, %11, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%27:state, %28:x.rax, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
+}
+// ```output
+// func @committed_sinks {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %11:x.eflags
+//     > ^then %0
+//     > ^else %0
+//   ^then(%12:state):
+//     %13:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %14:x.gr64 = g.arbitrary [x.gr64]
+//     %15:state, %16:x.rax<sub_32bit>, %17:x.rdx<sub_32bit>, %18:x.eflags = x.DIV32r %12:state, %2:x.rax<sub_32bit>, %13:x.rdx<sub_32bit>, %14:x.gr64<sub_32bit>
+//     %19:state, %20:x.rax<sub_32bit>, %21:x.rdx<sub_32bit>, %22:x.eflags = x.DIV32r %15:state, %3:x.rax<sub_32bit>, %13:x.rdx<sub_32bit>, %14:x.gr64<sub_32bit>
+//     %23:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %16:x.gr64, %21:x.gr64
+//     x.RET64
+//     > ^exit %19, %23, %4, %5, %6, %7, %8, %9, %10
+//   ^else(%24:state):
+//     %25:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %24, %25, %4, %5, %6, %7, %8, %9, %10
+//   ^exit(%26:state, %27:x.rax, %28:x.rsp, %29:x.rbx, %30:x.rbp, %31:x.r12, %32:x.r13, %33:x.r14, %34:x.r15):
+// }
+// ```

@@ -1,0 +1,217 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// Nonfusible conditions/CPUs preserve loop-carried ordering. A real consumer
+// or excessive bank pressure must not be moved across its producer.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @wrong_condition {
+  ^entry(%s:state, %p:x.rdi, %k:x.rsi, %initial:x.rdx):
+    x.JMP_1
+    > ^loop %s, %initial
+  ^loop(%ls:state, %old:x.gr64):
+    %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+    %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+    x.JCC_1 [$x.parity] %flags:x.eflags
+    > ^again %ns, %new
+    > ^done %ns
+  ^again(%as:state, %a:x.gr64):
+    x.JMP_1
+    > ^loop %as, %a
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %old
+  ^exit(%es:state, %ret:x.rax):
+}
+// ```output
+// func @wrong_condition scheduled {
+//   ^entry(%s:state, %p:x.rdi, %k:x.rsi, %initial:x.rdx):
+//     x.JMP_1
+//     > ^loop %s, %initial
+//   ^loop(%ls:state, %old:x.gr64):
+//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+//     %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+//     x.JCC_1 [$x.parity] %flags:x.eflags
+//     > ^again %ns, %new
+//     > ^done %ns
+//   ^again(%as:state, %a:x.gr64):
+//     x.JMP_1
+//     > ^loop %as, %a
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds, %old
+//   ^exit(%es:state, %ret:x.rax):
+// }
+// ```
+func @disabled_cpu {
+  attributes "target-features"="-macrofusion"
+  ^entry(%s:state, %p:x.rdi, %k:x.rsi, %initial:x.rdx):
+    x.JMP_1
+    > ^loop %s, %initial
+  ^loop(%ls:state, %old:x.gr64):
+    %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+    %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+    x.JCC_1 [$x.not_equal] %flags:x.eflags
+    > ^again %ns, %new
+    > ^done %ns
+  ^again(%as:state, %a:x.gr64):
+    x.JMP_1
+    > ^loop %as, %a
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %old
+  ^exit(%es:state, %ret:x.rax):
+}
+// ```output
+// func @disabled_cpu scheduled {
+//   attributes "target-features"="-macrofusion"
+//   ^entry(%s:state, %p:x.rdi, %k:x.rsi, %initial:x.rdx):
+//     x.JMP_1
+//     > ^loop %s, %initial
+//   ^loop(%ls:state, %old:x.gr64):
+//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+//     %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+//     x.JCC_1 [$x.not_equal] %flags:x.eflags
+//     > ^again %ns, %new
+//     > ^done %ns
+//   ^again(%as:state, %a:x.gr64):
+//     x.JMP_1
+//     > ^loop %as, %a
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds, %old
+//   ^exit(%es:state, %ret:x.rax):
+// }
+// ```
+func @dependent_result {
+  ^entry(%s:state, %v:x.rdi):
+    %next:x.gr64, %flags:x.eflags = x.SUB64ri32 [1] %v:x.gr64
+    %used:x.gr64 = x.LEA64r [7(#0)] %next:x.gr64
+    x.JCC_1 [$x.not_equal] %flags:x.eflags
+    > ^yes %s
+    > ^no %s
+  ^yes(%ys:state):
+    x.RET64
+    > ^exit %ys, %used
+  ^no(%ns:state):
+    x.RET64
+    > ^exit %ns, %used
+  ^exit(%es:state, %r:x.rax):
+}
+// ```output
+// func @dependent_result scheduled {
+//   ^entry(%s:state, %v:x.rdi):
+//     %next:x.gr64, %flags:x.eflags = x.SUB64ri32 [1] %v:x.gr64
+//     %used:x.gr64 = x.LEA64r [7(#0)] %next:x.gr64
+//     x.JCC_1 [$x.not_equal] %flags:x.eflags
+//     > ^yes %s
+//     > ^no %s
+//   ^yes(%ys:state):
+//     x.RET64
+//     > ^exit %ys, %used
+//   ^no(%ns:state):
+//     x.RET64
+//     > ^exit %ns, %used
+//   ^exit(%es:state, %r:x.rax):
+// }
+// ```
+func @rip_memory_immediate {
+  ^entry(%s:state, %p:x.rdi):
+    %cs:state, %flags:x.eflags = x.CMP32mi [@external@RIPREL, 42] %s:state
+    %ls:state, %v:x.gr64 = x.MOV64rm [(#1)] %cs:state, %p:x.gr64
+    x.JCC_1 [$x.equal] %flags:x.eflags
+    > ^yes %ls
+    > ^no %ls
+  ^yes(%ys:state):
+    x.RET64
+    > ^exit %ys, %v
+  ^no(%ns:state):
+    x.RET64
+    > ^exit %ns, %v
+  ^exit(%es:state, %r:x.rax):
+}
+// ```output
+// func @rip_memory_immediate scheduled {
+//   ^entry(%s:state, %p:x.rdi):
+//     %cs:state, %flags:x.eflags = x.CMP32mi [@external@RIPREL, 42] %s:state
+//     %ls:state, %v:x.gr64 = x.MOV64rm [(#1)] %cs:state, %p:x.gr64
+//     x.JCC_1 [$x.equal] %flags:x.eflags
+//     > ^yes %ls
+//     > ^no %ls
+//   ^yes(%ys:state):
+//     x.RET64
+//     > ^exit %ys, %v
+//   ^no(%ns:state):
+//     x.RET64
+//     > ^exit %ns, %v
+//   ^exit(%es:state, %r:x.rax):
+// }
+// ```
+func @pressure_limit {
+  ^entry(%s:state, %p:x.gr64, %k:x.gr64, %initial:x.gr64, %v0:x.gr64, %v1:x.gr64, %v2:x.gr64, %v3:x.gr64, %v4:x.gr64, %v5:x.gr64, %v6:x.gr64, %v7:x.gr64, %v8:x.gr64, %v9:x.gr64, %v10:x.gr64, %v11:x.gr64, %v12:x.gr64, %v13:x.gr64, %v14:x.gr64):
+    x.JMP_1
+    > ^loop %s, %initial
+  ^loop(%ls:state, %old:x.gr64):
+    %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+    %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+    %c1:x.gr64 = x.LEA64r [(#0,#1)] %v0:x.gr64, %v1:x.gr64
+    %c2:x.gr64 = x.LEA64r [(#0,#1)] %c1:x.gr64, %v2:x.gr64
+    %c3:x.gr64 = x.LEA64r [(#0,#1)] %c2:x.gr64, %v3:x.gr64
+    %c4:x.gr64 = x.LEA64r [(#0,#1)] %c3:x.gr64, %v4:x.gr64
+    %c5:x.gr64 = x.LEA64r [(#0,#1)] %c4:x.gr64, %v5:x.gr64
+    %c6:x.gr64 = x.LEA64r [(#0,#1)] %c5:x.gr64, %v6:x.gr64
+    %c7:x.gr64 = x.LEA64r [(#0,#1)] %c6:x.gr64, %v7:x.gr64
+    %c8:x.gr64 = x.LEA64r [(#0,#1)] %c7:x.gr64, %v8:x.gr64
+    %c9:x.gr64 = x.LEA64r [(#0,#1)] %c8:x.gr64, %v9:x.gr64
+    %c10:x.gr64 = x.LEA64r [(#0,#1)] %c9:x.gr64, %v10:x.gr64
+    %c11:x.gr64 = x.LEA64r [(#0,#1)] %c10:x.gr64, %v11:x.gr64
+    %c12:x.gr64 = x.LEA64r [(#0,#1)] %c11:x.gr64, %v12:x.gr64
+    %c13:x.gr64 = x.LEA64r [(#0,#1)] %c12:x.gr64, %v13:x.gr64
+    %c14:x.gr64 = x.LEA64r [(#0,#1)] %c13:x.gr64, %v14:x.gr64
+    %ss:state = x.MOV64mr [(#2)] %ns:state, %c14:x.gr64, %p:x.gr64
+    x.JCC_1 [$x.not_equal] %flags:x.eflags
+    > ^again %ss, %new
+    > ^done %ss
+  ^again(%as:state, %a:x.gr64):
+    x.JMP_1
+    > ^loop %as, %a
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %new, %p, %k, %v0, %v1, %v2, %v3, %v4, %v5, %v6, %v7, %v8, %v9, %v10, %v11, %v12, %v13, %v14
+  ^exit(%es:state, %ret:x.gr64, %ep:x.gr64, %ek:x.gr64, %e0:x.gr64, %e1:x.gr64, %e2:x.gr64, %e3:x.gr64, %e4:x.gr64, %e5:x.gr64, %e6:x.gr64, %e7:x.gr64, %e8:x.gr64, %e9:x.gr64, %e10:x.gr64, %e11:x.gr64, %e12:x.gr64, %e13:x.gr64, %e14:x.gr64):
+}
+// ```output
+// func @pressure_limit scheduled {
+//   ^entry(%s:state, %p:x.gr64, %k:x.gr64, %initial:x.gr64, %v0:x.gr64, %v1:x.gr64, %v2:x.gr64, %v3:x.gr64, %v4:x.gr64, %v5:x.gr64, %v6:x.gr64, %v7:x.gr64, %v8:x.gr64, %v9:x.gr64, %v10:x.gr64, %v11:x.gr64, %v12:x.gr64, %v13:x.gr64, %v14:x.gr64):
+//     x.JMP_1
+//     > ^loop %s, %initial
+//   ^loop(%ls:state, %old:x.gr64):
+//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
+//     %c1:x.gr64 = x.LEA64r [(#0,#1)] %v0:x.gr64, %v1:x.gr64
+//     %c2:x.gr64 = x.LEA64r [(#0,#1)] %c1:x.gr64, %v2:x.gr64
+//     %c3:x.gr64 = x.LEA64r [(#0,#1)] %c2:x.gr64, %v3:x.gr64
+//     %c4:x.gr64 = x.LEA64r [(#0,#1)] %c3:x.gr64, %v4:x.gr64
+//     %c5:x.gr64 = x.LEA64r [(#0,#1)] %c4:x.gr64, %v5:x.gr64
+//     %c6:x.gr64 = x.LEA64r [(#0,#1)] %c5:x.gr64, %v6:x.gr64
+//     %c7:x.gr64 = x.LEA64r [(#0,#1)] %c6:x.gr64, %v7:x.gr64
+//     %c8:x.gr64 = x.LEA64r [(#0,#1)] %c7:x.gr64, %v8:x.gr64
+//     %c9:x.gr64 = x.LEA64r [(#0,#1)] %c8:x.gr64, %v9:x.gr64
+//     %c10:x.gr64 = x.LEA64r [(#0,#1)] %c9:x.gr64, %v10:x.gr64
+//     %c11:x.gr64 = x.LEA64r [(#0,#1)] %c10:x.gr64, %v11:x.gr64
+//     %c12:x.gr64 = x.LEA64r [(#0,#1)] %c11:x.gr64, %v12:x.gr64
+//     %c13:x.gr64 = x.LEA64r [(#0,#1)] %c12:x.gr64, %v13:x.gr64
+//     %c14:x.gr64 = x.LEA64r [(#0,#1)] %c13:x.gr64, %v14:x.gr64
+//     %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+//     %ss:state = x.MOV64mr [(#2)] %ns:state, %c14:x.gr64, %p:x.gr64
+//     x.JCC_1 [$x.not_equal] %flags:x.eflags
+//     > ^again %ss, %new
+//     > ^done %ss
+//   ^again(%as:state, %a:x.gr64):
+//     x.JMP_1
+//     > ^loop %as, %a
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds, %new, %p, %k, %v0, %v1, %v2, %v3, %v4, %v5, %v6, %v7, %v8, %v9, %v10, %v11, %v12, %v13, %v14
+//   ^exit(%es:state, %ret:x.gr64, %ep:x.gr64, %ek:x.gr64, %e0:x.gr64, %e1:x.gr64, %e2:x.gr64, %e3:x.gr64, %e4:x.gr64, %e5:x.gr64, %e6:x.gr64, %e7:x.gr64, %e8:x.gr64, %e9:x.gr64, %e10:x.gr64, %e11:x.gr64, %e12:x.gr64, %e13:x.gr64, %e14:x.gr64):
+// }
+// ```

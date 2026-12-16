@@ -12,9 +12,11 @@
 
 #include "Lindwurm/X86Lindwurm.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/CodeGen/Lindwurm/Analysis.h"
 #include "llvm/CodeGen/Lindwurm/MIRText.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 #include "llvm/Support/CommandLine.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/InitLLVM.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/TargetSelect.h"
@@ -41,12 +43,36 @@ static cl::opt<bool>
     DumpRegisters("dump-registers",
                   cl::desc("Print the table of registers and exit"));
 
+static cl::opt<bool> DumpReloadFolds(
+    "dump-reload-folds",
+    cl::desc("Print each register form with the memory form that reads one "
+             "of its sources from memory, and exit"));
+static cl::opt<bool> DumpAnalysis(
+    "dump-analysis",
+    cl::desc("Print the place in the dominator tree, the loop and the "
+             "frequency of each block instead of the module"));
+
+static cl::opt<X86ScheduleKind> Scheduler(
+    "scheduler", cl::desc("What x86_schedule runs:"),
+    cl::init(X86ScheduleKind::Pressure),
+    cl::values(clEnumValN(X86ScheduleKind::Normal, "normal",
+                          "the normal scheduler and the flag repair"),
+               clEnumValN(X86ScheduleKind::Current, "current",
+                          "also adjacent pairs and hoisted flag producers"),
+               clEnumValN(X86ScheduleKind::Pressure, "pressure",
+                          "also the order by register demand (default)")));
+
 using PassFn = void (*)(MIFunction &, const X86Target &);
 // The names are those of the passes in Lindwurm, whose driver also takes the
 // part behind the last dot.
 static const std::pair<StringLiteral, PassFn> Passes[] = {
     {"x86.false_dependencies.x86_break_false_dependencies",
      breakFalseDependencies},
+    {"x86.passes.x86_place_operations", placeOperations},
+    {"x86.passes.x86_schedule",
+     [](MIFunction &F, const X86Target &Tgt) {
+       scheduleOperations(F, Tgt, Scheduler);
+     }},
 };
 
 static PassFn lookupPass(StringRef Name) {
@@ -70,6 +96,9 @@ static StringMap<std::string> expectedOutputs(StringRef Text) {
       }
       Line.consume_front("//");
       Line.consume_front(" ");
+      // The import of a dialect that the next function is the first to use.
+      if (Line.contains(" = import "))
+        continue;
       *Block += Line;
       *Block += '\n';
     } else if (Line == "// ```output") {
@@ -91,11 +120,13 @@ int main(int argc, char **argv) {
   ExitOnError ExitOnErr(std::string(argv[0]) + ": ");
 
   std::unique_ptr<X86Target> Tgt = ExitOnErr(X86Target::create());
-  if (DumpOperations || DumpRegisters) {
+  if (DumpOperations || DumpRegisters || DumpReloadFolds) {
     if (DumpOperations)
       Tgt->dumpOperations(outs());
-    else
+    else if (DumpRegisters)
       Tgt->getRegisters().dump(outs());
+    else
+      Tgt->dumpReloadFolds(outs());
     return 0;
   }
 
@@ -131,6 +162,33 @@ int main(int argc, char **argv) {
     Verify("after " + Name);
   }
 
+  if (DumpAnalysis) {
+    for (auto &F : M->Functions) {
+      DomTree DT;
+      computeDominatorTree(DT, *F);
+      LoopTree LT(*F);
+      BlockFrequencies Frequencies(LT, BranchProbabilities(LT));
+      DenseMap<const Block *, unsigned> Pre;
+      for (Block *B : domTreePreorder(DT))
+        Pre[B] = Pre.size();
+      outs() << "func @" << F->Name << '\n';
+      for (Block *B : F->Blocks) {
+        outs() << "  " << B->Name;
+        if (!LT.isReachable(*B)) {
+          outs() << " unreachable\n";
+          continue;
+        }
+        auto *IDom = DT.getNode(B)->getIDom();
+        const Loop *L = LT.getLoopFor(*B);
+        outs() << " pre=" << Pre.lookup(B)
+               << " idom=" << (IDom ? IDom->getBlock()->Name : "-")
+               << " depth=" << L->Depth
+               << " header=" << (L->Depth ? L->getHeader()->Name : "-")
+               << " frequency=" << format("%.17g", Frequencies.get(*B)) << '\n';
+      }
+    }
+    return 0;
+  }
   if (!Check) {
     printModule(outs(), *M);
     return 0;

@@ -128,6 +128,9 @@ public:
     const MCRegisterClass &RC = MRI.getRegClass(Class);
     return ArrayRef<MCPhysReg>(RC.begin(), RC.end());
   }
+  unsigned getClassSizeInBits(unsigned Class) const {
+    return MRI.getRegClass(Class).getSizeInBits();
+  }
   bool contains(unsigned Class, unsigned Reg) const {
     return MRI.getRegClass(Class).contains(Reg);
   }

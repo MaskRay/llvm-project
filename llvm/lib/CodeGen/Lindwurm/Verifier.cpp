@@ -81,6 +81,7 @@ private:
   void checkEdges(const Block &B);
   void checkControlFlow(const Block &B);
   void checkBlock(const Block &B, bool IsExit);
+  void checkDominance();
 };
 } // namespace
 
@@ -597,6 +598,62 @@ void Verifier::checkBlock(const Block &B, bool IsExit) {
   CurrentBlock = nullptr;
 }
 
+// Every use has to be dominated by its definition: across blocks by the
+// dominator tree, within a block by the order once the function is scheduled.
+// A use on an edge is at the end of the edge's source. Nothing dominates code
+// that never runs, so blocks the entry does not reach are left out.
+void Verifier::checkDominance() {
+  DomTree DT;
+  computeDominatorTree(DT, const_cast<MIFunction &>(F));
+  bool Scheduled = F.hasProperty(FunctionProperty::Scheduled);
+  DenseMap<const Operation *, unsigned> Positions;
+  auto IsInvokeResult = [](const Value &V) {
+    Operation *Def = V.getDefiningOperation();
+    return Def && !V.Type.isState() && Def->Name->Shape == ControlFlow::Invoke;
+  };
+  auto Check = [&](const Value *V, const Block &B, unsigned Position) {
+    if (!V)
+      return;
+    const Block *DefBlock = V->getBlock();
+    if (IsInvokeResult(*V) && DefBlock != &B &&
+        !DT.dominates(DefBlock->Outs[0]->Dest, &B))
+      error("an invoke's results exist only on its normal edge");
+    if (!DT.getNode(DefBlock))
+      error("defined in unreachable block ^" + DefBlock->Name);
+    else if (DefBlock != &B) {
+      if (!DT.dominates(DefBlock, &B))
+        error("defined in block ^" + DefBlock->Name +
+              ", which does not dominate the use");
+    } else if (Operation *Def = V->getDefiningOperation();
+               Def && (Scheduled || Def->hasTrait(Trait::Terminator)) &&
+               Positions.lookup(Def) >= Position) {
+      error("used before x." + Def->Name->Name + " defines it");
+    }
+  };
+  for (Block *B : F.Blocks) {
+    if (!DT.getNode(B))
+      continue;
+    CurrentBlock = B;
+    Positions.clear();
+    for (unsigned I = 0, E = B->Operations.size(); I != E; ++I)
+      Positions[B->Operations[I]] = I;
+    for (unsigned I = 0, E = B->Operations.size(); I != E; ++I) {
+      CurrentOperation = B->Operations[I];
+      for (Operand *O : CurrentOperation->Operands)
+        Check(O->get(), *B, I);
+    }
+    CurrentOperation = nullptr;
+    for (unsigned I = 0, E = B->Outs.size(); I != E; ++I)
+      for (Operand *O : B->Outs[I]->Operands) {
+        const Value *V = O->get();
+        Check(V, *B, B->Operations.size());
+        if (I && V && IsInvokeResult(*V) && V->getBlock() == B)
+          error("an invoke's results exist only on its normal edge");
+      }
+  }
+  CurrentBlock = nullptr;
+}
+
 std::string Verifier::run() {
   if (F.Blocks.empty())
     return "function has no blocks";
@@ -608,6 +665,9 @@ std::string Verifier::run() {
     if (!Problem.empty())
       break;
   }
+  // Only what is well formed has a dominator tree worth asking.
+  if (Problem.empty())
+    checkDominance();
   return Problem;
 }
 

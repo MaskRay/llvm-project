@@ -1,0 +1,39 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// The flags of `sub %p, %u` are clobbered between their readers, so the
+// scheduler repeats the subtraction. The copy reads the same ARBITRARY
+// instance %u as the original: both must see the same bits, and %u, now read
+// twice, is committed.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare i32 @repeated(i32)
+}
+g = import generic
+x = import x86
+func @repeated {
+  ^entry(%s:state, %p:x.rdi, %sp:x.rsp, %bx:x.rbx, %bp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+    %u:x.gr64 = g.arbitrary [x.gr64]
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %sum:x.gr64<sub_32bit>, %flags:x.eflags = x.SUB32rr %p:x.gr64<sub_32bit>, %u:x.gr64<sub_32bit>
+    %early:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %flags:x.eflags, %sum:x.gr64<sub_32bit>, %zero:x.gr64<sub_32bit>
+    %clobber:x.gr64<sub_32bit>, %unused:x.eflags = x.ADD32ri [1] %early:x.gr64<sub_32bit>
+    %late:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %flags:x.eflags, %clobber:x.gr64<sub_32bit>, %sum:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %s, %late, %sp, %bx, %bp, %r12, %r13, %r14, %r15
+  ^exit(%end:state, %result:x.rax, %sp1:x.rsp, %bx1:x.rbx, %bp1:x.rbp, %r121:x.r12, %r131:x.r13, %r141:x.r14, %r151:x.r15):
+}
+// ```output
+// func @repeated scheduled {
+//   ^entry(%s:state, %p:x.rdi, %sp:x.rsp, %bx:x.rbx, %bp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
+//     %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %u:x.gr64 = g.arbitrary [x.gr64]
+//     %sum:x.gr64<sub_32bit>, %flags:x.eflags = x.SUB32rr %p:x.gr64<sub_32bit>, %u:x.gr64<sub_32bit>
+//     %early:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %flags:x.eflags, %sum:x.gr64<sub_32bit>, %zero:x.gr64<sub_32bit>
+//     %clobber:x.gr64<sub_32bit>, %unused:x.eflags = x.ADD32ri [1] %early:x.gr64<sub_32bit>
+//     %0:x.eflags = x.CMP32rr %p:x.gr64<sub_32bit>, %u:x.gr64<sub_32bit>
+//     %late:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %0:x.eflags, %clobber:x.gr64<sub_32bit>, %sum:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %s, %late, %sp, %bx, %bp, %r12, %r13, %r14, %r15
+//   ^exit(%end:state, %result:x.rax, %sp1:x.rsp, %bx1:x.rbx, %bp1:x.rbp, %r121:x.r12, %r131:x.r13, %r141:x.r14, %r151:x.r15):
+// }
+// ```

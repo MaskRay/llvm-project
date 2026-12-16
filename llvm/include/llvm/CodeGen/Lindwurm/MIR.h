@@ -160,6 +160,13 @@ struct OperationName {
   ArrayRef<PropertyField> Fields;
 
   bool hasTrait(unsigned Trait) const { return Traits & Trait; }
+  // The first spec of a kind, or null.
+  const OperandSpec *findSpec(OperandSpec::KindTy Kind) const {
+    for (const OperandSpec &S : Specs)
+      if (S.Kind == Kind)
+        return &S;
+    return nullptr;
+  }
   // The spec of the result that MCInstrDesc operand MCOperand defines, or of
   // the operand it reads; null if there is none.
   const OperandSpec *findMCOperand(unsigned MCOperand) const {
@@ -328,6 +335,7 @@ class MIFunction {
   };
   DenseMap<const Value *, ValueName> ValueNames;
   StringMap<unsigned> BlockNameSuffixes;
+  unsigned NumBlockNumbers = 0;
 
 public:
   BumpPtrAllocator Alloc;
@@ -368,11 +376,15 @@ public:
   bool hasProperty(unsigned P) const { return Properties & P; }
   Block &getEntry() const { return *Blocks.front(); }
   Block &getExit() const { return *Blocks.back(); }
+  // Above every Block::Number.
+  unsigned getNumBlockNumbers() const { return NumBlockNumbers; }
 
   // A block that is not in Blocks yet.
   Block &createBlock(StringRef Name);
   // A detached operation with default properties.
   Operation &createOperation(const OperationName &Name);
+  // A detached copy of Op that reads the same values.
+  Operation &cloneOperation(const Operation &Op);
   StackObject &createStackObject(uint64_t Size, uint64_t Alignment);
   template <typename T> ArrayRef<T> copyArray(ArrayRef<T> Values) {
     T *Data = Alloc.Allocate<T>(Values.size());
@@ -415,10 +427,23 @@ public:
 // live and whose read takes any bits.
 bool isArbitrary(const Value *V);
 
+// Whether B is the block that the abnormal edges of calls that return twice
+// lead to. Nothing is emitted for it.
+bool isDispatchBlock(const Block &B);
+
+// The register units Op overwrites: its fixed results and what it clobbers.
+RegUnits getClobberedUnits(const Operation &Op, const RegisterTable &Regs);
+
 // The operations of each block in the order a dump shows them: that of the
 // lists once the function is scheduled, and before that one with every
 // operation behind what it reads, the terminator last.
 std::vector<std::vector<Operation *>> printedOperations(const MIFunction &F);
+// Put the lists of F into the order of an unscheduled function, with every
+// operation behind what it reads, and the incoming edges
+// of each block into the order of their sources: what a pass whose result
+// follows the order in which it visits operations starts from, so that it
+// does the same after a dump was read back.
+void sortIntoDefinitionOrder(MIFunction &F);
 
 // What MIR needs to know of a target.
 class Target {

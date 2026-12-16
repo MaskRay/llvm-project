@@ -437,11 +437,13 @@ void X86Target::Implementation::addOtherOperations() {
     Add(derive(Call, Variant::Invoke));
   Add(derive(X86::VZEROUPPER, Variant::VZeroUpperIntrinsic));
 
-  // The zero of a YMM register, which LLVM had as an opcode until 24.
-  {
+  // The zeros of a YMM and a ZMM register, which LLVM had as opcodes until 24.
+  for (auto [Name, Class] :
+       {std::pair<StringRef, unsigned>("AVX_SET0", X86::VR256RegClassID),
+        {"AVX512_512_SET0", X86::VR512RegClassID}}) {
     OperationBuilder B;
-    B.writeRegister(X86::VR256RegClassID, false);
-    Add(create("AVX_SET0", B, Trait::Rematerializable | Trait::AsCheapAsMove,
+    B.writeRegister(Class, false);
+    Add(create(Name, B, Trait::Rematerializable | Trait::AsCheapAsMove,
                ControlFlow::None));
   }
 
@@ -493,7 +495,7 @@ void X86Target::Implementation::addOtherOperations() {
   }
 
   // Probes of the pages of a frame, step by step. The properties are the step
-  // and, for a frame of fixed size, the size.
+  // and the size, which is 0 where a register holds it.
   for (bool Dynamic : {false, true}) {
     OperationBuilder B;
     B.readRegister(X86::RSP, true);
@@ -501,8 +503,7 @@ void X86Target::Implementation::addOtherOperations() {
       B.readRegister(X86::GR64_NOSPRegClassID, false);
     B.readState();
     B.property(OperandSpec::Immediate, PropertyKind::Int);
-    if (!Dynamic)
-      B.property(OperandSpec::Immediate, PropertyKind::Int);
+    B.property(OperandSpec::Immediate, PropertyKind::Int);
     B.writeRegister(X86::RSP, true);
     if (Dynamic)
       B.writeRegister(X86::GR64_NOSPRegClassID, false).EarlyClobber = true;
@@ -586,6 +587,98 @@ Constraint lindwurm::makeX86ResultConstraint(const OperandSpec &Spec) {
   }
   C.EarlyClobber = Spec.EarlyClobber;
   return C;
+}
+
+Constraint lindwurm::makeX86OperandConstraint(const OperandSpec &Spec) {
+  assert(Spec.Kind == OperandSpec::ReadRegister);
+  if (Spec.IsFixedReg) {
+    if (MCRegister Reg64 = getX86SubSuperRegister(Spec.RegOrClass, 64);
+        Reg64 && getX86SubSuperRegister(Reg64, 32) == Spec.RegOrClass)
+      return Constraint::fixedReg(Reg64, X86::sub_32bit);
+    return Constraint::fixedReg(Spec.RegOrClass);
+  }
+  switch (Spec.RegOrClass) {
+  case X86::FR32RegClassID:
+  case X86::FR64RegClassID:
+    return Constraint::regClass(X86::VR128RegClassID);
+  case X86::FR32XRegClassID:
+  case X86::FR64XRegClassID:
+    return Constraint::regClass(X86::VR128XRegClassID);
+  case X86::GR8RegClassID:
+    return Constraint::regClass(X86::GR64RegClassID, X86::sub_8bit);
+  case X86::GR16RegClassID:
+    return Constraint::regClass(X86::GR64RegClassID, X86::sub_16bit);
+  case X86::GR32RegClassID:
+    return Constraint::regClass(X86::GR64RegClassID, X86::sub_32bit);
+  default:
+    return Constraint::regClass(Spec.RegOrClass);
+  }
+}
+
+unsigned *lindwurm::getTestedCondition(Operation &Op) {
+  const OperandSpec *Spec = Op.Name->findSpec(OperandSpec::ConditionCode);
+  return Spec ? &Op.Props[Spec->Field].ConditionCode : nullptr;
+}
+
+Operation &lindwurm::buildX86Operation(const X86Target &Tgt, MIFunction &F,
+                                       unsigned Opcode,
+                                       ArrayRef<Value *> Sources, Value *State,
+                                       const AddressMode *Mode, Value *Base,
+                                       Value *Index) {
+  const OperationName &Name = *Tgt.getOperation(Opcode);
+  Operation &Op = F.createOperation(Name);
+  auto ByIndex = [&](bool Results) {
+    SmallVector<const OperandSpec *, 8> Specs;
+    for (const OperandSpec &Spec : Name.Specs) {
+      bool IsResult = Spec.Kind == OperandSpec::WriteState ||
+                      Spec.Kind == OperandSpec::AntiDependencyState ||
+                      Spec.Kind == OperandSpec::WriteRegister;
+      bool IsOperand = Spec.Kind == OperandSpec::ReadState ||
+                       Spec.Kind == OperandSpec::ReadRegister;
+      if (Spec.Index >= 0 && (Results ? IsResult : IsOperand))
+        Specs.push_back(&Spec);
+    }
+    sort(Specs, [](const OperandSpec *A, const OperandSpec *B) {
+      return A->Index < B->Index;
+    });
+    return Specs;
+  };
+  for (const OperandSpec *Spec : ByIndex(false)) {
+    if (Spec->Kind == OperandSpec::ReadState) {
+      Op.addOperand(Constraint::state(), State);
+    } else {
+      Op.addOperand(makeX86OperandConstraint(*Spec), Sources.front());
+      Sources = Sources.drop_front();
+    }
+  }
+  assert(Sources.empty() && "more sources than the opcode reads");
+  if (Mode) {
+    const OperandSpec *Spec = Name.findSpec(OperandSpec::Address);
+    const PropertyField &Field = Name.Fields[Spec->Field];
+    AddressMode &New = Op.Props[Spec->Field].Address;
+    New = *Mode;
+    New.Base = New.Index = -1;
+    if (Base) {
+      New.Base = Op.Operands.size();
+      Op.addOperand(Constraint::regClass(Field.BaseClass), Base);
+    }
+    if (Index) {
+      New.Index = Op.Operands.size();
+      Op.addOperand(Constraint::regClass(Field.IndexClass), Index);
+    }
+  }
+  for (const OperandSpec *Spec : ByIndex(true)) {
+    if (Spec->Kind != OperandSpec::WriteRegister) {
+      Op.addResult(Constraint::state());
+      continue;
+    }
+    Value &Result = Op.addResult(makeX86ResultConstraint(*Spec));
+    if (Spec->TiedTo >= 0) {
+      Result.Type.TiedTo = Spec->TiedTo;
+      Op.Operands[Spec->TiedTo]->C.TiedTo = Result.Number;
+    }
+  }
+  return Op;
 }
 
 X86Target::X86Target(std::unique_ptr<Implementation> Impl)
@@ -752,6 +845,25 @@ static StringRef findAttribute(StringRef Attributes, StringRef Key) {
       return Value;
   }
   return StringRef();
+}
+
+bool X86Target::reservesFramePointer(const MIFunction &F) const {
+  StringRef Kind = findAttribute(F.Attributes, "frame-pointer");
+  if (!Kind.empty() && Kind != "none" && Kind != "reserved" &&
+      Kind != "non-leaf" && Kind != "non-leaf-no-reserve" && Kind != "all")
+    report_fatal_error("@" + Twine(F.Name) +
+                       ": unsupported \"frame-pointer\"=\"" + Kind + "\"");
+  if (F.hasProperty(FunctionProperty::DynamicStack |
+                    FunctionProperty::FrameAddressTaken))
+    return true;
+  if (Kind != "non-leaf-no-reserve")
+    return !Kind.empty() && Kind != "none";
+  // A tail jump is no call.
+  return any_of(F.Blocks, [](const Block *B) {
+    return any_of(B->Operations, [](const Operation *Op) {
+      return Op->hasTrait(Trait::Call);
+    });
+  });
 }
 
 // As X86TargetMachine makes it: "x86-64", the default of many front ends,
