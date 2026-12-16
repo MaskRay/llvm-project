@@ -1,0 +1,195 @@
+// RUN: lindwurm-opt --check --run-pass=x86.false_dependencies.x86_break_false_dependencies %s
+// convert_counter clears the partial-write destination on every loop trip.
+// convert_after_multiply clears a recently written independent destination.
+// square_root preserves its real input dependence; convert_at_entry needs no
+// clear because the unused destination has not been written recently.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// The sum of i/2 for i below n, converting the counter in every iteration.
+// Clear the loop conversion destination before its partial write.
+func @convert_counter scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  constant_pool {
+    @const.convert_counter.f64.3fe0000000000000 = private unnamed_addr constant double 5.000000e-01, align 8
+  }
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.arbitrary_state
+    %10:x.gr64<sub_32bit>[x.rax], %11:x.eflags = x.MOV32r0
+    %12:x.vr128[x.xmm0] = x.V_SET0
+    x.JMP_1
+    > ^loop %0, %10, %12, %1
+  ^loop(%13:state, %14:x.gr64[x.rax], %15:x.vr128[x.xmm0], %16:x.gr64[x.rdi]) align=16:
+    %17:x.vr128[x.xmm1] = x.CVTSI642SDrr %14:x.gr64
+    %18:state, %19:x.vr128[x.xmm1] = x.MULSDrm [@const.convert_counter.f64.3fe0000000000000@RIPREL] %9:state, %17:x.vr128
+    %20:x.vr128[x.xmm0] = x.ADDSDrr %15:x.vr128, %19:x.vr128
+    %21:x.gr64[x.rax], %22:x.eflags = x.INC64r %14:x.gr64
+    %23:x.eflags = x.CMP64rr %16:x.gr64, %21:x.gr64
+    x.JCC_1 [$x.equal] %23:x.eflags
+    > ^exit.0 %13
+    > ^loop %13, %21, %20, %16
+  ^exit.0(%24:state):
+    x.RET64
+    > ^exit %24, %20, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.xmm0, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @convert_counter scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   constant_pool {
+//     @const.convert_counter.f64.3fe0000000000000 = private unnamed_addr constant double 5.000000e-01, align 8
+//   }
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.arbitrary_state
+//     %10:x.gr64<sub_32bit>[x.rax], %11:x.eflags = x.MOV32r0
+//     %12:x.vr128[x.xmm0] = x.V_SET0
+//     x.JMP_1
+//     > ^loop %0, %10, %12, %1
+//   ^loop(%13:state, %14:x.gr64[x.rax], %15:x.vr128[x.xmm0], %16:x.gr64[x.rdi]) align=16:
+//     %17:x.vr128[x.xmm1] = x.V_SET0
+//     %18:x.vr128[x.xmm1] = x.CVTSI642SDrr %14:x.gr64
+//     %19:state, %20:x.vr128[x.xmm1] = x.MULSDrm [@const.convert_counter.f64.3fe0000000000000@RIPREL] %9:state, %18:x.vr128
+//     %21:x.vr128[x.xmm0] = x.ADDSDrr %15:x.vr128, %20:x.vr128
+//     %22:x.gr64[x.rax], %23:x.eflags = x.INC64r %14:x.gr64
+//     %24:x.eflags = x.CMP64rr %16:x.gr64, %22:x.gr64
+//     x.JCC_1 [$x.equal] %24:x.eflags
+//     > ^exit.0 %13
+//     > ^loop %13, %22, %21, %16
+//   ^exit.0(%25:state):
+//     x.RET64
+//     > ^exit %25, %21, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%26:state, %27:x.xmm0, %28:x.rsp, %29:x.rbx, %30:x.rbp, %31:x.r12, %32:x.r13, %33:x.r14, %34:x.r15):
+// }
+// ```
+// A conversion right after a multiplication into the same register.
+// Clear the recently written independent conversion destination.
+func @convert_after_multiply scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  ^entry(%0:state, %1:x.xmm0, %2:x.rdi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.vr128[x.xmm1] = x.MOVAPSrr %1:x.vr128
+    %11:x.vr128[x.xmm1] = x.MULSDrr %10:x.vr128, %1:x.vr128
+    %12:x.vr128[x.xmm0] = x.CVTSI2SDrr %2:x.gr64<sub_32bit>
+    %13:x.vr128[x.xmm0] = x.ADDSDrr %12:x.vr128, %11:x.vr128
+    x.RET64
+    > ^exit %0, %13, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%14:state, %15:x.xmm0, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
+}
+// ```output
+// func @convert_after_multiply scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   ^entry(%0:state, %1:x.xmm0, %2:x.rdi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.vr128[x.xmm1] = x.MOVAPSrr %1:x.vr128
+//     %11:x.vr128[x.xmm1] = x.MULSDrr %10:x.vr128, %1:x.vr128
+//     %12:x.vr128[x.xmm0] = x.V_SET0
+//     %13:x.vr128[x.xmm0] = x.CVTSI2SDrr %2:x.gr64<sub_32bit>
+//     %14:x.vr128[x.xmm0] = x.ADDSDrr %13:x.vr128, %11:x.vr128
+//     x.RET64
+//     > ^exit %0, %14, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%15:state, %16:x.xmm0, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+// }
+// ```
+// A square root of its own register depends on it anyway.
+// Preserve the square root true input dependence without clearing.
+func @square_root scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:x.vr128[x.xmm0] = x.SQRTSDr %1:x.vr128
+    x.RET64
+    > ^exit %0, %9, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%10:state, %11:x.xmm0, %12:x.rsp, %13:x.rbx, %14:x.rbp, %15:x.r12, %16:x.r13, %17:x.r14, %18:x.r15):
+}
+// ```output
+// func @square_root scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.vr128[x.xmm0] = x.SQRTSDr %1:x.vr128
+//     x.RET64
+//     > ^exit %0, %9, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%10:state, %11:x.xmm0, %12:x.rsp, %13:x.rbx, %14:x.rbp, %15:x.r12, %16:x.r13, %17:x.r14, %18:x.r15):
+// }
+// ```
+// At the start, registers no argument arrives in were written long ago.
+// Do not clear an independent destination with no recent write.
+func @convert_at_entry scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:x.vr128[x.xmm0] = x.CVTSI642SDrr %1:x.gr64
+    x.RET64
+    > ^exit %0, %9, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%10:state, %11:x.xmm0, %12:x.rsp, %13:x.rbx, %14:x.rbp, %15:x.r12, %16:x.r13, %17:x.r14, %18:x.r15):
+}
+// ```output
+// func @convert_at_entry scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:x.vr128[x.xmm0] = x.CVTSI642SDrr %1:x.gr64
+//     x.RET64
+//     > ^exit %0, %9, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%10:state, %11:x.xmm0, %12:x.rsp, %13:x.rbx, %14:x.rbp, %15:x.r12, %16:x.r13, %17:x.r14, %18:x.r15):
+// }
+// ```
+// Haswell's popcnt waits for the last value of its destination.
+// Zero the destination a multiplication wrote, but not one written long ago.
+func @count_haswell scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  attributes "target-cpu"="haswell"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+    %6:x.gr64[x.rax], %7:x.eflags = x.POPCNT64rr %1:x.gr64
+    %8:x.gr64<sub_32bit>[x.rsi], %9:x.eflags = x.POPCNT32rr %4:x.gr64<sub_32bit>
+    %10:x.gr64[x.rax], %11:x.eflags = x.ADD64rr %6:x.gr64, %1:x.gr64
+    %12:x.gr64<sub_32bit>[x.rsi], %13:x.eflags = x.POPCNT32rr %10:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %0, %12, %3
+  ^exit(%14:state, %15:x.rsi, %16:x.rsp):
+}
+// ```output
+// func @count_haswell scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   attributes "target-cpu"="haswell"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+//     %6:x.gr64[x.rax], %7:x.eflags = x.POPCNT64rr %1:x.gr64
+//     %8:x.gr64<sub_32bit>[x.rsi], %9:x.eflags = x.POPCNT32rr %4:x.gr64<sub_32bit>
+//     %10:x.gr64[x.rax], %11:x.eflags = x.ADD64rr %6:x.gr64, %1:x.gr64
+//     %12:x.gr64<sub_32bit>[x.rsi], %13:x.eflags = x.MOV32r0
+//     %14:x.gr64<sub_32bit>[x.rsi], %15:x.eflags = x.POPCNT32rr %10:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %0, %14, %3
+//   ^exit(%16:state, %17:x.rsi, %18:x.rsp):
+// }
+// ```
+// Zen 4's does not.
+func @count_znver4 scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  attributes "target-cpu"="znver4"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+    %6:x.gr64<sub_32bit>[x.rsi], %7:x.eflags = x.POPCNT32rr %1:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %0, %6, %3
+  ^exit(%8:state, %9:x.rsi, %10:x.rsp):
+}
+// ```output
+// func @count_znver4 scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   attributes "target-cpu"="znver4"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+//     %6:x.gr64<sub_32bit>[x.rsi], %7:x.eflags = x.POPCNT32rr %1:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %0, %6, %3
+//   ^exit(%8:state, %9:x.rsi, %10:x.rsp):
+// }
+// ```
+// The tuning is that of the tune-cpu, whatever the target-cpu.
+func @count_tuned scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+  attributes "target-cpu" = "znver4" "tune-cpu"="haswell"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+    %6:x.gr64<sub_32bit>[x.rsi], %7:x.eflags = x.POPCNT32rr %1:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %0, %6, %3
+  ^exit(%8:state, %9:x.rsi, %10:x.rsp):
+}
+// ```output
+// func @count_tuned scheduled registers_assigned frame_layouted frame_lowered blocks_layouted {
+//   attributes "target-cpu" = "znver4" "tune-cpu"="haswell"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:x.gr64[x.rsi], %5:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+//     %6:x.gr64<sub_32bit>[x.rsi], %7:x.eflags = x.MOV32r0
+//     %8:x.gr64<sub_32bit>[x.rsi], %9:x.eflags = x.POPCNT32rr %1:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %0, %8, %3
+//   ^exit(%10:state, %11:x.rsi, %12:x.rsp):
+// }
+// ```

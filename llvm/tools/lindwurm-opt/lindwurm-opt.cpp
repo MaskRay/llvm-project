@@ -1,0 +1,156 @@
+//===----------------------------------------------------------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// Reads a `.mi` file of x86 MIR, runs passes on it and prints the result.
+//
+//===----------------------------------------------------------------------===//
+
+#include "Lindwurm/X86Lindwurm.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/CodeGen/Lindwurm/MIRText.h"
+#include "llvm/CodeGen/Lindwurm/Passes.h"
+#include "llvm/Support/CommandLine.h"
+#include "llvm/Support/InitLLVM.h"
+#include "llvm/Support/MemoryBuffer.h"
+#include "llvm/Support/TargetSelect.h"
+#include "llvm/Support/WithColor.h"
+#include "llvm/Support/raw_ostream.h"
+
+using namespace llvm;
+using namespace llvm::lindwurm;
+
+static cl::opt<std::string> InputFilename(cl::Positional, cl::desc("<input>"),
+                                          cl::init("-"));
+static cl::list<std::string>
+    RunPass("run-pass", cl::CommaSeparated,
+            cl::desc("Run the passes of these names, in this order"));
+static cl::opt<bool>
+    Check("check",
+          cl::desc("Compare each function with the `// ```output` block "
+                   "behind it instead of printing the module"));
+static cl::opt<bool> NoVerify("no-verify", cl::desc("Do not verify the MIR"));
+static cl::opt<bool>
+    DumpOperations("dump-operations",
+                   cl::desc("Print the table of x86 opcodes and exit"));
+static cl::opt<bool>
+    DumpRegisters("dump-registers",
+                  cl::desc("Print the table of registers and exit"));
+
+using PassFn = void (*)(MIFunction &, const X86Target &);
+// The names are those of the passes in Lindwurm, whose driver also takes the
+// part behind the last dot.
+static const std::pair<StringLiteral, PassFn> Passes[] = {
+    {"x86.false_dependencies.x86_break_false_dependencies",
+     breakFalseDependencies},
+};
+
+static PassFn lookupPass(StringRef Name) {
+  for (auto &[PassName, Fn] : Passes)
+    if (PassName == Name || PassName.rsplit('.').second == Name)
+      return Fn;
+  return nullptr;
+}
+
+// The expected output of each function that has some: the lines of the
+// comment block that follows it, without their `// `.
+static StringMap<std::string> expectedOutputs(StringRef Text) {
+  StringMap<std::string> Expected;
+  StringRef Function;
+  std::string *Block = nullptr;
+  for (StringRef Line : split(Text, '\n')) {
+    if (Block) {
+      if (Line == "// ```") {
+        Block = nullptr;
+        continue;
+      }
+      Line.consume_front("//");
+      Line.consume_front(" ");
+      *Block += Line;
+      *Block += '\n';
+    } else if (Line == "// ```output") {
+      Block = &Expected[Function];
+    } else if (Line.consume_front("func @")) {
+      // As written, quotes included.
+      size_t End = Line.starts_with("\"") ? Line.find('"', 1) + 1 : 0;
+      Function = Line.take_front(Line.find(' ', End));
+    }
+  }
+  return Expected;
+}
+
+int main(int argc, char **argv) {
+  InitLLVM X(argc, argv);
+  LLVMInitializeX86TargetInfo();
+  LLVMInitializeX86TargetMC();
+  cl::ParseCommandLineOptions(argc, argv, "x86 MIR pass driver\n");
+  ExitOnError ExitOnErr(std::string(argv[0]) + ": ");
+
+  std::unique_ptr<X86Target> Tgt = ExitOnErr(X86Target::create());
+  if (DumpOperations || DumpRegisters) {
+    if (DumpOperations)
+      Tgt->dumpOperations(outs());
+    else
+      Tgt->getRegisters().dump(outs());
+    return 0;
+  }
+
+  std::unique_ptr<MemoryBuffer> Buffer =
+      ExitOnErr(errorOrToExpected(MemoryBuffer::getFileOrSTDIN(InputFilename)));
+  ExitOnErr.setBanner(InputFilename + ": ");
+  std::unique_ptr<MIModule> M =
+      ExitOnErr(parseModule(Buffer->getBuffer(), *Tgt));
+  // The first problem of each function.
+  auto Verify = [&](const Twine &When) {
+    if (NoVerify)
+      return;
+    bool Failed = false;
+    for (auto &F : M->Functions) {
+      std::string Problem = verifyFunction(*F);
+      if (Problem.empty())
+        continue;
+      WithColor::error() << InputFilename << ": @" << F->Name << ' ' << When
+                         << ": " << Problem << '\n';
+      Failed = true;
+    }
+    if (Failed)
+      exit(1);
+  };
+  Verify("as read");
+  for (const std::string &Name : RunPass) {
+    PassFn Fn = lookupPass(Name);
+    if (!Fn)
+      ExitOnErr(createStringError(inconvertibleErrorCode(),
+                                  "unknown pass '" + Name + "'"));
+    for (auto &F : M->Functions)
+      Fn(*F, *Tgt);
+    Verify("after " + Name);
+  }
+
+  if (!Check) {
+    printModule(outs(), *M);
+    return 0;
+  }
+  StringMap<std::string> Expected = expectedOutputs(Buffer->getBuffer());
+  int Result = 0;
+  for (auto &F : M->Functions) {
+    std::string Actual;
+    raw_string_ostream OS(Actual);
+    printFunction(OS, *F);
+    auto It = Expected.find(formatName(F->Name));
+    if (It == Expected.end()) {
+      WithColor::error() << "@" << F->Name << " has no output block\n";
+      Result = 1;
+    } else if (It->second != Actual) {
+      WithColor::error() << "@" << F->Name << " differs from its output "
+                         << "block; got:\n"
+                         << Actual;
+      Result = 1;
+    }
+  }
+  return Result;
+}
