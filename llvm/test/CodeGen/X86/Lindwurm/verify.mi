@@ -235,3 +235,56 @@ func @invoke_result_on_pad {
     > ^exit %8, %4, %2
   ^exit(%10:state, %11:x.rax, %12:x.rsp):
 }
+
+// CHECK: error: {{.*}}: @overlap as read: block ^entry: `{{.*}}LEA64r{{.*}}`: two live values in $rax and $rax in front of the operation
+func @overlap scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rax] = x.MOV64rr %1:x.gr64
+    %4:x.gr64[x.rax] = x.MOV64rr %2:x.gr64
+    %5:x.gr64[x.rcx] = x.LEA64r [(#0,#1)] %3:x.gr64, %4:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%6:state):
+}
+
+// A result may take the register of an operand that dies at its operation.
+func @reuse scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rdi] = x.LEA64r [(#0,#1)] %1:x.gr64, %2:x.gr64
+    %4:x.gr64[x.rsi] = x.MOV64rr %3:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @unread_write as read: block ^entry: `{{.*}}MOV64rr{{.*}}`: two live values in $rdi and $rdi behind the operation
+func @unread_write scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rdi] = x.MOV64rr %2:x.gr64
+    %4:x.gr64[x.rcx] = x.MOV64rr %1:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @clobbered as read: block ^entry: `{{.*}}CALL64pcrel32{{.*}}`: clobbers the live value in $rcx
+func @clobbered scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64[x.rcx] = x.MOV64rr %1:x.gr64
+    %3:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %0:state
+    %4:x.gr64[x.rdx] = x.MOV64rr %2:x.gr64
+    x.RET64
+    > ^exit %3
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @early_clobber as read: block ^entry: `{{.*}}DIV64r_GUARDED{{.*}}`: early-clobber result in $rdx shares a register with operand 2
+func @early_clobber scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.rax = x.MOV64rr %1:x.gr64
+    %4:x.gr64[x.rdx] = x.MOV64rr %2:x.gr64
+    %5:state, %6:x.rax, %7:x.rdx<early_clobber>, %8:x.eflags = x.DIV64r_GUARDED %0:state, %3:x.rax, %4:x.gr64
+    x.RET64
+    > ^exit %5
+  ^exit(%9:state):
+}

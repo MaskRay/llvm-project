@@ -52,6 +52,7 @@ public:
   // For comparing the tables with another implementation's.
   void dumpOperations(raw_ostream &OS) const;
   void dumpReloadFolds(raw_ostream &OS) const;
+  void dumpEvexForms(raw_ostream &OS) const;
 };
 
 // Condition codes: the low four bits are the condition an instruction
@@ -102,6 +103,13 @@ Constraint makeX86ResultConstraint(const OperandSpec &Spec);
 // The same for a register that an opcode reads.
 Constraint makeX86OperandConstraint(const OperandSpec &Spec);
 
+// The EVEX opcode of the same instruction as the VEX opcode Name, with the same
+// operands, if the subtarget has it; null if there is none. Needs AVX-512 F
+// and VL.
+const OperationName *getX86EvexForm(const X86Target &Tgt,
+                                    const OperationName &Name,
+                                    const MCSubtargetInfo &STI);
+
 // Break the dependency of an instruction on the last value of a register that
 // it writes only in part, or reads without needing it, where that value was
 // written recently: zero the register in front, or read another one. Runs
@@ -123,6 +131,16 @@ void getX86Commutations(const Operation &Op,
 enum class X86ScheduleKind { Normal, Current, Pressure };
 void scheduleOperations(MIFunction &F, const X86Target &Tgt,
                         X86ScheduleKind Kind = X86ScheduleKind::Pressure);
+
+// What comes before register allocation proper: incoming edges in the order
+// of their sources, the classes with xmm16 to xmm31 where AVX-512 has them,
+// each value in the class its readers accept, block arguments that are read
+// only as 32 bits made narrow, and copies for operands of a smaller class.
+void prepareX86Allocation(MIFunction &F, const X86Target &Tgt);
+// Prepare F for allocation and print the liveness and the lookahead that
+// allocation then starts from, for comparing with another implementation's.
+void dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,
+                           raw_ostream &OS);
 
 // Insert in front of Before an instruction that sets the flags Op sets, as far
 // as their readers look at them, and is cheaper than Op or can be repeated

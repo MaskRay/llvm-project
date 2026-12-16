@@ -440,6 +440,7 @@ void X86Target::Implementation::addOtherOperations() {
   // The zeros of a YMM and a ZMM register, which LLVM had as opcodes until 24.
   for (auto [Name, Class] :
        {std::pair<StringRef, unsigned>("AVX_SET0", X86::VR256RegClassID),
+        {"AVX512_256_SET0", X86::VR256XRegClassID},
         {"AVX512_512_SET0", X86::VR512RegClassID}}) {
     OperationBuilder B;
     B.writeRegister(Class, false);

@@ -433,6 +433,8 @@ bool isDispatchBlock(const Block &B);
 
 // The register units Op overwrites: its fixed results and what it clobbers.
 RegUnits getClobberedUnits(const Operation &Op, const RegisterTable &Regs);
+// The clobber mask alone: what a value living across Op loses.
+RegUnits getClobberMask(const Operation &Op);
 
 // The operations of each block in the order a dump shows them: that of the
 // lists once the function is scheduled, and before that one with every
@@ -444,6 +446,9 @@ std::vector<std::vector<Operation *>> printedOperations(const MIFunction &F);
 // follows the order in which it visits operations starts from, so that it
 // does the same after a dump was read back.
 void sortIntoDefinitionOrder(MIFunction &F);
+// Order the incoming edges of each block by their sources, as the blocks are
+// listed, and by their place there: the order that parsing a dump gives.
+void sortIncomingEdges(MIFunction &F);
 
 // What MIR needs to know of a target.
 class Target {

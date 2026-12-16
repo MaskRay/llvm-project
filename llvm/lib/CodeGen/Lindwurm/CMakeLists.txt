@@ -1,5 +1,6 @@
 add_llvm_component_library(LLVMLindwurm
   Analysis.cpp
+  ClassConstraints.cpp
   CSE.cpp
   FalseDependencies.cpp
   IR.cpp
@@ -9,6 +10,7 @@ add_llvm_component_library(LLVMLindwurm
   MIRPrinter.cpp
   Placement.cpp
   Pressure.cpp
+  RegAllocFlow.cpp
   Registers.cpp
   Scheduler.cpp
   Verifier.cpp

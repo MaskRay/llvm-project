@@ -21,6 +21,7 @@
 #define LLVM_CODEGEN_LINDWURM_REGISTERS_H
 
 #include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringMap.h"
@@ -49,6 +50,9 @@ struct RegUnits {
     return false;
   }
   bool intersects(const RegUnits &RHS) const { return (*this & RHS).any(); }
+  bool operator==(const RegUnits &RHS) const {
+    return std::equal(Words, Words + NumWords, RHS.Words);
+  }
   RegUnits &operator|=(const RegUnits &RHS) {
     for (unsigned I = 0; I != NumWords; ++I)
       Words[I] |= RHS.Words[I];
@@ -133,6 +137,12 @@ public:
   }
   bool contains(unsigned Class, unsigned Reg) const {
     return MRI.getRegClass(Class).contains(Reg);
+  }
+  // Whether every register of Narrow is one of Wide.
+  bool isSubClass(unsigned Narrow, unsigned Wide) const {
+    return Narrow == Wide || all_of(getMembers(Narrow), [&](MCPhysReg Reg) {
+             return contains(Wide, Reg);
+           });
   }
 
   StringRef getSubRegIndexName(unsigned Index) const {

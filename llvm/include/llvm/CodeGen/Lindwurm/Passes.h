@@ -37,6 +37,9 @@ class Liveness {
 
 public:
   explicit Liveness(const MIFunction &F);
+  const LiveValues &getLiveIn(const Block &B) const {
+    return Blocks.find(&B)->second.LiveIn;
+  }
   const LiveValues &getLiveOut(const Block &B) const {
     return Blocks.find(&B)->second.LiveOut;
   }
@@ -231,6 +234,28 @@ void checkUnspillableLifetimes(const MIFunction &F,
 // Check the invariants of MIR that hold at every stage. Returns the first
 // violation, or an empty string.
 std::string verifyFunction(const MIFunction &F);
+
+// A copy of V in front of Before for a register of Class, or of the class of
+// V with NoClass.
+using MakeCopy =
+    function_ref<Value &(Operation &Before, Value &V, unsigned Class)>;
+// The class whose registers a copy of V may be in; NoClass if it has none.
+using CopyRegisterClass = function_ref<unsigned(const Value &V)>;
+
+// Whether every register that V may get is one of Class.
+bool fitsClass(const RegisterTable &Regs, const Value &V, unsigned Class);
+
+// Before allocation, give each value that an operand reads in a smaller class
+// than its own that class, or the operand a copy in it: the allocator keeps a
+// value in its own class and has no copy for an operand. Only classes within
+// the one a value is copied in count. Narrowing needs MinRegisters allocatable
+// registers in the class; an entry argument, a value that lives beyond its
+// block and one during whose life the narrowed values of the block fill the
+// class take the copy.
+void constrainOperandClasses(MIFunction &F, MakeCopy Copy,
+                             CopyRegisterClass CopyClass,
+                             const RegUnits &Unallocatable,
+                             unsigned MinRegisters);
 
 } // namespace llvm::lindwurm
 

@@ -197,6 +197,11 @@ RegUnits lindwurm::getClobberedUnits(const Operation &Op,
   for (const Value *R : Op.Results)
     if (R->Type.Kind == Constraint::FixedReg)
       Units |= Regs.getUnits(R->Type.Reg);
+  return Units |= getClobberMask(Op);
+}
+
+RegUnits lindwurm::getClobberMask(const Operation &Op) {
+  RegUnits Units;
   ArrayRef<PropertyField> Fields = Op.Name->Fields;
   for (unsigned I = 0, E = Fields.size(); I != E; ++I)
     if (Fields[I].Kind == PropertyKind::Clobbers)
@@ -306,8 +311,13 @@ void lindwurm::sortIntoDefinitionOrder(MIFunction &F) {
     assert(Order[I].size() == F.Blocks[I]->Operations.size());
     std::copy(Order[I].begin(), Order[I].end(),
               F.Blocks[I]->Operations.begin());
-    F.Blocks[I]->Ins.clear();
   }
+  sortIncomingEdges(F);
+}
+
+void lindwurm::sortIncomingEdges(MIFunction &F) {
+  for (Block *B : F.Blocks)
+    B->Ins.clear();
   for (Block *B : F.Blocks)
     for (BlockEdge *Edge : B->Outs)
       Edge->Dest->Ins.push_back(F.Alloc, Edge);

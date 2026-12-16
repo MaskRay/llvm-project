@@ -93,13 +93,7 @@ static unsigned instructionPressure(const PressureBank &Bank,
   for (unsigned I = 0, E = Op.Results.size(); I != E; ++I)
     if (!isArbitrary(Op.Results[I]))
       Writes[I] = Bank.domain(Regs, Op.Results[I]->Type);
-  uint64_t Clobbers = 0;
-  if (Op.hasTrait(Trait::Clobbers)) {
-    ArrayRef<PropertyField> Fields = Op.Name->Fields;
-    for (unsigned I = 0, E = Fields.size(); I != E; ++I)
-      if (Fields[I].Kind == PropertyKind::Clobbers)
-        Clobbers |= Bank.mask(Regs, Op.Props[I].Units);
-  }
+  uint64_t Clobbers = Bank.mask(Regs, getClobberMask(Op));
   uint64_t Destroyed = Clobbers;
   for (uint64_t Domain : Writes)
     if (isPowerOf2_64(Domain))
@@ -460,15 +454,10 @@ BlockProblem::BlockProblem(const Block &B, const LiveValues &LiveOut,
       TiedInputs[I].push_back({Tied, Partners});
     }
     unsigned BanksClobbered = 0;
-    if (Op.hasTrait(Trait::Clobbers)) {
-      ArrayRef<PropertyField> Fields = Op.Name->Fields;
-      for (unsigned F = 0, E = Fields.size(); F != E; ++F)
-        if (Fields[F].Kind == PropertyKind::Clobbers)
-          for (unsigned Bank = 0, NumBanks = Banks.size(); Bank != NumBanks;
-               ++Bank)
-            if (Banks[Bank].mask(Regs, Op.Props[F].Units))
-              BanksClobbered |= 1u << Bank;
-    }
+    RegUnits Clobbers = getClobberMask(Op);
+    for (unsigned Bank = 0, NumBanks = Banks.size(); Bank != NumBanks; ++Bank)
+      if (Banks[Bank].mask(Regs, Clobbers))
+        BanksClobbered |= 1u << Bank;
     ClobberedBanks.push_back(BanksClobbered);
   }
   // A value that only passes through costs the allocator nothing here when it

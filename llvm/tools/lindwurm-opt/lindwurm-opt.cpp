@@ -47,6 +47,13 @@ static cl::opt<bool> DumpReloadFolds(
     "dump-reload-folds",
     cl::desc("Print each register form with the memory form that reads one "
              "of its sources from memory, and exit"));
+static cl::opt<bool> DumpEvexForms(
+    "dump-evex-forms",
+    cl::desc("Print each VEX opcode with its EVEX form and exit"));
+static cl::opt<bool> DumpFlow(
+    "dump-flow",
+    cl::desc("Prepare each function for register allocation and print its "
+             "liveness and lookahead instead of the module"));
 static cl::opt<bool> DumpAnalysis(
     "dump-analysis",
     cl::desc("Print the place in the dominator tree, the loop and the "
@@ -73,6 +80,8 @@ static const std::pair<StringLiteral, PassFn> Passes[] = {
      [](MIFunction &F, const X86Target &Tgt) {
        scheduleOperations(F, Tgt, Scheduler);
      }},
+    // A stage of x86.regalloc.x86_allocate_registers.
+    {"x86.regalloc.x86_prepare_allocation", prepareX86Allocation},
 };
 
 static PassFn lookupPass(StringRef Name) {
@@ -120,13 +129,15 @@ int main(int argc, char **argv) {
   ExitOnError ExitOnErr(std::string(argv[0]) + ": ");
 
   std::unique_ptr<X86Target> Tgt = ExitOnErr(X86Target::create());
-  if (DumpOperations || DumpRegisters || DumpReloadFolds) {
+  if (DumpOperations || DumpRegisters || DumpReloadFolds || DumpEvexForms) {
     if (DumpOperations)
       Tgt->dumpOperations(outs());
     else if (DumpRegisters)
       Tgt->getRegisters().dump(outs());
-    else
+    else if (DumpReloadFolds)
       Tgt->dumpReloadFolds(outs());
+    else
+      Tgt->dumpEvexForms(outs());
     return 0;
   }
 
@@ -162,6 +173,11 @@ int main(int argc, char **argv) {
     Verify("after " + Name);
   }
 
+  if (DumpFlow) {
+    for (auto &F : M->Functions)
+      dumpX86AllocationFlow(*F, *Tgt, outs());
+    return 0;
+  }
   if (DumpAnalysis) {
     for (auto &F : M->Functions) {
       DomTree DT;

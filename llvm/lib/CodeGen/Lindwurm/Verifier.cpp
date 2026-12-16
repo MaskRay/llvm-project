@@ -82,6 +82,7 @@ private:
   void checkControlFlow(const Block &B);
   void checkBlock(const Block &B, bool IsExit);
   void checkDominance();
+  void checkRegisterLifetimes();
 };
 } // namespace
 
@@ -654,6 +655,68 @@ void Verifier::checkDominance() {
   CurrentBlock = nullptr;
 }
 
+// Values that are in registers at the same time have to be in registers that
+// share no unit. Reads come before writes, so a result may take the register
+// of an operand that dies there, but every result is a write, read or not. A
+// clobber mask says what a value living across the operation loses, not what
+// the results of the operation are in.
+void Verifier::checkRegisterLifetimes() {
+  Liveness Live(F);
+  auto RegOf = [](const Value &V) { return V.Type.assignedReg(); };
+  auto CheckOverlap = [&](const LiveValues &Values, const char *When) {
+    RegUnits Occupied;
+    for (unsigned I = 0, E = Values.size(); I != E; ++I) {
+      const RegUnits &Units = Regs.getUnits(RegOf(*Values[I]));
+      if (Occupied.intersects(Units))
+        for (unsigned J = 0; J != I; ++J)
+          if (Regs.getUnits(RegOf(*Values[J])).intersects(Units))
+            error("two live values in $" + Regs.getName(RegOf(*Values[J])) +
+                  " and $" + Regs.getName(RegOf(*Values[I])) + " " + When);
+      Occupied |= Units;
+    }
+  };
+  for (Block *B : F.Blocks) {
+    CurrentBlock = B;
+    LiveValues Values;
+    for (Value *V : Live.getLiveOut(*B))
+      if (RegOf(*V))
+        Values.insert(V);
+    CheckOverlap(Values, "at the end of the block");
+    for (Operation *Op : reverse(B->Operations)) {
+      CurrentOperation = Op;
+      LiveValues Written = Values;
+      for (Value *R : Op->Results) {
+        if (!RegOf(*R))
+          continue;
+        Written.insert(R);
+        // Written before the operands are read.
+        if (R->Type.EarlyClobber)
+          for (const Operand *O : Op->Operands)
+            if (int(O->Number) != R->Type.TiedTo && O->get() &&
+                RegOf(*O->get()) &&
+                Regs.getUnits(RegOf(*R)).intersects(
+                    Regs.getUnits(RegOf(*O->get()))))
+              error("early-clobber result in $" + Regs.getName(RegOf(*R)) +
+                    " shares a register with operand " + Twine(O->Number));
+      }
+      CheckOverlap(Written, "behind the operation");
+      for (Value *R : Op->Results)
+        Values.remove(R);
+      RegUnits Clobbers = getClobberMask(*Op);
+      for (const Value *V : Values)
+        if (Clobbers.intersects(Regs.getUnits(RegOf(*V))))
+          error("clobbers the live value in $" + Regs.getName(RegOf(*V)));
+      for (Operand *O : Op->Operands)
+        if (O->get() && RegOf(*O->get()))
+          Values.insert(O->get());
+      CheckOverlap(Values, "in front of the operation");
+    }
+    CurrentOperation = nullptr;
+    CheckOverlap(Values, "at the start of the block");
+  }
+  CurrentBlock = nullptr;
+}
+
 std::string Verifier::run() {
   if (F.Blocks.empty())
     return "function has no blocks";
@@ -668,6 +731,8 @@ std::string Verifier::run() {
   // Only what is well formed has a dominator tree worth asking.
   if (Problem.empty())
     checkDominance();
+  if (Problem.empty() && RegistersAssigned)
+    checkRegisterLifetimes();
   return Problem;
 }
 

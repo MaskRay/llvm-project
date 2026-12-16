@@ -1,9 +1,11 @@
 add_llvm_component_library(LLVMX86Lindwurm
+  X86Evex.cpp
   X86FalseDependencies.cpp
   X86Flags.cpp
   X86Folds.cpp
   X86Operations.cpp
   X86Placement.cpp
+  X86RegAlloc.cpp
   X86Schedule.cpp
 
   LINK_COMPONENTS
