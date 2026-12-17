@@ -1,0 +1,81 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers,scheduler.edge_moves.hoist_edge_moves %s
+// The copy of the back edge goes in front of the test, and the value flow
+// check follows it there.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare ptr @back_edge_copy(ptr, ptr)
+}
+x = import x86
+func @back_edge_copy scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    x.JMP_1
+    > ^loop %0, %1
+  ^exit.0(%10:state):
+    x.RET64
+    > ^exit %10, %12, %3, %4, %5, %6, %7, %8, %9
+  ^join(%11:state, %12:x.gr64):
+    %13:state = x.MOV64mr [(#2)] %11:state, %12:x.gr64, %2:x.gr64
+    %14:x.eflags = x.TEST8rr %18:x.gr64<sub_8bit>, %18:x.gr64<sub_8bit>
+    x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %14:x.eflags
+    > ^exit.0 %13
+    > ^join_loop
+  ^join_loop:
+    x.JMP_1
+    > ^loop %13, %12
+  ^loop(%15:state, %16:x.gr64):
+    %17:state, %18:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1)] %15:state, %16:x.gr64
+    %19:x.gr64 = x.LEA64r [1(#0)] %16:x.gr64
+    %20:x.eflags = x.CMP8ri [191] %18:x.gr64<sub_8bit>
+    x.JCC_1 [$x.above, probabilities=(0x40000000, 0x40000000)] %20:x.eflags
+    > ^decode %17
+    > ^loop_join
+  ^loop_join:
+    x.JMP_1
+    > ^join %17, %19
+  ^decode(%21:state):
+    %22:state = x.MOV64mr [(#2)] %21:state, %19:x.gr64, %2:x.gr64
+    %23:state, %24:x.gr64<sub_32bit> = x.MOVZX32rm8 [1(#1)] %22:state, %16:x.gr64
+    %25:x.gr64 = x.LEA64r [1(#0,#1)] %16:x.gr64, %24:x.gr64
+    x.JMP_1
+    > ^join %23, %25
+  ^exit(%26:state, %27:x.rax, %28:x.rsp, %29:x.rbx, %30:x.rbp, %31:x.r12, %32:x.r13, %33:x.r14, %34:x.r15):
+}
+// ```output
+// func @back_edge_copy scheduled registers_assigned {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     x.JMP_1
+//     > ^loop %0, %1, %2
+//   ^exit.0(%10:state):
+//     %11:x.gr64[x.rax] = x.MOV64rr %13:x.gr64
+//     x.RET64
+//     > ^exit %10, %11, %3, %4, %5, %6, %7, %8, %9
+//   ^join(%12:state, %13:x.gr64[x.rcx]):
+//     %14:state = x.MOV64mr [(#2)] %12:state, %13:x.gr64, %19:x.gr64
+//     %15:x.gr64[x.rdi] = x.MOV64rr %13:x.gr64
+//     %16:x.eflags = x.TEST8rr %21:x.gr64<sub_8bit>, %21:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %16:x.eflags
+//     > ^exit.0 %14
+//     > ^join_loop
+//   ^join_loop:
+//     x.JMP_1
+//     > ^loop %14, %15, %19
+//   ^loop(%17:state, %18:x.gr64[x.rdi], %19:x.gr64[x.rsi]):
+//     %20:state, %21:x.gr64<sub_32bit>[x.rax] = x.MOVZX32rm8 [(#1)] %17:state, %18:x.gr64
+//     %22:x.gr64[x.rcx] = x.LEA64r [1(#0)] %18:x.gr64
+//     %23:x.eflags = x.CMP8ri [191] %21:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.above, probabilities=(0x40000000, 0x40000000)] %23:x.eflags
+//     > ^decode %20
+//     > ^loop_join
+//   ^loop_join:
+//     x.JMP_1
+//     > ^join %20, %22
+//   ^decode(%24:state):
+//     %25:state = x.MOV64mr [(#2)] %24:state, %22:x.gr64, %19:x.gr64
+//     %26:state, %27:x.gr64<sub_32bit>[x.rcx] = x.MOVZX32rm8 [1(#1)] %25:state, %18:x.gr64
+//     %28:x.gr64[x.rcx] = x.LEA64r [1(#0,#1)] %18:x.gr64, %27:x.gr64
+//     x.JMP_1
+//     > ^join %26, %28
+//   ^exit(%29:state, %30:x.rax, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+// }
+// ```

@@ -228,6 +228,17 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
   };
 }
 
+void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
+  std::unique_ptr<MCSubtargetInfo> STI = Tgt.createSubtargetInfo(F.Attributes);
+  auto Fuses = [&](const Operation &First, const Operation &Second) {
+    return fuses(*STI, First, Second);
+  };
+  hoistEdgeMoves(F, STI->hasFeature(X86::TuningBranchFusion) ||
+                            STI->hasFeature(X86::TuningMacroFusion)
+                        ? ShouldScheduleAdjacent(Fuses)
+                        : nullptr);
+}
+
 std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
                                          X86ScheduleKind Kind) {
   bool ReserveFramePointer = Tgt.reservesFramePointer(F);

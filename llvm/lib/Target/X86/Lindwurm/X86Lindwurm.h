@@ -151,6 +151,9 @@ enum class X86ScheduleKind { Normal, Current, Pressure };
 scheduleOperations(MIFunction &F, const X86Target &Tgt,
                    X86ScheduleKind Kind = X86ScheduleKind::Pressure);
 
+// hoistEdgeMoves() with the pairs the processor fuses kept adjacent.
+void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt);
+
 // What comes before register allocation proper: incoming edges in the order
 // of their sources, the classes with xmm16 to xmm31 where AVX-512 has them,
 // each value in the class its readers accept, block arguments that are read

@@ -1065,19 +1065,18 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT: bb.0.entry:
 ; EXPORT-NEXT: successors: %bb.1(0x30000000), %bb.2(0x50000000)
 ; EXPORT-NEXT: liveins: $esi, $rdi
-; EXPORT: TEST32rr $esi, $esi, implicit-def $eflags
+; EXPORT: $rax = MOV64rr $rdi
+; EXPORT-NEXT: TEST32rr $esi, $esi, implicit-def $eflags
 ; EXPORT-NEXT: JCC_1 %bb.1, 4, implicit $eflags
 ; EXPORT-NEXT: JMP_1 %bb.2
 ; EXPORT: bb.1:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
-; EXPORT-NEXT: liveins: $rdi
-; EXPORT: $rax = MOV64rr $rdi
-; EXPORT-NEXT: JMP_1 %bb.3
+; EXPORT-NEXT: liveins: $rax
+; EXPORT: JMP_1 %bb.3
 ; EXPORT: bb.2.divide:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
-; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT-NEXT: liveins: $eax, $esi
 ; EXPORT: $edx = MOV32r0 implicit-def dead $eflags
-; EXPORT-NEXT: $rax = MOV64rr $rdi
 ; EXPORT-NEXT: DIV32r $esi, implicit-def $eax, implicit-def dead $edx, implicit-def dead $eflags, implicit $eax, implicit $edx
 ; EXPORT-NEXT: $edi = MOV32rr $eax
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp

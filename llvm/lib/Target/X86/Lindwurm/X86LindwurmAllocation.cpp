@@ -117,6 +117,9 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   allocateX86Registers(F, *Tgt);
   if (Wrong("allocation"))
     return false;
+  hoistX86EdgeMoves(F, *Tgt);
+  if (Wrong("hoisting edge moves"))
+    return false;
   if (ValueFlow) {
     std::vector<std::string> Problems = ValueFlow->check();
     if (!Problems.empty())

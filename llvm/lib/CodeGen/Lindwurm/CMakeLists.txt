@@ -3,6 +3,7 @@ add_llvm_component_library(LLVMLindwurm
   ClassConstraints.cpp
   CSE.cpp
   DeadCode.cpp
+  EdgeMoves.cpp
   FalseDependencies.cpp
   IR.cpp
   Liveness.cpp

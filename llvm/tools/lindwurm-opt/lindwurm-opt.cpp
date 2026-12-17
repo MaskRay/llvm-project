@@ -65,8 +65,9 @@ static cl::opt<bool> DumpAnalysis(
 
 static cl::opt<bool> CheckRegAlloc(
     "check-regalloc",
-    cl::desc("Check that x86_allocate_registers keeps the value that every "
-             "register operand and block argument receives"));
+    cl::desc("Check that x86_allocate_registers, and hoist_edge_moves behind "
+             "it, keep the value that every register operand and block "
+             "argument receives"));
 // For testing --check-regalloc: `operand:N` makes the N-th register operand
 // of the allocated function read what the one before it reads, `edge:N` does
 // that to the operands of edges, and `remove:N` removes the N-th operation
@@ -99,6 +100,7 @@ static const std::pair<StringLiteral, PassFn> Passes[] = {
     // A stage of x86.regalloc.x86_allocate_registers.
     {"x86.regalloc.x86_prepare_allocation", prepareX86Allocation},
     {"x86.regalloc.x86_allocate_registers", allocateX86Registers},
+    {"scheduler.edge_moves.hoist_edge_moves", hoistX86EdgeMoves},
 };
 
 static PassFn lookupPass(StringRef Name) {
@@ -217,21 +219,24 @@ int main(int argc, char **argv) {
       exit(1);
   };
   Verify("as read");
+  // The value flow of each function in front of allocation, checked behind it
+  // and behind the hoisting of edge moves.
+  std::vector<std::optional<X86ValueFlowCheck>> ValueFlows(M->Functions.size());
   for (const std::string &Name : RunPass) {
     PassFn Fn = lookupPass(Name);
     if (!Fn)
       ExitOnErr(createStringError(inconvertibleErrorCode(),
                                   "unknown pass '" + Name + "'"));
-    bool Check = CheckRegAlloc && Fn == allocateX86Registers;
+    bool Allocate = Fn == allocateX86Registers;
+    bool Check = CheckRegAlloc && (Allocate || Fn == hoistX86EdgeMoves);
     bool Failed = false;
-    for (auto &F : M->Functions) {
-      std::optional<X86ValueFlowCheck> ValueFlow;
-      if (Check)
+    for (auto [F, ValueFlow] : zip_equal(M->Functions, ValueFlows)) {
+      if (Check && Allocate)
         ValueFlow.emplace(*F, *Tgt);
       Fn(*F, *Tgt);
-      if (!Check)
+      if (!Check || !ValueFlow)
         continue;
-      if (!BreakAllocation.empty())
+      if (Allocate && !BreakAllocation.empty())
         breakAllocation(*F);
       std::vector<std::string> Problems = ValueFlow->check();
       if (Problems.empty())
