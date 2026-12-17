@@ -322,7 +322,15 @@ Value &Importer::getLoadState(const MachineInstr &MI, bool InFrame,
                               bool &Constant, bool &Ordered) {
   // A volatile or atomic load, or one that nothing describes, is ordered
   // like an effect: two of them are never one.
-  Constant |= MI.isDereferenceableInvariantLoad();
+  // An entry of a jump table is in bounds only behind the range check of its
+  // index, so it must not move to where that check has not happened.
+  if (any_of(MI.memoperands(), [](const MachineMemOperand *MMO) {
+        const PseudoSourceValue *PSV = MMO->getPseudoValue();
+        return PSV && PSV->isJumpTable();
+      }))
+    Constant = false;
+  else
+    Constant |= MI.isDereferenceableInvariantLoad();
   Ordered = !Constant && MI.hasOrderedMemoryRef();
   if (Ordered)
     return flushLoads();

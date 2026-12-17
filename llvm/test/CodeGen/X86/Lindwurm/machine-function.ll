@@ -9,6 +9,7 @@ target triple = "x86_64-unknown-linux-gnu"
 
 @g = external global i32
 declare i64 @callee(i64, i32)
+declare void @use_table(i64)
 declare void @many(i64, i64, i64, i64, i64, i64, i64, i64)
 
 ; Copies, a load and a store in memory order, an address in the frame.
@@ -446,6 +447,46 @@ entry:
 
 declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata, metadata)
 
+; The entry of a jump table is read behind the range check of its index, also
+; where the index does not change in the loop.
+define void @table_in_loop(i64 %x, i64 %n) {
+entry:
+  br label %loop
+
+loop:
+  %i = phi i64 [ 0, %entry ], [ %i1, %latch ]
+  switch i64 %x, label %latch [
+    i64 1, label %a
+    i64 2, label %b
+    i64 3, label %c
+    i64 4, label %d
+  ]
+
+a:
+  call void @use_table(i64 3)
+  br label %latch
+
+b:
+  call void @use_table(i64 7)
+  br label %latch
+
+c:
+  call void @use_table(i64 11)
+  br label %latch
+
+d:
+  call void @use_table(i64 13)
+  br label %latch
+
+latch:
+  %i1 = add i64 %i, 1
+  %done = icmp eq i64 %i1, %n
+  br i1 %done, label %exit, label %loop
+
+exit:
+  ret void
+}
+
 ; IMPORT-LABEL: func @memory {
 ; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
@@ -515,36 +556,35 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:x.eflags = x.CMP32ri [4] %1:x.gr64<sub_32bit>
-; IMPORT-NEXT: %4:state = g.arbitrary_state
 ; IMPORT-NEXT: x.JCC_1 [$x.above, probabilities=(0x15555555, 0x6aaaaaab)] %3:x.eflags
 ; IMPORT-NEXT: > ^d %0
 ; IMPORT-NEXT: > ^entry.0 %0
-; IMPORT-NEXT: ^entry.0(%5:state):
-; IMPORT-NEXT: %6:x.gr64 = x.LEA64r [jt(0)@RIPREL]
-; IMPORT-NEXT: %7:x.gr64<sub_32bit> = x.MOV32rr %1:x.gr64<sub_32bit>
-; IMPORT-NEXT: %8:state, %9:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %4:state, %6:x.gr64, %7:x.gr64
-; IMPORT-NEXT: %10:x.gr64, %11:x.eflags = x.ADD64rr %6:x.gr64, %9:x.gr64
-; IMPORT-NEXT: x.JMP64r [probabilities=(0x33333333, 0x33333333, 0x1999999a)] %10:x.gr64
-; IMPORT-NEXT: > ^a %5
-; IMPORT-NEXT: > ^b %5
-; IMPORT-NEXT: > ^c %5
-; IMPORT-NEXT: ^a(%12:state):
-; IMPORT-NEXT: %13:x.gr64<sub_32bit> = x.MOV32ri [10]
+; IMPORT-NEXT: ^entry.0(%4:state):
+; IMPORT-NEXT: %5:x.gr64 = x.LEA64r [jt(0)@RIPREL]
+; IMPORT-NEXT: %6:x.gr64<sub_32bit> = x.MOV32rr %1:x.gr64<sub_32bit>
+; IMPORT-NEXT: %7:state, %8:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %4:state, %5:x.gr64, %6:x.gr64
+; IMPORT-NEXT: %9:x.gr64, %10:x.eflags = x.ADD64rr %5:x.gr64, %8:x.gr64
+; IMPORT-NEXT: x.JMP64r [probabilities=(0x33333333, 0x33333333, 0x1999999a)] %9:x.gr64
+; IMPORT-NEXT: > ^a %7
+; IMPORT-NEXT: > ^b %7
+; IMPORT-NEXT: > ^c %7
+; IMPORT-NEXT: ^a(%11:state):
+; IMPORT-NEXT: %12:x.gr64<sub_32bit> = x.MOV32ri [10]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %12, %13, %2
-; IMPORT-NEXT: ^b(%14:state):
-; IMPORT-NEXT: %15:x.gr64<sub_32bit> = x.MOV32ri [20]
+; IMPORT-NEXT: > ^exit %11, %12, %2
+; IMPORT-NEXT: ^b(%13:state):
+; IMPORT-NEXT: %14:x.gr64<sub_32bit> = x.MOV32ri [20]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %14, %15, %2
-; IMPORT-NEXT: ^c(%16:state):
-; IMPORT-NEXT: %17:x.gr64<sub_32bit> = x.MOV32ri [30]
+; IMPORT-NEXT: > ^exit %13, %14, %2
+; IMPORT-NEXT: ^c(%15:state):
+; IMPORT-NEXT: %16:x.gr64<sub_32bit> = x.MOV32ri [30]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %16, %17, %2
-; IMPORT-NEXT: ^d(%18:state):
-; IMPORT-NEXT: %19:x.gr64<sub_32bit> = x.MOV32ri [40]
+; IMPORT-NEXT: > ^exit %15, %16, %2
+; IMPORT-NEXT: ^d(%17:state):
+; IMPORT-NEXT: %18:x.gr64<sub_32bit> = x.MOV32ri [40]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %18, %19, %2
-; IMPORT-NEXT: ^exit(%20:state, %21:x.rax, %22:x.rsp):
+; IMPORT-NEXT: > ^exit %17, %18, %2
+; IMPORT-NEXT: ^exit(%19:state, %20:x.rax, %21:x.rsp):
 ; IMPORT-NEXT: jump_tables {
 ; IMPORT-NEXT: 0: ^entry.0, 0, 1, 2, 0, 1
 ; IMPORT-NEXT: }
@@ -554,55 +594,54 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.eflags = x.CMP64ri32 [5] %1:x.gr64
-; IMPORT-NEXT: %5:state = g.arbitrary_state
 ; IMPORT-NEXT: x.JCC_1 [$x.equal, probabilities=(0x2aaaaaab, 0x55555555)] %4:x.eflags
 ; IMPORT-NEXT: > ^five %0
 ; IMPORT-NEXT: > ^entry.0 %0
-; IMPORT-NEXT: ^entry.0(%6:state):
-; IMPORT-NEXT: %7:x.eflags = x.CMP64ri32 [1] %1:x.gr64
-; IMPORT-NEXT: x.JCC_1 [$x.not_equal, probabilities=(0x3fffffff, 0x40000001)] %7:x.eflags
-; IMPORT-NEXT: > ^sw %6, %2
-; IMPORT-NEXT: > ^one %6
-; IMPORT-NEXT: ^one(%8:state):
-; IMPORT-NEXT: %9:x.gr64 = x.LEA64r [jt(0)@RIPREL]
-; IMPORT-NEXT: %10:x.gr64 = x.LEA64r [(#0,#1,2)] %2:x.gr64, %2:x.gr64
-; IMPORT-NEXT: %11:state, %12:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %5:state, %9:x.gr64, %10:x.gr64
-; IMPORT-NEXT: %13:x.gr64, %14:x.eflags = x.ADD64rr %9:x.gr64, %12:x.gr64
-; IMPORT-NEXT: x.JMP64r [probabilities=(0x20000000, 0x20000000, 0x20000000, 0x20000000)] %13:x.gr64
-; IMPORT-NEXT: > ^a %8
-; IMPORT-NEXT: > ^b %8
-; IMPORT-NEXT: > ^c %8
-; IMPORT-NEXT: > ^e %8
-; IMPORT-NEXT: ^five(%15:state):
-; IMPORT-NEXT: %16:x.gr64, %17:x.eflags = x.ADD64ri32 [5] %2:x.gr64
+; IMPORT-NEXT: ^entry.0(%5:state):
+; IMPORT-NEXT: %6:x.eflags = x.CMP64ri32 [1] %1:x.gr64
+; IMPORT-NEXT: x.JCC_1 [$x.not_equal, probabilities=(0x3fffffff, 0x40000001)] %6:x.eflags
+; IMPORT-NEXT: > ^sw %5, %2
+; IMPORT-NEXT: > ^one %5
+; IMPORT-NEXT: ^one(%7:state):
+; IMPORT-NEXT: %8:x.gr64 = x.LEA64r [jt(0)@RIPREL]
+; IMPORT-NEXT: %9:x.gr64 = x.LEA64r [(#0,#1,2)] %2:x.gr64, %2:x.gr64
+; IMPORT-NEXT: %10:state, %11:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %7:state, %8:x.gr64, %9:x.gr64
+; IMPORT-NEXT: %12:x.gr64, %13:x.eflags = x.ADD64rr %8:x.gr64, %11:x.gr64
+; IMPORT-NEXT: x.JMP64r [probabilities=(0x20000000, 0x20000000, 0x20000000, 0x20000000)] %12:x.gr64
+; IMPORT-NEXT: > ^a %10
+; IMPORT-NEXT: > ^b %10
+; IMPORT-NEXT: > ^c %10
+; IMPORT-NEXT: > ^e %10
+; IMPORT-NEXT: ^five(%14:state):
+; IMPORT-NEXT: %15:x.gr64, %16:x.eflags = x.ADD64ri32 [5] %2:x.gr64
 ; IMPORT-NEXT: x.JMP_1
-; IMPORT-NEXT: > ^sw %15, %16
-; IMPORT-NEXT: ^sw(%18:state, %19:x.gr64):
-; IMPORT-NEXT: %20:x.gr64 = x.LEA64r [jt(1)@RIPREL]
-; IMPORT-NEXT: %21:state, %22:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %5:state, %20:x.gr64, %19:x.gr64
-; IMPORT-NEXT: %23:x.gr64, %24:x.eflags = x.ADD64rr %20:x.gr64, %22:x.gr64
-; IMPORT-NEXT: x.JMP64r [probabilities=(0x20000000, 0x20000000, 0x20000000, 0x20000000)] %23:x.gr64
-; IMPORT-NEXT: > ^a %18
-; IMPORT-NEXT: > ^b %18
-; IMPORT-NEXT: > ^c %18
-; IMPORT-NEXT: > ^e %18
-; IMPORT-NEXT: ^a(%25:state):
-; IMPORT-NEXT: %26:x.gr64<sub_32bit> = x.MOV32ri [1]
+; IMPORT-NEXT: > ^sw %14, %15
+; IMPORT-NEXT: ^sw(%17:state, %18:x.gr64):
+; IMPORT-NEXT: %19:x.gr64 = x.LEA64r [jt(1)@RIPREL]
+; IMPORT-NEXT: %20:state, %21:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %17:state, %19:x.gr64, %18:x.gr64
+; IMPORT-NEXT: %22:x.gr64, %23:x.eflags = x.ADD64rr %19:x.gr64, %21:x.gr64
+; IMPORT-NEXT: x.JMP64r [probabilities=(0x20000000, 0x20000000, 0x20000000, 0x20000000)] %22:x.gr64
+; IMPORT-NEXT: > ^a %20
+; IMPORT-NEXT: > ^b %20
+; IMPORT-NEXT: > ^c %20
+; IMPORT-NEXT: > ^e %20
+; IMPORT-NEXT: ^a(%24:state):
+; IMPORT-NEXT: %25:x.gr64<sub_32bit> = x.MOV32ri [1]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %25, %26, %3
-; IMPORT-NEXT: ^b(%27:state):
-; IMPORT-NEXT: %28:x.gr64<sub_32bit> = x.MOV32ri [7]
+; IMPORT-NEXT: > ^exit %24, %25, %3
+; IMPORT-NEXT: ^b(%26:state):
+; IMPORT-NEXT: %27:x.gr64<sub_32bit> = x.MOV32ri [7]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %27, %28, %3
-; IMPORT-NEXT: ^c(%29:state):
-; IMPORT-NEXT: %30:x.gr64<sub_32bit> = x.MOV32ri [3]
+; IMPORT-NEXT: > ^exit %26, %27, %3
+; IMPORT-NEXT: ^c(%28:state):
+; IMPORT-NEXT: %29:x.gr64<sub_32bit> = x.MOV32ri [3]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %29, %30, %3
-; IMPORT-NEXT: ^e(%31:state):
-; IMPORT-NEXT: %32:x.gr64<sub_32bit> = x.MOV32ri [4]
+; IMPORT-NEXT: > ^exit %28, %29, %3
+; IMPORT-NEXT: ^e(%30:state):
+; IMPORT-NEXT: %31:x.gr64<sub_32bit> = x.MOV32ri [4]
 ; IMPORT-NEXT: x.RET [0]
-; IMPORT-NEXT: > ^exit %31, %32, %3
-; IMPORT-NEXT: ^exit(%33:state, %34:x.rax, %35:x.rsp):
+; IMPORT-NEXT: > ^exit %30, %31, %3
+; IMPORT-NEXT: ^exit(%32:state, %33:x.rax, %34:x.rsp):
 ; IMPORT-NEXT: jump_tables {
 ; IMPORT-NEXT: 0: ^one, 0, 1, 2, 3
 ; IMPORT-NEXT: 1: ^sw, 0, 1, 2, 3
@@ -1040,6 +1079,61 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; REPORT: lindwurm: @refused: inline assembly
 
 ; REPORT: lindwurm: @strict: strict floating-point semantics
+
+; IMPORT-LABEL: func @table_in_loop {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+; IMPORT-NEXT: %4:x.gr64, %5:x.eflags = x.DEC64r %1:x.gr64
+; IMPORT-NEXT: %6:x.gr64 = x.LEA64r [jt(0)@RIPREL]
+; IMPORT-NEXT: %7:state = g.frame_setup %0:state
+; IMPORT-NEXT: %8:x.gr64<sub_32bit> = x.MOV32ri [3]
+; IMPORT-NEXT: %9:x.gr64<sub_32bit> = x.MOV32ri [7]
+; IMPORT-NEXT: %10:x.gr64<sub_32bit> = x.MOV32ri [11]
+; IMPORT-NEXT: %11:x.gr64<sub_32bit> = x.MOV32ri [13]
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^loop %0, %2
+; IMPORT-NEXT: ^loop(%12:state, %13:x.gr64):
+; IMPORT-NEXT: %14:x.eflags = x.CMP64ri32 [3] %4:x.gr64
+; IMPORT-NEXT: x.JCC_1 [$x.above, probabilities=(0x19999998, 0x66666668)] %14:x.eflags
+; IMPORT-NEXT: > ^latch %12
+; IMPORT-NEXT: > ^loop.0 %12
+; IMPORT-NEXT: ^loop.0(%15:state):
+; IMPORT-NEXT: %16:state, %17:x.gr64 = x.MOVSX64rm32 [(#1,#2,4)] %15:state, %6:x.gr64, %4:x.gr64
+; IMPORT-NEXT: %18:x.gr64, %19:x.eflags = x.ADD64rr %6:x.gr64, %17:x.gr64
+; IMPORT-NEXT: x.JMP64r [probabilities=(0x20000000, 0x20000000, 0x20000000, 0x20000000)] %18:x.gr64
+; IMPORT-NEXT: > ^a %16
+; IMPORT-NEXT: > ^b %16
+; IMPORT-NEXT: > ^c %16
+; IMPORT-NEXT: > ^d %16
+; IMPORT-NEXT: ^a(%20:state):
+; IMPORT-NEXT: %21:state = x.CALL64pcrel32 [@use_table@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %20:state, %8:x.rdi, %7:state
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^latch %21
+; IMPORT-NEXT: ^b(%22:state):
+; IMPORT-NEXT: %23:state = x.CALL64pcrel32 [@use_table@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %22:state, %9:x.rdi, %7:state
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^latch %23
+; IMPORT-NEXT: ^c(%24:state):
+; IMPORT-NEXT: %25:state = x.CALL64pcrel32 [@use_table@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %24:state, %10:x.rdi, %7:state
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^latch %25
+; IMPORT-NEXT: ^d(%26:state):
+; IMPORT-NEXT: %27:state = x.CALL64pcrel32 [@use_table@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %26:state, %11:x.rdi, %7:state
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^latch %27
+; IMPORT-NEXT: ^latch(%28:state):
+; IMPORT-NEXT: %29:x.gr64, %30:x.eflags = x.DEC64r %13:x.gr64
+; IMPORT-NEXT: x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %30:x.eflags
+; IMPORT-NEXT: > ^loop %28, %29
+; IMPORT-NEXT: > ^exit %28
+; IMPORT-NEXT: ^exit(%31:state):
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit.0 %31, %3
+; IMPORT-NEXT: ^exit.0(%32:state, %33:x.rsp):
+; IMPORT-NEXT: jump_tables {
+; IMPORT-NEXT: 0: ^loop.0, 0, 1, 2, 3
+; IMPORT-NEXT: }
+; IMPORT-NEXT: }
 
 ; EXPORT-LABEL: name:            memory
 ; EXPORT: bb.0.entry:
@@ -1695,3 +1789,72 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: %2:fr64 = DIVSDrr %0, %1, implicit $mxcsr
 ; EXPORT-NEXT: $xmm0 = COPY %2
 ; EXPORT-NEXT: RET 0, $xmm0
+
+; EXPORT-LABEL: name:            table_in_loop
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: successors: %bb.1(0x80000000)
+; EXPORT-NEXT: liveins: $rdi, $rsi
+; EXPORT: $rbx = LEA64r $rdi, 1, $noreg, -1, $noreg
+; EXPORT-NEXT: $r14 = LEA64r $rip, 1, $noreg, %jump-table.1, $noreg
+; EXPORT-NEXT: $r15 = MOV64rr $rsi
+; EXPORT-NEXT: JMP_1 %bb.1
+; EXPORT: bb.1.loop:
+; EXPORT-NEXT: successors: %bb.2(0x19999998), %bb.3(0x66666668)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: CMP64ri32 $rbx, 3, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.2, 7, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.3
+; EXPORT: bb.2:
+; EXPORT-NEXT: successors: %bb.8(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: JMP_1 %bb.8
+; EXPORT: bb.3.loop:
+; EXPORT-NEXT: successors: %bb.4(0x20000000), %bb.5(0x20000000), %bb.6(0x20000000), %bb.7(0x20000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $rax = MOVSX64rm32 $r14, 4, $rbx, 0, $noreg
+; EXPORT-NEXT: $rax = ADD64rr $rax, $r14, implicit-def dead $eflags
+; EXPORT-NEXT: JMP64r $rax
+; EXPORT: bb.4.a:
+; EXPORT-NEXT: successors: %bb.8(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $edi = MOV32ri 3
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @use_table, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: JMP_1 %bb.8
+; EXPORT: bb.5.b:
+; EXPORT-NEXT: successors: %bb.8(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $edi = MOV32ri 7
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @use_table, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: JMP_1 %bb.8
+; EXPORT: bb.6.c:
+; EXPORT-NEXT: successors: %bb.8(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $edi = MOV32ri 11
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @use_table, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: JMP_1 %bb.8
+; EXPORT: bb.7.d:
+; EXPORT-NEXT: successors: %bb.8(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $edi = MOV32ri 13
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @use_table, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: JMP_1 %bb.8
+; EXPORT: bb.8.latch:
+; EXPORT-NEXT: successors: %bb.9(0x7c000000), %bb.10(0x04000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: $r15 = DEC64r $r15, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.9, 5, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.10
+; EXPORT: bb.9:
+; EXPORT-NEXT: successors: %bb.1(0x80000000)
+; EXPORT-NEXT: liveins: $rbx, $r14, $r15
+; EXPORT: JMP_1 %bb.1
+; EXPORT: bb.10.exit:
+; EXPORT-NEXT: RET 0
