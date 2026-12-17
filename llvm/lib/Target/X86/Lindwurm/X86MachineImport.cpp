@@ -35,6 +35,7 @@
 #include "llvm/IR/EHPersonalities.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Module.h"
+#include "llvm/MC/MCDwarf.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
@@ -109,6 +110,10 @@ class Importer {
   MCSymbol *InvokeBegin = nullptr, *InvokeEnd = nullptr;
   const MachineBasicBlock *InvokePad = nullptr;
   bool Invoked = false;
+  // Whether the function has debug information, and whether nothing but
+  // copies out of physical registers was read since the start of the entry.
+  const bool Debug;
+  bool AtEntry = false;
 
   bool refuse(const Twine &Why) {
     if (Refusal.empty())
@@ -167,6 +172,7 @@ class Importer {
   Operation &makeWidthMove(Value &V, unsigned Moved, unsigned Bits);
   bool matchVectorWidths();
   bool importWidenedCondition(const MachineInstr &MI);
+  void importDebug(const MachineInstr &MI);
   bool importInstruction(const MachineInstr &MI);
   bool importPush(const MachineInstr &MI);
   bool importLabel(const MachineInstr &MI);
@@ -183,7 +189,8 @@ public:
   Importer(MachineFunction &MF, const X86Target &Tgt, X86ImportedFunction &R)
       : MF(MF), Tgt(Tgt), R(R), F(*R.F),
         TRI(*MF.getSubtarget().getRegisterInfo()), MRI(MF.getRegInfo()),
-        MFI(MF.getFrameInfo()), ReturnRegs(R.ReturnRegs) {}
+        MFI(MF.getFrameInfo()), ReturnRegs(R.ReturnRegs),
+        Debug(MF.getFunction().getSubprogram()) {}
   std::string run();
 };
 } // namespace
@@ -701,6 +708,8 @@ bool Importer::createBlocks() {
       if (Def.getSubReg() || !getConstraint(*MRI.getRegClass(Def.getReg()), C))
         return refuse(Phi, "result");
       VRegs[Def.getReg()] = &New.addArgument(C);
+      if (unsigned Number = Phi.peekDebugInstrNum())
+        R.NumberedValues[{Number, 0}] = VRegs[Def.getReg()];
     }
     // The registers that the unwinder sets, from each landing pad in front.
     if (MBB.isEHPad())
@@ -985,8 +994,29 @@ static std::optional<unsigned> getPushCFI(const MachineInstr &Push) {
   return Index;
 }
 
+// A location in a virtual register is dropped, and one in a physical register
+// unless it is the register's entry value or at the entry in front of all but
+// copies out of registers, where each holds what the function was entered
+// with; so is a DBG_PHI.
+void Importer::importDebug(const MachineInstr &MI) {
+  bool Undef = false;
+  if (MI.isDebugPHI() || MI.isDebugValueLike())
+    for (const MachineOperand &MO :
+         MI.isDebugPHI() ? MI.operands() : MI.debug_operands())
+      Undef |=
+          MO.isReg() && MO.getReg() &&
+          (MO.getReg().isVirtual() || !(AtEntry || MI.isDebugEntryValue()));
+  R.DebugOrder.push_back({B, nullptr, &MI, Undef});
+}
+
 bool Importer::importInstruction(const MachineInstr &MI) {
-  if (MI.isDebugInstr() || MI.isLifetimeMarker() || MI.isPseudoProbe())
+  if (MI.isDebugInstr()) {
+    importDebug(MI);
+    return true;
+  }
+  AtEntry &= MI.isCopy() && MI.getOperand(0).getReg().isVirtual() &&
+             MI.getOperand(1).getReg().isPhysical();
+  if (MI.isLifetimeMarker() || MI.isPseudoProbe())
     return true;
   unsigned Opcode = MI.getOpcode();
   if (MI.isEHLabel())
@@ -1054,9 +1084,10 @@ bool Importer::importInstruction(const MachineInstr &MI) {
       R.OutgoingCalls[Outgoing] = FramedCall;
     return true;
   }
-  if (MI.getPreInstrSymbol() || MI.getPostInstrSymbol() ||
-      MI.getHeapAllocMarker() || MI.getPCSections() || MI.getCFIType() ||
-      MI.getMMRAMetadata())
+  // The export carries over what a call has attached.
+  if (!MI.isCall() && (MI.getPreInstrSymbol() || MI.getPostInstrSymbol() ||
+                       MI.getHeapAllocMarker() || MI.getPCSections() ||
+                       MI.getCFIType() || MI.getMMRAMetadata()))
     return refuse(MI, "attached symbol or metadata");
   if (isArgumentPush(Opcode))
     return importPush(MI);
@@ -1219,6 +1250,7 @@ bool Importer::importInstruction(const MachineInstr &MI) {
     }
     const uint32_t *Mask = Variadic.begin()->getRegMask();
     R.CallMasks[&Op] = Mask;
+    R.Calls[&Op] = &MI;
     if (!InCallFrame || FramedCall)
       return refuse(MI, "call without a frame of its own");
     if (Unpushed)
@@ -1315,6 +1347,20 @@ bool Importer::importInstruction(const MachineInstr &MI) {
   }
   for (MCRegister Reg : CallResults)
     setPhys(Reg, Op.addResult(getFixedConstraint(Reg, /*Whole=*/false)));
+  // The values that debug instructions refer to by MI's number.
+  if (unsigned Number = MI.peekDebugInstrNum()) {
+    for (const MachineOperand &MO : MI.all_defs()) {
+      const Value *V = nullptr;
+      if (MO.getReg().isVirtual())
+        V = VRegs.lookup(MO.getReg());
+      else
+        for (auto [Held, Result] : Phys)
+          if (Held == MO.getReg().asMCReg() && holdsValues(Held))
+            V = Result;
+      if (V && V->getDefiningOperation() == &Op)
+        R.NumberedValues[{Number, MO.getOperandNo()}] = V;
+    }
+  }
   if (IsCall && InvokeBegin)
     return importInvoke(MI, Op);
   return true;
@@ -1503,6 +1549,7 @@ bool Importer::importTailCall(const MachineInstr &MI, Value &State) {
     Op.addOperand(Constraint::state(), &getFrameState());
   R.Locations[&Op] = MI.getDebugLoc();
   R.CallMasks[&Op] = Variadic.begin()->getRegMask();
+  R.Calls[&Op] = &MI;
   if (Direct &&
       !getSymbol(MI, MI.getOperand(0), /*RipBase=*/true,
                  Op.Props[Op.Name->findSpec(OperandSpec::CallTarget)->Field]
@@ -1622,9 +1669,12 @@ bool Importer::importTableJump(const MachineBasicBlock &MBB,
 
 bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   SmallVector<const MachineInstr *, 2> Terminators;
-  for (const MachineInstr &MI : MBB.terminators())
-    if (!MI.isDebugInstr())
+  for (const MachineInstr &MI : MBB.terminators()) {
+    if (MI.isDebugInstr())
+      importDebug(MI);
+    else
       Terminators.push_back(&MI);
+  }
   // The landing pad has its edge from the invoke.
   SmallVector<const MachineBasicBlock *, 2> Successors;
   for (const MachineBasicBlock *Successor : MBB.successors())
@@ -1787,6 +1837,7 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
     Phys.clear();
   UnreadCopies.clear();
   LostCopy = false;
+  AtEntry = &MBB == &MF.front();
   if (MBB.isEHPad()) {
     unsigned I = B->Arguments.size() - range_size(MBB.liveins());
     for (const MachineBasicBlock::RegisterMaskPair &LiveIn : MBB.liveins())
@@ -1807,8 +1858,14 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
     if (Operation *Last = B->getTerminator();
         Last && Last->hasTrait(Trait::Terminator) && !I->isDebugInstr())
       return refuse(*I, "instruction behind a trap");
+    Value *Before = Effect;
     if (!importInstruction(*I))
       return false;
+    // Debug instructions keep their place among the effects, whose order the
+    // schedule keeps.
+    if (const Operation *Op = Effect->getDefiningOperation();
+        Debug && Effect != Before && Op)
+      R.DebugOrder.push_back({Op->Parent, Op, nullptr, false});
     if (LostCopy)
       return refuse(*I, "copy into a register that nothing reads");
   }
