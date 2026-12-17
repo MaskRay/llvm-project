@@ -228,6 +228,28 @@ pad:
   resume { ptr, i32 } %lp
 }
 
+; Landing pads that only jump are left out, and their invokes unwind to the
+; block that they jump to (@invoke, @pad_phi); not where one of them moves a
+; value, as here.
+define i32 @pad_move(i32 %x) personality ptr @__gxx_personality_v0 {
+entry:
+  %a = invoke i32 @may_throw(i32 %x) to label %next unwind label %pad
+
+next:
+  %b = invoke i32 @may_throw(i32 %a) to label %done unwind label %pad
+
+done:
+  %s = add i32 %a, %b
+  %t = add i32 %s, %x
+  ret i32 %t
+
+pad:
+  %v = phi i32 [ %x, %entry ], [ %a, %next ]
+  %lp = landingpad { ptr, i32 } cleanup
+  store i32 %v, ptr @g
+  resume { ptr, i32 } %lp
+}
+
 @sink = external global i64
 declare preserve_mostcc i64 @preserving(i64)
 @_ZTIi = external constant ptr
@@ -390,6 +412,22 @@ define void @byval(ptr %p, i64 %x) {
 entry:
   call void @take_big(i64 %x, ptr byval(%struct.big) align 8 %p, ptr byval(%struct.big) align 8 %p)
   ret void
+}
+
+; A copy that an addition overwrites in place is a LEA of the copy's source,
+; but where the addition's flags are read.
+declare void @use4(i64, i64, i32, i32)
+define i64 @lea(i64 %a, i64 %b, i32 %c) {
+entry:
+  %y = add i64 %a, %b
+  %x = add i64 %a, 5
+  %z = add i32 %c, 1
+  %w = add i32 %c, -1
+  call void @use4(i64 %x, i64 %y, i32 %z, i32 %w)
+  %s = add i64 %b, 7
+  %cmp = icmp eq i64 %s, 0
+  %r = select i1 %cmp, i64 %b, i64 %s
+  ret i64 %r
 }
 
 ; Inline assembly: left to the allocator behind, with its virtual registers.
@@ -689,6 +727,47 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; IMPORT-NEXT: ^exit(%31:state, %32:x.rax, %33:x.rsp):
 ; IMPORT-NEXT: }
 
+; IMPORT-LABEL: func @pad_move {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+; IMPORT-NEXT: %3:state = g.frame_setup %0:state
+; IMPORT-NEXT: %4:x.gr64 = g.arbitrary [x.gr64]
+; IMPORT-NEXT: %5:x.gr64 = g.arbitrary [x.gr64]
+; IMPORT-NEXT: %6:state = g.arbitrary_state
+; IMPORT-NEXT: %7:state, %8:x.rax<sub_32bit> = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3, probabilities=(0x7ffff800, 0x00000800)] %0:state, %1:x.rdi<sub_32bit>, %3:state
+; IMPORT-NEXT: > ^entry.0
+; IMPORT-NEXT: > ^pad.pad %7, %4, %5
+; IMPORT-NEXT: ^next(%9:state):
+; IMPORT-NEXT: %10:x.gr64 = g.arbitrary [x.gr64]
+; IMPORT-NEXT: %11:x.gr64 = g.arbitrary [x.gr64]
+; IMPORT-NEXT: %12:state, %13:x.rax<sub_32bit> = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3, probabilities=(0x7ffff800, 0x00000800)] %9:state, %8:x.rdi<sub_32bit>, %3:state
+; IMPORT-NEXT: > ^next.0
+; IMPORT-NEXT: > ^pad.pad.0 %12, %10, %11
+; IMPORT-NEXT: ^done(%14:state):
+; IMPORT-NEXT: %15:x.gr64<sub_32bit>, %16:x.eflags = x.ADD32rr %8:x.gr64<sub_32bit>, %13:x.gr64<sub_32bit>
+; IMPORT-NEXT: %17:x.gr64<sub_32bit>, %18:x.eflags = x.ADD32rr %15:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit %14, %17, %2
+; IMPORT-NEXT: ^pad(%19:state, %20:x.gr64<sub_32bit>, %21:x.gr64, %22:x.gr64):
+; IMPORT-NEXT: %23:state, %24:x.gr64 = x.MOV64rm [@g@GOTPCREL] %6:state
+; IMPORT-NEXT: %25:state = x.MOV32mr [(#2)] %19:state, %20:x.gr64<sub_32bit>, %24:x.gr64
+; IMPORT-NEXT: %26:state = x.CALL64pcrel32 [@_Unwind_Resume@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %25:state, %21:x.rdi, %3:state
+; IMPORT-NEXT: %27:state = x.UNREACHABLE %26:state
+; IMPORT-NEXT: ^entry.0:
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^next %7
+; IMPORT-NEXT: ^pad.pad(%28:state, %29:x.rax, %30:x.rdx) landing_pad:
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^pad %28, %1, %29, %30
+; IMPORT-NEXT: ^next.0:
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^done %12
+; IMPORT-NEXT: ^pad.pad.0(%31:state, %32:x.rax, %33:x.rdx) landing_pad:
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^pad %31, %8, %32, %33
+; IMPORT-NEXT: ^exit(%34:state, %35:x.rax, %36:x.rsp):
+; IMPORT-NEXT: }
+
 ; IMPORT-LABEL: func @varargs {
 ; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rsi, %2:x.rdx, %3:x.rcx, %4:x.r8, %5:x.r9, %6:x.rax, %7:x.xmm0, %8:x.xmm1, %9:x.xmm2, %10:x.xmm3, %11:x.xmm4, %12:x.xmm5, %13:x.xmm6, %14:x.xmm7, %15:x.rsp):
@@ -915,7 +994,7 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.ymm0, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = g.arbitrary_state
 ; IMPORT-NEXT: %4:x.vr128 = x.VEXTRACTI128rri [1] %1:x.vr256
-; IMPORT-NEXT: %5:state, %6:x.vr128 = x.VPCMPEQBrm [@.LCPI20_0@RIPREL +16] %3:state, %4:x.vr128
+; IMPORT-NEXT: %5:state, %6:x.vr128 = x.VPCMPEQBrm [@.LCPI21_0@RIPREL +16] %3:state, %4:x.vr128
 ; IMPORT-NEXT: %7:x.gr64<sub_32bit> = x.VMOVPDI2DIrr %6:x.vr128
 ; IMPORT-NEXT: x.RET [0]
 ; IMPORT-NEXT: > ^exit %0, %7, %2
@@ -940,6 +1019,22 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; IMPORT-NEXT: frame {
 ; IMPORT-NEXT: stack: size=288, align=16, outgoing=0
 ; IMPORT-NEXT: }
+; IMPORT-NEXT: }
+
+; IMPORT-LABEL: func @lea {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+; IMPORT-NEXT: %5:state = g.frame_setup %0:state
+; IMPORT-NEXT: %6:x.gr64, %7:x.eflags = x.ADD64ri32 [5] %1:x.gr64
+; IMPORT-NEXT: %8:x.gr64, %9:x.eflags = x.ADD64rr %1:x.gr64, %2:x.gr64
+; IMPORT-NEXT: %10:x.gr64<sub_32bit>, %11:x.eflags = x.INC32r %3:x.gr64<sub_32bit>
+; IMPORT-NEXT: %12:x.gr64<sub_32bit>, %13:x.eflags = x.DEC32r %3:x.gr64<sub_32bit>
+; IMPORT-NEXT: %14:state = x.CALL64pcrel32 [@use4@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %6:x.rdi, %8:x.rsi, %10:x.rdx<sub_32bit>, %12:x.rcx<sub_32bit>, %5:state
+; IMPORT-NEXT: %15:x.gr64, %16:x.eflags = x.ADD64ri32 [7] %2:x.gr64
+; IMPORT-NEXT: %17:x.gr64 = x.CMOV64rr [$x.equal] %16:x.eflags, %15:x.gr64, %2:x.gr64
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit %14, %17, %4
+; IMPORT-NEXT: ^exit(%18:state, %19:x.rax, %20:x.rsp):
 ; IMPORT-NEXT: }
 
 ; REPORT: lindwurm: @refused: inline assembly
@@ -1148,7 +1243,7 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 
 ; EXPORT-LABEL: name:            invoke
 ; EXPORT: bb.0.entry:
-; EXPORT-NEXT: successors: %bb.5(0x7ffff800), %bb.6(0x00000800)
+; EXPORT-NEXT: successors: %bb.5(0x7ffff800), %bb.2(0x00000800)
 ; EXPORT-NEXT: liveins: $edi
 ; EXPORT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
@@ -1159,10 +1254,11 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT: bb.1.done:
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: RET 0, implicit $eax
-; EXPORT: bb.2.pad:
+; EXPORT: bb.2.pad (landing-pad):
 ; EXPORT-NEXT: successors: %bb.4(0x00000800), %bb.3(0x7ffff800)
 ; EXPORT-NEXT: liveins: $edx, $rax
-; EXPORT: CMP32ri $edx, 1, implicit-def $eflags
+; EXPORT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: CMP32ri $edx, 1, implicit-def $eflags
 ; EXPORT-NEXT: JCC_1 %bb.4, 5, implicit $eflags
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.3.catch:
@@ -1187,15 +1283,10 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: successors: %bb.1(0x80000000)
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: JMP_1 %bb.1
-; EXPORT: bb.6.pad (landing-pad):
-; EXPORT-NEXT: successors: %bb.2(0x80000000)
-; EXPORT-NEXT: liveins: $edx, $rax
-; EXPORT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: JMP_1 %bb.2
 
 ; EXPORT-LABEL: name:            pad_phi
 ; EXPORT: bb.0.entry:
-; EXPORT-NEXT: successors: %bb.4(0x7ffff800), %bb.5(0x00000800)
+; EXPORT-NEXT: successors: %bb.4(0x7ffff800), %bb.3(0x00000800)
 ; EXPORT-NEXT: liveins: $edi
 ; EXPORT: $ebx = MOV32rr $edi
 ; EXPORT-NEXT: EH_LABEL <mcsymbol >
@@ -1205,7 +1296,7 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: JMP_1 %bb.4
 ; EXPORT: bb.1.next:
-; EXPORT-NEXT: successors: %bb.6(0x7ffff800), %bb.7(0x00000800)
+; EXPORT-NEXT: successors: %bb.5(0x7ffff800), %bb.3(0x00000800)
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: $edi = MOV32rr $eax
 ; EXPORT-NEXT: $ebx = MOV32rr $eax
@@ -1214,14 +1305,15 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @may_throw, csr_64, implicit $rsp, implicit $ssp, implicit $edi, implicit-def $eax
 ; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
 ; EXPORT-NEXT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: JMP_1 %bb.6
+; EXPORT-NEXT: JMP_1 %bb.5
 ; EXPORT: bb.2.done:
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: RET 0, implicit $eax
-; EXPORT: bb.3.pad:
+; EXPORT: bb.3.pad (landing-pad):
 ; EXPORT-NEXT: successors:
 ; EXPORT-NEXT: liveins: $ebx, $rax
-; EXPORT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @g, $noreg
+; EXPORT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @g, $noreg
 ; EXPORT-NEXT: MOV32mr $rcx, 1, $noreg, 0, $noreg, $ebx
 ; EXPORT-NEXT: $rdi = MOV64rr $rax
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
@@ -1231,24 +1323,14 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: successors: %bb.1(0x80000000)
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: JMP_1 %bb.1
-; EXPORT: bb.5.pad (landing-pad):
-; EXPORT-NEXT: successors: %bb.3(0x80000000)
-; EXPORT-NEXT: liveins: $ebx, $rax
-; EXPORT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: JMP_1 %bb.3
-; EXPORT: bb.6.next:
+; EXPORT: bb.5.next:
 ; EXPORT-NEXT: successors: %bb.2(0x80000000)
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: JMP_1 %bb.2
-; EXPORT: bb.7.pad (landing-pad):
-; EXPORT-NEXT: successors: %bb.3(0x80000000)
-; EXPORT-NEXT: liveins: $ebx, $rax
-; EXPORT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: JMP_1 %bb.3
 
 ; EXPORT-LABEL: name:            preserved
 ; EXPORT: bb.0.entry:
-; EXPORT-NEXT: successors: %bb.3(0x7ffff800), %bb.4(0x00000800)
+; EXPORT-NEXT: successors: %bb.3(0x7ffff800), %bb.2(0x00000800)
 ; EXPORT-NEXT: liveins: $rdi, $rdx, $rsi
 ; EXPORT: $rsi = LEA64r $rsi, 2, $rsi, 0, $noreg
 ; EXPORT-NEXT: $rcx = LEA64r $rdx, 4, $rdx, 0, $noreg
@@ -1263,10 +1345,11 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT: $rax = ADD64rr $rax, $rsi, implicit-def dead $eflags
 ; EXPORT-NEXT: $rax = ADD64rr $rax, $rcx, implicit-def dead $eflags
 ; EXPORT-NEXT: RET 0, implicit $rax
-; EXPORT: bb.2.pad:
+; EXPORT: bb.2.pad (landing-pad):
 ; EXPORT-NEXT: successors:
 ; EXPORT-NEXT: liveins: $rax, $rcx, $rsi
-; EXPORT: $rsi = XOR64rr $rsi, $rcx, implicit-def dead $eflags
+; EXPORT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: $rsi = XOR64rr $rsi, $rcx, implicit-def dead $eflags
 ; EXPORT-NEXT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @sink, $noreg
 ; EXPORT-NEXT: MOV64mr $rcx, 1, $noreg, 0, $noreg, $rsi
 ; EXPORT-NEXT: $rdi = MOV64rr $rax
@@ -1277,11 +1360,62 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: successors: %bb.1(0x80000000)
 ; EXPORT-NEXT: liveins: $rax, $rcx, $rsi
 ; EXPORT: JMP_1 %bb.1
-; EXPORT: bb.4.pad (landing-pad):
-; EXPORT-NEXT: successors: %bb.2(0x80000000)
-; EXPORT-NEXT: liveins: $rax, $rcx, $rsi
+
+; EXPORT-LABEL: name:            pad_move
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: successors: %bb.4(0x7ffff800), %bb.5(0x00000800)
+; EXPORT-NEXT: liveins: $edi
+; EXPORT: $ebx = MOV32rr $edi
+; EXPORT-NEXT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @may_throw, csr_64, implicit $rsp, implicit $ssp, implicit $edi, implicit-def $eax
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: JMP_1 %bb.4
+; EXPORT: bb.1.next:
+; EXPORT-NEXT: successors: %bb.6(0x7ffff800), %bb.7(0x00000800)
+; EXPORT-NEXT: liveins: $eax, $ebx
+; EXPORT: $edi = MOV32rr $eax
+; EXPORT-NEXT: $r14d = MOV32rr $eax
+; EXPORT-NEXT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @may_throw, csr_64, implicit $rsp, implicit $ssp, implicit $edi, implicit-def $eax
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: JMP_1 %bb.6
+; EXPORT: bb.2.done:
+; EXPORT-NEXT: liveins: $eax, $ebx, $r14d
+; EXPORT: $eax = ADD32rr $eax, $r14d, implicit-def dead $eflags
+; EXPORT-NEXT: $eax = ADD32rr $eax, $ebx, implicit-def dead $eflags
+; EXPORT-NEXT: RET 0, implicit $eax
+; EXPORT: bb.3.pad:
+; EXPORT-NEXT: successors:
+; EXPORT-NEXT: liveins: $ebx, $rax
+; EXPORT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @g, $noreg
+; EXPORT-NEXT: MOV32mr $rcx, 1, $noreg, 0, $noreg, $ebx
+; EXPORT-NEXT: $rdi = MOV64rr $rax
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @_Unwind_Resume, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT: bb.4.entry:
+; EXPORT-NEXT: successors: %bb.1(0x80000000)
+; EXPORT-NEXT: liveins: $eax, $ebx
+; EXPORT: JMP_1 %bb.1
+; EXPORT: bb.5.pad (landing-pad):
+; EXPORT-NEXT: successors: %bb.3(0x80000000)
+; EXPORT-NEXT: liveins: $ebx, $rax
 ; EXPORT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: JMP_1 %bb.2
+; EXPORT-NEXT: JMP_1 %bb.3
+; EXPORT: bb.6.next:
+; EXPORT-NEXT: successors: %bb.2(0x80000000)
+; EXPORT-NEXT: liveins: $eax, $ebx, $r14d
+; EXPORT: JMP_1 %bb.2
+; EXPORT: bb.7.pad (landing-pad):
+; EXPORT-NEXT: successors: %bb.3(0x80000000)
+; EXPORT-NEXT: liveins: $rax, $r14d
+; EXPORT: EH_LABEL <mcsymbol >
+; EXPORT-NEXT: $ebx = MOV32rr $r14d
+; EXPORT-NEXT: JMP_1 %bb.3
 
 ; EXPORT-LABEL: name:            varargs
 ; EXPORT: bb.0.entry:
@@ -1306,16 +1440,14 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT: bb.1.entry:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
 ; EXPORT-NEXT: liveins: $rax
-; EXPORT: $ecx = MOV32rr $eax
-; EXPORT-NEXT: $ecx = ADD32ri $ecx, 8, implicit-def dead $eflags
+; EXPORT: $ecx = LEA64_32r $rax, 1, $noreg, 8, $noreg
 ; EXPORT-NEXT: $rax = ADD64rm $rax, %stack.0.ap, 1, $noreg, 16, $noreg, implicit-def dead $eflags
 ; EXPORT-NEXT: MOV32mr %stack.0.ap, 1, $noreg, 0, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.2.entry:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
 ; EXPORT: $rax = MOV64rm %stack.0.ap, 1, $noreg, 8, $noreg
-; EXPORT-NEXT: $rcx = MOV64rr $rax
-; EXPORT-NEXT: $rcx = ADD64ri32 $rcx, 8, implicit-def dead $eflags
+; EXPORT-NEXT: $rcx = LEA64r $rax, 1, $noreg, 8, $noreg
 ; EXPORT-NEXT: MOV64mr %stack.0.ap, 1, $noreg, 8, $noreg, $rcx
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.3.entry:
@@ -1329,8 +1461,7 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT: bb.4.entry:
 ; EXPORT-NEXT: successors: %bb.6(0x80000000)
 ; EXPORT-NEXT: liveins: $rax, $xmm0
-; EXPORT: $ecx = MOV32rr $eax
-; EXPORT-NEXT: $ecx = ADD32ri $ecx, 16, implicit-def dead $eflags
+; EXPORT: $ecx = LEA64_32r $rax, 1, $noreg, 16, $noreg
 ; EXPORT-NEXT: $rax = ADD64rm $rax, %stack.0.ap, 1, $noreg, 16, $noreg, implicit-def dead $eflags
 ; EXPORT-NEXT: MOV32mr %stack.0.ap, 1, $noreg, 4, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.6
@@ -1338,8 +1469,7 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: successors: %bb.6(0x80000000)
 ; EXPORT-NEXT: liveins: $xmm0
 ; EXPORT: $rax = MOV64rm %stack.0.ap, 1, $noreg, 8, $noreg
-; EXPORT-NEXT: $rcx = MOV64rr $rax
-; EXPORT-NEXT: $rcx = ADD64ri32 $rcx, 8, implicit-def dead $eflags
+; EXPORT-NEXT: $rcx = LEA64r $rax, 1, $noreg, 8, $noreg
 ; EXPORT-NEXT: MOV64mr %stack.0.ap, 1, $noreg, 8, $noreg, $rcx
 ; EXPORT-NEXT: JMP_1 %bb.6
 ; EXPORT: bb.6.entry:
@@ -1530,6 +1660,24 @@ declare double @llvm.experimental.constrained.fdiv.f64(double, double, metadata,
 ; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @take_big, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
 ; EXPORT-NEXT: ADJCALLSTACKUP64 288, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
 ; EXPORT-NEXT: RET 0
+
+; EXPORT-LABEL: name:            lea
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: liveins: $rdi, $rdx, $rsi
+; EXPORT: $rax = LEA64r $rdi, 1, $rsi, 0, $noreg
+; EXPORT-NEXT: $rdi = ADD64ri32 $rdi, 5, implicit-def dead $eflags
+; EXPORT-NEXT: $r8d = LEA64_32r $rdx, 1, $noreg, 1, $noreg
+; EXPORT-NEXT: $ecx = LEA64_32r $rdx, 1, $noreg, -1, $noreg
+; EXPORT-NEXT: $rbx = MOV64rr $rsi
+; EXPORT-NEXT: $rsi = MOV64rr $rax
+; EXPORT-NEXT: $edx = MOV32rr $r8d
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @use4, csr_64, implicit $rsp, implicit $ssp, implicit $rdi, implicit $rsi, implicit $edx, implicit $ecx
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $rax = MOV64rr $rbx
+; EXPORT-NEXT: $rax = ADD64ri32 $rax, 7, implicit-def $eflags
+; EXPORT-NEXT: $rax = CMOV64rr $rax, $rbx, 4, implicit $eflags
+; EXPORT-NEXT: RET 0, implicit $rax
 
 ; EXPORT-LABEL: name:            refused
 ; EXPORT: bb.0.entry:

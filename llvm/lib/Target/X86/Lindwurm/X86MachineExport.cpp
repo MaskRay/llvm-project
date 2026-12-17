@@ -53,6 +53,8 @@ class Exporter {
   // the first one that stands in for it, a new one for the others.
   DenseMap<const Block *, MCSymbol *> PadLabels;
   SmallDenseSet<unsigned, 4> LabeledPads;
+  // The landing pads that are the block they jump to, which only they enter.
+  SmallPtrSet<const Block *, 8> BarePads;
   MachineBasicBlock *MBB = nullptr;
   // Where the stack pointer moves for the arguments of calls, the frame of a
   // call is open from the first access to its arguments in memory on: the
@@ -99,6 +101,7 @@ class Exporter {
   bool exportBlock(const Block &B);
   bool placeUndefReads(ArrayRef<MachineBasicBlock *> New);
   bool placeFrameSetups(ArrayRef<MachineBasicBlock *> New);
+  void foldCopiesIntoLeas(ArrayRef<MachineBasicBlock *> New);
 
 public:
   Exporter(X86ImportedFunction &R, MachineFunction &MF)
@@ -603,17 +606,30 @@ bool Exporter::exportOperation(const Operation &Op) {
 
 bool Exporter::exportBlock(const Block &B) {
   MBB = Blocks.lookup(&B);
-  if (B.Props.LandingPad) {
-    auto It = R.LandingPads.find(&B);
+  // A landing pad, or the block of the bare ones in front of it.
+  SmallVector<const Block *, 4> Pads;
+  if (B.Props.LandingPad)
+    Pads.push_back(&B);
+  else if (!B.Ins.empty() && BarePads.contains(B.Ins[0]->Source))
+    for (const BlockEdge *In : B.Ins)
+      Pads.push_back(In->Source);
+  if (!Pads.empty()) {
+    auto It = R.LandingPads.find(Pads[0]);
     if (It == R.LandingPads.end()) {
-      Problem =
-          "landing pad ^" + B.Name.str() + " that the function did not have";
+      Problem = "landing pad ^" + Pads[0]->Name.str() +
+                " that the function did not have";
       return false;
     }
+    assert(all_of(Pads,
+                  [&](const Block *Pad) {
+                    return R.LandingPads.lookup(Pad) == It->second;
+                  }) &&
+           "bare landing pads of one block stand for different landing pads");
     MCSymbol *Label = LabeledPads.insert(It->second).second
                           ? MF.getLandingPads()[It->second].LandingPadLabel
                           : MF.getContext().createTempSymbol();
-    PadLabels[&B] = Label;
+    for (const Block *Pad : Pads)
+      PadLabels[Pad] = Label;
     MBB->setIsEHPad();
     BuildMI(MBB, DebugLoc(), TII.get(TargetOpcode::EH_LABEL)).addSym(Label);
   }
@@ -746,13 +762,71 @@ bool Exporter::placeFrameSetups(ArrayRef<MachineBasicBlock *> New) {
   return true;
 }
 
+// A copy right in front of an addition that overwrites it in place, with the
+// flags unread, is one LEA from the copy's source.
+void Exporter::foldCopiesIntoLeas(ArrayRef<MachineBasicBlock *> New) {
+  for (MachineBasicBlock *NewMBB : New) {
+    for (MachineInstr &MI : make_early_inc_range(*NewMBB)) {
+      unsigned Opcode = MI.getOpcode();
+      bool Is64 = Opcode == X86::ADD64ri32 || Opcode == X86::ADD64rr ||
+                  Opcode == X86::INC64r || Opcode == X86::DEC64r;
+      bool Is32 = Opcode == X86::ADD32ri || Opcode == X86::ADD32rr ||
+                  Opcode == X86::INC32r || Opcode == X86::DEC32r;
+      MachineInstr *Copy = MI.getPrevNode();
+      if ((!Is64 && !Is32) || !Copy ||
+          Copy->getOpcode() != (Is64 ? X86::MOV64rr : X86::MOV32rr) ||
+          Copy->getOperand(0).getReg() != MI.getOperand(0).getReg() ||
+          !MI.registerDefIsDead(X86::EFLAGS, /*TRI=*/nullptr))
+        continue;
+      const MachineOperand &Dest = MI.getOperand(0);
+      const MachineOperand &Source = Copy->getOperand(1);
+      const MachineOperand *Index = nullptr;
+      int64_t Disp = 0;
+      if (Opcode == X86::INC64r || Opcode == X86::INC32r)
+        Disp = 1;
+      else if (Opcode == X86::DEC64r || Opcode == X86::DEC32r)
+        Disp = -1;
+      else if (MI.getOperand(2).isReg() &&
+               MI.getOperand(2).getReg() != Dest.getReg())
+        Index = &MI.getOperand(2);
+      else if (MI.getOperand(2).isImm() && isInt<32>(MI.getOperand(2).getImm()))
+        Disp = MI.getOperand(2).getImm();
+      else
+        continue;
+      BuildMI(*NewMBB, MI, MI.getDebugLoc(),
+              TII.get(Is64 ? X86::LEA64r : X86::LEA64_32r))
+          .addReg(Dest.getReg(),
+                  RegState::Define | getDeadRegState(Dest.isDead()))
+          .addReg(getX86SubSuperRegister(Source.getReg(), 64),
+                  getUndefRegState(Source.isUndef()))
+          .addImm(1)
+          .addReg(Index ? getX86SubSuperRegister(Index->getReg(), 64)
+                        : MCRegister(),
+                  getUndefRegState(Index && Index->isUndef()))
+          .addImm(Disp)
+          .addReg(MCRegister());
+      Copy->eraseFromParent();
+      MI.eraseFromParent();
+    }
+  }
+}
+
 std::string Exporter::run() {
   SmallVector<MachineBasicBlock *, 16> Old;
   for (MachineBasicBlock &OldMBB : MF)
     Old.push_back(&OldMBB);
+  // Where only landing pads that hold nothing but their jump enter a block,
+  // the calls unwind to that block.
+  for (const Block *B : F.Blocks)
+    if (!B->Ins.empty() && all_of(B->Ins, [](const BlockEdge *In) {
+          return In->Source->Props.LandingPad &&
+                 In->Source->Operations.size() == 1;
+        }))
+      for (const BlockEdge *In : B->Ins)
+        BarePads.insert(In->Source);
   SmallVector<MachineBasicBlock *, 16> New;
   for (const Block *B : F.Blocks) {
-    if (B == &F.getExit())
+    if (B == &F.getExit() || BarePads.contains(B))
       continue;
     MachineBasicBlock *NewMBB =
         MF.CreateMachineBasicBlock(R.BasicBlocks.lookup(B));
@@ -760,6 +834,8 @@ std::string Exporter::run() {
     New.push_back(NewMBB);
     Blocks[B] = NewMBB;
   }
+  for (const Block *Pad : BarePads)
+    Blocks[Pad] = Blocks.lookup(Pad->Outs[0]->Dest);
   // The entries of a jump table follow its block's edges, which may lead to
   // other blocks than they did.
   MachineJumpTableInfo *Tables = MF.getJumpTableInfo();
@@ -772,7 +848,7 @@ std::string Exporter::run() {
     JumpTables[B] = Tables->createJumpTableIndex(Dests);
   }
   bool Done = all_of(F.Blocks, [&](const Block *B) {
-    return B == &F.getExit() || exportBlock(*B);
+    return B == &F.getExit() || BarePads.contains(B) || exportBlock(*B);
   });
   if (!Done || !placeUndefReads(New) || !placeFrameSetups(New)) {
     for (auto [B, Table] : JumpTables)
@@ -783,6 +859,7 @@ std::string Exporter::run() {
       MFI.RemoveStackObject(FrameIndex);
     return Problem;
   }
+  foldCopiesIntoLeas(New);
 
   for (auto [B, Table] : R.JumpTables)
     Tables->RemoveJumpTable(Table);
