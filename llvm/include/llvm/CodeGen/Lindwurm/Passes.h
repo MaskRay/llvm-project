@@ -195,10 +195,11 @@ struct ScheduleOptions {
 // the processor fuses.
 using ShouldScheduleAdjacent =
     function_ref<bool(const Operation &First, const Operation &Second)>;
-// Make First, the first operation of such a pair, read the result of Mover, an
-// instruction between the pair, in place of the value Mover computes it from,
-// where the target can express the same access that way. Returns what undoes
-// it, or null with nothing changed.
+// Make First, the first operation of such a pair or a reader of the old value
+// of a carried update, read the result of Mover in place of the value Mover
+// computes it from, so that First can come behind Mover, where the target can
+// express the same access that way. Returns what undoes it, or null with
+// nothing changed.
 using RebaseRead =
     function_ref<std::function<void()>(Operation &First, Operation &Mover)>;
 // The pairs of operands of an operation that register allocation may swap.
@@ -218,7 +219,8 @@ void scheduleAdjacent(MIFunction &F, ArrayRef<PressureBank> Banks,
 // Reorder the blocks of the scheduled, unallocated F where a bounded search
 // finds an order that needs fewer spills, copies or saved registers without
 // raising the peak demand of a bank above that of the given order and its
-// capacity. Policy, Commute and Rebase may be null.
+// capacity, and where Rebase saves a loop edge its copy. Policy, Commute and
+// Rebase may be null.
 void schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
                       ArrayRef<MCPhysReg> Unspillable,
                       ShouldScheduleAdjacent Policy, CanCommute Commute,

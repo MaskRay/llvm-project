@@ -844,6 +844,61 @@ void lindwurm::scheduleAdjacent(MIFunction &F, ArrayRef<PressureBank> Banks,
   }
 }
 
+// Where a carried update must come in front of readers of the old value, as
+// the `inc` of an index in front of the comparison that loads through it, let
+// them read the new value: the update then overwrites the old one in place and
+// the edge needs no copy. The rewrite stays only where the copy goes and no
+// peak rises.
+static void rebaseCarriedReaders(Block &B, const LiveValues &LiveOut,
+                                 ArrayRef<PressureBank> Banks,
+                                 const RegUnits &UnspillableUnits,
+                                 RebaseRead Rebase) {
+  BlockProblem Problem(B, LiveOut, Banks, UnspillableUnits, nullptr, nullptr);
+  StateRef Baseline = Problem.evaluate(B.Operations);
+  if (!Baseline || !Baseline->CarriedCopies)
+    return;
+  SmallVector<unsigned, 3> Limits;
+  for (unsigned I = 0, E = Banks.size(); I != E; ++I)
+    Limits.push_back(
+        std::max<unsigned>(Baseline->Peaks[I], Banks[I].Registers.size()));
+  SmallVector<std::pair<Operation *, Value *>, 4> Updates;
+  for (const CarriedUpdate &C : Problem.Carried)
+    Updates.push_back(
+        {Problem.Operations[C.Definition], Problem.Values[C.Old]});
+  for (auto [Update, Old] : Updates) {
+    unsigned At = find(B.Operations, Update) - B.Operations.begin();
+    SmallVector<Operation *, 2> Readers;
+    for (Operand &Use : Old->uses()) {
+      Operation *Reader = Use.getOperation();
+      if (Reader && Reader->Parent == &B && Reader != Update &&
+          unsigned(find(B.Operations, Reader) - B.Operations.begin()) > At &&
+          !is_contained(Readers, Reader))
+        Readers.push_back(Reader);
+    }
+    if (Readers.empty())
+      continue;
+    SmallVector<std::function<void()>, 2> Undos;
+    for (Operation *Reader : Readers) {
+      std::function<void()> Undo = Rebase(*Reader, *Update);
+      if (!Undo)
+        break;
+      Undos.push_back(std::move(Undo));
+    }
+    if (Undos.size() == Readers.size()) {
+      BlockProblem Rebased(B, LiveOut, Banks, UnspillableUnits, nullptr,
+                           nullptr);
+      StateRef Score = Rebased.evaluate(B.Operations);
+      if (Score && Score->CarriedCopies < Baseline->CarriedCopies &&
+          isAcceptable(Score, *Baseline, Limits)) {
+        Baseline = Score;
+        continue;
+      }
+    }
+    for (std::function<void()> &Undo : reverse(Undos))
+      Undo();
+  }
+}
+
 namespace {
 class PressureSearch {
   BlockProblem &P;
@@ -1095,15 +1150,18 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
     }
     Best = Search.retry(Best);
     Best = Search.hoistAboveCalls(Best);
-    if (Best == Baseline)
-      continue;
-    std::vector<Operation *> Order;
-    for (Operation *Op : B->Operations)
-      if (Op->hasTrait(Trait::Unscheduled))
-        Order.push_back(Op);
-    for (unsigned Index : reverse(Best->ReverseOrder))
-      Order.push_back(Problem.Operations[Index]);
-    setOperations(*B, Order);
+    if (Best != Baseline) {
+      std::vector<Operation *> Order;
+      for (Operation *Op : B->Operations)
+        if (Op->hasTrait(Trait::Unscheduled))
+          Order.push_back(Op);
+      for (unsigned Index : reverse(Best->ReverseOrder))
+        Order.push_back(Problem.Operations[Index]);
+      setOperations(*B, Order);
+    }
+    if (Rebase && Best->CarriedCopies)
+      rebaseCarriedReaders(*B, Live.getLiveOut(*B), Banks, UnspillableUnits,
+                           Rebase);
   }
   if (Policy)
     scheduleAdjacent(F, Banks, Unspillable, Policy, Rebase);

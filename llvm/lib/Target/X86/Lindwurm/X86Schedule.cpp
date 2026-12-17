@@ -135,12 +135,13 @@ static bool fuses(const MCSubtargetInfo &STI, const Operation &First,
   }
 }
 
-// Make the address of First read the result of Mover, a `lea` of a register
-// plus a constant, in place of that register, with the constant taken off the
-// displacement, so that the `lea` can go first and First stay next to its
-// branch. Only a plain base or index register of an address without a symbol,
-// or relative to a stack object, is rebased, never a value First also reads
-// otherwise, and the displacement stays a signed 32-bit one.
+// Make the address of First read the result of Mover, which adds a constant to
+// a 64-bit register (`lea`, `add`, `sub`, `inc`, `dec`), in place of that
+// register, with the constant taken off the displacement, so that Mover can go
+// first: First stays next to its branch, or the old value dies at Mover. Only
+// a plain base or index register of an address without a symbol, or relative
+// to a stack object, is rebased, never a value First also reads otherwise, and
+// the displacement stays a signed 32-bit one.
 static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
   auto OnlyAddress = [](Operation &Op) -> AddressMode * {
     AddressMode *Found = nullptr;
@@ -152,15 +153,40 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
       }
     return Found;
   };
-  if (Mover.Name->MCOpcode != X86::LEA64r)
+  Value *Register;
+  int64_t StepOffset;
+  switch (Mover.Name->MCOpcode) {
+  case X86::LEA64r: {
+    AddressMode *Step = OnlyAddress(Mover);
+    if (!Step || Step->Seg != Segment::None || Step->Base < 0 ||
+        Step->Index >= 0 || !Step->HasAddress ||
+        Step->Address.Reloc != Relocation::Absolute ||
+        Step->Address.SymbolKind != ConstantAddress::NoSymbol)
+      return nullptr;
+    Register = Mover.Operands[Step->Base]->get();
+    StepOffset = Step->Address.Offset;
+    break;
+  }
+  case X86::ADD64ri32:
+  case X86::SUB64ri32: {
+    const Property &Immediate =
+        Mover.Props[Mover.Name->findSpec(OperandSpec::Immediate)->Field];
+    if (Immediate.IsAddress || Immediate.IntIsUnsigned ||
+        !isInt<32>(Immediate.Int))
+      return nullptr;
+    Register = Mover.Operands[0]->get();
+    StepOffset =
+        Mover.Name->MCOpcode == X86::ADD64ri32 ? Immediate.Int : -Immediate.Int;
+    break;
+  }
+  case X86::INC64r:
+  case X86::DEC64r:
+    Register = Mover.Operands[0]->get();
+    StepOffset = Mover.Name->MCOpcode == X86::INC64r ? 1 : -1;
+    break;
+  default:
     return nullptr;
-  AddressMode *Step = OnlyAddress(Mover);
-  if (!Step || Step->Seg != Segment::None || Step->Base < 0 ||
-      Step->Index >= 0 || !Step->HasAddress ||
-      Step->Address.Reloc != Relocation::Absolute ||
-      Step->Address.SymbolKind != ConstantAddress::NoSymbol)
-    return nullptr;
-  Value *Register = Mover.Operands[Step->Base]->get();
+  }
   AddressMode *Mode = OnlyAddress(First);
   if (!Mode || Mode->Seg != Segment::None)
     return nullptr;
@@ -179,9 +205,9 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
     return nullptr;
   int64_t Delta = 0;
   if (is_contained(Uses, unsigned(Mode->Base)))
-    Delta += Step->Address.Offset;
+    Delta += StepOffset;
   if (is_contained(Uses, unsigned(Mode->Index)))
-    Delta += Step->Address.Offset * (int64_t(1) << Mode->Scale);
+    Delta += StepOffset * (int64_t(1) << Mode->Scale);
   int64_t Offset = (Mode->HasAddress ? Mode->Address.Offset : 0) - Delta;
   if (!isInt<32>(Offset))
     return nullptr;
@@ -237,18 +263,15 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
     return fuses(*STI, First, Second);
   };
   ShouldScheduleAdjacent Policy = nullptr;
-  RebaseRead Rebase = nullptr;
-  if (Fusion) {
+  if (Fusion)
     Policy = Fuses;
-    Rebase = rebaseRead;
-  }
   SmallVector<MCPhysReg, 4> Single(Reserved.begin(), Reserved.end());
   Single.push_back(X86::EFLAGS);
   if (Kind == X86ScheduleKind::Current) {
     if (Policy)
       scheduleAdjacent(F, Banks, Single, Policy);
   } else {
-    schedulePressure(F, Banks, Single, Policy, getX86Commutations, Rebase);
+    schedulePressure(F, Banks, Single, Policy, getX86Commutations, rebaseRead);
   }
   hoistFlagProducers(F, Unspillable, Policy);
   if (Kind == X86ScheduleKind::Pressure)
