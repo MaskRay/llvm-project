@@ -317,6 +317,9 @@ bool ShrinkWrapImpl::useOrDefCSROrFI(const MachineInstr &MI, RegScavenger *RS,
       return PSV->isJumpTable() || PSV->isConstantPool();
     return false;
   };
+  // Debug instructions neither use nor define registers or frame indices.
+  if (MI.isDebugInstr())
+    return false;
   // Load/store operations may access the stack indirectly when we previously
   // computed an address to a stack location.
   if (StackAddressUsed && MI.mayLoadOrStore() &&
@@ -334,7 +337,7 @@ bool ShrinkWrapImpl::useOrDefCSROrFI(const MachineInstr &MI, RegScavenger *RS,
   for (const MachineOperand &MO : MI.operands()) {
     bool UseOrDefCSR = false;
     if (MO.isReg()) {
-      // Ignore instructions like DBG_VALUE which don't read/def the register.
+      // Ignore operands that don't read or define the register.
       if (!MO.isDef() && !MO.readsReg())
         continue;
       Register PhysReg = MO.getReg();
@@ -367,8 +370,7 @@ bool ShrinkWrapImpl::useOrDefCSROrFI(const MachineInstr &MI, RegScavenger *RS,
         }
       }
     }
-    // Skip FrameIndex operands in DBG_VALUE instructions.
-    if (UseOrDefCSR || (MO.isFI() && !MI.isDebugValue())) {
+    if (UseOrDefCSR || MO.isFI()) {
       LLVM_DEBUG(dbgs() << "Use or define CSR(" << UseOrDefCSR << ") or FI("
                         << MO.isFI() << "): " << MI << '\n');
       return true;

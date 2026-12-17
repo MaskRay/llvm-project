@@ -1,0 +1,40 @@
+# RUN: llc -mtriple=x86_64 -run-pass=shrink-wrap -verify-machineinstrs %s -o - | FileCheck %s
+
+# A debug instruction naming a callee-saved register does not use it: the
+# save stays in the block that writes RBX.
+
+# CHECK:      savePoint:
+# CHECK-NEXT:   - point: '%bb.1'
+# CHECK:      restorePoint:
+# CHECK-NEXT:   - point: '%bb.1'
+
+--- |
+  declare void @g()
+  define i32 @f(i32 %x) { ret i32 0 }
+...
+---
+name: f
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1, %bb.2
+    liveins: $edi, $ebx
+
+    TEST32rr $edi, $edi, implicit-def $eflags
+    JCC_1 %bb.2, 4, implicit $eflags
+
+  bb.1:
+    liveins: $edi
+
+    $ebx = MOV32rr $edi
+    CALL64pcrel32 @g, csr_64, implicit $rsp, implicit $ssp, implicit-def $rsp, implicit-def $ssp
+    $eax = MOV32rr $ebx
+    RET64 $eax
+
+  bb.2:
+    liveins: $ebx
+
+    DBG_PHI $ebx, 1
+    $eax = MOV32r0 implicit-def dead $eflags
+    RET64 $eax
+...
