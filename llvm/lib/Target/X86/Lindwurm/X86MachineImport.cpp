@@ -62,8 +62,8 @@ class Importer {
   DenseMap<const MachineBasicBlock *, Value *> EndStates;
   // The flags each block ends with, for a successor that they live into.
   DenseMap<const MachineBasicBlock *, Value *> EndFlags;
-  // The block that jumps through each jump table.
-  DenseMap<unsigned, const MachineBasicBlock *> TableBlocks;
+  // The jump table of each block that jumps through one.
+  DenseMap<const MachineBasicBlock *, unsigned> TableBlocks;
   // The entry of MF.getLandingPads() of each landing pad, and the landing pad
   // and end label of the invoke that each label begins.
   DenseMap<const MachineBasicBlock *, unsigned> PadInfos;
@@ -100,6 +100,10 @@ class Importer {
   StackObject *Outgoing = nullptr;
   SmallVector<Register, 2> OutgoingBases;
   const Operation *FramedCall = nullptr;
+  // The bytes of the frame's arguments that pushes have yet to store, and
+  // the pushes of the function so far.
+  int64_t Unpushed = 0;
+  unsigned NumPushes = 0;
   // The labels of the invoke of the block, from its first label on, its
   // landing pad, and whether its call was read.
   MCSymbol *InvokeBegin = nullptr, *InvokeEnd = nullptr;
@@ -129,6 +133,10 @@ class Importer {
   Value &getArbitraryState();
   // The state an effect reads, after the loads since the last one.
   Value &flushLoads();
+  // The state that the load of MI reads, and whether it is ordered like an
+  // effect.
+  Value &getLoadState(const MachineInstr &MI, bool InFrame, bool &Constant,
+                      bool &Ordered);
 
   Value *findPhys(MCRegister Reg);
   void forgetPhys(MCRegister Reg);
@@ -140,6 +148,8 @@ class Importer {
   StackObject &getSlot(int FrameIndex);
   bool getSymbol(const MachineInstr &MI, const MachineOperand &MO, bool RipBase,
                  ConstantAddress &Address);
+  bool getImmediate(const MachineInstr &MI, const MachineOperand &MO,
+                    PropertyKind Kind, Property &P);
   // The address at operand First of MI, with whether it is in the frame and
   // whether nothing ever writes what is there.
   bool getAddress(const MachineInstr &MI, unsigned First,
@@ -158,6 +168,7 @@ class Importer {
   bool matchVectorWidths();
   bool importWidenedCondition(const MachineInstr &MI);
   bool importInstruction(const MachineInstr &MI);
+  bool importPush(const MachineInstr &MI);
   bool importLabel(const MachineInstr &MI);
   bool importInvoke(const MachineInstr &MI, Operation &Call);
   bool importTailCall(const MachineInstr &MI, Value &State);
@@ -300,6 +311,19 @@ Value &Importer::flushLoads() {
   return *Effect;
 }
 
+Value &Importer::getLoadState(const MachineInstr &MI, bool InFrame,
+                              bool &Constant, bool &Ordered) {
+  // A volatile or atomic load, or one that nothing describes, is ordered
+  // like an effect: two of them are never one.
+  Constant |= MI.isDereferenceableInvariantLoad();
+  Ordered = !Constant && MI.hasOrderedMemoryRef();
+  if (Ordered)
+    return flushLoads();
+  if (!Constant)
+    return *Effect;
+  return InFrame ? getFrameState() : getArbitraryState();
+}
+
 // Whether V is what an instruction wrote as 32 bits, which cleared the rest of
 // its register. A block argument, the result of a call, or a value that is
 // only read as 32 bits need not have.
@@ -346,6 +370,14 @@ void Importer::clearPhys() {
   Phys.clear();
 }
 
+static ConstantAddress getSlotAddress(StackObject &Slot) {
+  ConstantAddress Address;
+  Address.Reloc = Relocation::StackAddress;
+  Address.SymbolKind = ConstantAddress::Slot;
+  Address.Object = &Slot;
+  return Address;
+}
+
 Value *Importer::getUse(const MachineInstr &MI, const MachineOperand &MO,
                         DenseMap<Register, Value *> &Undefs) {
   Register Reg = MO.getReg();
@@ -361,9 +393,7 @@ Value *Importer::getUse(const MachineInstr &MI, const MachineOperand &MO,
     // The address of the arguments of the call in memory, as a value.
     AddressMode Mode;
     Mode.HasAddress = true;
-    Mode.Address.Reloc = Relocation::StackAddress;
-    Mode.Address.SymbolKind = ConstantAddress::Slot;
-    Mode.Address.Object = Outgoing;
+    Mode.Address = getSlotAddress(*Outgoing);
     Operation &Lea = buildX86Operation(Tgt, F, X86::LEA64r, {}, nullptr, &Mode);
     Lea.addOperand(Constraint::state(), &getFrameState());
     R.Locations[&Lea] = MI.getDebugLoc();
@@ -455,6 +485,19 @@ bool Importer::getSymbol(const MachineInstr &MI, const MachineOperand &MO,
   return true;
 }
 
+bool Importer::getImmediate(const MachineInstr &MI, const MachineOperand &MO,
+                            PropertyKind Kind, Property &P) {
+  if (MO.isImm()) {
+    P.Int = MO.getImm();
+    return true;
+  }
+  if (Kind != PropertyKind::IntOrConstantAddress)
+    return refuse(MI, "immediate that is no number");
+  P.IsAddress = true;
+  P.Address.HasAddress = true;
+  return getSymbol(MI, MO, /*RipBase=*/false, P.Address.Address);
+}
+
 bool Importer::getAddress(const MachineInstr &MI, unsigned First,
                           DenseMap<Register, Value *> &Undefs,
                           AddressMode &Mode, Value *&Base, Value *&Index,
@@ -489,17 +532,13 @@ bool Importer::getAddress(const MachineInstr &MI, unsigned First,
     InFrame = true;
     Constant = MFI.isImmutableObjectIndex(BaseMO.getIndex());
     Mode.HasAddress = true;
-    Mode.Address.Reloc = Relocation::StackAddress;
-    Mode.Address.SymbolKind = ConstantAddress::Slot;
-    Mode.Address.Object = &getSlot(BaseMO.getIndex());
+    Mode.Address = getSlotAddress(getSlot(BaseMO.getIndex()));
   } else if (BaseMO.getReg() == X86::RIP) {
     RipBase = true;
   } else if (is_contained(OutgoingBases, BaseMO.getReg())) {
     InFrame = true;
     Mode.HasAddress = true;
-    Mode.Address.Reloc = Relocation::StackAddress;
-    Mode.Address.SymbolKind = ConstantAddress::Slot;
-    Mode.Address.Object = Outgoing;
+    Mode.Address = getSlotAddress(*Outgoing);
   } else if (BaseMO.getReg()) {
     if (!(Base = getUse(MI, BaseMO, Undefs)))
       return false;
@@ -516,12 +555,46 @@ bool Importer::getAddress(const MachineInstr &MI, unsigned First,
     return refuse(MI, "symbol in a frame address");
   Mode.HasAddress = true;
   if (DispMO.isJTI()) {
-    const MachineBasicBlock *Jumps = TableBlocks.lookup(DispMO.getIndex());
-    if (!Jumps || DispMO.getTargetFlags() != X86II::MO_NO_FLAG || !RipBase)
+    // The block that jumps through the table; where several do, each reads
+    // the address in its own block.
+    const MachineBasicBlock *Jumps = nullptr;
+    unsigned NumJumps = 0;
+    for (auto [Block, Table] : TableBlocks)
+      if (Table == unsigned(DispMO.getIndex())) {
+        Jumps = Block;
+        ++NumJumps;
+      }
+    if (NumJumps > 1) {
+      Jumps = MI.getParent();
+      auto It = TableBlocks.find(Jumps);
+      if (It == TableBlocks.end() || It->second != unsigned(DispMO.getIndex()))
+        return refuse(MI, "jump table of several blocks outside them");
+      // Every value computed from the address, the jump target among them,
+      // must stay in the block: another block would jump through this table.
+      SmallVector<const MachineInstr *, 8> Work = {&MI};
+      SmallPtrSet<const MachineInstr *, 8> Seen = {&MI};
+      while (!Work.empty()) {
+        const MachineInstr *Cur = Work.pop_back_val();
+        for (const MachineOperand &Def : Cur->defs()) {
+          if (!Def.getReg().isVirtual())
+            continue;
+          for (const MachineInstr &User :
+               MRI.use_nodbg_instructions(Def.getReg())) {
+            if (User.getParent() != Jumps || User.isPHI())
+              return refuse(MI, "jump table of several blocks outside them");
+            if (Seen.insert(&User).second)
+              Work.push_back(&User);
+          }
+        }
+      }
+    }
+    if (!Jumps || DispMO.getTargetFlags() != X86II::MO_NO_FLAG ||
+        (!RipBase && Base))
       return refuse(MI, "jump table that no block jumps through");
     Mode.Address.SymbolKind = ConstantAddress::JumpTable;
-    Mode.Address.Reloc = Relocation::RipRel;
+    Mode.Address.Reloc = RipBase ? Relocation::RipRel : Relocation::Absolute;
     Mode.Address.TableBlock = Blocks.lookup(Jumps);
+    Constant = true;
     return true;
   }
   if (!getSymbol(MI, DispMO, RipBase, Mode.Address))
@@ -893,6 +966,25 @@ bool Importer::importWidenedCondition(const MachineInstr &MI) {
   return true;
 }
 
+static bool isArgumentPush(unsigned Opcode) {
+  return Opcode == X86::PUSH64r || Opcode == X86::PUSH64i32 ||
+         Opcode == X86::PUSH64rmm;
+}
+
+// The CFI instruction behind Push that says that the push moves the stack
+// pointer, as there is one where the frame has no frame pointer.
+static std::optional<unsigned> getPushCFI(const MachineInstr &Push) {
+  const MachineInstr *Next = Push.getNextNode();
+  if (!Next || !Next->isCFIInstruction())
+    return std::nullopt;
+  unsigned Index = Next->getOperand(0).getCFIIndex();
+  const MCCFIInstruction &CFI = Push.getMF()->getFrameInstructions()[Index];
+  if (CFI.getOperation() != MCCFIInstruction::OpAdjustCfaOffset ||
+      CFI.getOffset() != 8)
+    return std::nullopt;
+  return Index;
+}
+
 bool Importer::importInstruction(const MachineInstr &MI) {
   if (MI.isDebugInstr() || MI.isLifetimeMarker() || MI.isPseudoProbe())
     return true;
@@ -946,6 +1038,9 @@ bool Importer::importInstruction(const MachineInstr &MI) {
       Outgoing = &F.createStackObject(CallFrame[0], 16);
       Outgoing->HasOutgoingOffset = true;
     }
+    Unpushed = CallFrame[2];
+    if (Unpushed % 8 || Unpushed > CallFrame[0])
+      return refuse(MI, "pushes of this kind");
     return true;
   }
   if (Opcode == X86::ADJCALLSTACKUP64) {
@@ -955,12 +1050,21 @@ bool Importer::importInstruction(const MachineInstr &MI) {
     CallFrame[3] = MI.getOperand(0).getImm();
     CallFrame[4] = MI.getOperand(1).getImm();
     R.CallFrames[FramedCall] = CallFrame;
+    if (Outgoing)
+      R.OutgoingCalls[Outgoing] = FramedCall;
     return true;
   }
   if (MI.getPreInstrSymbol() || MI.getPostInstrSymbol() ||
       MI.getHeapAllocMarker() || MI.getPCSections() || MI.getCFIType() ||
       MI.getMMRAMetadata())
     return refuse(MI, "attached symbol or metadata");
+  if (isArgumentPush(Opcode))
+    return importPush(MI);
+  // The export writes the CFI instruction behind each push again.
+  if (MI.isCFIInstruction() && MI.getPrevNode() &&
+      isArgumentPush(MI.getPrevNode()->getOpcode()) &&
+      getPushCFI(*MI.getPrevNode()))
+    return true;
 
   // The address of a symbol in 32 bits, which clears the rest of the register
   // like any other: MIR has it as an immediate of that move.
@@ -1028,20 +1132,9 @@ bool Importer::importInstruction(const MachineInstr &MI) {
 
   // The state the operation reads.
   Value *State = nullptr;
-  // A volatile or atomic load, or one that nothing describes, is ordered
-  // like an effect: two of them are never one.
   bool Ordered = false;
   if (Name->findSpec(OperandSpec::AntiDependencyState)) {
-    Constant |= MI.isDereferenceableInvariantLoad();
-    Ordered = !Constant && MI.hasOrderedMemoryRef();
-    if (Ordered)
-      State = &flushLoads();
-    else if (!Constant)
-      State = Effect;
-    else if (InFrame)
-      State = &getFrameState();
-    else
-      State = &getArbitraryState();
+    State = &getLoadState(MI, InFrame, Constant, Ordered);
   } else if (Name->findSpec(OperandSpec::WriteState)) {
     State = &flushLoads();
   } else if (Name->findSpec(OperandSpec::ReadState)) {
@@ -1077,17 +1170,8 @@ bool Importer::importInstruction(const MachineInstr &MI) {
     Property &P = Op.Props[Spec.Field];
     switch (Spec.Kind) {
     case OperandSpec::Immediate:
-      if (MO.isImm()) {
-        P.Int = MO.getImm();
-      } else if (Name->Fields[Spec.Field].Kind ==
-                 PropertyKind::IntOrConstantAddress) {
-        P.IsAddress = true;
-        P.Address.HasAddress = true;
-        if (!getSymbol(MI, MO, /*RipBase=*/false, P.Address.Address))
-          return false;
-      } else {
-        return refuse(MI, "immediate that is no number");
-      }
+      if (!getImmediate(MI, MO, Name->Fields[Spec.Field].Kind, P))
+        return false;
       break;
     case OperandSpec::ConditionCode:
       P.ConditionCode = MO.getImm();
@@ -1137,6 +1221,8 @@ bool Importer::importInstruction(const MachineInstr &MI) {
     R.CallMasks[&Op] = Mask;
     if (!InCallFrame || FramedCall)
       return refuse(MI, "call without a frame of its own");
+    if (Unpushed)
+      return refuse(MI, "call in front of the pushes of its arguments");
     FramedCall = &Op;
     unsigned Field = 0;
     while (Name->Fields[Field].Kind != PropertyKind::Clobbers)
@@ -1231,6 +1317,66 @@ bool Importer::importInstruction(const MachineInstr &MI) {
     setPhys(Reg, Op.addResult(getFixedConstraint(Reg, /*Whole=*/false)));
   if (IsCall && InvokeBegin)
     return importInvoke(MI, Op);
+  return true;
+}
+
+// A push of an argument of a call is the store into the call's slot of
+// arguments that it does, from the highest offset down; that of a value in
+// memory is a load and the store.
+bool Importer::importPush(const MachineInstr &MI) {
+  if (!InCallFrame || FramedCall || Unpushed < 8)
+    return refuse(MI, "push outside the arguments of a call");
+  std::optional<unsigned> CFI = getPushCFI(MI);
+  if (NumPushes++ && CFI.has_value() != R.PushCFI.has_value())
+    return refuse(MI, "push with and without CFI");
+  R.PushCFI = CFI;
+  Unpushed -= 8;
+  DenseMap<Register, Value *> Undefs;
+  Value *Source = nullptr;
+  if (MI.getOpcode() == X86::PUSH64r) {
+    if (!(Source = getUse(MI, MI.getOperand(0), Undefs)))
+      return false;
+  } else if (MI.getOpcode() == X86::PUSH64rmm) {
+    AddressMode Mode;
+    Value *Base, *Index;
+    bool InFrame, Constant, Ordered;
+    if (!getAddress(MI, 0, Undefs, Mode, Base, Index, InFrame, Constant))
+      return false;
+    Value &State = getLoadState(MI, InFrame, Constant, Ordered);
+    Operation &Load =
+        buildX86Operation(Tgt, F, X86::MOV64rm, {}, &State, &Mode, Base, Index);
+    if (InFrame)
+      Load.addOperand(Constraint::state(), &getFrameState());
+    R.Locations[&Load] = MI.getDebugLoc();
+    append(Load);
+    const OperationName &Name = *Load.Name;
+    Source = Load.Results[Name.findSpec(OperandSpec::WriteRegister)->Index];
+    Value *Read =
+        Load.Results[Name.findSpec(OperandSpec::AntiDependencyState)->Index];
+    if (Ordered)
+      Effect = Read;
+    else if (!Constant)
+      Loads.push_back(Read);
+  }
+  AddressMode Mode;
+  Mode.HasAddress = true;
+  Mode.Address = getSlotAddress(*Outgoing);
+  Mode.Address.Offset = Unpushed;
+  Operation &Store = buildX86Operation(
+      Tgt, F, Source ? X86::MOV64mr : X86::MOV64mi32,
+      Source ? ArrayRef<Value *>(Source) : ArrayRef<Value *>(), &flushLoads(),
+      &Mode);
+  const OperationName &Name = *Store.Name;
+  if (!Source) {
+    unsigned Field = Name.findSpec(OperandSpec::Immediate)->Field;
+    if (!getImmediate(MI, MI.getOperand(0), Name.Fields[Field].Kind,
+                      Store.Props[Field]))
+      return false;
+  }
+  Store.addOperand(Constraint::state(), &getFrameState());
+  R.Locations[&Store] = MI.getDebugLoc();
+  append(Store);
+  Effect = Store.Results[Name.findSpec(OperandSpec::WriteState)->Index];
   return true;
 }
 
@@ -1382,15 +1528,16 @@ bool Importer::importTailCall(const MachineInstr &MI, Value &State) {
   return true;
 }
 
-// The block that jumps through each jump table: the one that names the table,
-// or else the only one whose successors are the table's blocks.
+// The jump table of each block that jumps through one: the one that the block
+// names, or else the only one whose blocks are the block's successors.
 bool Importer::findTableBlocks() {
   const MachineJumpTableInfo *Tables = MF.getJumpTableInfo();
   if (!Tables || Tables->isEmpty())
     return true;
   for (const MachineBasicBlock &MBB : MF) {
     auto Last = MBB.getLastNonDebugInstr();
-    if (Last == MBB.end() || Last->getOpcode() != X86::JMP64r)
+    if (Last == MBB.end() ||
+        (Last->getOpcode() != X86::JMP64r && Last->getOpcode() != X86::JMP64m))
       continue;
     int Table = -1;
     for (const MachineInstr &MI : MBB)
@@ -1414,32 +1561,41 @@ bool Importer::findTableBlocks() {
         Table = I;
       }
     }
-    if (Table < 0 || !TableBlocks.try_emplace(Table, &MBB).second)
-      return refuse("jump without a jump table of its own");
+    if (Table < 0)
+      return refuse("jump without a jump table");
+    TableBlocks[&MBB] = Table;
   }
   return true;
 }
 
-// A jump through a table: an edge per successor, and for each entry of the
-// table the edge it takes.
+// A jump through a table, to an address in a register or in the table: an
+// edge per successor, and for each entry of the table the edge it takes.
 bool Importer::importTableJump(const MachineBasicBlock &MBB,
                                const MachineInstr &MI) {
-  unsigned Table = 0;
-  bool Found = false;
-  for (auto [Index, Jumps] : TableBlocks)
-    if (Jumps == &MBB) {
-      Table = Index;
-      Found = true;
-    }
-  if (!Found)
+  auto It = TableBlocks.find(&MBB);
+  if (It == TableBlocks.end())
     return refuse(MI, "jump without a jump table");
+  unsigned Table = It->second;
   DenseMap<Register, Value *> Undefs;
-  Value *Target = getUse(MI, MI.getOperand(0), Undefs);
-  if (!Target)
-    return false;
-  Operation &Op = buildX86Operation(Tgt, F, X86::JMP64r, {Target});
-  R.Locations[&Op] = MI.getDebugLoc();
-  append(Op);
+  Operation *Op;
+  if (MI.getOpcode() == X86::JMP64m) {
+    AddressMode Mode;
+    Value *Base, *Index;
+    bool InFrame, Constant;
+    if (!getAddress(MI, 0, Undefs, Mode, Base, Index, InFrame, Constant))
+      return false;
+    if (Mode.Address.SymbolKind != ConstantAddress::JumpTable)
+      return refuse(MI, "jump through memory other than a jump table");
+    Op = &buildX86Operation(Tgt, F, X86::JMP64m, {}, &getArbitraryState(),
+                            &Mode, Base, Index);
+  } else {
+    Value *Target = getUse(MI, MI.getOperand(0), Undefs);
+    if (!Target)
+      return false;
+    Op = &buildX86Operation(Tgt, F, X86::JMP64r, {Target});
+  }
+  R.Locations[Op] = MI.getDebugLoc();
+  append(*Op);
   SmallVector<uint32_t, 8> Probabilities;
   DenseMap<const MachineBasicBlock *, unsigned> EdgeOf;
   for (auto I = MBB.succ_begin(), E = MBB.succ_end(); I != E; ++I) {
@@ -1531,7 +1687,7 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   }
   const MachineInstr &First = *Terminators.front();
   if (Terminators.size() == 1) {
-    if (First.getOpcode() == X86::JMP64r)
+    if (First.getOpcode() == X86::JMP64r || First.getOpcode() == X86::JMP64m)
       return importTableJump(MBB, First);
     if (First.getOpcode() == X86::JMP_1 && Successors.size() == 1)
       return Jump(*First.getOperand(0).getMBB(), &First);

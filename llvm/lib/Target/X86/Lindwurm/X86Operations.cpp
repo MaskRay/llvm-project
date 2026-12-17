@@ -343,7 +343,8 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
     }
     case MCOI::OPERAND_IMMEDIATE:
     case X86::OPERAND_ROUNDING_CONTROL: {
-      bool Symbolic = isOneOf(Name, {"MOV32ri", "MOV64ri", "MOV64ri32"});
+      bool Symbolic =
+          isOneOf(Name, {"MOV32ri", "MOV64ri", "MOV64ri32", "MOV64mi32"});
       B.property(OperandSpec::Immediate,
                  Symbolic ? PropertyKind::IntOrConstantAddress
                           : PropertyKind::Int)

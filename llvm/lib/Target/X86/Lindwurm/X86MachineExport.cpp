@@ -24,6 +24,7 @@
 #include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineJumpTableInfo.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/CodeGen/TargetFrameLowering.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
 #include "llvm/MC/MCContext.h"
@@ -53,6 +54,12 @@ class Exporter {
   DenseMap<const Block *, MCSymbol *> PadLabels;
   SmallDenseSet<unsigned, 4> LabeledPads;
   MachineBasicBlock *MBB = nullptr;
+  // Where the stack pointer moves for the arguments of calls, the frame of a
+  // call is open from the first access to its arguments in memory on: the
+  // call whose frame is open, and the bytes that its pushes have yet to store.
+  bool MovingFrames;
+  const Operation *FramedCall = nullptr;
+  int64_t Unpushed = 0;
 
   bool fail(const Operation &Op, const Twine &Why) {
     if (Problem.empty())
@@ -85,16 +92,21 @@ class Exporter {
   bool addAddress(const Operation &Op, MachineInstrBuilder &MIB,
                   const AddressMode &Mode);
   void defineArbitraryArguments(const BlockEdge &Edge);
+  bool openFrame(const Operation &Op, const Operation &Call);
+  bool exportPush(const Operation &Op);
   bool admitsRegisters(const Operation &Op);
   bool exportOperation(const Operation &Op);
   bool exportBlock(const Block &B);
   bool placeUndefReads(ArrayRef<MachineBasicBlock *> New);
+  bool placeFrameSetups(ArrayRef<MachineBasicBlock *> New);
 
 public:
   Exporter(X86ImportedFunction &R, MachineFunction &MF)
       : R(R), F(*R.F), MF(MF), Regs(F.Module->Tgt.getRegisters()),
         TII(*MF.getSubtarget().getInstrInfo()), MFI(MF.getFrameInfo()),
-        FrameIndices(R.FrameIndices) {}
+        FrameIndices(R.FrameIndices),
+        MovingFrames(
+            !MF.getSubtarget().getFrameLowering()->hasReservedCallFrame(MF)) {}
   std::string run();
 };
 } // namespace
@@ -206,7 +218,8 @@ bool Exporter::addAddress(const Operation &Op, MachineInstrBuilder &MIB,
   }
   if (HasSymbol && Address.SymbolKind == ConstantAddress::JumpTable) {
     auto It = JumpTables.find(Address.TableBlock);
-    if (It == JumpTables.end() || Address.Reloc != Relocation::RipRel)
+    if (It == JumpTables.end() || (Address.Reloc != Relocation::RipRel &&
+                                   Address.Reloc != Relocation::Absolute))
       return fail(Op, "jump table of this kind");
     MIB.addJumpTableIndex(It->second);
   } else if (HasSymbol && !InFrame) {
@@ -243,6 +256,73 @@ void Exporter::defineArbitraryArguments(const BlockEdge &Edge) {
     if (MCRegister Reg = Argument.Type.assignedReg())
       BuildMI(MBB, DebugLoc(), TII.get(TargetOpcode::IMPLICIT_DEF), Reg);
   }
+}
+
+// The slot of a call's arguments in memory that Op accesses, if any.
+static const StackObject *getOutgoingSlot(const Operation &Op) {
+  const OperandSpec *Spec = Op.Name->findSpec(OperandSpec::Address);
+  if (!Spec)
+    return nullptr;
+  const AddressMode &Mode = Op.Props[Spec->Field].Address;
+  const StackObject *Slot = Mode.Address.Object;
+  return Mode.HasAddress && Mode.Address.Reloc == Relocation::StackAddress &&
+                 Slot && Slot->HasOutgoingOffset
+             ? Slot
+             : nullptr;
+}
+
+// The frame of Call's arguments is open from here on to the call, unless it
+// is already; that of another call may not be.
+bool Exporter::openFrame(const Operation &Op, const Operation &Call) {
+  if (FramedCall == &Call)
+    return true;
+  if (FramedCall)
+    return fail(Op,
+                "access to the arguments of a call in the frame of another");
+  FramedCall = &Call;
+  std::array<int64_t, 5> CallFrame = R.CallFrames.lookup(&Call);
+  Unpushed = CallFrame[2];
+  BuildMI(MBB, R.Locations.lookup(&Call), TII.get(X86::ADJCALLSTACKDOWN64))
+      .addImm(CallFrame[0])
+      .addImm(CallFrame[1])
+      .addImm(CallFrame[2]);
+  return true;
+}
+
+// A store into the arguments that a call pushes is the push it was, of the
+// eight bytes below those pushed before.
+bool Exporter::exportPush(const Operation &Op) {
+  unsigned Opcode = Op.Name->MCOpcode;
+  const AddressMode &Mode =
+      Op.Props[Op.Name->findSpec(OperandSpec::Address)->Field].Address;
+  if ((Opcode != X86::MOV64mr && Opcode != X86::MOV64mi32) || Mode.Base >= 0 ||
+      Mode.Index >= 0 || Mode.Seg != Segment::None ||
+      Mode.Address.Offset != Unpushed - 8)
+    return fail(Op, "access to pushed arguments other than their pushes");
+  Unpushed -= 8;
+  DebugLoc DL = R.Locations.lookup(&Op);
+  if (Opcode == X86::MOV64mr) {
+    bool Undef;
+    MCRegister Reg = getOperandRegister(
+        Op, *Op.Operands[Op.Name->findSpec(OperandSpec::ReadRegister)->Index],
+        Undef);
+    if (!Reg)
+      return false;
+    BuildMI(MBB, DL, TII.get(X86::PUSH64r))
+        .addReg(Reg, getUndefRegState(Undef));
+  } else {
+    MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(X86::PUSH64i32));
+    const Property &P =
+        Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field];
+    if (!P.IsAddress)
+      MIB.addImm(P.Int);
+    else if (!addSymbol(Op, MIB, P.Address.Address))
+      return false;
+  }
+  if (R.PushCFI)
+    BuildMI(MBB, DL, TII.get(TargetOpcode::CFI_INSTRUCTION))
+        .addCFIIndex(*R.PushCFI);
+  return true;
 }
 
 // Whether each register of Op is one of the class that the instruction's
@@ -290,6 +370,17 @@ bool Exporter::exportOperation(const Operation &Op) {
     BuildMI(MBB, R.Locations.lookup(&Op), TII.get(X86::SETCCr), Reg)
         .addImm(CC & 0xF);
     return true;
+  }
+  // An access to the arguments of a call in memory is inside the call's
+  // frame, and where the call pushes them, a push.
+  if (const StackObject *Slot = MovingFrames ? getOutgoingSlot(Op) : nullptr) {
+    const Operation *Call = R.OutgoingCalls.lookup(Slot);
+    if (!Call)
+      return fail(Op, "access to the arguments of no call");
+    if (!openFrame(Op, *Call))
+      return false;
+    if (R.CallFrames.lookup(Call)[2])
+      return exportPush(Op);
   }
   // An invoke is the call between the labels of the call site.
   unsigned MCOpcode = Name.MCOpcode;
@@ -355,11 +446,10 @@ bool Exporter::exportOperation(const Operation &Op) {
   std::array<int64_t, 5> CallFrame = R.CallFrames.lookup(&Op);
   if (Labels.first)
     BuildMI(MBB, DL, TII.get(TargetOpcode::EH_LABEL)).addSym(Labels.first);
-  if (IsCall)
-    BuildMI(MBB, DL, TII.get(X86::ADJCALLSTACKDOWN64))
-        .addImm(CallFrame[0])
-        .addImm(CallFrame[1])
-        .addImm(CallFrame[2]);
+  if (IsCall && !openFrame(Op, Op))
+    return false;
+  if (IsCall && Unpushed)
+    return fail(Op, "call in front of the pushes of its arguments");
   MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(Opcode));
 
   // The explicit operands, in the order of the instruction's.
@@ -471,10 +561,12 @@ bool Exporter::exportOperation(const Operation &Op) {
   }
   for (const Value *Result : DefinedWhole)
     addWholeRegister(MIB, *Result);
-  if (IsCall)
+  if (IsCall) {
     BuildMI(MBB, DL, TII.get(X86::ADJCALLSTACKUP64))
         .addImm(CallFrame[3])
         .addImm(CallFrame[4]);
+    FramedCall = nullptr;
+  }
   if (Labels.second)
     BuildMI(MBB, DL, TII.get(TargetOpcode::EH_LABEL)).addSym(Labels.second);
 
@@ -536,6 +628,10 @@ bool Exporter::exportBlock(const Block &B) {
       defineArbitraryArguments(*B.Outs[0]);
     if (!exportOperation(*Op))
       return false;
+  }
+  if (FramedCall) {
+    Problem = "frame of a call across blocks";
+    return false;
   }
   SmallPtrSet<const Block *, 2> Seen;
   for (unsigned I = 0, E = B.Outs.size(); I != E; ++I) {
@@ -612,6 +708,44 @@ bool Exporter::placeUndefReads(ArrayRef<MachineBasicBlock *> New) {
   return true;
 }
 
+// The setup of a call frame in front of the first access to the arguments
+// clobbers the flags where it moves the stack pointer: where flags live across
+// it, it goes in front of their definition, past nothing that reads or writes
+// the stack pointer.
+bool Exporter::placeFrameSetups(ArrayRef<MachineBasicBlock *> New) {
+  if (!MovingFrames)
+    return true;
+  const TargetRegisterInfo &TRI = *MF.getSubtarget().getRegisterInfo();
+  LiveRegUnits Live(TRI);
+  for (MachineBasicBlock *NewMBB : New) {
+    Live.init(TRI);
+    Live.addLiveOuts(*NewMBB);
+    SmallVector<MachineInstr *, 2> Setups;
+    for (MachineInstr &MI : reverse(*NewMBB)) {
+      if (MI.getOpcode() == X86::ADJCALLSTACKDOWN64 &&
+          !Live.available(X86::EFLAGS))
+        Setups.push_back(&MI);
+      Live.stepBackward(MI);
+    }
+    for (MachineInstr *Setup : Setups) {
+      MachineBasicBlock::iterator I = Setup->getIterator();
+      do {
+        if (I == NewMBB->begin() || std::prev(I)->isCall() ||
+            std::prev(I)->isLabel() || TII.isFrameInstr(*std::prev(I)) ||
+            std::prev(I)->readsRegister(X86::RSP, &TRI) ||
+            std::prev(I)->modifiesRegister(X86::RSP, &TRI)) {
+          Problem = "flags live across the setup of a call frame";
+          return false;
+        }
+        --I;
+      } while (!I->modifiesRegister(X86::EFLAGS, &TRI) ||
+               I->readsRegister(X86::EFLAGS, &TRI));
+      NewMBB->splice(I, NewMBB, Setup);
+    }
+  }
+  return true;
+}
+
 std::string Exporter::run() {
   SmallVector<MachineBasicBlock *, 16> Old;
   for (MachineBasicBlock &OldMBB : MF)
@@ -640,7 +774,7 @@ std::string Exporter::run() {
   bool Done = all_of(F.Blocks, [&](const Block *B) {
     return B == &F.getExit() || exportBlock(*B);
   });
-  if (!Done || !placeUndefReads(New)) {
+  if (!Done || !placeUndefReads(New) || !placeFrameSetups(New)) {
     for (auto [B, Table] : JumpTables)
       Tables->RemoveJumpTable(Table);
     for (MachineBasicBlock *NewMBB : New)

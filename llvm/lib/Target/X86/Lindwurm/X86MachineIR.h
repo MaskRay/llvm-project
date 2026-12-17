@@ -22,6 +22,7 @@
 #include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/IR/DebugLoc.h"
 #include <array>
+#include <optional>
 
 namespace llvm {
 class BasicBlock;
@@ -44,7 +45,12 @@ struct X86ImportedFunction {
   DenseMap<const Operation *, const uint32_t *> CallMasks;
   // The operands of the pseudo instructions around each call that say how
   // many bytes of arguments it has in memory: three in front, two behind.
+  // The third is how many of them the call's pushes store.
   DenseMap<const Operation *, std::array<int64_t, 5>> CallFrames;
+  // The call of each slot of arguments in memory.
+  DenseMap<const StackObject *, const Operation *> OutgoingCalls;
+  // The CFI instruction behind each push, where the function has them.
+  std::optional<unsigned> PushCFI;
   // The index of the jump table of each block that jumps through one.
   DenseMap<const Block *, unsigned> JumpTables;
   // The labels in front of and behind each invoke.
