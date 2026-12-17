@@ -420,11 +420,13 @@ Operation *lindwurm::foldX86Operand(const X86Target &Tgt, Operation &Op,
     if (Moved)
       (*Moved)[Source->Index] = O.Number;
     // As the operand of the register form read the XMM or YMM register
-    // inside a wider value.
+    // inside a wider value, or the register around a narrower one.
     if (Old.C.Kind == Constraint::RegClass &&
-        (Old.C.SubReg == X86::sub_xmm || Old.C.SubReg == X86::sub_ymm)) {
+        (Old.C.SubReg == X86::sub_xmm || Old.C.SubReg == X86::sub_ymm ||
+         Old.C.OuterClass != NoClass)) {
       O.C.Class = Old.C.Class;
       O.C.SubReg = Old.C.SubReg;
+      O.C.OuterClass = Old.C.OuterClass;
     }
   }
   SmallVector<const OperandSpec *, 8> OldResults =

@@ -54,6 +54,9 @@ class Importer {
 
   DenseMap<const MachineBasicBlock *, Block *> Blocks;
   DenseMap<Register, Value *> VRegs;
+  // The virtual registers that copy bits 8 to 15 of a value, which only the
+  // GR8_NOREX operand of a NOREX instruction reads, as AH, BH, CH or DH.
+  DenseMap<Register, Value *> HighBytes;
   DenseMap<int, StackObject *> Slots;
   // The state each block ends in.
   DenseMap<const MachineBasicBlock *, Value *> EndStates;
@@ -350,6 +353,23 @@ Value *Importer::getUse(const MachineInstr &MI, const MachineOperand &MO,
     refuse(MI, Twine("operand ") + TRI.getName(Reg));
     return nullptr;
   }
+  if (HighBytes.count(Reg)) {
+    refuse(MI, "read of a high byte");
+    return nullptr;
+  }
+  if (is_contained(OutgoingBases, Reg)) {
+    // The address of the arguments of the call in memory, as a value.
+    AddressMode Mode;
+    Mode.HasAddress = true;
+    Mode.Address.Reloc = Relocation::StackAddress;
+    Mode.Address.SymbolKind = ConstantAddress::Slot;
+    Mode.Address.Object = Outgoing;
+    Operation &Lea = buildX86Operation(Tgt, F, X86::LEA64r, {}, nullptr, &Mode);
+    Lea.addOperand(Constraint::state(), &getFrameState());
+    R.Locations[&Lea] = MI.getDebugLoc();
+    append(Lea);
+    return Lea.Results[0];
+  }
   if (MO.getSubReg() && !isLowPart(MO.getSubReg())) {
     refuse(MI, Twine("subregister ") + TRI.getSubRegIndexName(MO.getSubReg()));
     return nullptr;
@@ -396,8 +416,6 @@ bool Importer::getSymbol(const MachineInstr &MI, const MachineOperand &MO,
   } else if (MO.isSymbol()) {
     Name = MO.getSymbolName();
   } else if (MO.isCPI()) {
-    if (MO.getOffset() != 0)
-      return refuse(MI, "offset into a constant pool entry");
     Name = (Twine(".LCPI") + Twine(MF.getFunctionNumber()) + "_" +
             Twine(MO.getIndex()))
                .str();
@@ -672,6 +690,12 @@ bool Importer::importCopy(const MachineInstr &MI) {
     return refuse(MI, "into a subregister");
   Value *V;
   bool General;
+  if (Src.getSubReg() == X86::sub_8bit_hi && Dst.getReg().isVirtual()) {
+    if (!(V = VRegs.lookup(Src.getReg())))
+      return refuse(MI, "use without a definition in front");
+    HighBytes[Dst.getReg()] = V;
+    return true;
+  }
   if (Src.getReg().isVirtual()) {
     DenseMap<Register, Value *> Undefs;
     if (!(V = getUse(MI, Src, Undefs)))
@@ -827,7 +851,7 @@ bool Importer::importVectorSubregToReg(const MachineInstr &MI) {
 }
 
 // The byte of a condition inserted into a zeroed register is the condition as
-// 32 bits, tied to the zero.
+// 32 bits, tied to the zero; another byte or 16 bits so are a zero-extension.
 bool Importer::importWidenedCondition(const MachineInstr &MI) {
   DenseMap<Register, Value *> Undefs;
   Value *Zero = getUse(MI, MI.getOperand(1), Undefs);
@@ -836,10 +860,20 @@ bool Importer::importWidenedCondition(const MachineInstr &MI) {
     return false;
   const Operation *ZeroDef = Zero->getDefiningOperation();
   const Operation *ByteDef = Byte->getDefiningOperation();
-  if (MI.getOperand(3).getImm() != X86::sub_8bit || !ZeroDef ||
-      ZeroDef->Name->MCOpcode != X86::MOV32r0 || !ByteDef ||
-      ByteDef->Name->MCOpcode != X86::SETCCr)
+  unsigned SubReg = MI.getOperand(3).getImm();
+  if ((SubReg != X86::sub_8bit && SubReg != X86::sub_16bit) || !ZeroDef ||
+      ZeroDef->Name->MCOpcode != X86::MOV32r0)
     return refuse(MI, "into a value");
+  if (SubReg != X86::sub_8bit || !ByteDef ||
+      ByteDef->Name->MCOpcode != X86::SETCCr) {
+    Operation &Extend = buildX86Operation(
+        Tgt, F, SubReg == X86::sub_8bit ? X86::MOVZX32rr8 : X86::MOVZX32rr16,
+        {Byte});
+    R.Locations[&Extend] = MI.getDebugLoc();
+    append(Extend);
+    VRegs[MI.getOperand(0).getReg()] = Extend.Results[0];
+    return true;
+  }
   const OperationName &Name = *Tgt.lookupOperation("SETCC32r");
   Operation &Op = F.createOperation(Name);
   Value *Result = nullptr;
@@ -949,6 +983,7 @@ bool Importer::importInstruction(const MachineInstr &MI) {
   // and the fields of the properties.
   DenseMap<Register, Value *> Undefs;
   SmallVector<Value *, 8> Sources;
+  SmallVector<bool, 8> High;
   SmallVector<const OperandSpec *, 8> Reads;
   for (const OperandSpec &Spec : Name->Specs)
     if (Spec.Kind == OperandSpec::ReadRegister)
@@ -966,8 +1001,13 @@ bool Importer::importInstruction(const MachineInstr &MI) {
         return refuse(MI, Twine("use of ") + TRI.getName(Reg));
     } else {
       const MachineOperand &MO = MI.getOperand(Spec->MCOperand);
-      if (!MO.isReg() || !(V = getUse(MI, MO, Undefs)))
+      if (MO.isReg() && Spec->RegOrClass == X86::GR8_NOREXRegClassID &&
+          (V = HighBytes.lookup(MO.getReg()))) {
+        High.resize(Sources.size() + 1);
+        High.back() = true;
+      } else if (!MO.isReg() || !(V = getUse(MI, MO, Undefs))) {
         return refuse(MI, "operand");
+      }
     }
     Sources.push_back(V);
   }
@@ -1011,6 +1051,25 @@ bool Importer::importInstruction(const MachineInstr &MI) {
   Operation &Op = buildX86Operation(Tgt, F, Opcode, Sources, State,
                                     HasAddress ? &Mode : nullptr, Base, Index);
   R.Locations[&Op] = MI.getDebugLoc();
+  // The sources are the operands in order, but for those of the state.
+  for (unsigned I = 0, Source = 0; Source != High.size(); ++I)
+    if (!Op.Operands[I]->C.isState() && High[Source++])
+      Op.Operands[I]->C =
+          Constraint::regClass(X86::GR64_ABCDRegClassID, X86::sub_8bit_hi);
+  // A NOREX instruction reads a value in a register that its class lacks
+  // through a copy.
+  for (Operand *O : Op.Operands) {
+    const Constraint &Type = O->get()->Type;
+    if (O->C.Kind != Constraint::RegClass ||
+        Type.Kind != Constraint::FixedReg ||
+        !X86::GR64RegClass.contains(Type.Reg) ||
+        Tgt.getRegisters().getOuterRegister(Type.Reg, O->C.Class))
+      continue;
+    Operation &Copy = buildX86Operation(Tgt, F, X86::MOV64rr, {O->get()});
+    R.Locations[&Copy] = MI.getDebugLoc();
+    append(Copy);
+    O->set(Copy.Results[0]);
+  }
   for (const OperandSpec &Spec : Name->Specs) {
     if (Spec.Field < 0 || Spec.MCOperand < 0)
       continue;

@@ -1,0 +1,37 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// The sum reads the YMM register around an XMM value. It still does where the
+// reload of its other operand is folded into it: the reload of the XMM value
+// stays one of an XMM register.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @f scheduled {
+  attributes "target-features"="+avx2"
+  ^entry(%0:state, %1:x.xmm0, %2:x.ymm1, %3:x.rsp):
+    %4:state = g.frame_setup %0:state
+    %5:state = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %4:state
+    %6:x.vr256 = x.VADDPSYrr %1:x.vr128<in x.vr256>, %2:x.vr256
+    x.RET [0]
+    > ^exit %5, %6, %3
+  ^exit(%7:state, %8:x.ymm0, %9:x.rsp):
+}
+// ```output
+// func @f scheduled registers_assigned {
+//   attributes "target-features"="+avx2"
+//   ^entry(%0:state, %1:x.xmm0, %2:x.ymm1, %3:x.rsp):
+//     %4:state = g.frame_setup %0:state
+//     %5:state = x.VMOVUPSYmr [stack] %4:state, %2:x.vr256
+//     %6:state = x.VMOVUPSmr [stack.0] %4:state, %1:x.vr128
+//     %7:state = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %4:state
+//     %8:state, %9:x.vr128[x.xmm0] = x.VMOVUPSrm [stack.0] %4:state
+//     %10:state, %11:x.vr256[x.ymm0] = x.VADDPSYrm [stack] %4:state, %9:x.vr128<in x.vr256>
+//     x.RET [0]
+//     > ^exit %7, %11, %3
+//   ^exit(%12:state, %13:x.ymm0, %14:x.rsp):
+//   frame {
+//     stack: size=32, align=16, does_not_escape=true, model=direct
+//     stack.0: size=16, align=16, does_not_escape=true, model=direct
+//   }
+// }
+// ```

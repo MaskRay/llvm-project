@@ -596,6 +596,9 @@ Constraint lindwurm::makeX86ResultConstraint(const OperandSpec &Spec) {
     case X86::GR32RegClassID:
       C = Constraint::regClass(X86::GR64RegClassID, X86::sub_32bit);
       break;
+    case X86::GR8_NOREXRegClassID:
+      C = Constraint::regClass(X86::GR64_NOREXRegClassID, X86::sub_8bit);
+      break;
     case X86::GR32_NOREXRegClassID:
       C = Constraint::regClass(X86::GR64_NOREXRegClassID, X86::sub_32bit);
       break;
@@ -624,6 +627,8 @@ Constraint lindwurm::makeX86OperandConstraint(const OperandSpec &Spec) {
     return Constraint::regClass(X86::GR64RegClassID, X86::sub_16bit);
   case X86::GR32RegClassID:
     return Constraint::regClass(X86::GR64RegClassID, X86::sub_32bit);
+  case X86::GR8_NOREXRegClassID:
+    return Constraint::regClass(X86::GR64_NOREXRegClassID, X86::sub_8bit);
   default:
     return Constraint::regClass(Spec.RegOrClass);
   }
