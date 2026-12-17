@@ -184,8 +184,11 @@ struct ScheduleOptions {
 
 // Order the operations of each block of the placed F so that register
 // pressure stays low, with unscheduled operations first and the terminator
-// last, and repair the lifetimes of the unspillable registers.
-void scheduleFunction(MIFunction &F, const ScheduleOptions &Options);
+// last, and repair the lifetimes of the unspillable registers. Return why
+// one could not be repaired, where the target has no way to compute its value
+// again; F is of no use then.
+[[nodiscard]] std::string scheduleFunction(MIFunction &F,
+                                           const ScheduleOptions &Options);
 
 // Whether the target wants Second, which reads a result of First in its
 // block, right behind First: a pair such as a comparison and a branch that

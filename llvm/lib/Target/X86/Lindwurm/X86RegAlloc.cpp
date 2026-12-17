@@ -1070,13 +1070,23 @@ bool X86RegAllocTarget::classify(const Operation &Op, ValueTransfer &Transfer) {
   };
   Transfer = ValueTransfer();
   switch (Name.MCOpcode) {
+  case X86::VMOVAPSrr:
+  case X86::VMOVAPSYrr: {
+    // In a wider register the result has zeros above what is moved.
+    unsigned Moved = Name.MCOpcode == X86::VMOVAPSrr ? 128 : 256;
+    const Constraint &To = Op.Results[Result()]->Type;
+    if (To.Kind == Constraint::RegClass &&
+        Regs.getClassSizeInBits(To.Class) > Moved)
+      Transfer.Bits = Moved;
+    Transfer.Kind = ValueTransfer::Move;
+    Transfer.Moves.push_back({Source(), Result()});
+    return true;
+  }
   case X86::MOV32rr:
     Transfer.Bits = 32;
     [[fallthrough]];
   case X86::MOV64rr:
   case X86::MOVAPSrr:
-  case X86::VMOVAPSrr:
-  case X86::VMOVAPSYrr:
   case X86::VMOVAPSZrr:
   case X86::KMOVQkk:
   case X86::KMOVWkk:

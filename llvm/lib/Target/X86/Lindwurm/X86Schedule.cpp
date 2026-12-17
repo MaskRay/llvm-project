@@ -202,8 +202,8 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
   };
 }
 
-void lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
-                                  X86ScheduleKind Kind) {
+std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
+                                         X86ScheduleKind Kind) {
   bool ReserveFramePointer = Tgt.reservesFramePointer(F);
   std::vector<PressureBank> Banks =
       makePressureBanks(F, Tgt, ReserveFramePointer);
@@ -226,9 +226,9 @@ void lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   Options.Prepare = Prepare;
   Options.AcrossEdges = true;
   Options.CarriedReaderBanks = Banks;
-  scheduleFunction(F, Options);
-  if (Kind == X86ScheduleKind::Normal)
-    return;
+  if (std::string Problem = scheduleFunction(F, Options);
+      !Problem.empty() || Kind == X86ScheduleKind::Normal)
+    return Problem;
 
   std::unique_ptr<MCSubtargetInfo> STI = Tgt.createSubtargetInfo(F.Attributes);
   bool Fusion = STI->hasFeature(X86::TuningBranchFusion) ||
@@ -253,4 +253,5 @@ void lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   hoistFlagProducers(F, Unspillable, Policy);
   if (Kind == X86ScheduleKind::Pressure)
     checkUnspillableLifetimes(F, Unspillable, /*AcrossEdges=*/true);
+  return std::string();
 }

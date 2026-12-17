@@ -107,7 +107,8 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   placeOperations(F, *Tgt);
   if (Wrong("placement"))
     return false;
-  scheduleOperations(F, *Tgt);
+  if (std::string Problem = scheduleOperations(F, *Tgt); !Problem.empty())
+    return Refuse(Problem);
   if (Wrong("scheduling"))
     return false;
   std::optional<X86ValueFlowCheck> ValueFlow;

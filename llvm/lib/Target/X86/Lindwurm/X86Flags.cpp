@@ -57,14 +57,22 @@ static Unfolded unfoldRead(unsigned Opcode, bool &Arithmetic) {
     X86_LINDWURM_COMPARE(16, MOVZX32rm16, )
     X86_LINDWURM_COMPARE(32, MOV32rm, )
     X86_LINDWURM_COMPARE(64, MOV64rm, 32)
-  case X86::UCOMISSrm:
-    return {X86::MOVSSrm, X86::UCOMISSrr, 0, false};
-  case X86::UCOMISDrm:
-    return {X86::MOVSDrm, X86::UCOMISDrr, 0, false};
-  case X86::VUCOMISSrm:
-    return {X86::VMOVSSrm, X86::VUCOMISSrr, 0, false};
-  case X86::VUCOMISDrm:
-    return {X86::VMOVSDrm, X86::VUCOMISDrr, 0, false};
+    // An _Int form compares the low elements of two vectors.
+#define X86_LINDWURM_SCALAR_COMPARE(Name, Type, Suffix, Load)                  \
+  case X86::Name##Type##rm##Suffix:                                            \
+    return {X86::MOV##Type##Load, X86::Name##Type##rr##Suffix, 0, false};      \
+  case X86::V##Name##Type##rm##Suffix:                                         \
+    return {X86::VMOV##Type##Load, X86::V##Name##Type##rr##Suffix, 0, false};  \
+  case X86::V##Name##Type##Zrm##Suffix:                                        \
+    return {X86::VMOV##Type##Z##Load, X86::V##Name##Type##Zrr##Suffix, 0,      \
+            false};
+    X86_LINDWURM_SCALAR_COMPARE(UCOMI, SS, , rm)
+    X86_LINDWURM_SCALAR_COMPARE(UCOMI, SD, , rm)
+    X86_LINDWURM_SCALAR_COMPARE(UCOMI, SS, _Int, rm_alt)
+    X86_LINDWURM_SCALAR_COMPARE(UCOMI, SD, _Int, rm_alt)
+    X86_LINDWURM_SCALAR_COMPARE(COMI, SS, _Int, rm_alt)
+    X86_LINDWURM_SCALAR_COMPARE(COMI, SD, _Int, rm_alt)
+#undef X86_LINDWURM_SCALAR_COMPARE
   default:
     break;
   }

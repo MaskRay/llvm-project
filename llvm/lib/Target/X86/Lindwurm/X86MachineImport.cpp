@@ -22,6 +22,7 @@
 
 #include "MCTargetDesc/X86BaseInfo.h"
 #include "MCTargetDesc/X86MCTargetDesc.h"
+#include "X86MachineFunctionInfo.h"
 #include "X86MachineIR.h"
 #include "X86Subtarget.h"
 #include "llvm/ADT/PostOrderIterator.h"
@@ -31,6 +32,7 @@
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineJumpTableInfo.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/IR/EHPersonalities.h"
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Module.h"
 
@@ -59,6 +61,13 @@ class Importer {
   DenseMap<const MachineBasicBlock *, Value *> EndFlags;
   // The block that jumps through each jump table.
   DenseMap<unsigned, const MachineBasicBlock *> TableBlocks;
+  // The entry of MF.getLandingPads() of each landing pad, and the landing pad
+  // and end label of the invoke that each label begins.
+  DenseMap<const MachineBasicBlock *, unsigned> PadInfos;
+  DenseMap<const MCSymbol *, std::pair<const MachineBasicBlock *, MCSymbol *>>
+      InvokeRanges;
+  // The block behind the invoke of each block that has one.
+  DenseMap<const MachineBasicBlock *, Block *> Continuations;
   struct PendingEdge {
     BlockEdge *Edge;
     const MachineBasicBlock *Source, *Dest;
@@ -88,6 +97,11 @@ class Importer {
   StackObject *Outgoing = nullptr;
   SmallVector<Register, 2> OutgoingBases;
   const Operation *FramedCall = nullptr;
+  // The labels of the invoke of the block, from its first label on, its
+  // landing pad, and whether its call was read.
+  MCSymbol *InvokeBegin = nullptr, *InvokeEnd = nullptr;
+  const MachineBasicBlock *InvokePad = nullptr;
+  bool Invoked = false;
 
   bool refuse(const Twine &Why) {
     if (Refusal.empty())
@@ -114,6 +128,7 @@ class Importer {
   Value &flushLoads();
 
   Value *findPhys(MCRegister Reg);
+  void forgetPhys(MCRegister Reg);
   void setPhys(MCRegister Reg, Value &V);
   void clearPhys();
   // What a use of a virtual register reads; null after a refusal.
@@ -129,12 +144,19 @@ class Importer {
                   Value *&Base, Value *&Index, bool &InFrame, bool &Constant);
 
   bool checkFunction();
+  bool findLandingPad(const MachineBasicBlock &MBB);
   bool createBlocks();
   bool importBlock(const MachineBasicBlock &MBB);
   bool importCopy(const MachineInstr &MI);
   bool importSubregToReg(const MachineInstr &MI);
+  bool importVectorSubregToReg(const MachineInstr &MI);
+  unsigned getVectorBits(const Constraint &C) const;
+  Operation &makeWidthMove(Value &V, unsigned Moved, unsigned Bits);
+  bool matchVectorWidths();
   bool importWidenedCondition(const MachineInstr &MI);
   bool importInstruction(const MachineInstr &MI);
+  bool importLabel(const MachineInstr &MI);
+  bool importInvoke(const MachineInstr &MI, Operation &Call);
   bool importTailCall(const MachineInstr &MI, Value &State);
   bool importTableJump(const MachineBasicBlock &MBB, const MachineInstr &MI);
   bool findTableBlocks();
@@ -154,7 +176,8 @@ public:
 
 static bool isLowPart(unsigned SubReg) {
   return SubReg == X86::sub_8bit || SubReg == X86::sub_16bit ||
-         SubReg == X86::sub_32bit;
+         SubReg == X86::sub_32bit || SubReg == X86::sub_xmm ||
+         SubReg == X86::sub_ymm;
 }
 
 static bool isGeneralPurpose(MCRegister Reg) {
@@ -300,13 +323,17 @@ Value *Importer::findPhys(MCRegister Reg) {
   return nullptr;
 }
 
-void Importer::setPhys(MCRegister Reg, Value &V) {
+void Importer::forgetPhys(MCRegister Reg) {
   erase_if(Phys, [&](const std::pair<MCRegister, Value *> &Entry) {
     if (!TRI.regsOverlap(Entry.first, Reg))
       return false;
     LostCopy |= is_contained(UnreadCopies, Entry.first);
     return true;
   });
+}
+
+void Importer::setPhys(MCRegister Reg, Value &V) {
+  forgetPhys(Reg);
   Phys.push_back({Reg, &V});
 }
 
@@ -500,9 +527,15 @@ bool Importer::checkFunction() {
         X86::R9, X86::R10, X86::R11, X86::R12, X86::R13, X86::R14, X86::R15})
     if (MRI.isReserved(Reg))
       return refuse(Twine("reserved register ") + TRI.getName(Reg));
-  if (!MF.getLandingPads().empty() || MF.hasEHFunclets() ||
-      MF.callsEHReturn() || MF.callsUnwindInit())
+  // Landing pads that a table of call sites names, and nothing else.
+  if (MF.hasEHFunclets() || MF.hasEHScopes() || MF.callsEHReturn() ||
+      MF.callsUnwindInit() || MF.hasAnyWasmLandingPadIndex())
     return refuse("exception handling");
+  if (!MF.getLandingPads().empty() &&
+      (Fn.getParent()->getExceptionModel() != ExceptionHandling::DwarfCFI ||
+       !Fn.hasPersonalityFn() ||
+       isScopedEHPersonality(classifyEHPersonality(Fn.getPersonalityFn()))))
+    return refuse("exception handling of this kind");
   if (MF.hasInlineAsm())
     return refuse("inline assembly");
   if (MF.exposesReturnsTwice())
@@ -523,18 +556,47 @@ bool Importer::checkFunction() {
   return true;
 }
 
+// The entry of MF.getLandingPads() of the landing pad MBB, which its label
+// starts, and the invokes that unwind to it.
+bool Importer::findLandingPad(const MachineBasicBlock &MBB) {
+  auto First = MBB.getFirstNonPHI();
+  while (First != MBB.end() && First->isDebugInstr())
+    ++First;
+  if (First == MBB.end() || !First->isEHLabel())
+    return refuse("landing pad without its label first");
+  const MCSymbol *Label = First->getOperand(0).getMCSymbol();
+  ArrayRef<LandingPadInfo> Infos = MF.getLandingPads();
+  for (unsigned I = 0, E = Infos.size(); I != E; ++I) {
+    const LandingPadInfo &Info = Infos[I];
+    if (Info.LandingPadLabel != Label || Info.LandingPadBlock != &MBB)
+      continue;
+    if (!PadInfos.try_emplace(&MBB, I).second)
+      return refuse("landing pad with two labels");
+    if (Info.BeginLabels.size() != Info.EndLabels.size())
+      return refuse("invoke without an end label");
+    for (auto [Begin, End] : zip(Info.BeginLabels, Info.EndLabels))
+      if (!InvokeRanges.try_emplace(Begin, &MBB, End).second)
+        return refuse("invoke of two landing pads");
+  }
+  if (!PadInfos.count(&MBB))
+    return refuse("landing pad of no exception table entry");
+  return true;
+}
+
 bool Importer::createBlocks() {
   for (const MachineBasicBlock &MBB : MF) {
     bool IsEntry = &MBB == &MF.front();
-    if (MBB.isEHPad() || MBB.hasAddressTaken() ||
-        MBB.isInlineAsmBrIndirectTarget())
+    if (MBB.hasAddressTaken() || MBB.isInlineAsmBrIndirectTarget())
       return refuse("block that no branch enters");
-    // Flags may live into a block.
-    if (!IsEntry &&
-        any_of(MBB.liveins(), [](const MachineBasicBlock::RegisterMaskPair &P) {
-          return P.PhysReg != X86::EFLAGS;
-        }))
-      return refuse("physical register that lives across an edge");
+    if (MBB.isEHPad() && !findLandingPad(MBB))
+      return false;
+    // Flags may live into a block, and what the unwinder sets into a landing
+    // pad.
+    for (const MachineBasicBlock::RegisterMaskPair &LiveIn : MBB.liveins())
+      if (!IsEntry && LiveIn.PhysReg != X86::EFLAGS &&
+          !(MBB.isEHPad() &&
+            (LiveIn.PhysReg == X86::RAX || LiveIn.PhysReg == X86::RDX)))
+        return refuse("physical register that lives across an edge");
     Block &New = F.createBlock(MBB.getName().empty()
                                    ? "bb." + Twine(MBB.getNumber()).str()
                                    : MBB.getName());
@@ -549,6 +611,10 @@ bool Importer::createBlocks() {
         return refuse(Phi, "result");
       VRegs[Def.getReg()] = &New.addArgument(C);
     }
+    // The registers that the unwinder sets, from each landing pad in front.
+    if (MBB.isEHPad())
+      for (unsigned I = 0, E = range_size(MBB.liveins()); I != E; ++I)
+        New.addArgument(Constraint::regClass(X86::GR64RegClassID));
     for (const MachineInstr &MI : MBB) {
       // A tail call returns what its callee does.
       if (!MI.isReturn() || MI.getOpcode() == X86::TCRETURNdi64 ||
@@ -611,8 +677,6 @@ bool Importer::importCopy(const MachineInstr &MI) {
     if (!(V = getUse(MI, Src, Undefs)))
       return false;
     General = isGeneralPurpose(*MRI.getRegClass(Src.getReg())->begin());
-    if (!General && Src.getSubReg())
-      return refuse(MI, "of a subregister");
   } else {
     MCRegister Reg = Src.getReg().asMCReg();
     // The address of the arguments of a call in memory.
@@ -634,7 +698,8 @@ bool Importer::importCopy(const MachineInstr &MI) {
     return true;
   }
   // Between general-purpose registers a copy is one of equal widths or of
-  // a low part; between vector registers only one of equal widths is.
+  // a low part; between vector registers one of equal widths, of the low part
+  // too, which its readers read in place (matchVectorWidths).
   const TargetRegisterClass &RC = *MRI.getRegClass(Dst.getReg());
   Constraint C;
   if (!getConstraint(RC, C))
@@ -645,8 +710,10 @@ bool Importer::importCopy(const MachineInstr &MI) {
     Constraint SrcC;
     if (!getConstraint(*MRI.getRegClass(Src.getReg()), SrcC))
       return false;
-    if (Tgt.getRegisters().getClassSizeInBits(SrcC.Class) !=
-        Tgt.getRegisters().getClassSizeInBits(C.Class))
+    unsigned SrcBits = Src.getSubReg()
+                           ? TRI.getSubRegIdxSize(Src.getSubReg())
+                           : Tgt.getRegisters().getClassSizeInBits(SrcC.Class);
+    if (SrcBits != Tgt.getRegisters().getClassSizeInBits(C.Class))
       return refuse(MI, "between vector widths");
   }
   VRegs[Dst.getReg()] = V;
@@ -655,7 +722,10 @@ bool Importer::importCopy(const MachineInstr &MI) {
 
 bool Importer::importSubregToReg(const MachineInstr &MI) {
   const MachineOperand &Src = MI.getOperand(1);
-  if (MI.getOperand(2).getImm() != X86::sub_32bit || Src.getSubReg())
+  unsigned SubReg = MI.getOperand(2).getImm();
+  if (SubReg == X86::sub_xmm || SubReg == X86::sub_ymm)
+    return importVectorSubregToReg(MI);
+  if (SubReg != X86::sub_32bit || Src.getSubReg())
     return refuse(MI, "of this part");
   DenseMap<Register, Value *> Undefs;
   Value *V = getUse(MI, Src, Undefs);
@@ -663,6 +733,91 @@ bool Importer::importSubregToReg(const MachineInstr &MI) {
     return false;
   if (!clearsUpperHalf(*V)) {
     Operation &Move = buildX86Operation(Tgt, F, X86::MOV32rr, {V});
+    append(Move);
+    R.Locations[&Move] = MI.getDebugLoc();
+    V = Move.Results[0];
+  }
+  VRegs[MI.getOperand(0).getReg()] = V;
+  return true;
+}
+
+// The Bits-wide vector registers whose low bits are those of the registers of
+// Class, or the other way around: VR256 and VR512_0_15 for VR128.
+static unsigned getVectorClass(unsigned Class, unsigned Bits) {
+  bool Extended = Class == X86::VR128XRegClassID ||
+                  Class == X86::VR256XRegClassID ||
+                  Class == X86::VR512RegClassID;
+  switch (Bits) {
+  case 128:
+    return Extended ? X86::VR128XRegClassID : X86::VR128RegClassID;
+  case 256:
+    return Extended ? X86::VR256XRegClassID : X86::VR256RegClassID;
+  default:
+    return Extended ? X86::VR512RegClassID : X86::VR512_0_15RegClassID;
+  }
+}
+
+static unsigned getVectorSubReg(unsigned Bits) {
+  return Bits == 128 ? X86::sub_xmm : X86::sub_ymm;
+}
+
+// The width of the vector registers of C, 0 for other registers.
+unsigned Importer::getVectorBits(const Constraint &C) const {
+  if (!C.isRegister())
+    return 0;
+  MCRegister Reg = C.Kind == Constraint::FixedReg
+                       ? MCRegister(C.Reg)
+                       : MCRegister(Tgt.getRegisters().getMembers(C.Class)[0]);
+  if (X86::VR512RegClass.contains(Reg))
+    return 512;
+  if (X86::VR256XRegClass.contains(Reg))
+    return 256;
+  return X86::VR128XRegClass.contains(Reg) ? 128 : 0;
+}
+
+// A VEX move of the low Moved bits of V into a register Bits wide, which
+// zeroes the bits above them.
+Operation &Importer::makeWidthMove(Value &V, unsigned Moved, unsigned Bits) {
+  unsigned ValueBits = getVectorBits(V.Type);
+  Operation &Move = buildX86Operation(
+      Tgt, F, Moved == 128 ? X86::VMOVAPSrr : X86::VMOVAPSYrr, {&V});
+  for (auto [C, Wide] : {std::pair(&Move.Operands[0]->C, ValueBits),
+                         std::pair(&Move.Results[0]->Type, Bits)}) {
+    if (Wide <= Moved)
+      continue;
+    C->Class = getVectorClass(C->Class, Wide);
+    C->SubReg = getVectorSubReg(Moved);
+  }
+  return Move;
+}
+
+// A value with zeros above it in a wider register: the result of an
+// instruction encoded with VEX or EVEX, which zeroes the register above what
+// it writes, becomes that wider value; another one is moved so.
+bool Importer::importVectorSubregToReg(const MachineInstr &MI) {
+  const MachineOperand &Src = MI.getOperand(1);
+  unsigned Bits = TRI.getSubRegIdxSize(MI.getOperand(2).getImm());
+  Constraint C;
+  if (Src.getSubReg() ||
+      !getConstraint(*MRI.getRegClass(MI.getOperand(0).getReg()), C))
+    return refuse(MI, "of this part");
+  DenseMap<Register, Value *> Undefs;
+  Value *V = getUse(MI, Src, Undefs);
+  if (!V)
+    return false;
+  const Operation *Def = V->getDefiningOperation();
+  uint64_t Encoding =
+      Def && Def->Name->MCOpcode && !Def->hasTrait(Trait::Call)
+          ? Tgt.getMCInstrInfo().get(Def->Name->MCOpcode).TSFlags &
+                X86II::EncodingMask
+          : 0;
+  if ((Encoding == X86II::VEX || Encoding == X86II::EVEX) &&
+      V->Type.Kind == Constraint::RegClass && !V->Type.SubReg &&
+      V->Type.TiedTo < 0 && getVectorBits(V->Type) == Bits) {
+    V->Type.Class = getVectorClass(V->Type.Class, getVectorBits(C));
+    V->Type.SubReg = getVectorSubReg(Bits);
+  } else {
+    Operation &Move = makeWidthMove(*V, Bits, getVectorBits(C));
     append(Move);
     R.Locations[&Move] = MI.getDebugLoc();
     V = Move.Results[0];
@@ -708,12 +863,20 @@ bool Importer::importInstruction(const MachineInstr &MI) {
   if (MI.isDebugInstr() || MI.isLifetimeMarker() || MI.isPseudoProbe())
     return true;
   unsigned Opcode = MI.getOpcode();
+  if (MI.isEHLabel())
+    return importLabel(MI);
   if (MI.isCopy())
     return importCopy(MI);
   if (MI.isSubregToReg())
     return importSubregToReg(MI);
   if (MI.isImplicitDef()) {
     const MachineOperand &Def = MI.getOperand(0);
+    // A register that holds nothing from here on, which only an undef use,
+    // as of a call argument, may read.
+    if (Def.getReg().isPhysical() && holdsValues(Def.getReg())) {
+      forgetPhys(Def.getReg());
+      return true;
+    }
     Constraint C;
     if (!Def.getReg().isVirtual() ||
         !getConstraint(*MRI.getRegClass(Def.getReg()), C))
@@ -926,6 +1089,26 @@ bool Importer::importInstruction(const MachineInstr &MI) {
           !TRI.regsOverlap(Reg, X86::RSP))
         Op.Props[Field].Units |= Tgt.getRegisters().getUnits(Reg);
   } else {
+    // What va_start saves: the offset of the area of the vector registers,
+    // which the function's info has, then those of the arguments.
+    if (Opcode == X86::VASTART_SAVE_XMM_REGS) {
+      if (Variadic.empty() || !Variadic.begin()->isImm() ||
+          Variadic.begin()->getImm() !=
+              MF.getInfo<X86MachineFunctionInfo>()->getVarArgsFPOffset())
+        return refuse(MI, "offset of this kind");
+      Variadic = drop_begin(Variadic);
+      for (; !Variadic.empty() && !Variadic.begin()->isImplicit();
+           Variadic = drop_begin(Variadic)) {
+        const MachineOperand &MO = *Variadic.begin();
+        Value *V =
+            MO.isReg() && MO.isUse() && X86::VR128RegClass.contains(MO.getReg())
+                ? findPhys(MO.getReg())
+                : nullptr;
+        if (!V)
+          return refuse(MI, "operand");
+        Op.addOperand(getFixedConstraint(MO.getReg(), /*Whole=*/false), V);
+      }
+    }
     // What the opcode does not say of its registers, MIR does not know.
     for (const MachineOperand &MO : Variadic) {
       if (!MO.isReg() || !MO.getReg())
@@ -987,6 +1170,88 @@ bool Importer::importInstruction(const MachineInstr &MI) {
   }
   for (MCRegister Reg : CallResults)
     setPhys(Reg, Op.addResult(getFixedConstraint(Reg, /*Whole=*/false)));
+  if (IsCall && InvokeBegin)
+    return importInvoke(MI, Op);
+  return true;
+}
+
+// The labels around an invoke, and that of a landing pad, which its block
+// has already.
+bool Importer::importLabel(const MachineInstr &MI) {
+  const MachineBasicBlock &MBB = *MI.getParent();
+  MCSymbol *Label = MI.getOperand(0).getMCSymbol();
+  if (MBB.isEHPad() &&
+      Label == MF.getLandingPads()[PadInfos.lookup(&MBB)].LandingPadLabel)
+    return true;
+  if (InvokeBegin) {
+    if (Label != InvokeEnd || !Invoked)
+      return refuse(MI, "label inside an invoke");
+    InvokeBegin = nullptr;
+    return true;
+  }
+  auto It = InvokeRanges.find(Label);
+  if (It == InvokeRanges.end())
+    return refuse(MI, "label of no invoke");
+  if (InvokePad)
+    return refuse(MI, "two invokes in a block");
+  InvokeBegin = Label;
+  std::tie(InvokePad, InvokeEnd) = It->second;
+  return true;
+}
+
+// The call between the labels of an invoke ends its block: the return leads
+// on to the rest of the block, and unwinding to a landing pad of its own,
+// whose arguments are what the unwinder sets, which jumps to the block of the
+// landing pad with the values of its PHIs.
+bool Importer::importInvoke(const MachineInstr &MI, Operation &Call) {
+  const MachineBasicBlock &MBB = *MI.getParent();
+  const OperationName *Invoke =
+      Tgt.lookupOperation((Call.Name->Name + "_INVOKE").str());
+  if (Invoked || !Invoke)
+    return refuse(MI, "invoke of this kind");
+  if (!MBB.isSuccessor(InvokePad))
+    return refuse(MI, "invoke of a landing pad that is no successor");
+  Invoked = true;
+  Call.Name = Invoke;
+  R.InvokeLabels[&Call] = {InvokeBegin, InvokeEnd};
+
+  BranchProbability Unwinds =
+      MBB.getSuccProbability(find(MBB.successors(), InvokePad));
+  uint32_t Probabilities[] = {
+      (BranchProbability::getOne() - Unwinds).getNumerator(),
+      Unwinds.getNumerator()};
+  B->Props.HasProbabilities = true;
+  B->Props.Probabilities = F.copyArray(ArrayRef<uint32_t>(Probabilities));
+  Block &Normal = F.createBlock(B->Name);
+  F.Blocks.push_back(&Normal);
+  R.BasicBlocks[&Normal] = MBB.getBasicBlock();
+  B->addSuccessor(Normal);
+
+  Block &Body = *Blocks.lookup(InvokePad);
+  Block &Pad = F.createBlock((Body.Name + ".pad").str());
+  Pad.Props.LandingPad = true;
+  F.Blocks.push_back(&Pad);
+  R.BasicBlocks[&Pad] = InvokePad->getBasicBlock();
+  R.LandingPads[&Pad] = PadInfos.lookup(InvokePad);
+  BlockEdge &Unwind = B->addSuccessor(Pad);
+  Pad.addArgument(Constraint::state());
+  Unwind.addOperand(Effect);
+  unsigned Field = 0;
+  while (Invoke->Fields[Field].Kind != PropertyKind::Clobbers)
+    ++Field;
+  for (const MachineBasicBlock::RegisterMaskPair &LiveIn :
+       InvokePad->liveins()) {
+    // The unwinder writes the register even where the callee preserves it.
+    Call.Props[Field].Units |= Tgt.getRegisters().getUnits(LiveIn.PhysReg);
+    Pad.addArgument(getFixedConstraint(LiveIn.PhysReg, /*Whole=*/true));
+    Unwind.addOperand(
+        &makeArbitrary(Constraint::regClass(X86::GR64RegClassID), *B));
+  }
+  insertAtEnd(Pad, F.createOperation(*Tgt.getOperation(X86::JMP_1)));
+  Edges.push_back({&Pad.addSuccessor(Body), &MBB, InvokePad});
+
+  Continuations[&MBB] = &Normal;
+  B = &Normal;
   return true;
 }
 
@@ -1145,10 +1410,15 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   for (const MachineInstr &MI : MBB.terminators())
     if (!MI.isDebugInstr())
       Terminators.push_back(&MI);
+  // The landing pad has its edge from the invoke.
+  SmallVector<const MachineBasicBlock *, 2> Successors;
+  for (const MachineBasicBlock *Successor : MBB.successors())
+    if (!Successor->isEHPad())
+      Successors.push_back(Successor);
   // A trap ends its block in MIR.
   if (Operation *Last = B->getTerminator();
       Last && Last->hasTrait(Trait::Terminator)) {
-    if (!Terminators.empty() || !MBB.succ_empty())
+    if (!Terminators.empty() || !Successors.empty())
       return refuse("instruction behind a trap");
     return true;
   }
@@ -1166,7 +1436,7 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   auto Branch = [&](const MachineInstr &MI, unsigned Condition,
                     const MachineBasicBlock &Taken,
                     const MachineBasicBlock &Other) {
-    if (&Taken == &Other || MBB.succ_size() != 2)
+    if (&Taken == &Other || Successors.size() != 2)
       return refuse(MI, "two edges to one block");
     Value *Flags = findPhys(X86::EFLAGS);
     if (!Flags)
@@ -1190,9 +1460,9 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   };
 
   if (Terminators.empty()) {
-    if (MBB.succ_size() == 1)
-      return Jump(**MBB.succ_begin(), nullptr);
-    if (!MBB.succ_empty())
+    if (Successors.size() == 1)
+      return Jump(*Successors.front(), nullptr);
+    if (!Successors.empty())
       return refuse("block without a branch that has several successors");
     Operation &Op = F.createOperation(*Tgt.lookupOperation("UNREACHABLE"));
     Op.addOperand(Constraint::state(), &End);
@@ -1204,11 +1474,11 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   if (Terminators.size() == 1) {
     if (First.getOpcode() == X86::JMP64r)
       return importTableJump(MBB, First);
-    if (First.getOpcode() == X86::JMP_1 && MBB.succ_size() == 1)
+    if (First.getOpcode() == X86::JMP_1 && Successors.size() == 1)
       return Jump(*First.getOperand(0).getMBB(), &First);
-    if (First.getOpcode() == X86::JCC_1 && MBB.succ_size() == 2) {
+    if (First.getOpcode() == X86::JCC_1 && Successors.size() == 2) {
       const MachineBasicBlock *Taken = First.getOperand(0).getMBB();
-      for (const MachineBasicBlock *Other : MBB.successors())
+      for (const MachineBasicBlock *Other : Successors)
         if (Other != Taken)
           return Branch(First, First.getOperand(1).getImm(), *Taken, *Other);
     }
@@ -1269,7 +1539,7 @@ bool Importer::importTerminators(const MachineBasicBlock &MBB) {
   if (Terminators.size() == 3) {
     Else = Terminators[2]->getOperand(0).getMBB();
   } else {
-    for (const MachineBasicBlock *Successor : MBB.successors())
+    for (const MachineBasicBlock *Successor : Successors)
       if (MBB.isLayoutSuccessor(Successor))
         Else = Successor;
     if (!Else)
@@ -1294,14 +1564,22 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
   Effect = B->Arguments[0];
   Loads.clear();
   InCallFrame = false;
+  InvokeBegin = InvokeEnd = nullptr;
+  InvokePad = nullptr;
+  Invoked = false;
   // The entry has its arguments in theirs.
   if (&MBB != &MF.front())
     Phys.clear();
   UnreadCopies.clear();
   LostCopy = false;
+  if (MBB.isEHPad()) {
+    unsigned I = B->Arguments.size() - range_size(MBB.liveins());
+    for (const MachineBasicBlock::RegisterMaskPair &LiveIn : MBB.liveins())
+      setPhys(LiveIn.PhysReg, *B->Arguments[I++]);
+  }
   // Flags that live into the block are those that every predecessor ends
   // with, one value: the flags are no block argument.
-  if (&MBB != &MF.front() && !MBB.livein_empty()) {
+  if (&MBB != &MF.front() && MBB.isLiveIn(X86::EFLAGS)) {
     Value *Flags = EndFlags.lookup(*MBB.pred_begin());
     if (!Flags || any_of(MBB.predecessors(), [&](const MachineBasicBlock *P) {
           return EndFlags.lookup(P) != Flags;
@@ -1321,6 +1599,12 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
   }
   if (InCallFrame)
     return refuse("frame of a call across blocks");
+  if (InvokeBegin)
+    return refuse("invoke across blocks");
+  if (any_of(MBB.successors(), [&](const MachineBasicBlock *Successor) {
+        return Successor->isEHPad() && Successor != InvokePad;
+      }))
+    return refuse("landing pad without an invoke");
   EndFlags[&MBB] = findPhys(X86::EFLAGS);
   if (!importTerminators(MBB))
     return false;
@@ -1331,8 +1615,14 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
 
 bool Importer::fillEdges() {
   for (const PendingEdge &Pending : Edges) {
-    Pending.Edge->addOperand(EndStates.lookup(Pending.Source));
-    Block &Source = *Blocks.lookup(Pending.Source);
+    // From a landing pad in front of the block of one: the state and the
+    // registers that it has, with the values that the invoke's block gives
+    // its PHIs, which only what is in front of the invoke is.
+    Block &Source = *Pending.Edge->Source;
+    bool FromPad = Source.Props.LandingPad;
+    const Block *Normal = Continuations.lookup(Pending.Source);
+    Pending.Edge->addOperand(FromPad ? Source.Arguments[0]
+                                     : EndStates.lookup(Pending.Source));
     for (const MachineInstr &Phi : Pending.Dest->phis()) {
       const MachineOperand *Incoming = nullptr;
       for (unsigned I = 1, E = Phi.getNumOperands(); I != E; I += 2)
@@ -1348,8 +1638,68 @@ bool Importer::fillEdges() {
         V = &makeArbitrary(C, Source);
       } else if (!(V = VRegs.lookup(Incoming->getReg()))) {
         return refuse(Phi, "operand without a definition");
+      } else if (const Operation *Def = V->getDefiningOperation();
+                 FromPad && (V->getBlock() == Normal ||
+                             (Def && Def->Name->Shape == ControlFlow::Invoke &&
+                              Def->Parent->Outs[0]->Dest == Normal))) {
+        return refuse(Phi, "operand defined behind the invoke");
       }
       Pending.Edge->addOperand(V);
+    }
+    if (FromPad)
+      for (Value *Argument : drop_begin(Source.Arguments))
+        Pending.Edge->addOperand(Argument);
+  }
+  return true;
+}
+
+// A vector read at another width than its own: an untied operand of a class
+// reads the low part of a wider value in place, or a narrower value as the
+// register around it, whose bits above it nobody chose; a tied or fixed
+// operand and an edge read a move of the value to their width.
+bool Importer::matchVectorWidths() {
+  for (Block *Blk : F.Blocks) {
+    SmallVector<Operation *, 16> Ops(Blk->Operations.begin(),
+                                     Blk->Operations.end());
+    for (Operation *Op : Ops) {
+      for (Operand *O : Op->Operands) {
+        unsigned Bits = getVectorBits(O->C);
+        unsigned ValueBits = getVectorBits(O->get()->Type);
+        if (!Bits || !ValueBits || Bits == ValueBits)
+          continue;
+        Constraint &C = O->C;
+        if (C.Kind == Constraint::RegClass && C.TiedTo < 0) {
+          if (C.SubReg || C.OuterClass != NoClass ||
+              getVectorClass(C.Class, Bits) != C.Class)
+            return refuse(Twine(Op->Name->Name) + ": operand of class " +
+                          Tgt.getRegisters().getClassName(C.Class) +
+                          " at another width");
+          if (ValueBits > Bits) {
+            C.Class = getVectorClass(C.Class, ValueBits);
+            C.SubReg = getVectorSubReg(Bits);
+          } else {
+            C.OuterClass = C.Class;
+            C.Class = getVectorClass(C.Class, ValueBits);
+          }
+          continue;
+        }
+        Operation &Move =
+            makeWidthMove(*O->get(), std::min(Bits, ValueBits), Bits);
+        insertBefore(*Op, Move);
+        O->set(Move.Results[0]);
+      }
+    }
+    for (BlockEdge *Edge : Blk->Outs) {
+      for (unsigned I = 0, E = Edge->Operands.size(); I != E; ++I) {
+        Value &V = *Edge->Operands[I]->get();
+        unsigned Bits = getVectorBits(Edge->Dest->Arguments[I]->Type);
+        unsigned ValueBits = getVectorBits(V.Type);
+        if (!Bits || !ValueBits || Bits == ValueBits || isArbitrary(&V))
+          continue;
+        Operation &Move = makeWidthMove(V, std::min(Bits, ValueBits), Bits);
+        insertBefore(*Blk->getTerminator(), Move);
+        Edge->Operands[I]->set(Move.Results[0]);
+      }
     }
   }
   return true;
@@ -1368,7 +1718,7 @@ std::string Importer::run() {
   }
   if (NumImported != MF.size())
     return "unreachable block";
-  if (!fillEdges())
+  if (!fillEdges() || !matchVectorWidths())
     return Refusal;
   F.Blocks.push_back(Exit);
   sortIntoDefinitionOrder(F);

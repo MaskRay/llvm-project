@@ -92,7 +92,9 @@ static const std::pair<StringLiteral, PassFn> Passes[] = {
     {"x86.passes.x86_place_operations", placeOperations},
     {"x86.passes.x86_schedule",
      [](MIFunction &F, const X86Target &Tgt) {
-       scheduleOperations(F, Tgt, Scheduler);
+       if (std::string Problem = scheduleOperations(F, Tgt, Scheduler);
+           !Problem.empty())
+         report_fatal_error(Twine(Problem));
      }},
     // A stage of x86.regalloc.x86_allocate_registers.
     {"x86.regalloc.x86_prepare_allocation", prepareX86Allocation},

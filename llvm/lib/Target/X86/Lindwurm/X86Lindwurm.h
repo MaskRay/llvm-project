@@ -144,10 +144,12 @@ void adjustX86Commutation(const X86Target &Tgt, Operation &Op, unsigned Index0,
 
 // Order the operations of each block: the order of the normal scheduler,
 // then, unless Kind says otherwise, an order found by register demand, with
-// the pairs the processor fuses kept adjacent.
+// the pairs the processor fuses kept adjacent. Return why the flags could
+// not be kept for a reader, if so; F is of no use then.
 enum class X86ScheduleKind { Normal, Current, Pressure };
-void scheduleOperations(MIFunction &F, const X86Target &Tgt,
-                        X86ScheduleKind Kind = X86ScheduleKind::Pressure);
+[[nodiscard]] std::string
+scheduleOperations(MIFunction &F, const X86Target &Tgt,
+                   X86ScheduleKind Kind = X86ScheduleKind::Pressure);
 
 // What comes before register allocation proper: incoming edges in the order
 // of their sources, the classes with xmm16 to xmm31 where AVX-512 has them,

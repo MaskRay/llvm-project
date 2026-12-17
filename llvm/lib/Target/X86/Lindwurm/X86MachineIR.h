@@ -26,6 +26,7 @@
 namespace llvm {
 class BasicBlock;
 class MachineFunction;
+class MCSymbol;
 
 namespace lindwurm {
 
@@ -46,6 +47,11 @@ struct X86ImportedFunction {
   DenseMap<const Operation *, std::array<int64_t, 5>> CallFrames;
   // The index of the jump table of each block that jumps through one.
   DenseMap<const Block *, unsigned> JumpTables;
+  // The labels in front of and behind each invoke.
+  DenseMap<const Operation *, std::pair<MCSymbol *, MCSymbol *>> InvokeLabels;
+  // The entry of MachineFunction::getLandingPads() that each landing pad stands
+  // in for.
+  DenseMap<const Block *, unsigned> LandingPads;
   // What the function returns in, in the order of the exit's arguments.
   SmallVector<MCRegister, 2> ReturnRegs;
 };

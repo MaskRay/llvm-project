@@ -99,8 +99,12 @@ using Positions = DenseMap<const Operation *, unsigned>;
 using OperationLists = DenseMap<const Operation *, SmallVector<Operation *, 4>>;
 } // namespace
 
+static std::string describeFailure(const Block &B, const Twine &Message) {
+  return ("cannot schedule block ^" + B.Name + ": " + Message).str();
+}
+
 [[noreturn]] static void fail(const Block &B, const Twine &Message) {
-  report_fatal_error("cannot schedule block ^" + B.Name + ": " + Message);
+  report_fatal_error(Twine(describeFailure(B, Message)));
 }
 
 static std::string describe(const Operation &Op) {
@@ -337,6 +341,8 @@ class FlagRepair {
   // Readers that reach the start of their block with the producer in its
   // only predecessor.
   std::vector<std::pair<Block *, std::vector<Operand *>>> Deferred;
+  // The first value that could not be computed again.
+  std::string Problem;
 
   bool dominates(const Block *Definition, const Block *B) const {
     return Definition == B || (DT.getNode(Definition) && DT.getNode(B) &&
@@ -353,7 +359,8 @@ public:
       : F(F), Set(Set), Options(Options) {
     computeDominatorTree(DT, F);
   }
-  void run();
+  // Return what could not be repaired, if anything.
+  std::string run();
   static bool survivesEdge(const Value &V, const Block &B,
                            const RegisterSet &Set);
 };
@@ -432,12 +439,14 @@ bool FlagRepair::survivesEdge(const Value &V, const Block &B,
 void FlagRepair::restore(ArrayRef<Operand *> Uses, Block &B, Operation *After) {
   Value *Result = Uses[0]->get();
   auto Fail = [&](const Twine &Reason) {
-    fail(B, "cannot restore " + describe(*Result->getDefiningOperation()) +
-                " for " + describe(*Uses[0]->getOperation()) + " after " +
-                (After ? describe(*After) : "block entry") + ": " + Reason);
+    if (Problem.empty())
+      Problem = describeFailure(
+          B, "cannot restore " + describe(*Result->getDefiningOperation()) +
+                 " for " + describe(*Uses[0]->getOperation()) + " after " +
+                 (After ? describe(*After) : "block entry") + ": " + Reason);
   };
   if (After && After->hasTrait(Trait::Terminator))
-    Fail("clobber at terminator");
+    return Fail("clobber at terminator");
 
   // Move the producer behind the write, unless it reads the flags itself.
   auto TryMove = [&] {
@@ -488,21 +497,21 @@ void FlagRepair::restore(ArrayRef<Operand *> Uses, Block &B, Operation *After) {
   if (!isClonableDefinition(*Result, Set)) {
     Value *Replacement = Options.Prepare ? Options.Prepare(*Result) : nullptr;
     if (!Replacement)
-      Fail("clobber requires an unsupported rematerialization");
+      return Fail("clobber requires an unsupported rematerialization");
     Result = Replacement;
     if (!IsRequired(*Result))
-      Fail("rematerialization hook returned the wrong register family");
+      return Fail("rematerialization hook returned the wrong register family");
     if (any_of(Uses, [&](const Operand *Use) { return Use->get() != Result; }))
-      Fail("rematerialization hook did not redirect existing uses");
+      return Fail("rematerialization hook did not redirect existing uses");
     if (!isClonableDefinition(*Result, Set))
-      Fail("rematerialization hook returned a nonrepeatable producer");
+      return Fail("rematerialization hook returned a nonrepeatable producer");
     if (TryMove())
       return;
   }
   unsigned Index = RestorationIndex();
   Operation &Producer = *Result->getDefiningOperation();
   if (!inputsAvailable(Producer, B, Index))
-    Fail("producer operands do not dominate the restoration point");
+    return Fail("producer operands do not dominate the restoration point");
   Operation &Clone = cloneBefore(Producer, *B.Operations[Index]);
   Value &CloneResult = *Clone.Results[Result->Number];
   Cleanup[&Producer] = Result;
@@ -556,7 +565,7 @@ void FlagRepair::repair(Block &B, MCPhysReg Reg) {
     restore(Pending, B, nullptr);
 }
 
-void FlagRepair::run() {
+std::string FlagRepair::run() {
   for (Block *B : F.Blocks)
     for (MCPhysReg Reg : Set.members())
       repair(*B, Reg);
@@ -585,6 +594,7 @@ void FlagRepair::run() {
       Changed = true;
     }
   }
+  return Problem;
 }
 
 void lindwurm::checkUnspillableLifetimes(const MIFunction &F,
@@ -1124,7 +1134,8 @@ void BlockScheduler::run() {
   std::copy(Schedule.begin(), Schedule.end(), B.Operations.begin());
 }
 
-void lindwurm::scheduleFunction(MIFunction &F, const ScheduleOptions &Options) {
+std::string lindwurm::scheduleFunction(MIFunction &F,
+                                       const ScheduleOptions &Options) {
   const RegisterTable &Regs = F.Module->Tgt.getRegisters();
   RegisterSet Unspillable(Regs, Options.Unspillable);
   RegisterSet Single(Regs, Options.SingleRegisters);
@@ -1141,10 +1152,13 @@ void lindwurm::scheduleFunction(MIFunction &F, const ScheduleOptions &Options) {
     checkRanges(*B, Single);
   }
   if (!Unspillable.empty() && !F.Blocks.empty()) {
-    FlagRepair(F, Unspillable, Options).run();
+    if (std::string Problem = FlagRepair(F, Unspillable, Options).run();
+        !Problem.empty())
+      return Problem;
     checkUnspillableLifetimes(F, Options.Unspillable, Options.AcrossEdges);
   }
   F.Properties |= FunctionProperty::Scheduled;
+  return std::string();
 }
 
 static bool hasState(const Operation &Op) {

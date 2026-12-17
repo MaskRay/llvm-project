@@ -15,8 +15,10 @@
 
 #include "MCTargetDesc/X86BaseInfo.h"
 #include "MCTargetDesc/X86MCTargetDesc.h"
+#include "X86MachineFunctionInfo.h"
 #include "X86MachineIR.h"
 #include "llvm/CodeGen/LivePhysRegs.h"
+#include "llvm/CodeGen/LiveRegUnits.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -24,6 +26,7 @@
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/TargetInstrInfo.h"
 #include "llvm/CodeGen/TargetSubtargetInfo.h"
+#include "llvm/MC/MCContext.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
@@ -45,6 +48,10 @@ class Exporter {
   SmallVector<int, 8> NewFrameIndices;
   // The jump table made anew for each block that jumps through one.
   DenseMap<const Block *, unsigned> JumpTables;
+  // The label of each landing pad: that of the entry of getLandingPads() for
+  // the first one that stands in for it, a new one for the others.
+  DenseMap<const Block *, MCSymbol *> PadLabels;
+  SmallDenseSet<unsigned, 4> LabeledPads;
   MachineBasicBlock *MBB = nullptr;
 
   bool fail(const Operation &Op, const Twine &Why) {
@@ -81,6 +88,7 @@ class Exporter {
   bool admitsRegisters(const Operation &Op);
   bool exportOperation(const Operation &Op);
   bool exportBlock(const Block &B);
+  bool placeUndefReads(ArrayRef<MachineBasicBlock *> New);
 
 public:
   Exporter(X86ImportedFunction &R, MachineFunction &MF)
@@ -252,6 +260,8 @@ bool Exporter::admitsRegisters(const Operation &Op) {
       if (isUnheldArbitrary(*O.get()))
         continue;
       Reg = Regs.getValueRegister(O.get()->Type.assignedReg(), O.C.SubReg);
+      if (Reg && O.C.OuterClass != NoClass)
+        Reg = Regs.getOuterRegister(Reg, O.C.OuterClass);
     }
     if (Reg && !Regs.contains(Spec.RegOrClass, Reg))
       return false;
@@ -281,11 +291,23 @@ bool Exporter::exportOperation(const Operation &Op) {
         .addImm(CC & 0xF);
     return true;
   }
-  if (!Name.MCOpcode)
+  // An invoke is the call between the labels of the call site.
+  unsigned MCOpcode = Name.MCOpcode;
+  std::pair<MCSymbol *, MCSymbol *> Labels;
+  if (Name.Shape == ControlFlow::Invoke) {
+    StringRef Call = Name.Name;
+    const OperationName *Plain = Call.consume_back("_INVOKE")
+                                     ? F.Module->Tgt.lookupOperation(Call)
+                                     : nullptr;
+    Labels = R.InvokeLabels.lookup(&Op);
+    if (!Plain || !Labels.first)
+      return fail(Op, "invoke that the function did not have");
+    MCOpcode = Plain->MCOpcode;
+  }
+  if (!MCOpcode)
     return fail(Op, "no instruction of LLVM");
   // An instruction with a register that its operand does not admit, as a VEX
   // one with xmm16, has an EVEX form of the same operands or none.
-  unsigned MCOpcode = Name.MCOpcode;
   if (!admitsRegisters(Op)) {
     const OperationName *Evex = getX86EvexForm(
         static_cast<const X86Target &>(F.Module->Tgt), Name, MF.getSubtarget());
@@ -331,6 +353,8 @@ bool Exporter::exportOperation(const Operation &Op) {
     Opcode = X86::TCRETURNmi64;
   bool IsTailCall = Opcode != MCOpcode;
   std::array<int64_t, 5> CallFrame = R.CallFrames.lookup(&Op);
+  if (Labels.first)
+    BuildMI(MBB, DL, TII.get(TargetOpcode::EH_LABEL)).addSym(Labels.first);
   if (IsCall)
     BuildMI(MBB, DL, TII.get(X86::ADJCALLSTACKDOWN64))
         .addImm(CallFrame[0])
@@ -438,12 +462,21 @@ bool Exporter::exportOperation(const Operation &Op) {
         }
     }
   }
+  // The expansion of va_start's stores reads these explicit operands.
+  if (Opcode == X86::VASTART_SAVE_XMM_REGS) {
+    MIB.addImm(MF.getInfo<X86MachineFunctionInfo>()->getVarArgsFPOffset());
+    for (const Operand *O : Op.Operands)
+      if (O->C.Kind == Constraint::FixedReg)
+        MIB.addReg(Regs.getValueRegister(O->C.Reg, O->C.SubReg));
+  }
   for (const Value *Result : DefinedWhole)
     addWholeRegister(MIB, *Result);
   if (IsCall)
     BuildMI(MBB, DL, TII.get(X86::ADJCALLSTACKUP64))
         .addImm(CallFrame[3])
         .addImm(CallFrame[4]);
+  if (Labels.second)
+    BuildMI(MBB, DL, TII.get(TargetOpcode::EH_LABEL)).addSym(Labels.second);
 
   switch (Name.Shape) {
   case ControlFlow::None:
@@ -453,6 +486,10 @@ bool Exporter::exportOperation(const Operation &Op) {
   case ControlFlow::Indirect:
     if (!JumpTables.count(Op.Parent))
       return fail(Op, "jump without a jump table");
+    break;
+  case ControlFlow::Invoke:
+    BuildMI(MBB, DL, TII.get(X86::JMP_1))
+        .addMBB(Blocks.lookup(Op.Parent->Outs[0]->Dest));
     break;
   case ControlFlow::Exit:
     if (IsTailCall)
@@ -474,9 +511,24 @@ bool Exporter::exportOperation(const Operation &Op) {
 
 bool Exporter::exportBlock(const Block &B) {
   MBB = Blocks.lookup(&B);
+  if (B.Props.LandingPad) {
+    auto It = R.LandingPads.find(&B);
+    if (It == R.LandingPads.end()) {
+      Problem =
+          "landing pad ^" + B.Name.str() + " that the function did not have";
+      return false;
+    }
+    MCSymbol *Label = LabeledPads.insert(It->second).second
+                          ? MF.getLandingPads()[It->second].LandingPadLabel
+                          : MF.getContext().createTempSymbol();
+    PadLabels[&B] = Label;
+    MBB->setIsEHPad();
+    BuildMI(MBB, DebugLoc(), TII.get(TargetOpcode::EH_LABEL)).addSym(Label);
+  }
   // No edge is critical: the arguments of one are defined behind it where it
-  // is the only one in, and in front of it where it is the only one out.
-  if (B.Ins.size() == 1)
+  // is the only one in, and in front of it where it is the only one out. The
+  // unwinder sets those of a landing pad.
+  if (B.Ins.size() == 1 && !B.Props.LandingPad)
     defineArbitraryArguments(*B.Ins[0]);
   for (const Operation *Op : B.Operations) {
     if (Op->hasTrait(Trait::Terminator) && B.Outs.size() == 1 &&
@@ -499,6 +551,63 @@ bool Exporter::exportBlock(const Block &B) {
                         BranchProbability::getRaw(B.Props.Probabilities[I]));
     else
       MBB->addSuccessorWithoutProb(Blocks.lookup(Dest));
+  }
+  return true;
+}
+
+// Where the instruction is one whose false dependency on a register that it
+// reads undef a pass behind breaks, that pass zeroes the register unless it
+// is live. Such a read takes a register that another operand reads, or one
+// that holds nothing in front of the instruction, its own result first.
+bool Exporter::placeUndefReads(ArrayRef<MachineBasicBlock *> New) {
+  const TargetRegisterInfo &TRI = *MF.getSubtarget().getRegisterInfo();
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+  fullyRecomputeLiveIns(New);
+  LiveRegUnits Live(TRI);
+  for (MachineBasicBlock *NewMBB : New) {
+    Live.init(TRI);
+    Live.addLiveOuts(*NewMBB);
+    for (MachineInstr &MI : reverse(*NewMBB)) {
+      Live.stepBackward(MI);
+      auto IsFree = [&](MCRegister Reg) {
+        if (!Live.available(Reg) || MRI.isReserved(Reg))
+          return false;
+        // Nothing saves a register of the caller for it.
+        for (const MCPhysReg *Saved = MRI.getCalleeSavedRegs(); *Saved; ++Saved)
+          if (TRI.regsOverlap(Reg, *Saved))
+            return false;
+        return true;
+      };
+      for (unsigned I = 0, E = MI.getNumExplicitOperands(); I != E; ++I) {
+        MachineOperand &MO = MI.getOperand(I);
+        if (!MO.isReg() || !MO.isUse() || !MO.isUndef() || MO.isTied() ||
+            !MO.getReg().isPhysical() || Live.available(MO.getReg()) ||
+            !TII.getUndefRegClearance(MI, I))
+          continue;
+        const TargetRegisterClass *RC = TII.getRegClass(MI.getDesc(), I);
+        if (!RC)
+          continue;
+        MCRegister Reg;
+        for (const MachineOperand &Other : MI.explicit_uses())
+          if (Other.isReg() && !Other.isUndef() && Other.getReg() &&
+              RC->contains(Other.getReg()))
+            Reg = Other.getReg();
+        for (const MachineOperand &Def : MI.defs())
+          if (!Reg && Def.isReg() && RC->contains(Def.getReg()) &&
+              IsFree(Def.getReg()))
+            Reg = Def.getReg();
+        for (MCRegister Member : *RC)
+          if (!Reg && IsFree(Member))
+            Reg = Member;
+        if (!Reg) {
+          Problem = (TII.getName(MI.getOpcode()) +
+                     ": no free register for an operand that nothing defines")
+                        .str();
+          return false;
+        }
+        MO.setReg(Reg);
+      }
+    }
   }
   return true;
 }
@@ -531,7 +640,7 @@ std::string Exporter::run() {
   bool Done = all_of(F.Blocks, [&](const Block *B) {
     return B == &F.getExit() || exportBlock(*B);
   });
-  if (!Done) {
+  if (!Done || !placeUndefReads(New)) {
     for (auto [B, Table] : JumpTables)
       Tables->RemoveJumpTable(Table);
     for (MachineBasicBlock *NewMBB : New)
@@ -548,6 +657,25 @@ std::string Exporter::run() {
       if (MI.shouldUpdateAdditionalCallInfo())
         MF.eraseAdditionalCallInfo(&MI);
     MF.erase(OldMBB);
+  }
+  // The entries of the exception table follow the landing pads, which may be
+  // more than there were.
+  if (!PadLabels.empty()) {
+    std::vector<LandingPadInfo> OldPads = MF.getLandingPads();
+    MF.clearLandingPads();
+    for (const Block *B : F.Blocks) {
+      if (!B->Props.LandingPad)
+        continue;
+      LandingPadInfo &Info = MF.getOrCreateLandingPadInfo(Blocks.lookup(B));
+      Info.LandingPadLabel = PadLabels.lookup(B);
+      Info.TypeIds = OldPads[R.LandingPads.lookup(B)].TypeIds;
+    }
+    for (const Block *B : F.Blocks)
+      if (const Operation *Last = B->getTerminator();
+          Last && Last->Name->Shape == ControlFlow::Invoke) {
+        auto [Begin, End] = R.InvokeLabels.lookup(Last);
+        MF.addInvoke(Blocks.lookup(B->Outs[1]->Dest), Begin, End);
+      }
   }
   MF.RenumberBlocks();
   MF.getRegInfo().clearVirtRegs();
