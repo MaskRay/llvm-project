@@ -70,6 +70,7 @@ extern "C" LLVM_C_ABI void LLVMInitializeX86Target() {
   initializeX86FPStackifierLegacyPass(PR);
   initializeX86FenceNonTemporalStoresLegacyPass(PR);
   initializeX86FixupSetCCLegacyPass(PR);
+  initializeX86LindwurmAllocationLegacyPass(PR);
   initializeX86CallFrameOptimizationLegacyPass(PR);
   initializeX86CmovConversionLegacyPass(PR);
   initializeX86TileConfigLegacyPass(PR);
@@ -388,6 +389,7 @@ public:
   bool addPreISel() override;
   void addMachineSSAOptimization() override;
   void addPreRegAlloc() override;
+  void addOptimizedRegAlloc() override;
   void addRegAssignAndRewriteFast() override;
   void addPostRegAlloc() override;
   void addPreEmitPass() override;
@@ -648,6 +650,14 @@ static bool onlyAllocateTileRegisters(const TargetRegisterInfo &TRI,
                                       const Register Reg) {
   const TargetRegisterClass *RC = MRI.getRegClass(Reg);
   return static_cast<const X86RegisterInfo &>(TRI).isTileRegisterClass(RC);
+}
+
+void X86PassConfig::addOptimizedRegAlloc() {
+  // Behind the last pass that needs SSA form and in front of the first that
+  // leaves it.
+  if (getX86TargetMachine().getCLOpts().lindwurm)
+    insertPass(&UnreachableMachineBlockElimID, &X86LindwurmAllocationLegacyID);
+  TargetPassConfig::addOptimizedRegAlloc();
 }
 
 void X86PassConfig::addRegAssignAndRewriteOptimized() {

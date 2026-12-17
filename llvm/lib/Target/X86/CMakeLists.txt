@@ -106,6 +106,33 @@ set(sources
   GISel/X86PostLegalizerCombiner.cpp
   GISel/X86PreLegalizerCombiner.cpp
   GISel/X86RegisterBankInfo.cpp
+  Lindwurm/X86Evex.cpp
+  Lindwurm/X86Extensions.cpp
+  Lindwurm/X86FalseDependencies.cpp
+  Lindwurm/X86Flags.cpp
+  Lindwurm/X86Folds.cpp
+  Lindwurm/X86LindwurmAllocation.cpp
+  Lindwurm/X86MachineExport.cpp
+  Lindwurm/X86MachineImport.cpp
+  Lindwurm/X86Operations.cpp
+  Lindwurm/X86Placement.cpp
+  Lindwurm/X86RegAlloc.cpp
+  Lindwurm/X86Schedule.cpp
+  )
+
+# They name the Value of the SSA machine IR, which the precompiled header's
+# llvm::Value would make ambiguous.
+set_source_files_properties(
+  Lindwurm/X86Evex.cpp
+  Lindwurm/X86Extensions.cpp
+  Lindwurm/X86FalseDependencies.cpp
+  Lindwurm/X86Flags.cpp
+  Lindwurm/X86Folds.cpp
+  Lindwurm/X86Operations.cpp
+  Lindwurm/X86Placement.cpp
+  Lindwurm/X86RegAlloc.cpp
+  Lindwurm/X86Schedule.cpp
+  PROPERTIES SKIP_PRECOMPILE_HEADERS ON
   )
 
 add_llvm_target(X86CodeGen ${sources}
@@ -118,6 +145,7 @@ add_llvm_target(X86CodeGen ${sources}
   Core
   GlobalISel
   Instrumentation
+  Lindwurm
   MC
   ObjCARC
   Option
@@ -137,7 +165,6 @@ add_llvm_target(X86CodeGen ${sources}
 
 add_subdirectory(AsmParser)
 add_subdirectory(Disassembler)
-add_subdirectory(Lindwurm)
 add_subdirectory(MCA)
 add_subdirectory(MCTargetDesc)
 add_subdirectory(TargetInfo)

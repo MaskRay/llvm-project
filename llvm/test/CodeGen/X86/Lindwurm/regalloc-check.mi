@@ -1,6 +1,7 @@
 // RUN: lindwurm-opt --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s > /dev/null
 // RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:1 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND1
 // RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:4 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND4
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:6 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND6
 // RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:9 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND9
 // RUN: not lindwurm-opt --check-regalloc --break-allocation=edge:1 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=EDGE1
 // RUN: not lindwurm-opt --check-regalloc --break-allocation=remove:0 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=REMOVE0
@@ -18,6 +19,12 @@
 // OPERAND1-NEXT: atomicrmw.start: x.SUB32rr operand 0: expected %15, got %17' (x.MOV32rr) holding {%1 (low 32 bits)}
 // OPERAND1-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
 // OPERAND1-NEXT: entry: x.UNREACHABLE_KEEP operand 2: expected %7, got %3 holding {%3}
+// OPERAND1-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: edge join -> exit argument %23: expected %5, got %23' (reload by x.MOV64rm) holding {%3}
+// OPERAND1-NEXT: %23' is reloaded in join
+// OPERAND1-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
+// OPERAND1-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: entry: x.ADD64rr operand 0: expected %1, got %12' (x.MOV64rr) holding {%4}
 
 // OPERAND4: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
 // OPERAND4-NEXT: edge entry -> exit argument %30: expected %5, got %38' (reload by x.MOV64rm) holding {%3}
@@ -28,6 +35,27 @@
 // OPERAND4-NEXT: %15' joins at atomicrmw.start: from entry %2 {%2}, from atomicrmw.start_atomicrmw.start %15' {%2}
 // OPERAND4-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
 // OPERAND4-NEXT: entry: x.UNREACHABLE_KEEP operand 5: expected %4, got %5 holding {%5}
+// OPERAND4-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: entry: x.JCC_1 operand 0: expected %12, got %11 holding {%11}
+// OPERAND4-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: entry: x.JCC_1 operand 0: expected %13, got %2 holding {%2}
+
+// OPERAND6: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 1: expected %14, read from a slot holding {%2}
+// OPERAND6-NEXT: no store to the slot on the path from its definition in entry: entry
+// OPERAND6-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 0: expected %18, got %15' (argument of atomicrmw.start) holding {%2}
+// OPERAND6-NEXT: %15' joins at atomicrmw.start: from entry %2 {%2}, from atomicrmw.start_atomicrmw.start %15' {%2}
+// OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 1: expected %10, got %16 holding {%16}
+// OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 2: expected %16, got %21' (inserted x.MOV32ri) holding {%10}
+// OPERAND6-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: y: x.LEA64r operand 0: expected %1, got %16' (reload by x.MOV64rm) holding nothing known
+// OPERAND6-NEXT: %16' is reloaded in x
+// OPERAND6-NEXT: the slot holds it at the top of x and is overwritten before the read
+// OPERAND6-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: join: x.MOV32mr operand 2: expected %15 (equal to %12), got %20' (reload by x.MOV32rm) holding {%3}
+// OPERAND6-NEXT: %20' is reloaded in join
+// OPERAND6-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
 
 // OPERAND9: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
 // OPERAND9-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 0: expected %17, got %23' (x.MOVAPSrr) holding {%2}
@@ -35,12 +63,24 @@
 // OPERAND9-NEXT: no store to the slot on the path from its definition in entry: entry
 // OPERAND9-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
 // OPERAND9-NEXT: atomicrmw.start: x.LCMPXCHG8 operand 1: expected %15, got %21' (inserted x.MOV32ri) holding {%10}
+// OPERAND9-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9-NEXT: y: x.ADD64rm replacing LEA64r operand 0: expected %19, read from a slot holding {%1}
+// OPERAND9-NEXT: no store to the slot on the path from its definition in y: y
+// OPERAND9-NEXT: y: x.ADD64rm replacing LEA64r operand 1: expected %1, got %17 holding {%17}
+// OPERAND9-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9-NEXT: pad: x.CALL64pcrel32 operand 1: expected %19, got %23' (x.MOV64rr) holding {%12}
 
 // EDGE1: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
 // EDGE1-NEXT: edge entry -> exit argument %29: expected %4, got %26 holding {%26}
 // EDGE1-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
 // EDGE1-NEXT: atomicrmw.start: x.SUB32rr operand 1: expected %2, got %15' (argument of atomicrmw.start) holding {%12}  (1 more read of it)
 // EDGE1-NEXT: %15' joins at atomicrmw.start: from entry %12 {%12}, from atomicrmw.start_atomicrmw.start %15' {%12}
+// EDGE1-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: edge x -> exit argument %23: expected %2, got %15 holding {%15}
+// EDGE1-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: edge join -> exit argument %23: expected %5, got %4 holding {%4}
+// EDGE1-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: edge cont -> exit argument %24: expected %15, got %12 holding {%12}
 
 // REMOVE0: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
 // REMOVE0-NEXT: entry: x.MOVPDI2DIrr operand 0: expected %2, got %18' (reload by x.MOVUPSrm) holding nothing known
@@ -50,6 +90,26 @@
 // REMOVE0-NEXT: %18': traced above
 // REMOVE0-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
 // REMOVE0-NEXT: UNREACHABLE_KEEP, reading registers or ordered by state, was removed
+// REMOVE0-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: y: x.LEA64r operand 0: expected %1, got %20' (reload by x.MOV64rm) holding nothing known
+// REMOVE0-NEXT: %20' is reloaded in y
+// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> y
+// REMOVE0-NEXT: y: x.ADD64rm replacing LEA64r operand 0: expected %19, read from a slot holding nothing known
+// REMOVE0-NEXT: no store to the slot on the path from its definition in y: y
+// REMOVE0-NEXT: y: x.ADD64rm replacing LEA64r operand 1: expected %1, got %19 holding {%19}
+// REMOVE0-NEXT: x: x.TAILJMPd64 operand 1: expected %1, got %15' (reload by x.MOV64rm) holding nothing known
+// REMOVE0-NEXT: %15' is reloaded in x
+// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> x
+// REMOVE0-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: join: x.MOV32mr operand 1: expected %3, got %19' (reload by x.MOV32rm) holding nothing known
+// REMOVE0-NEXT: %19' is reloaded in join
+// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
+// REMOVE0-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: pad: x.UNREACHABLE_KEEP replacing UNREACHABLE_KEEP operand 6: expected %4, read from a slot holding nothing known
+// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> pad
+// REMOVE0-NEXT: edge cont -> exit argument %26: expected %4, got %19' (reload by x.MOV64rm) holding nothing known
+// REMOVE0-NEXT: %19' is reloaded in cont
+// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> cont
 
 // REMOVE3: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
 // REMOVE3-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 1: expected %14, read from a slot holding nothing known
@@ -62,6 +122,14 @@ declare half @soft_add_select(i1, half, half)
 declare float @__extendhfsf2(half)
 declare i8 @usub_sat_i8(ptr, i8)
 declare void @never()
+declare i64 @g(i64)
+declare i64 @mid_epilogue(i64)
+declare void @effect()
+declare void @after_cse(ptr, i1, i32)
+declare i32 @may_throw(i32)
+declare i32 @__gxx_personality_v0(...)
+declare i64 @lp(i64, i64)
+declare void @_Unwind_Resume(ptr)
 }
 g = import generic
 x = import x86
@@ -109,4 +177,64 @@ func @never scheduled {
   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
     %8:state = x.UNREACHABLE_KEEP %0:state, %3:x.gr64, %7:x.gr64, %6:x.gr64, %5:x.gr64, %4:x.gr64, %2:x.gr64
   ^exit(%9:state, %10:x.rsp, %11:x.rbx, %12:x.rbp, %13:x.r12, %14:x.r13, %15:x.r14, %16:x.r15):
+}
+func @mid_epilogue scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.rax = x.CALL64pcrel32 [@g@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %0:state, %1:x.rdi, %9:state
+    %12:x.eflags = x.TEST64rr %11:x.gr64, %11:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x30000000, 0x50000000)] %12:x.eflags
+    > ^x %10
+    > ^y %10
+  ^x(%13:state):
+    %14:state, %15:x.rax = x.TAILJMPd64 [@g@PLT] %13:state, %1:x.rdi
+    > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+  ^y(%16:state):
+    %17:x.gr64 = x.LEA64r [(#0,#1)] %1:x.gr64, %11:x.gr64
+    %18:state, %19:x.rax = x.CALL64pcrel32 [@g@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %16:state, %17:x.rdi, %9:state
+    %20:x.gr64 = x.LEA64r [(#0,#1)] %19:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %18, %20, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%21:state, %22:x.rax, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
+}
+func @after_cse scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:state = g.frame_setup %0:state
+    %12:x.gr64 = x.LEA64r [64036(#0)] %1:x.gr64
+    %13:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %13:x.eflags
+    > ^left %0
+    > ^right %0
+  ^join(%14:state, %15:x.gr64):
+    %16:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %14:state, %11:state
+    %17:state = x.MOV32mr [(#2)] %16:state, %3:x.gr64<sub_32bit>, %15:x.gr64
+    x.RET64
+    > ^exit %17, %4, %5, %6, %7, %8, %9, %10
+  ^left(%18:state):
+    %19:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %18:state, %11:state
+    x.JMP_1
+    > ^join %19, %12
+  ^right(%20:state):
+    x.JMP_1
+    > ^join %20, %12
+  ^exit(%21:state, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
+}
+func @lp scheduled {
+  personality ptr @__gxx_personality_v0
+  type_infos []
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:x.gr64 = g.arbitrary [x.gr64]
+    %30:x.gr64, %31:x.eflags = x.ADD64rr %1:x.gr64, %2:x.gr64
+    %12:state, %13:x.rax = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3, probabilities=(0x7ffff800, 0x00000800)] %0:state, %2:x.rdi, %10:state
+    > ^cont
+    > ^pad %12, %11, %30
+  ^cont:
+    x.RET64
+    > ^exit %12, %13, %3, %4, %5, %6, %7, %8, %9
+  ^pad(%14:state, %15:x.rax, %16:x.gr64) landing_pad(cleanup):
+    %17:x.gr64, %18:x.eflags = x.ADD64rr %16:x.gr64, %2:x.gr64
+    %19:state = x.CALL64pcrel32 [@_Unwind_Resume@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %14:state, %17:x.rdi, %10:state
+    %20:state = x.UNREACHABLE_KEEP %19:state, %5:x.gr64, %9:x.gr64, %8:x.gr64, %7:x.gr64, %6:x.gr64, %4:x.gr64
+  ^exit(%21:state, %22:x.rax, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
 }

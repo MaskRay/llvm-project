@@ -251,8 +251,10 @@ bool hasEffect(const Operation &Op);
 bool removeDeadCode(MIFunction &F);
 
 // The block arguments that hold what another value holds wherever they are
-// read, each with that value, its leader.
-std::vector<std::pair<Value *, Value *>> equalArguments(MIFunction &F);
+// read, each with that value, its leader. The arguments of a block that Skip
+// names keep to themselves.
+std::vector<std::pair<Value *, Value *>>
+equalArguments(MIFunction &F, function_ref<bool(const Block &)> Skip = nullptr);
 
 // A copy of V in front of Before for a register of Class, or of the class of
 // V with NoClass.

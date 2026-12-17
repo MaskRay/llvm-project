@@ -172,6 +172,16 @@ defm : BoolField<"x86-machine-combiner", "true",
   "Enable the machine combiner pass">;
 defm : BoolField<"x86-tile-ra", "true",
   "Enable the tile register allocation pass">;
+defm : BoolField<"x86-lindwurm", "false",
+  "Allocate registers on the SSA graph, where a function has nothing that its machine IR lacks">;
+
+// Lindwurm/X86LindwurmAllocation.cpp
+defm : BoolField<"x86-lindwurm-report", "false",
+  "Print why a function is left to the register allocator of LLVM">;
+defm : BoolField<"x86-lindwurm-print", "false",
+  "Print each function as the machine IR on the SSA graph that it becomes">;
+defm : BoolField<"x86-lindwurm-check", "false",
+  "Check that allocation on the SSA graph keeps the value every operand reads">;
 
 // X86WinEHUnwindV2.cpp
 defm : ValueField<"x86-wineh-unwindv2-force-mode", "std::optional<unsigned>", "std::nullopt",

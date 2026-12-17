@@ -7,9 +7,9 @@ set(LLVM_LINK_COMPONENTS
   MC
   Support
   TargetParser
+  X86CodeGen
   X86Desc
   X86Info
-  X86Lindwurm
   )
 
 add_llvm_tool(lindwurm-opt

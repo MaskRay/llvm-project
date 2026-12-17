@@ -817,19 +817,21 @@ static bool sameRegisterKind(const Value &A, const Value &B) {
 //
 // Only arguments in a register class take part, each with a leader of the
 // same class and bits; not those an edge passes an uncommitted arbitrary
-// value, nor the results of the function, the arguments of a landing pad or
-// of a block that a second return enters.
+// value, nor those of a block that Skip names.
 std::vector<std::pair<Value *, Value *>>
-lindwurm::equalArguments(MIFunction &F) {
+lindwurm::equalArguments(MIFunction &F,
+                         function_ref<bool(const Block &)> Skip) {
   ReversePostOrderTraversal<MIFunction *> Order(&F);
   std::vector<bool> Reachable(F.getNumBlockNumbers());
-  for (Block *B : Order)
+  unsigned NumReachable = 0;
+  for (Block *B : Order) {
     Reachable[B->Number] = true;
+    ++NumReachable;
+  }
   std::vector<std::pair<Block *, std::vector<Value *>>> Joined;
   DenseSet<const Value *> Tracked;
   for (Block *B : Order) {
-    if (B->Ins.empty() || B == &F.getExit() || B->Props.LandingPad ||
-        B->Props.AbnormalEntry)
+    if (B->Ins.empty() || (Skip && Skip(*B)))
       continue;
     std::vector<Value *> Arguments;
     for (Value *Argument : B->Arguments)
@@ -845,7 +847,7 @@ lindwurm::equalArguments(MIFunction &F) {
   // The leader of each argument so far, in the order they were first numbered.
   MapVector<Value *, Value *> Numbers;
   // A numbering that does not settle in this many walks proves nothing.
-  for (unsigned Walk = 0, E = F.Blocks.size() + 16; Walk != E; ++Walk) {
+  for (unsigned Walk = 0, E = NumReachable + 16; Walk != E; ++Walk) {
     bool Changed = false;
     for (auto &[B, Arguments] : Joined) {
       // The arguments that receive the same on every edge; null stands for an
@@ -901,7 +903,13 @@ lindwurm::equalArguments(MIFunction &F) {
 // remove it; whether any went. What only fed a removed argument is left
 // without a use.
 static bool mergeEqualArguments(MIFunction &F) {
-  std::vector<std::pair<Value *, Value *>> Leaders = equalArguments(F);
+  // Not the results of the function, nor what the unwinder or a second
+  // return passes.
+  std::vector<std::pair<Value *, Value *>> Leaders =
+      equalArguments(F, [&](const Block &B) {
+        return &B == &F.getExit() || B.Props.LandingPad ||
+               B.Props.AbnormalEntry;
+      });
   for (auto [Argument, Leader] : Leaders)
     Argument->replaceAllUsesWith(*Leader);
   for (auto &Entry : Leaders)

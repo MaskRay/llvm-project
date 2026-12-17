@@ -268,6 +268,9 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
     erase(Defs, X86::AH);
     *find(Defs, X86::AL) = X86::AX;
   }
+  // The low byte of a byte product is part of the product in AX.
+  if (is_contained(Defs, X86::AL) && is_contained(Defs, X86::AX))
+    erase(Defs, X86::AL);
   if (V == Variant::Invoke) {
     IsTerminator = true;
   } else if (V == Variant::VZeroUpperIntrinsic) {
@@ -322,6 +325,10 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
       // operand may need a REX prefix.
       if (BaseClass == X86::GR64_NOREXRegClassID)
         Field.BaseClass = Field.IndexClass = X86::GR64_NOREXRegClassID;
+      // Nor may the address of a tail call be in a register that the epilogue
+      // in front of it restores.
+      if (BaseClass == X86::GR64_TCRegClassID)
+        Field.BaseClass = Field.IndexClass = X86::GR64_TCRegClassID;
       // A vector of indices.
       if (!MRI->getRegClass(X86::GR64RegClassID)
                .contains(*MRI->getRegClass(IndexClass).begin()))
@@ -552,15 +559,24 @@ void X86Target::Implementation::addOtherOperations() {
              ControlFlow::None));
 }
 
+// A fixed register as the register model has it: the low 8, 16 and 32 bits of
+// a general-purpose register are parts of the 64-bit one.
+static Constraint makeFixedConstraint(MCRegister Reg) {
+  if (MCRegister Reg64 = getX86SubSuperRegister(Reg, 64))
+    for (auto [Bits, SubReg] :
+         {std::pair<unsigned, unsigned>(32, X86::sub_32bit),
+          {16, X86::sub_16bit},
+          {8, X86::sub_8bit}})
+      if (getX86SubSuperRegister(Reg64, Bits) == Reg)
+        return Constraint::fixedReg(Reg64, SubReg);
+  return Constraint::fixedReg(Reg);
+}
+
 Constraint lindwurm::makeX86ResultConstraint(const OperandSpec &Spec) {
   assert(Spec.Kind == OperandSpec::WriteRegister);
   Constraint C;
   if (Spec.IsFixedReg) {
-    C = Constraint::fixedReg(Spec.RegOrClass);
-    // The 32-bit general-purpose registers.
-    if (MCRegister Reg64 = getX86SubSuperRegister(Spec.RegOrClass, 64);
-        Reg64 && getX86SubSuperRegister(Reg64, 32) == Spec.RegOrClass)
-      C = Constraint::fixedReg(Reg64, X86::sub_32bit);
+    C = makeFixedConstraint(Spec.RegOrClass);
   } else {
     switch (Spec.RegOrClass) {
     case X86::FR32RegClassID:
@@ -593,12 +609,8 @@ Constraint lindwurm::makeX86ResultConstraint(const OperandSpec &Spec) {
 
 Constraint lindwurm::makeX86OperandConstraint(const OperandSpec &Spec) {
   assert(Spec.Kind == OperandSpec::ReadRegister);
-  if (Spec.IsFixedReg) {
-    if (MCRegister Reg64 = getX86SubSuperRegister(Spec.RegOrClass, 64);
-        Reg64 && getX86SubSuperRegister(Reg64, 32) == Spec.RegOrClass)
-      return Constraint::fixedReg(Reg64, X86::sub_32bit);
-    return Constraint::fixedReg(Spec.RegOrClass);
-  }
+  if (Spec.IsFixedReg)
+    return makeFixedConstraint(Spec.RegOrClass);
   switch (Spec.RegOrClass) {
   case X86::FR32RegClassID:
   case X86::FR64RegClassID:

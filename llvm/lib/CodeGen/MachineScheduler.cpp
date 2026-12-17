@@ -680,6 +680,9 @@ bool MachineSchedulerLegacy::runOnMachineFunction(MachineFunction &MF) {
   if (!valueOr(getCodeGenOptions(MF).enable_misched,
                MF.getSubtarget().enableMachineScheduler()))
     return false;
+  // Registers are assigned: the order is the allocator's.
+  if (MF.getProperties().hasNoVRegs())
+    return false;
 
   LLVM_DEBUG(dbgs() << "Before MISched:\n"; MF.print(dbgs()));
 
