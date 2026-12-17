@@ -229,6 +229,12 @@ int main(int argc, char **argv) {
                                   "unknown pass '" + Name + "'"));
     bool Allocate = Fn == allocateX86Registers;
     bool Check = CheckRegAlloc && (Allocate || Fn == hoistX86EdgeMoves);
+    if (Check && !Allocate && none_of(ValueFlows, [](const auto &ValueFlow) {
+          return ValueFlow.has_value();
+        }))
+      ExitOnErr(createStringError(inconvertibleErrorCode(),
+                                  "--check-regalloc checks '" + Name +
+                                      "' only behind the allocation"));
     bool Failed = false;
     for (auto [F, ValueFlow] : zip_equal(M->Functions, ValueFlows)) {
       if (Check && Allocate)
