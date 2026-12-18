@@ -240,6 +240,8 @@ void lindwurm::getX86Commutations(
   case X86::CMOV16rr:
   case X86::CMOV32rr:
   case X86::CMOV64rr:
+  // Swapped, it is a blend or a shuffle.
+  case X86::MOVSDrr:
     Swaps.push_back({Sources[0], Sources[1]});
     return;
   default:
@@ -269,6 +271,7 @@ bool lindwurm::isPlainX86Commutation(const Operation &Op, unsigned Index0,
   case X86::CMOV16rr:
   case X86::CMOV32rr:
   case X86::CMOV64rr:
+  case X86::MOVSDrr:
     return false;
   default:
     break;
@@ -286,7 +289,8 @@ bool lindwurm::isPlainX86Commutation(const Operation &Op, unsigned Index0,
          std::minmax(Index0, Index1) == std::minmax(Sources[0], Sources[1]);
 }
 
-void lindwurm::adjustX86Commutation(const X86Target &Tgt, Operation &Op,
+void lindwurm::adjustX86Commutation(const X86Target &Tgt,
+                                    const MCSubtargetInfo &STI, Operation &Op,
                                     unsigned Index0, unsigned Index1) {
   unsigned Opcode = Op.Name->MCOpcode;
   switch (Opcode) {
@@ -309,6 +313,13 @@ void lindwurm::adjustX86Commutation(const X86Target &Tgt, Operation &Op,
           Op.Name->Fields[I].Kind == PropertyKind::SelectHints &&
           Hints.HasProbabilities)
         std::swap(Hints.Probabilities[0], Hints.Probabilities[1]);
+    return;
+  case X86::MOVSDrr:
+    // The low half of the tied source and the high half of the other.
+    Op.Name = Tgt.getOperation(
+        STI.hasFeature(X86::FeatureSSE41) ? X86::BLENDPDrri : X86::SHUFPDrri);
+    Op.Props = new (Op.getFunction().Alloc) Property();
+    Op.Props->Int = 2;
     return;
   default:
     break;

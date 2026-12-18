@@ -138,9 +138,9 @@ bool isPlainX86Commutation(const Operation &Op, unsigned Index0,
 // Change what swapping the operands Index0 and Index1 of Op, one of the pairs
 // of getX86Commutations(), needs changed with them: the condition of a
 // conditional move, those that the readers of a comparison test, the opcode of
-// a multiply-add.
-void adjustX86Commutation(const X86Target &Tgt, Operation &Op, unsigned Index0,
-                          unsigned Index1);
+// a multiply-add or of a MOVSD.
+void adjustX86Commutation(const X86Target &Tgt, const MCSubtargetInfo &STI,
+                          Operation &Op, unsigned Index0, unsigned Index1);
 
 // Order the operations of each block: the order of the normal scheduler,
 // then, unless Kind says otherwise, an order found by register demand, with

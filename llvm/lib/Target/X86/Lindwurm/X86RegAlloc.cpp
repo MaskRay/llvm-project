@@ -739,7 +739,7 @@ public:
   }
   void commute(Operation &Op, const Commutation &Swap) override {
     RegAllocTarget::commute(Op, Swap);
-    adjustX86Commutation(Tgt, Op, Swap.Index0, Swap.Index1);
+    adjustX86Commutation(Tgt, STI, Op, Swap.Index0, Swap.Index1);
   }
   StackObject &makeSpillSlot(const Value &V) override;
   Value &spill(Operation &Before, Value &V, StackObject &Slot) override;
