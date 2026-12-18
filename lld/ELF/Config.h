@@ -326,6 +326,9 @@ struct Config {
   bool allowMultipleDefinition;
   bool fatLTOObjects;
   bool androidPackDynRelocs = false;
+  // Whether a local STT_SECTION symbol of an input section gets a Symbol only
+  // on demand. See ObjFile::initSectionsAndLocalSyms.
+  bool lazySectionSymbols = false;
   bool armHasArmISA = false;
   bool armHasThumb2ISA = false;
   bool armHasBlx = false;
@@ -765,6 +768,8 @@ struct Ctx : CommonLinkerContext {
   bool hasDynsym = false;
   // True if there are TLS IE relocations. Set DF_STATIC_TLS if -shared.
   std::atomic<bool> hasTlsIe{false};
+  // True once local symbols in dead sections have been demoted.
+  bool localSymbolsDemoted = false;
   // True if we need to reserve two .got entries for local-dynamic TLS model.
   std::atomic<bool> needsTlsLd{false};
   // True if all native vtable symbols have corresponding type info symbols

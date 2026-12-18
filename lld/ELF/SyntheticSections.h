@@ -408,10 +408,15 @@ class DynamicReloc {
 public:
   /// This constructor records a normal relocation.
   DynamicReloc(RelType type, const InputSection *inputSec, uint64_t offsetInSec,
-               bool isAgainstSymbol, Symbol &sym, int64_t addend, RelExpr expr)
-      : sym(&sym), inputSec(inputSec), offsetInSec(offsetInSec), type(type),
+               bool isAgainstSymbol, RelocTarget sym, int64_t addend,
+               RelExpr expr)
+      : sym(sym), inputSec(inputSec), offsetInSec(offsetInSec), type(type),
         addend(addend), isAgainstSymbol(isAgainstSymbol), isFinal(false),
         expr(expr) {}
+  DynamicReloc(RelType type, const InputSection *inputSec, uint64_t offsetInSec,
+               bool isAgainstSymbol, Symbol &sym, int64_t addend, RelExpr expr)
+      : DynamicReloc(type, inputSec, offsetInSec, isAgainstSymbol,
+                     RelocTarget(&sym), addend, expr) {}
   /// This constructor records a relative relocation with no symbol.
   DynamicReloc(RelType type, const InputSection *inputSec, uint64_t offsetInSec,
                int64_t addend = 0)
@@ -429,7 +434,7 @@ public:
 
   void finalize(Ctx &, SymbolTableBaseSection *symt);
 
-  Symbol *sym;
+  RelocTarget sym;
   const InputSection *inputSec;
   uint64_t offsetInSec;
   uint64_t r_offset;
@@ -495,12 +500,14 @@ public:
   /// address of the GOT entry for a potentially preemptible symbol).
   template <bool concurrent = false>
   void addRelativeReloc(RelType dynType, InputSection &isec,
-                        uint64_t offsetInSec, Symbol &sym, int64_t addend,
+                        uint64_t offsetInSec, RelocTarget sym, int64_t addend,
                         RelType addendRelType, RelExpr expr,
                         unsigned shard = 0) {
     assert(expr != R_ADDEND && "expected non-addend relocation expression");
-    addReloc<concurrent>(false, dynType, isec, offsetInSec, sym, addend, expr,
-                         addendRelType, shard);
+    if (ctx.arg.writeAddends)
+      isec.addReloc({expr, addendRelType, offsetInSec, addend, sym});
+    addReloc<concurrent>(
+        {dynType, &isec, offsetInSec, false, sym, addend, expr}, shard);
   }
   /// Add a dynamic relocation using the target address of \p sym as the addend
   /// if \p sym is non-preemptible. Otherwise add a relocation against \p sym.
@@ -585,11 +592,11 @@ public:
   /// Add a relative dynamic relocation that uses the target address of \p sym
   /// (i.e. InputSection::getRelocTargetVA()) + \p addend as the addend.
   template <bool concurrent = false>
-  void addRelativeReloc(InputSection &isec, uint64_t offsetInSec, Symbol &sym,
-                        int64_t addend, RelType addendRelType, RelExpr expr,
-                        unsigned shard = 0) {
+  void addRelativeReloc(InputSection &isec, uint64_t offsetInSec,
+                        RelocTarget sym, int64_t addend, RelType addendRelType,
+                        RelExpr expr, unsigned shard = 0) {
     assert(expr != R_ADDEND && "expected non-addend relocation expression");
-    isec.addReloc({expr, addendRelType, offsetInSec, addend, &sym});
+    isec.addReloc({expr, addendRelType, offsetInSec, addend, sym});
     if constexpr (concurrent)
       relocsVec[shard].push_back({&isec, isec.relocs().size() - 1});
     else

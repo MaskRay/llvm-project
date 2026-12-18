@@ -942,7 +942,9 @@ void OutputSection::checkDynRelAddends(Ctx &ctx) {
             << " instead of 0x" << utohexstr(addend)
             << " for dynamic relocation " << rel.type << " at offset 0x"
             << utohexstr(rel.r_offset)
-            << (rel.sym ? " against symbol " + rel.sym->getName() : "");
+            << (rel.sym && !rel.sym.getSection()
+                    ? " against symbol " + rel.sym->getName()
+                    : "");
     }
   });
 }

@@ -439,8 +439,15 @@ void AArch64Err843419Patcher::init() {
 
   // Collect mapping symbols for every executable InputSection.
   for (ELFFileBase *file : ctx.objectFiles) {
-    for (Symbol *b : file->getLocalSymbols()) {
-      auto *def = dyn_cast<Defined>(b);
+    for (auto [i, b] : llvm::enumerate(file->getLocalSymbols())) {
+      // Create the omitted section symbol of an executable section, which
+      // implementPatch refers to.
+      Symbol *sym = b;
+      InputSection *s = file->getSectionSymTarget(i + 1);
+      if (s && (s = s->repl())->isDirectToOS() && s->getParent() &&
+          (s->getParent()->flags & SHF_EXECINSTR))
+        sym = &file->getSymbol(i + 1);
+      auto *def = dyn_cast_or_null<Defined>(sym);
       if (!def)
         continue;
       if (!def->isSection() && !isCodeMapSymbol(def) && !isDataMapSymbol(def))

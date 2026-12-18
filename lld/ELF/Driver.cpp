@@ -1000,7 +1000,8 @@ static void readCallGraph(Ctx &ctx, MemoryBufferRef mb) {
   DenseMap<StringRef, Symbol *> map;
   for (ELFFileBase *file : ctx.objectFiles)
     for (Symbol *sym : file->getSymbols())
-      map[sym->getName()] = sym;
+      if (sym)
+        map[sym->getName()] = sym;
 
   auto findSection = [&](StringRef name) -> InputSection * {
     Symbol *sym = map.lookup(name);
@@ -2696,13 +2697,18 @@ static void replaceCommonSymbols(Ctx &ctx) {
 
 // The section referred to by `s` is considered address-significant. Set the
 // keepUnique flag on the section if appropriate.
-static void markAddrsig(bool icfSafe, Symbol *s) {
+static void markAddrsig(bool icfSafe, InputSection *sec) {
   // We don't need to keep text sections unique under --icf=all even if they
   // are address-significant.
-  if (auto *d = dyn_cast_or_null<Defined>(s))
-    if (auto *sec = d->section)
-      if (icfSafe || !(sec->flags & SHF_EXECINSTR))
-        sec->keepUnique = true;
+  if (sec && (icfSafe || !(sec->flags & SHF_EXECINSTR)))
+    sec->keepUnique = true;
+}
+
+static void markAddrsig(bool icfSafe, ObjFile &file, uint32_t symIndex) {
+  if (InputSection *s = file.getSectionSymTarget(symIndex))
+    markAddrsig(icfSafe, s);
+  else if (auto *d = dyn_cast<Defined>(file.getSymbols()[symIndex]))
+    markAddrsig(icfSafe, d->section);
 }
 
 // Record sections that define symbols mentioned in --keep-unique <symbol>
@@ -2729,7 +2735,8 @@ static void findKeepUniqueSections(Ctx &ctx, opt::InputArgList &args) {
   bool icfSafe = ctx.arg.icf == ICFLevel::Safe;
   for (Symbol *sym : ctx.symtab->getSymbols())
     if (sym->isExported)
-      markAddrsig(icfSafe, sym);
+      if (auto *d = dyn_cast<Defined>(sym))
+        markAddrsig(icfSafe, d->section);
 
   // Visit the address-significance table in each object file and mark each
   // referenced symbol as address-significant.
@@ -2753,14 +2760,14 @@ static void findKeepUniqueSections(Ctx &ctx, opt::InputArgList &args) {
                    << " in addrsig section";
           break;
         }
-        markAddrsig(icfSafe, syms[symIndex]);
+        markAddrsig(icfSafe, *obj, symIndex);
         cur += size;
       }
     } else {
       // If an object file does not have an address-significance table,
       // conservatively mark all of its symbols as address-significant.
-      for (Symbol *s : syms)
-        markAddrsig(icfSafe, s);
+      for (uint32_t i = 0, e = syms.size(); i != e; ++i)
+        markAddrsig(icfSafe, *obj, i);
     }
   }
 }
@@ -3354,6 +3361,9 @@ void LinkerDriver::link(opt::InputArgList &args) {
   // like checking duplicate symbols.
   {
     llvm::TimeTraceScope timeScope("Initialize sections");
+    ctx.arg.lazySectionSymbols =
+        is_contained({EM_X86_64, EM_AARCH64}, ctx.arg.emachine) &&
+        !ctx.arg.relocatable;
     parallelForEachFineGrained(ctx.objectFiles, [](ELFFileBase *file) {
       cast<ObjFile>(file)->initSectionsAndLocalSyms();
     });

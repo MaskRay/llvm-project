@@ -368,7 +368,7 @@ Defined *InputSection::getEnclosingSymbol(uint64_t offset, uint8_t type) const {
   if (file->isInternal())
     return nullptr;
   for (Symbol *b : file->getSymbols())
-    if (Defined *d = dyn_cast<Defined>(b))
+    if (Defined *d = dyn_cast_or_null<Defined>(b))
       if (d->section == this && d->value <= offset &&
           offset < d->value + d->size && (type == 0 || type == d->type))
         return d;
@@ -533,6 +533,12 @@ static uint64_t getSectionTargetVA(Ctx &ctx, InputSection &sec, int64_t a) {
   return sec.getVA(a);
 }
 
+uint64_t RelocTarget::getVA(Ctx &ctx, int64_t addend) const {
+  if (InputSection *sec = getSection())
+    return getSectionTargetVA(ctx, *sec, addend);
+  return operator->()->getVA(ctx, addend);
+}
+
 // This is used for -r and --emit-relocs. We can't use memcpy to copy
 // relocations because we need to update symbol table offset and section index
 // for each relocation. So we copy relocations one by one.
@@ -560,7 +566,7 @@ void InputSection::copyRelocations(Ctx &ctx, uint8_t *buf,
       OutputSection *osec = section->getOutputSection();
       p->setSymbolAndType(ctx.in.symTab->getSectionSymbolIndex(osec), type,
                           ctx.arg.isMips64EL);
-      p->r_addend = getSectionTargetVA(ctx, *section, rel.addend) - osec->addr;
+      p->r_addend = rel.sym.getVA(ctx, rel.addend) - osec->addr;
       continue;
     }
     Symbol &sym = *rel.sym;
@@ -879,9 +885,17 @@ uint64_t InputSection::getRelocTargetVA(Ctx &ctx, const Relocation &r,
                                         uint64_t p) const {
   int64_t a = r.addend;
   if (InputSection *sec = r.sym.getSection()) {
-    assert(r.expr == R_ABS || r.expr == R_PC);
     uint64_t va = getSectionTargetVA(ctx, *sec, a);
-    return r.expr == R_PC ? va - p : va;
+    switch (r.expr) {
+    case R_ABS:
+      return va;
+    case R_PC:
+      return va - p;
+    case RE_AARCH64_PAGE_PC:
+      return getAArch64Page(va) - getAArch64Page(p);
+    default:
+      llvm_unreachable("unexpected expression for a section target");
+    }
   }
   switch (r.expr) {
   case R_ABS:
@@ -1152,6 +1166,25 @@ void InputSection::relocateNonAlloc(Ctx &ctx, uint8_t *buf) {
     if (implicit)
       addend += target.getImplicitAddend(bufLoc, type);
 
+    // An absolute reference to a section symbol without a Symbol. Mirror the
+    // Undefined (dead section) and ICF folded cases below.
+    if (InputSection *sec =
+            f->getSectionSymTarget(rel.getSymbol(ctx.arg.isMips64EL));
+        sec && target.getSectionRelExpr(type) == R_ABS) {
+      InputSection *kept = sec->repl();
+      uint64_t value;
+      if (tombstone && (!kept->isLive() || (kept != sec && !isDebugLine))) {
+        value = SignExtend64<bits>(*tombstone);
+        if (emachine == EM_X86_64 && type == R_X86_64_32)
+          value = static_cast<uint32_t>(value);
+      } else {
+        value = SignExtend64<bits>(
+            kept->isLive() ? getSectionTargetVA(ctx, *kept, addend) : addend);
+      }
+      target.relocateNoSym(bufLoc, type, value);
+      continue;
+    }
+
     Symbol &sym = f->getRelocTargetSym(rel);
     RelExpr expr = target.getRelExpr(type, sym, bufLoc);
     if (expr == R_NONE)
@@ -1345,6 +1378,8 @@ void InputSection::adjustSplitStackFunctionPrologues(Ctx &ctx, uint8_t *buf,
   SmallVector<Relocation *, 0> morestackCalls;
 
   for (Relocation &rel : relocs()) {
+    if (rel.sym.getSection())
+      continue;
     // Ignore calls into the split-stack api.
     if (rel.sym->getName().starts_with("__morestack")) {
       if (rel.sym->getName() == "__morestack")
@@ -1504,15 +1539,21 @@ void EhInputSection::preprocessRelocs() {
   rels.reserve(elfRels.size());
   for (const Elf_Rela &rel : elfRels) {
     uint64_t offset = rel.r_offset;
-    Symbol &sym = file->getSymbol(rel.getSymbol(ctx.arg.isMips64EL));
+    uint32_t symIdx = rel.getSymbol(ctx.arg.isMips64EL);
     RelType type = rel.getType(ctx.arg.isMips64EL);
-    RelExpr expr = ctx.target->getRelExpr(type, sym, content().data() + offset);
     int64_t addend =
         implicitAddends
             ? ctx.target->getImplicitAddend(content().data() + offset, type)
             : rel.r_addend;
     // Let a PC-relative relocation against a section symbol (FDE initial
     // location and LSDA pointers) refer to the section.
+    InputSection *target = file->getSectionSymTarget(symIdx);
+    if (target && ctx.target->getSectionRelExpr(type) == R_PC) {
+      rels.push_back({R_PC, type, offset, addend, RelocTarget(target)});
+      continue;
+    }
+    Symbol &sym = file->getSymbol(symIdx);
+    RelExpr expr = ctx.target->getRelExpr(type, sym, content().data() + offset);
     auto *d = dyn_cast<Defined>(&sym);
     if (expr == R_PC && sym.isSection() && d && d->section)
       rels.push_back({expr, type, offset, addend + int64_t(d->value),

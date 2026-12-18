@@ -17,6 +17,7 @@
 #include "SyntheticSections.h"
 #include "Target.h"
 #include "lld/Common/DWARF.h"
+#include "lld/Common/Utils.h"
 #include "llvm/ADT/CachedHashString.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/LTO/LTO.h"
@@ -1458,12 +1459,27 @@ void ObjFile::initSectionsAndLocalSyms() {
 
   if (!firstGlobal)
     return;
-  SymbolUnion *locals = makeThreadLocalN<SymbolUnion>(firstGlobal);
-
   InputSection *discarded = ctx.discardedSec;
   ArrayRef<Elf_Sym> eSyms = getELFSyms();
+
+  // A relocation against a section symbol of an input section can refer to the
+  // section instead, so the Symbol is created on demand by getSymbol.
+  auto isLazy = [&](const Elf_Sym &eSym) {
+    uint32_t secIdx = eSym.st_shndx;
+    return eSym.getType() == STT_SECTION && eSym.getBinding() == STB_LOCAL &&
+           eSym.st_name == 0 && eSym.st_value == 0 && secIdx != SHN_UNDEF &&
+           secIdx < SHN_LORESERVE && secIdx < sections.size() &&
+           sections[secIdx] && sections[secIdx] != discarded;
+  };
+  size_t numLocals = firstGlobal;
+  if (ctx.arg.lazySectionSymbols)
+    numLocals -= llvm::count_if(eSyms.take_front(firstGlobal), isLazy);
+  SymbolUnion *locals = makeThreadLocalN<SymbolUnion>(numLocals);
+
   for (size_t i = 0, end = firstGlobal; i != end; ++i) {
     const Elf_Sym &eSym = eSyms[i];
+    if (ctx.arg.lazySectionSymbols && isLazy(eSym))
+      continue;
     uint32_t secIdx = eSym.st_shndx;
     if (LLVM_UNLIKELY(secIdx == SHN_XINDEX))
       secIdx = check(getExtendedSymbolTableIndex<ELF64LE>(eSym, i, shndxTable));
@@ -1488,7 +1504,7 @@ void ObjFile::initSectionsAndLocalSyms() {
     }
     StringRef name(stringTable.data() + stName);
 
-    symbols[i] = reinterpret_cast<Symbol *>(locals + i);
+    symbols[i] = reinterpret_cast<Symbol *>(locals++);
     if (eSym.st_shndx == SHN_UNDEF || sec == discarded)
       new (symbols[i]) Undefined(this, name, STB_LOCAL, eSym.st_other, type,
                                  /*discardedSecIdx=*/secIdx);
@@ -1497,6 +1513,29 @@ void ObjFile::initSectionsAndLocalSyms() {
                                eSym.st_value, eSym.st_size, sec);
     symbols[i]->isUsedInRegularObj = true;
   }
+}
+
+// Create the Symbol of a section symbol omitted by initSectionsAndLocalSyms.
+// This may be called concurrently.
+Symbol &InputFile::createSectionSymbol(uint32_t i) const {
+  auto &file = const_cast<ObjFile &>(cast<ObjFile>(*this));
+  const ELF64LE::Sym &eSym = file.getELFSyms()[i];
+  InputSection *sec = file.getSections()[eSym.st_shndx]->repl();
+  Symbol *sym;
+  if (ctx.localSymbolsDemoted && !sec->isLive()) {
+    sym = makeThreadLocal<Undefined>(&file, "", STB_LOCAL, eSym.st_other,
+                                     STT_SECTION, eSym.st_shndx);
+  } else {
+    auto *d = makeThreadLocal<Defined>(&file, "", STB_LOCAL, eSym.st_other,
+                                       STT_SECTION, 0, eSym.st_size, sec);
+    d->folded = sec != file.getSections()[eSym.st_shndx];
+    d->isUsedInRegularObj = true;
+    sym = d;
+  }
+  Symbol *expected = nullptr;
+  if (!utils::atomicRef(symbols[i]).compare_exchange_strong(expected, sym))
+    return *expected;
+  return *sym;
 }
 
 // Called after all ObjFile::parse is called for all ObjFiles. This checks

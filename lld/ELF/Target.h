@@ -36,6 +36,10 @@ public:
   virtual void initTargetSpecificSections() {}
   virtual RelExpr getRelExpr(RelType type, const Symbol &s,
                              const uint8_t *loc) const = 0;
+  // Return R_ABS, R_PC, or RE_AARCH64_PAGE_PC if a relocation of this type
+  // against a section symbol can refer to the section, otherwise R_NONE. See
+  // Config::lazySectionSymbols.
+  virtual RelExpr getSectionRelExpr(RelType type) const { return R_NONE; }
   virtual RelType getDynRel(RelType type) const { return 0; }
   virtual void writeGotPltHeader(uint8_t *buf) const {}
   virtual void writeGotHeader(uint8_t *buf) const {}

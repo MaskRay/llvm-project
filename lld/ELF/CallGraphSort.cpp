@@ -259,7 +259,7 @@ DenseMap<const InputSection *, int> CallGraphSort::run() {
         // Search all the symbols in the file of the section
         // and find out a Defined symbol with name that is within the section.
         for (Symbol *sym : sections[i]->file->getSymbols())
-          if (!sym->isSection()) // Filter out section-type symbols here.
+          if (sym && !sym->isSection()) // Filter out section-type symbols here.
             if (auto *d = dyn_cast<Defined>(sym))
               if (sections[i] == d->section)
                 os << sym->getName() << "\n";

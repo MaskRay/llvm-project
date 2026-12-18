@@ -458,7 +458,7 @@ static const Symbol *getAlternativeSpelling(Ctx &ctx, const Undefined &sym,
 
     // Build a map of local defined symbols.
     for (const Symbol *s : sym.file->getSymbols())
-      if (s->isLocal() && s->isDefined() && !s->getName().empty())
+      if (s && s->isLocal() && s->isDefined() && !s->getName().empty())
         map.try_emplace(s->getName(), s);
   }
 
@@ -702,7 +702,7 @@ bool RelocScan::checkTlsLe(uint64_t offset, Symbol &sym, RelType type) {
 
 template <bool concurrent = false>
 static void addRelativeReloc(Ctx &ctx, InputSection &isec, uint64_t offsetInSec,
-                             Symbol &sym, int64_t addend, RelExpr expr,
+                             RelocTarget sym, int64_t addend, RelExpr expr,
                              RelType type, unsigned shard = 0) {
   bool isAArch64Auth =
       ctx.arg.emachine == EM_AARCH64 && type == R_AARCH64_AUTH_ABS64;
@@ -722,7 +722,8 @@ static void addRelativeReloc(Ctx &ctx, InputSection &isec, uint64_t offsetInSec,
   RelrBaseSection *relrDyn = ctx.in.relrDyn.get();
   if (isAArch64Auth)
     relrDyn = ctx.in.relrAuthDyn.get();
-  if (sym.isTagged())
+  Symbol *tagged = sym.getSection() || !sym->isTagged() ? nullptr : &*sym;
+  if (tagged)
     relrDyn = nullptr;
   if (relrDyn && isec.p2align >= 1 && offsetInSec % 2 == 0) {
     relrDyn->addRelativeReloc<concurrent>(isec, offsetInSec, sym, addend, type,
@@ -742,9 +743,9 @@ static void addRelativeReloc(Ctx &ctx, InputSection &isec, uint64_t offsetInSec,
   // says we should store the offset to the start of the symbol in the target
   // field. This is described in further detail in:
   // https://github.com/ARM-software/abi-aa/blob/main/memtagabielf64/memtagabielf64.rst#841extended-semantics-of-r_aarch64_relative
-  if (sym.isTagged() &&
-      (addend < 0 || static_cast<uint64_t>(addend) >= sym.getSize()))
-    isec.addReloc({R_ADDEND_NEG, type, offsetInSec, addend, &sym});
+  if (tagged &&
+      (addend < 0 || static_cast<uint64_t>(addend) >= tagged->getSize()))
+    isec.addReloc({R_ADDEND_NEG, type, offsetInSec, addend, sym});
 }
 
 template <class PltSection, class GotPltSection>
@@ -781,7 +782,7 @@ void elf::addGotEntry(Ctx &ctx, Symbol &sym) {
   if (!ctx.arg.isPic || isAbsolute(sym))
     ctx.in.got->addConstant({R_ABS, ctx.target->symbolicRel, off, 0, &sym});
   else
-    addRelativeReloc(ctx, *ctx.in.got, off, sym, 0, R_ABS,
+    addRelativeReloc(ctx, *ctx.in.got, off, &sym, 0, R_ABS,
                      ctx.target->symbolicRel);
 }
 
@@ -997,7 +998,8 @@ void RelocScan::processAux(RelExpr expr, RelType type, uint64_t offset,
         ((rel == ctx.target->symbolicRel ||
           (ctx.arg.emachine == EM_AARCH64 && type == R_AARCH64_AUTH_ABS64)) &&
          !sym.isPreemptible)) {
-      addRelativeReloc<true>(ctx, *sec, offset, sym, addend, expr, type, shard);
+      addRelativeReloc<true>(ctx, *sec, offset, &sym, addend, expr, type,
+                             shard);
       return;
     }
     if (rel != 0) {
@@ -1122,6 +1124,34 @@ void RelocScan::processAux(RelExpr expr, RelType type, uint64_t offset,
     diag << "symbol '" << &sym << "'";
   diag << "; recompile with -fPIC";
   printLocation(diag, *sec, sym, offset);
+}
+
+bool RelocTarget::isSection() const {
+  return getSection() || operator->()->isSection();
+}
+
+// Process a relocation that refers to a section, like process() does for a
+// section symbol. Return false for the cases left to process(): a dead
+// section, whose symbol is demoted so that an error is reported, and absolute
+// relocations in PIC that need more than a relative relocation.
+bool RelocScan::processSectionTarget(RelExpr expr, RelType type,
+                                     uint64_t offset, int64_t addend,
+                                     InputSection &target) {
+  InputSection *ts = target.repl();
+  if (!ts->isLive())
+    return false;
+  if (expr == R_ABS && ctx.arg.isPic &&
+      !ctx.target->usesOnlyLowPageBits(type)) {
+    bool canWrite = (sec->flags & SHF_WRITE) ||
+                    !(ctx.arg.zText || isa<EhInputSection>(sec));
+    if (!canWrite || ctx.target->getDynRel(type) != ctx.target->symbolicRel)
+      return false;
+    addRelativeReloc<true>(ctx, *sec, offset, RelocTarget(ts), addend, expr,
+                           type, shard);
+    return true;
+  }
+  sec->addReloc({expr, type, offset, addend, RelocTarget(ts)});
+  return true;
 }
 
 void RelocScan::scanEhSection(EhInputSection &s) {
@@ -1406,7 +1436,8 @@ void elf::postScanRelocations(Ctx &ctx) {
   // handling. They don't need regular PLT.
   for (ELFFileBase *file : ctx.objectFiles)
     for (Symbol *sym : file->getLocalSymbols())
-      fn(*sym);
+      if (sym)
+        fn(*sym);
 
   if (needsTlsIe)
     ctx.hasTlsIe.store(true, std::memory_order_relaxed);
@@ -1927,6 +1958,10 @@ bool ThunkCreator::createThunks(uint32_t pass,
       outputSections, [&](OutputSection *os, InputSectionDescription *isd) {
         for (InputSection *isec : isd->sections)
           for (Relocation &rel : isec->relocs()) {
+            // A relocation that refers to a section is not a branch that may
+            // need a thunk.
+            if (rel.sym.getSection())
+              continue;
             uint64_t src = isec->getVA(rel.offset);
 
             // If we are a relocation to an existing Thunk, check if it is

@@ -14,6 +14,7 @@
 #include "lld/Common/ErrorHandler.h"
 #include "lld/Common/LLVM.h"
 #include "lld/Common/Reproduce.h"
+#include "lld/Common/Utils.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/TinyPtrVector.h"
 #include "llvm/BinaryFormat/Magic.h"
@@ -102,11 +103,20 @@ public:
     return {symbols.get(), numSymbols};
   }
 
-  Symbol &getSymbol(uint32_t symbolIndex) const {
+  // Return the Symbol, or null for a section symbol whose Symbol has not been
+  // created.
+  Symbol *getSymbolOrNull(uint32_t symbolIndex) const {
     assert(fileKind == ObjKind);
     if (symbolIndex >= numSymbols)
       Fatal(ctx) << this << ": invalid symbol index";
-    return *this->symbols[symbolIndex];
+    // createSectionSymbol may set the slot concurrently.
+    return lld::utils::atomicRef(symbols[symbolIndex])
+        .load(std::memory_order_acquire);
+  }
+  Symbol &getSymbol(uint32_t symbolIndex) const {
+    if (Symbol *sym = getSymbolOrNull(symbolIndex))
+      return *sym;
+    return createSectionSymbol(symbolIndex);
   }
 
   template <typename RelT> Symbol &getRelocTargetSym(const RelT &rel) const {
@@ -117,6 +127,21 @@ public:
   // Get filename to use for linker script processing.
   StringRef getNameForScript() const;
 
+  // If symbol i is a section symbol whose Symbol has not been created, return
+  // its section.
+  InputSection *getSectionSymTarget(uint32_t i) const {
+    if (i >= numSymbols ||
+        lld::utils::atomicRef(symbols[i]).load(std::memory_order_acquire))
+      return nullptr;
+    return &getSectionSymSection(i);
+  }
+  // Return the section of a section symbol whose Symbol has not been created.
+  inline InputSection &getSectionSymSection(uint32_t i) const;
+
+protected:
+  Symbol &createSectionSymbol(uint32_t symbolIndex) const;
+
+public:
   // .got2 in the current file. This is used by PPC32 -fPIC/-fPIE to compute
   // offsets in PLT call stubs.
   InputSection *ppc32Got2 = nullptr;
@@ -353,6 +378,11 @@ private:
   // ascending order, to be used by the parallel initializeSections().
   SmallVector<uint32_t, 0> keptGroups;
 };
+
+InputSection &InputFile::getSectionSymSection(uint32_t i) const {
+  auto &file = cast<ObjFile>(*this);
+  return *file.getSections()[file.getELFSyms()[i].st_shndx];
+}
 
 class BitcodeFile : public InputFile {
 public:

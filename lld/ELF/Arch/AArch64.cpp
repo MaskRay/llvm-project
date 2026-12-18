@@ -72,6 +72,7 @@ public:
   AArch64(Ctx &);
   RelExpr getRelExpr(RelType type, const Symbol &s,
                      const uint8_t *loc) const override;
+  RelExpr getSectionRelExpr(RelType type) const override;
   RelType getDynRel(RelType type) const override;
   int64_t getImplicitAddend(const uint8_t *buf, RelType type) const override;
   void writeGotPlt(uint8_t *buf, const Symbol &s) const override;
@@ -187,6 +188,49 @@ bool AArch64::usesOnlyLowPageBits(RelType type) const {
   }
 }
 
+RelExpr AArch64::getSectionRelExpr(RelType type) const {
+  switch (type) {
+  case R_AARCH64_ABS16:
+  case R_AARCH64_ABS32:
+  case R_AARCH64_ABS64:
+  case R_AARCH64_ADD_ABS_LO12_NC:
+  case R_AARCH64_LDST128_ABS_LO12_NC:
+  case R_AARCH64_LDST16_ABS_LO12_NC:
+  case R_AARCH64_LDST32_ABS_LO12_NC:
+  case R_AARCH64_LDST64_ABS_LO12_NC:
+  case R_AARCH64_LDST8_ABS_LO12_NC:
+  case R_AARCH64_MOVW_SABS_G0:
+  case R_AARCH64_MOVW_SABS_G1:
+  case R_AARCH64_MOVW_SABS_G2:
+  case R_AARCH64_MOVW_UABS_G0:
+  case R_AARCH64_MOVW_UABS_G0_NC:
+  case R_AARCH64_MOVW_UABS_G1:
+  case R_AARCH64_MOVW_UABS_G1_NC:
+  case R_AARCH64_MOVW_UABS_G2:
+  case R_AARCH64_MOVW_UABS_G2_NC:
+  case R_AARCH64_MOVW_UABS_G3:
+    return R_ABS;
+  case R_AARCH64_PREL16:
+  case R_AARCH64_PREL32:
+  case R_AARCH64_PREL64:
+  case R_AARCH64_ADR_PREL_LO21:
+  case R_AARCH64_LD_PREL_LO19:
+  case R_AARCH64_MOVW_PREL_G0:
+  case R_AARCH64_MOVW_PREL_G0_NC:
+  case R_AARCH64_MOVW_PREL_G1:
+  case R_AARCH64_MOVW_PREL_G1_NC:
+  case R_AARCH64_MOVW_PREL_G2:
+  case R_AARCH64_MOVW_PREL_G2_NC:
+  case R_AARCH64_MOVW_PREL_G3:
+    return R_PC;
+  case R_AARCH64_ADR_PREL_PG_HI21:
+  case R_AARCH64_ADR_PREL_PG_HI21_NC:
+    return RE_AARCH64_PAGE_PC;
+  default:
+    return R_NONE;
+  }
+}
+
 void AArch64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
                               unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
@@ -195,9 +239,13 @@ void AArch64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
   for (auto it = rels.begin(); it != rels.end(); ++it) {
     const Elf_Rela &rel = *it;
     uint32_t symIdx = rel.getSymbol(false);
-    Symbol &sym = sec.file->getSymbol(symIdx);
     uint64_t offset = rel.r_offset;
     RelType type = rel.getType(false);
+    Symbol *symp = sec.file->getSymbolOrNull(symIdx);
+    if (rs.processSectionTarget(AArch64::getSectionRelExpr(type), type, offset,
+                                rel.r_addend, symIdx, symp))
+      continue;
+    Symbol &sym = symp ? *symp : sec.file->getSymbol(symIdx);
     if (sym.isUndefined() && symIdx != 0 &&
         rs.maybeReportUndefined(cast<Undefined>(sym), offset))
       continue;
@@ -1032,14 +1080,13 @@ bool AArch64Relaxer::tryRelaxAdrpAdd(const Relocation &adrpRel,
   if (adrpDestReg != addDestReg || adrpDestReg != addSrcReg)
     return false;
 
-  Symbol &sym = *adrpRel.sym;
   // Check if the address difference is within 1MiB range.
-  int64_t val = sym.getVA(ctx) - (secAddr + addRel.offset);
+  int64_t val = adrpRel.sym.getVA(ctx) - (secAddr + addRel.offset);
   if (val < -1024 * 1024 || val >= 1024 * 1024)
     return false;
 
   Relocation adrRel = {R_ABS, R_AARCH64_ADR_PREL_LO21, addRel.offset,
-                       /*addend=*/0, &sym};
+                       /*addend=*/0, adrpRel.sym};
   // nop
   write32le(buf + adrpRel.offset, 0xd503201f);
   // adr x_<dest_reg>
@@ -1141,7 +1188,7 @@ bool AArch64Relaxer::tryRelaxAdrpLdr(const Relocation &adrpRel,
 // Tagged symbols have upper address bits that are added by the dynamic loader,
 // and thus need the full 64-bit GOT entry. Do not relax such symbols.
 static bool needsGotForMemtag(const Relocation &rel) {
-  return rel.sym->isTagged() && needsGot(rel.expr);
+  return needsGot(rel.expr) && rel.sym->isTagged();
 }
 
 void AArch64::relocateAlloc(InputSection &sec, uint8_t *buf) const {
@@ -1511,8 +1558,7 @@ void elf::createTaggedSymbols(Ctx &ctx) {
 
     for (Symbol *symbol : file->getSymbols()) {
       // See `addTaggedSymbolReferences` for more details.
-      if (symbol->type != STT_OBJECT ||
-          symbol->binding == STB_LOCAL)
+      if (!symbol || symbol->type != STT_OBJECT || symbol->binding == STB_LOCAL)
         continue;
       auto it = taggedSymbolReferenceCount.find(symbol);
       if (it == taggedSymbolReferenceCount.end()) continue;

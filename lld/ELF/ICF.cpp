@@ -655,7 +655,8 @@ void ICF::run() {
   parallelForEach(ctx.symtab->getSymbols(), fold);
   parallelForEach(ctx.objectFiles, [&](ELFFileBase *file) {
     for (Symbol *sym : file->getLocalSymbols())
-      fold(sym);
+      if (sym)
+        fold(sym);
   });
 
   // InputSectionDescription::sections is populated by processSectionCommands().

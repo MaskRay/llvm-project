@@ -67,6 +67,24 @@ public:
   void processAux(RelExpr expr, RelType type, uint64_t offset, Symbol &sym,
                   int64_t addend) const;
 
+  // If expr is not R_NONE and symbol symIdx, whose Symbol (or null) is sym, is
+  // a local section symbol, try processing the relocation as referring to the
+  // section. The Symbol may have been created on demand, e.g. by ICF.
+  bool processSectionTarget(RelExpr expr, RelType type, uint64_t offset,
+                            int64_t addend, uint32_t symIdx, Symbol *sym) {
+    if (expr == R_NONE)
+      return false;
+    if (!sym)
+      return processSectionTarget(expr, type, offset, addend,
+                                  sec->file->getSectionSymSection(symIdx));
+    auto *d = dyn_cast<Defined>(sym);
+    if (!d || !d->isSection() || !d->isLocal() || !d->section || d->value)
+      return false;
+    return processSectionTarget(expr, type, offset, addend, *d->section);
+  }
+  bool processSectionTarget(RelExpr expr, RelType type, uint64_t offset,
+                            int64_t addend, InputSection &target);
+
   // Process R_PC relocations. These are the most common relocation type, so we
   // inline the isStaticLinkTimeConstant check.
   void processR_PC(RelType type, uint64_t offset, int64_t addend, Symbol &sym) {
@@ -111,7 +129,7 @@ public:
       if (ieExpr == R_GOT && ctx.arg.isPic &&
           !ctx.target->usesOnlyLowPageBits(type))
         ctx.in.relaDyn->addRelativeReloc<true>(ctx.target->relativeRel, *sec,
-                                               offset, sym, addend, type,
+                                               offset, &sym, addend, type,
                                                ieExpr, shard);
       else
         sec->addReloc({ieExpr, type, offset, addend, &sym});

@@ -452,11 +452,14 @@ bool elf::includeInSymtab(Ctx &ctx, const Symbol &b) {
 // - copy eligible symbols to .symTab
 static void demoteAndCopyLocalSymbols(Ctx &ctx) {
   llvm::TimeTraceScope timeScope("Add local symbols");
+  ctx.localSymbolsDemoted = true;
   auto symsVec =
       std::make_unique<SmallVector<Symbol *, 0>[]>(ctx.objectFiles.size());
   parallelForFineGrained(ctx.objectFiles.size(), [&](size_t i) {
     DenseMap<InputSection *, size_t> sectionIndexMap;
     for (Symbol *b : ctx.objectFiles[i]->getLocalSymbols()) {
+      if (!b)
+        continue;
       assert(b->isLocal() && "should have been caught in initializeSymbols()");
       auto *dr = dyn_cast<Defined>(b);
       if (!dr)
@@ -1140,6 +1143,8 @@ static DenseMap<const InputSection *, int> buildSectionOrder(Ctx &ctx) {
   parallelForEachFineGrained(work, [&](auto &pair) {
     auto &[syms, matches] = pair;
     for (Symbol *sym : syms) {
+      if (!sym)
+        continue;
       auto it = symbolOrder.find(CachedHashStringRef(sym->getName()));
       if (it != symbolOrder.end())
         matches.emplace_back(sym, &it->second);
@@ -1690,7 +1695,7 @@ void Writer::finalizeAddressDependentContent() {
 static void fixSymbolsAfterShrinking(Ctx &ctx) {
   for (InputFile *File : ctx.objectFiles) {
     parallelForEach(File->getSymbols(), [&](Symbol *Sym) {
-      auto *def = dyn_cast<Defined>(Sym);
+      auto *def = dyn_cast_or_null<Defined>(Sym);
       if (!def)
         return;
 

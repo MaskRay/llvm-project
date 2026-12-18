@@ -95,7 +95,8 @@ DenseMap<const InputSection *, int> elf::runBalancedPartitioning(
     addSection(*sym);
   for (ELFFileBase *file : ctx.objectFiles)
     for (Symbol *sym : file->getLocalSymbols())
-      addSection(*sym);
+      if (sym)
+        addSection(*sym);
   return orderer.computeOrder(profilePath, compressionSortSpecs,
                               forFunctionCompression, forDataCompression,
                               compressionSortStartupFunctions, verbose,

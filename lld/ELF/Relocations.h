@@ -139,6 +139,10 @@ public:
     return reinterpret_cast<Symbol *>(v);
   }
   Symbol &operator*() const { return *operator->(); }
+  // Return true if this refers to a section or a section symbol.
+  bool isSection() const;
+  // Return the address of the target plus addend.
+  uint64_t getVA(Ctx &ctx, int64_t addend = 0) const;
   const void *getOpaqueValue() const {
     return reinterpret_cast<const void *>(v);
   }

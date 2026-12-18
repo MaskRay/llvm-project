@@ -31,6 +31,7 @@ public:
   void initTargetSpecificSections() override;
   RelExpr getRelExpr(RelType type, const Symbol &s,
                      const uint8_t *loc) const override;
+  RelExpr getSectionRelExpr(RelType type) const override;
   RelType getDynRel(RelType type) const override;
   void writeGotPltHeader(uint8_t *buf) const override;
   void writeGotPlt(uint8_t *buf, const Symbol &s) const override;
@@ -338,13 +339,18 @@ void X86_64::relaxCFIJumpTables() const {
       auto getMovableSection = [&](Relocation &r) -> InputSection * {
         if (r.type != R_X86_64_PC32 && r.type != R_X86_64_PLT32)
           return nullptr;
-        auto *sym = dyn_cast<Defined>(r.sym);
-        if (!sym || sym->isPreemptible || sym->isGnuIFunc() ||
-            sym->value + r.addend != -4ull) // Usual addend for branch targets.
+        InputSection *target = r.sym.getSection();
+        uint64_t value = 0;
+        if (!target) {
+          auto *sym = dyn_cast<Defined>(r.sym);
+          if (!sym || sym->isPreemptible || sym->isGnuIFunc())
+            return nullptr;
+          target = sym->section;
+          value = sym->value;
+        }
+        if (value + r.addend != -4ull || // Usual addend for branch targets.
+            !target || !target->isDirectToOS())
           return nullptr;
-        if (!sym->section || !sym->section->isDirectToOS())
-          return nullptr;
-        auto *target = sym->section;
         return sectionReplacements.count(target) ? nullptr : target;
       };
 
@@ -638,6 +644,25 @@ RelType X86_64::getDynRel(RelType type) const {
   return R_X86_64_NONE;
 }
 
+RelExpr X86_64::getSectionRelExpr(RelType type) const {
+  switch (type) {
+  case R_X86_64_8:
+  case R_X86_64_16:
+  case R_X86_64_32:
+  case R_X86_64_32S:
+  case R_X86_64_64:
+    return R_ABS;
+  case R_X86_64_PC8:
+  case R_X86_64_PC16:
+  case R_X86_64_PC32:
+  case R_X86_64_PC64:
+  case R_X86_64_PLT32:
+    return R_PC;
+  default:
+    return R_NONE;
+  }
+}
+
 void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
                              unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
@@ -646,9 +671,13 @@ void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
   for (auto it = rels.begin(); it != rels.end(); ++it) {
     const Elf_Rela &rel = *it;
     uint32_t symIdx = rel.getSymbol(false);
-    Symbol &sym = sec.file->getSymbol(symIdx);
     uint64_t offset = rel.r_offset;
     RelType type = rel.getType(false);
+    Symbol *symp = sec.file->getSymbolOrNull(symIdx);
+    if (rs.processSectionTarget(X86_64::getSectionRelExpr(type), type, offset,
+                                rel.r_addend, symIdx, symp))
+      continue;
+    Symbol &sym = symp ? *symp : sec.file->getSymbol(symIdx);
     if (sym.isUndefined() && symIdx != 0 &&
         rs.maybeReportUndefined(cast<Undefined>(sym), offset))
       continue;
@@ -1526,7 +1555,7 @@ static std::optional<uint64_t> getControlTransferAddend(InputSection &is,
   // uses them for branches to local symbols which are assembled as referring to
   // the section symbol with the addend equal to the symbol value - 4.
   if (r.type == R_X86_64_PLT32) {
-    if (r.sym->isSection())
+    if (r.sym.isSection())
       return r.addend + 4;
     return 0;
   }
@@ -1559,7 +1588,7 @@ static void redirectControlTransferRelocations(Relocation &r1,
   //
   // The +4 is here to compensate for r2.addend which will likely be -4,
   // but may also be addend-4 in case of a PC32 branch to symbol+addend.
-  if (r1.sym->isSection())
+  if (r1.sym.isSection())
     r1.addend = r2.addend;
   else
     r1.addend += r2.addend + 4;

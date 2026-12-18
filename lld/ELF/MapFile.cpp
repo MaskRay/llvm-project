@@ -56,7 +56,7 @@ static std::vector<Defined *> getSymbols(Ctx &ctx) {
   std::vector<Defined *> v;
   for (ELFFileBase *file : ctx.objectFiles)
     for (Symbol *b : file->getSymbols())
-      if (auto *dr = dyn_cast<Defined>(b))
+      if (auto *dr = dyn_cast_or_null<Defined>(b))
         if (!dr->isSection() && dr->section && dr->section->isLive() &&
             (dr->file == file || dr->hasFlag(NEEDS_COPY) ||
              (isa<SyntheticSection>(dr->section) &&
@@ -236,6 +236,8 @@ static void writeCref(Ctx &ctx, raw_fd_ostream &os) {
   MapVector<Symbol *, SetVector<InputFile *>> map;
   for (ELFFileBase *file : ctx.objectFiles) {
     for (Symbol *sym : file->getSymbols()) {
+      if (!sym)
+        continue;
       if (isa<SharedSymbol>(sym))
         map[sym].insert(file);
       if (auto *d = dyn_cast<Defined>(sym))

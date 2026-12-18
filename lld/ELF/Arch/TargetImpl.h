@@ -45,17 +45,23 @@ inline void applyBranchToBranchOptImpl(
         [&getBranchInfoAtTarget](
             Relocation &r,
             uint64_t addend) -> std::pair<Relocation *, uint64_t> {
-      auto *target = dyn_cast<Defined>(r.sym);
-      // We don't allow preemptible symbols or ifuncs (may go somewhere else),
-      // absolute symbols (runtime behavior unknown), non-executable or writable
-      // memory (ditto) or non-regular sections (no section data).
-      if (!target || target->isPreemptible || target->isGnuIFunc() ||
-          !target->section ||
-          !(target->section->flags & llvm::ELF::SHF_EXECINSTR) ||
-          (target->section->flags & llvm::ELF::SHF_WRITE) ||
-          target->section->kind() != InputSection::Regular)
+      InputSection *sec = r.sym.getSection();
+      if (!sec) {
+        auto *d = dyn_cast<Defined>(r.sym);
+        // We don't allow preemptible symbols or ifuncs (may go somewhere
+        // else) or absolute symbols (runtime behavior unknown).
+        if (!d || d->isPreemptible || d->isGnuIFunc() || !d->section)
+          return {nullptr, 0};
+        sec = d->section;
+        addend += d->value;
+      }
+      // Nor non-executable or writable memory (ditto) or non-regular sections
+      // (no section data).
+      if (!(sec->flags & llvm::ELF::SHF_EXECINSTR) ||
+          (sec->flags & llvm::ELF::SHF_WRITE) ||
+          sec->kind() != InputSection::Regular)
         return {nullptr, 0};
-      return getBranchInfoAtTarget(*target->section, target->value + addend);
+      return getBranchInfoAtTarget(*sec, addend);
     };
     for (InputSection *s : f->getSections()) {
       if (!s || !s->isDirectToOS())

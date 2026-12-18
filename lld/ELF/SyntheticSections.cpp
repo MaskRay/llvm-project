@@ -981,7 +981,7 @@ void MipsGotSection::build() {
                        addend, l.second.repSym});
         else
           ctx.in.relaDyn->addRelativeReloc(
-              ctx.target->relativeRel, *this, offset, *l.second.repSym, addend,
+              ctx.target->relativeRel, *this, offset, l.second.repSym, addend,
               ctx.target->relativeRel, RE_MIPS_OSEC_LOCAL_PAGE);
       }
     }
@@ -995,7 +995,7 @@ void MipsGotSection::build() {
                      p.first.first});
       else
         ctx.in.relaDyn->addRelativeReloc(ctx.target->relativeRel, *this, offset,
-                                         *p.first.first, p.first.second,
+                                         p.first.first, p.first.second,
                                          ctx.target->relativeRel, R_ABS);
     }
   }
@@ -3931,7 +3931,7 @@ void elf::splitSections(Ctx &ctx) {
       d->value = ((uint64_t)(idx + 1) << mergeValueShift) | off;
     };
     for (Symbol *sym : file->getLocalSymbols())
-      if (auto *d = dyn_cast<Defined>(sym))
+      if (auto *d = dyn_cast_or_null<Defined>(sym))
         resolve(d);
     for (Symbol *sym : file->getGlobalSymbols())
       if (auto *d = dyn_cast<Defined>(sym); d && d->file == file)

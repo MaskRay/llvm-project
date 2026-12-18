@@ -105,7 +105,9 @@ void MarkLive<TrackWhyLive>::resolveReloc(InputSection &sec, const RelTy &rel,
     if (!relSec)
       sym = &*rel.sym;
   } else {
-    sym = &sec.file->getRelocTargetSym(rel);
+    relSec = sec.file->getSectionSymTarget(rel.getSymbol(ctx.arg.isMips64EL));
+    if (!relSec)
+      sym = &sec.file->getRelocTargetSym(rel);
   }
   if (sym)
     sym->setFlags(USED);
@@ -342,7 +344,8 @@ void MarkLive<TrackWhyLive>::markSymbol(Symbol *sym, StringRef reason) {
 static void markUsedSymbols(InputSection &sec) {
   SmallVector<Elf_Rela, 0> storage;
   for (const Elf_Rela &rel : sec.relas(storage))
-    sec.file->getRelocTargetSym(rel).setFlags(USED);
+    if (!sec.file->getSectionSymTarget(rel.getSymbol(false)))
+      sec.file->getRelocTargetSym(rel).setFlags(USED);
 }
 
 // This is the main function of the garbage collector.
@@ -466,7 +469,7 @@ template <bool TrackWhyLive> void MarkLive<TrackWhyLive>::run() {
     // unreliable liveness indicators.
     for (ELFFileBase *file : ctx.objectFiles)
       for (Symbol *sym : file->getSymbols())
-        if (sym->isLocal() && sym->isDefined() && !sym->isSection())
+        if (sym && sym->isLocal() && sym->isDefined() && !sym->isSection())
           handleSym(sym);
   }
 }
@@ -506,16 +509,20 @@ void MarkLive<TrackWhyLive>::visit(InputSection &sec,
       stack.push_back(target);
   };
   auto resolveEdge = [&](const Elf_Rela &rel) {
-    Symbol &sym = sec.file->getRelocTargetSym(rel);
-    if (!sym.hasFlag(USED))
-      sym.setFlags(USED);
-    if (auto *d = dyn_cast<Defined>(&sym)) {
-      auto *relSec = d->section;
+    InputSection *relSec = sec.file->getSectionSymTarget(rel.getSymbol(false));
+    Symbol *sym = relSec ? nullptr : &sec.file->getRelocTargetSym(rel);
+    if (sym && !sym->hasFlag(USED))
+      sym->setFlags(USED);
+    // A section symbol without a Symbol refers to relSec at the addend.
+    auto *d = dyn_cast_or_null<Defined>(sym);
+    if (relSec || d) {
+      if (d)
+        relSec = d->section;
       if (!relSec)
         return;
       if (auto *ms = dyn_cast<MergeInputSection>(relSec)) {
-        uint64_t offset = d->value;
-        if (d->isSection()) {
+        uint64_t offset = d ? d->value : 0;
+        if (!d || d->isSection()) {
           offset += getAddend(ctx, sec, rel);
           if (offset >= ms->content().size())
             return;
@@ -528,7 +535,7 @@ void MarkLive<TrackWhyLive>::visit(InputSection &sec,
       mark(relSec);
       return;
     }
-    for (InputSection *csec : cNamedSections.lookup(sym.getName()))
+    for (InputSection *csec : cNamedSections.lookup(sym->getName()))
       mark(csec);
   };
   // Reused across sections to avoid an allocation per section.
