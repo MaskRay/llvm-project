@@ -554,6 +554,21 @@ exit:
   ret void
 }
 
+; A private function has a symbol of its own, which a library call of its name
+; does not reach.
+define private double @exp(double %x) {
+entry:
+  ret double %x
+}
+
+define double @private_exp(double %x) {
+entry:
+  %a = call double @llvm.exp.f64(double %x)
+  %b = call double @exp(double %x)
+  %s = fadd double %a, %b
+  ret double %s
+}
+
 ; IMPORT-LABEL: func @memory {
 ; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
@@ -1297,6 +1312,16 @@ exit:
 ; IMPORT-NEXT: 0: ^loop.0, 0, 1, 2, 3
 ; IMPORT-NEXT: }
 ; IMPORT-NEXT: }
+
+; IMPORT-LABEL: func @exp {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.xmm0, %2:x.rsp):
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit %0, %1, %2
+; IMPORT-NEXT: ^exit(%3:state, %4:x.xmm0, %5:x.rsp):
+; IMPORT-NEXT: }
+
+; REPORT: lindwurm: @private_exp: CALL64pcrel32: two symbols of one name
 
 ; EXPORT-LABEL: name:            memory
 ; EXPORT: bb.0.entry:
@@ -2143,3 +2168,26 @@ exit:
 ; EXPORT: JMP_1 %bb.1
 ; EXPORT: bb.10.exit:
 ; EXPORT-NEXT: RET 0
+
+; EXPORT-LABEL: name:            exp
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: liveins: $xmm0
+; EXPORT: RET 0, implicit $xmm0
+
+; EXPORT-LABEL: name:            private_exp
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: liveins: $xmm0
+; EXPORT: %0:fr64 = COPY $xmm0
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def dead $rsp, implicit-def dead $eflags, implicit-def dead $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $xmm0 = COPY %0
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) &exp, csr_64, implicit $rsp, implicit $ssp, implicit $xmm0, implicit-def $rsp, implicit-def $ssp, implicit-def $xmm0
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def dead $rsp, implicit-def dead $eflags, implicit-def dead $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: %1:fr64 = COPY $xmm0
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def dead $rsp, implicit-def dead $eflags, implicit-def dead $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $xmm0 = COPY %0
+; EXPORT-NEXT: CALL64pcrel32 @exp, csr_64, implicit $rsp, implicit $ssp, implicit $xmm0, implicit-def $rsp, implicit-def $ssp, implicit-def $xmm0
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def dead $rsp, implicit-def dead $eflags, implicit-def dead $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: %2:fr64 = COPY $xmm0
+; EXPORT-NEXT: %3:fr64 = nofpexcept ADDSDrr %1, %2, implicit $mxcsr
+; EXPORT-NEXT: $xmm0 = COPY %3
+; EXPORT-NEXT: RET 0, $xmm0

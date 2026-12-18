@@ -36,6 +36,8 @@
 #include "llvm/IR/Function.h"
 #include "llvm/IR/Module.h"
 #include "llvm/MC/MCDwarf.h"
+#include "llvm/MC/MCSymbol.h"
+#include "llvm/Target/TargetMachine.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
@@ -512,15 +514,20 @@ bool Importer::getSymbol(const MachineInstr &MI, const MachineOperand &MO,
   auto [It, New] = R.Symbols.try_emplace(Address.Symbol, Template);
   if (New)
     return true;
-  // A library call by name, as of a lowered intrinsic, and the global of that
-  // name are one symbol: the export writes the global for both.
+  // A library call by name, as of a lowered intrinsic, and the global whose
+  // symbol has that name are one symbol: the export writes the global for both.
   const MachineOperand &Known = It->second;
-  if (Known.isSymbol() && MO.isGlobal())
-    It->second = Template;
-  else if (Known.getType() != MO.getType()
-               ? !(Known.isGlobal() && MO.isSymbol())
-               : MO.isGlobal() && Known.getGlobal() != MO.getGlobal())
+  const MachineOperand &Global = Known.isGlobal() ? Known : MO;
+  bool OneSymbol =
+      Known.getType() == MO.getType()
+          ? !MO.isGlobal() || Known.getGlobal() == MO.getGlobal()
+          : Global.isGlobal() && (Known.isSymbol() || MO.isSymbol()) &&
+                MF.getTarget().getSymbol(Global.getGlobal())->getName() ==
+                    Address.Symbol;
+  if (!OneSymbol)
     return refuse(MI, "two symbols of one name");
+  if (Known.isSymbol())
+    It->second = Template;
   return true;
 }
 
