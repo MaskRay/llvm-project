@@ -38,7 +38,7 @@ struct Unfolded {
 };
 } // namespace
 
-// A comparison of memory, or an addition or subtraction from memory.
+// A comparison of memory, or arithmetic or logic with an operand in memory.
 static Unfolded unfoldRead(unsigned Opcode, bool &Arithmetic) {
   Arithmetic = false;
 #define X86_LINDWURM_COMPARE(Bits, Load, Imm)                                  \
@@ -78,18 +78,25 @@ static Unfolded unfoldRead(unsigned Opcode, bool &Arithmetic) {
   }
 #undef X86_LINDWURM_COMPARE
   Arithmetic = true;
+#define X86_LINDWURM_ARITHMETIC(Name)                                          \
+  case X86::Name##8rm:                                                         \
+    return {X86::MOVZX32rm8, X86::Name##8rr, 0, false};                        \
+  case X86::Name##16rm:                                                        \
+    return {X86::MOVZX32rm16, X86::Name##16rr, 0, false};                      \
+  case X86::Name##32rm:                                                        \
+    return {X86::MOV32rm, X86::Name##32rr, 0, false};                          \
+  case X86::Name##64rm:                                                        \
+    return {X86::MOV64rm, X86::Name##64rr, 0, false};
   switch (Opcode) {
-  case X86::ADD32rm:
-    return {X86::MOV32rm, X86::ADD32rr, 0, false};
-  case X86::ADD64rm:
-    return {X86::MOV64rm, X86::ADD64rr, 0, false};
-  case X86::SUB32rm:
-    return {X86::MOV32rm, X86::SUB32rr, 0, false};
-  case X86::SUB64rm:
-    return {X86::MOV64rm, X86::SUB64rr, 0, false};
+    X86_LINDWURM_ARITHMETIC(ADD)
+    X86_LINDWURM_ARITHMETIC(SUB)
+    X86_LINDWURM_ARITHMETIC(AND)
+    X86_LINDWURM_ARITHMETIC(OR)
+    X86_LINDWURM_ARITHMETIC(XOR)
   default:
     return {};
   }
+#undef X86_LINDWURM_ARITHMETIC
 }
 
 // An instruction that updates memory. A narrow load zero-extends its
