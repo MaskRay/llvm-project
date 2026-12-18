@@ -143,9 +143,12 @@ void Allocator::assignRegister(RegAllocState &S, Value *V, unsigned Reg) {
   if (Type.Kind == Constraint::RegClass) {
     // A value keeps one register for its whole life.
     assert(Type.Reg == 0 || Type.Reg == Reg);
-    if (Original != V)
+    if (Original != V) {
       keepClass(Type, Original, Reg);
-    Type.Reg = Reg;
+      setRegister(V, Reg);
+    } else {
+      Type.Reg = Reg;
+    }
   } else {
     assert(Type.Kind == Constraint::FixedReg && Type.Reg == Reg);
   }

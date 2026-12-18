@@ -1,0 +1,42 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// A load from an argument slot, read as AH and later as a whole register by
+// a tied operand. The high-byte read narrows it to x.gr64_abcd; after the
+// call the load is repeated in RSI, which the tied result wants, so the
+// repeated load is of x.gr64.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @tied scheduled {
+  ^entry(%0:state, %1:x.rsp):
+    %2:state = g.frame_setup %0:state
+    %3:state, %4:x.gr64 = x.MOVSX64rm16 [stack] %2:state, %2:state
+    %5:x.gr64_norex<sub_32bit> = x.MOVZX32rr8_NOREX %4:x.gr64_abcd<sub_8bit_hi>
+    %6:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %5:x.rdi<sub_32bit>, %2:state
+    %7:state, %8:x.gr64, %9:x.eflags = x.ADD64rm [stack.0] %6:state, %4:x.gr64, %2:state
+    x.RET [0]
+    > ^exit %6, %8, %1
+  ^exit(%10:state, %11:x.rsi, %12:x.rsp):
+  frame {
+    stack: size=2, align=16, incoming=8
+    stack.0: size=8, align=8, incoming=16
+  }
+}
+// ```output
+// func @tied scheduled registers_assigned {
+//   ^entry(%0:state, %1:x.rsp):
+//     %2:state = g.frame_setup %0:state
+//     %3:state, %4:x.gr64_abcd[x.rax] = x.MOVSX64rm16 [stack] %2:state, %2:state
+//     %5:x.gr64_norex<sub_32bit>[x.rdi] = x.MOVZX32rr8_NOREX %4:x.gr64_abcd<sub_8bit_hi>
+//     %6:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %5:x.rdi<sub_32bit>, %2:state
+//     %7:state, %8:x.gr64[x.rsi] = x.MOVSX64rm16 [stack] %2:state, %2:state
+//     %9:state, %10:x.gr64[x.rsi], %11:x.eflags = x.ADD64rm [stack.0] %6:state, %8:x.gr64, %2:state
+//     x.RET [0]
+//     > ^exit %6, %10, %1
+//   ^exit(%12:state, %13:x.rsi, %14:x.rsp):
+//   frame {
+//     stack: size=2, align=16, incoming=8
+//     stack.0: size=8, align=8, incoming=16
+//   }
+// }
+// ```

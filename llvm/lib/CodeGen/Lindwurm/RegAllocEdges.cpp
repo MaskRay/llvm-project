@@ -32,10 +32,10 @@ Value *Allocator::emitRestore(Operation &At, Value *Source, unsigned Reg) {
   return Reloaded;
 }
 
-// Give a value that edge code made the register it is in. It starts in the
-// class of the value it stands for, which the readers of that one may have
-// narrowed; they do not read the new value, so it may be in any register its
-// instruction writes.
+// Give a value that edge code or a restore made the register it is in. It
+// starts in the class of the value it stands for, which the readers of that
+// one may have narrowed; they do not read the new value, so it may be in any
+// register its instruction writes.
 void Allocator::setRegister(Value *V, unsigned Reg) {
   Constraint &Type = V->Type;
   assert(Type.Kind == Constraint::RegClass);
