@@ -10,7 +10,10 @@
 // its own, and register allocation puts the moves of the edge there, so the
 // block has to jump to the join. Moved in front of the branch, they leave the
 // block empty for block layout to forward; the other successor then executes
-// them too, so only blocks that run often enough qualify.
+// them too, so only blocks that run often enough qualify, and only where
+// LLVM's passes behind would leave the jump: they duplicate small joins into
+// the block and merge blocks with the same moves. Nor may the moves widen what
+// shrink-wrapping saves.
 //
 // Liveness is of register units, with a cached transfer per block; a hoist
 // refreshes the transfers of the blocks it changed and solves again the units
@@ -75,6 +78,43 @@ static bool isReadByEdge(const Operation &Op) {
                 [](const Operand &O) { return !O.getOperation(); });
 }
 
+static unsigned countInstructions(const Block &B) {
+  return count_if(B.Operations,
+                  [](const Operation *Op) { return emitsInstruction(*Op); });
+}
+
+// Whether another block of one predecessor jumps to the join of B with the
+// same instructions: branch folding merges the two, so the jump is shared.
+static bool hasTwin(const Block &B) {
+  CSEKey Key, OtherKey;
+  auto IsSame = [&](const Operation *Op, const Operation *Other) {
+    auto SameRegs = [](ArrayRef<Value *> A, ArrayRef<Value *> B) {
+      return equal(A, B, [](const Value *X, const Value *Y) {
+        return X->Type.assignedReg() == Y->Type.assignedReg();
+      });
+    };
+    SmallVector<Value *, 4> Reads, OtherReads;
+    for (const Operand *O : Op->Operands)
+      Reads.push_back(O->get());
+    for (const Operand *O : Other->Operands)
+      OtherReads.push_back(O->get());
+    Key.clear();
+    OtherKey.clear();
+    Key.addOpcodeAndProperties(*Op);
+    OtherKey.addOpcodeAndProperties(*Other);
+    return Key.str() == OtherKey.str() && SameRegs(Reads, OtherReads) &&
+           SameRegs(Op->Results, Other->Results);
+  };
+  for (const BlockEdge *In : B.Outs[0]->Dest->Ins) {
+    const Block &Other = *In->Source;
+    if (&Other != &B && Other.Ins.size() == 1 &&
+        Other.getTerminator()->Name->Shape == ControlFlow::Jump &&
+        equal(B.Operations, Other.Operations, IsSame))
+      return true;
+  }
+  return false;
+}
+
 namespace {
 class EdgeMoveHoisting {
   // A block's backward transfer: Generated | (LiveOut & Preserved).
@@ -85,9 +125,18 @@ class EdgeMoveHoisting {
   MIFunction &F;
   const RegisterTable &Regs;
   ShouldScheduleAdjacent Policy;
+  RegUnits CalleeSaved;
   LoopTree Loops;
   BlockFrequencies Frequencies;
+  DomTree DT;
   double Largest = 0;
+  // By block number: whether the block uses the frame or a callee-saved
+  // register, which shrink-wrapping saves around.
+  std::vector<bool> UsesFrame;
+  // Whether any block does, and where shrink-wrapping saves: null for the
+  // entry, or where it cannot.
+  bool HasFrame = false;
+  Block *Save = nullptr;
   // By block number.
   std::vector<Transfer> Transfers;
   std::vector<RegUnits> LiveIn;
@@ -107,6 +156,9 @@ class EdgeMoveHoisting {
     return Reg ? Regs.getUnits(Reg) : RegUnits();
   }
   double getWeight(const Block &B) const;
+  bool usesFrame(const Block &B) const;
+  void updateSave();
+  bool isTailDuplicated(const Block &J) const;
   void stepBackward(const Operation &Op, RegUnits &Live) const;
   Transfer getTransfer(const Block &B) const;
   void solve(std::deque<Block *> Pending);
@@ -122,8 +174,10 @@ class EdgeMoveHoisting {
   bool hoist(Block &B, SmallVectorImpl<Block *> &Changed);
 
 public:
-  EdgeMoveHoisting(MIFunction &F, ShouldScheduleAdjacent Policy)
-      : F(F), Regs(F.Module->Tgt.getRegisters()), Policy(Policy), Loops(F),
+  EdgeMoveHoisting(MIFunction &F, ShouldScheduleAdjacent Policy,
+                   const RegUnits &CalleeSaved)
+      : F(F), Regs(F.Module->Tgt.getRegisters()), Policy(Policy),
+        CalleeSaved(CalleeSaved), Loops(F),
         Frequencies(Loops, BranchProbabilities(Loops)) {}
   void run();
 };
@@ -138,6 +192,63 @@ double EdgeMoveHoisting::getWeight(const Block &B) const {
   if (Largest > MaxWeight)
     return Frequency * (MaxWeight / Largest);
   return Frequency;
+}
+
+bool EdgeMoveHoisting::usesFrame(const Block &B) const {
+  for (const Operation *Op : B.Operations) {
+    for (const Operand *O : Op->Operands)
+      if (isFrameReady(O->get()) || units(O->get()).intersects(CalleeSaved))
+        return true;
+    for (const Value *R : Op->Results)
+      if (units(R).intersects(CalleeSaved))
+        return true;
+  }
+  return false;
+}
+
+// Shrink-wrapping saves in the nearest common dominator of the blocks that use
+// the frame, where control leaves what that dominates through one block, which
+// restores.
+void EdgeMoveHoisting::updateSave() {
+  Save = nullptr;
+  for (Block *B : F.Blocks)
+    if (UsesFrame[B->Number])
+      Save = Save ? DT.findNearestCommonDominator(Save, B) : B;
+  HasFrame = Save;
+  if (Save == &F.getEntry()) {
+    Save = nullptr;
+    return;
+  }
+  Block *Restore = nullptr;
+  for (Block *B : F.Blocks)
+    if (Save && DT.dominates(Save, B) && any_of(B->successors(), [&](Block *S) {
+          return !DT.dominates(Save, S);
+        })) {
+      if (Restore)
+        Save = nullptr;
+      Restore = B;
+    }
+}
+
+// Whether tail duplication copies J into the blocks that jump to it: LLVM's
+// pass after allocation one of at most two instructions that jumps or returns,
+// block placement one that branches, but neither a loop of one block. A return
+// has the epilogue in front unless shrink-wrapping leaves J out.
+bool EdgeMoveHoisting::isTailDuplicated(const Block &J) const {
+  if (countInstructions(J) > 2 || any_of(J.successors(), [&](const Block *S) {
+        return S == &J || (S->Operations.size() == 1 && S->Outs.size() == 1 &&
+                           S->Outs[0]->Dest == &J);
+      }))
+    return false;
+  switch (J.getTerminator()->Name->Shape) {
+  case ControlFlow::Jump:
+  case ControlFlow::Conditional:
+    return true;
+  case ControlFlow::Exit:
+    return !HasFrame || (Save && !DT.dominates(Save, &J));
+  default:
+    return false;
+  }
 }
 
 // Writes kill, clobbers too, before reads add: tied sources and call
@@ -415,6 +526,11 @@ bool EdgeMoveHoisting::hoist(Block &B, SmallVectorImpl<Block *> &Changed) {
   // with the branch.
   if (&Before == &Branch && Policy && endsFusedPair(*P, Branch))
     return false;
+  // Keep B where LLVM's passes remove its jump anyway, or where the moves would
+  // widen the saves of shrink-wrapping.
+  if (isTailDuplicated(*B.Outs[0]->Dest) || hasTwin(B) ||
+      (Written.intersects(CalleeSaved) && Save && !DT.dominates(Save, P)))
+    return false;
 
   for (Operation *Op : Moves) {
     for (Operand *O : Op->Operands)
@@ -441,10 +557,15 @@ void EdgeMoveHoisting::run() {
     if (std::isfinite(Frequency))
       Largest = std::max(Largest, Frequency);
   }
+  computeDominatorTree(DT, F);
   Transfers.resize(F.getNumBlockNumbers());
   LiveIn.resize(F.getNumBlockNumbers());
-  for (Block *B : F.Blocks)
+  UsesFrame.resize(F.getNumBlockNumbers());
+  for (Block *B : F.Blocks) {
     Transfers[B->Number] = getTransfer(*B);
+    UsesFrame[B->Number] = usesFrame(*B);
+  }
+  updateSave();
   solve(std::deque<Block *>(F.Blocks.rbegin(), F.Blocks.rend()));
 
   for (Block *B : F.Blocks) {
@@ -472,8 +593,15 @@ void EdgeMoveHoisting::run() {
     Changed.clear();
     if (!hoist(*Candidates[Index], Changed))
       continue;
-    for (Block *B : Changed)
+    bool FrameMoved = false;
+    for (Block *B : Changed) {
+      bool Uses = usesFrame(*B);
+      FrameMoved |= Uses != UsesFrame[B->Number];
+      UsesFrame[B->Number] = Uses;
       touch(*B);
+    }
+    if (FrameMoved)
+      updateSave();
     Dirty.clear();
     refresh(Changed, Dirty);
     for (Block *B : Dirty)
@@ -481,6 +609,7 @@ void EdgeMoveHoisting::run() {
   }
 }
 
-void lindwurm::hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy) {
-  EdgeMoveHoisting(F, Policy).run();
+void lindwurm::hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy,
+                              const RegUnits &CalleeSaved) {
+  EdgeMoveHoisting(F, Policy, CalleeSaved).run();
 }

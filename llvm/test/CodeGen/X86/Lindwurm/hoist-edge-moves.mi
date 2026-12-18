@@ -3,6 +3,8 @@ target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
 g = import generic
 x = import x86
+// Each join has two nops in front of its return, too many for tail duplication
+// to copy it into the edge blocks, which would leave them nothing to save.
 // ^constant would overwrite RCX, which ^copy reads. Once the copy is in front
 // of the comparison, the constant goes there too, behind it. The state join
 // between the comparison and the branch emits nothing.
@@ -23,9 +25,13 @@ func @front_of_compare scheduled registers_assigned {
     > ^right %cs, %x
   ^left(%ls:state, %l:x.gr64[x.rcx]):
     %m:x.gr64[x.rax] = x.MOV64rr %l:x.gr64
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %ls, %m
   ^right(%rs:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %rs, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -48,9 +54,13 @@ func @front_of_compare scheduled registers_assigned {
 //     > ^right %cs, %x
 //   ^left(%ls:state, %l:x.gr64[x.rcx]):
 //     %m:x.gr64[x.rax] = x.MOV64rr %l:x.gr64
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %ls, %m
 //   ^right(%rs:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %rs, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -74,6 +84,8 @@ func @argument_and_twin scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %d
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -94,6 +106,8 @@ func @argument_and_twin scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %d
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -118,6 +132,8 @@ func @overwritten_twin scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %d
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -140,6 +156,8 @@ func @overwritten_twin scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %d
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -164,6 +182,8 @@ func @written_before_twin scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %d
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -187,6 +207,8 @@ func @written_before_twin scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %d
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -209,6 +231,8 @@ func @behind_compare scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %z
   ^join(%js:state, %r:x.vr128[x.xmm0]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.xmm0):
@@ -229,6 +253,8 @@ func @behind_compare scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %z
 //   ^join(%js:state, %r:x.vr128[x.xmm0]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.xmm0):
@@ -251,6 +277,8 @@ func @fused_operand scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rdi):
@@ -271,6 +299,8 @@ func @fused_operand scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rdi):
@@ -293,6 +323,8 @@ func @unfused_operand scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rdi):
@@ -314,6 +346,8 @@ func @unfused_operand scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rdi):
@@ -336,6 +370,8 @@ func @fused_result scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rcx]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rcx):
@@ -356,6 +392,8 @@ func @fused_result scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rcx]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rcx):
@@ -379,6 +417,8 @@ func @dead_result scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rdx]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rdx):
@@ -400,6 +440,8 @@ func @dead_result scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rdx]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rdx):
@@ -423,6 +465,8 @@ func @apart scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -444,6 +488,8 @@ func @apart scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -465,6 +511,8 @@ func @rare scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -485,6 +533,8 @@ func @rare scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -506,6 +556,8 @@ func @often_enough scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -526,6 +578,8 @@ func @often_enough scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -549,6 +603,8 @@ func @live_into_other scheduled registers_assigned {
     x.JMP_1
     > ^join %ns, %v
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -571,6 +627,8 @@ func @live_into_other scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %ns, %v
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -591,6 +649,8 @@ func @passed_on_other_edge scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %o
   ^join(%js:state, %r:x.gr64[x.rsi]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rsi):
@@ -610,6 +670,8 @@ func @passed_on_other_edge scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %o
 //   ^join(%js:state, %r:x.gr64[x.rsi]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rsi):
@@ -651,6 +713,8 @@ func @unmovable scheduled registers_assigned {
     x.JMP_1
     > ^join %as, %n
   ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -689,6 +753,8 @@ func @unmovable scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %as, %n
 //   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):
@@ -711,6 +777,8 @@ func @arbitrary scheduled registers_assigned {
     x.JMP_1
     > ^join %os, %k, %a
   ^join(%js:state, %r:x.gr64[x.rax], %q:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
     x.RET64
     > ^exit %js, %r
   ^exit(%xs:state, %xr:x.rax):
@@ -732,6 +800,8 @@ func @arbitrary scheduled registers_assigned {
 //     x.JMP_1
 //     > ^join %os, %k, %a
 //   ^join(%js:state, %r:x.gr64[x.rax], %q:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
 //     x.RET64
 //     > ^exit %js, %r
 //   ^exit(%xs:state, %xr:x.rax):

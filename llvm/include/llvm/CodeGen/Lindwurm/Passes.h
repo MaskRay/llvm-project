@@ -240,8 +240,11 @@ void hoistFlagProducers(MIFunction &F, ArrayRef<MCPhysReg> Registers,
 // they read and write registers only, write none that the branch or the other
 // successor needs, and the block runs at least a third as often as the other
 // successor. Moves that cannot precede the producer of the flags stay out of
-// its pair with the branch, if Policy wants them adjacent.
-void hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy);
+// its pair with the branch, if Policy wants them adjacent. A block stays where
+// LLVM's passes behind would remove its jump anyway, or where the moves would
+// widen what shrink-wrapping saves of CalleeSaved.
+void hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy,
+                    const RegUnits &CalleeSaved);
 
 // Abort unless no write of one of Registers falls into the live range of one
 // of its values, and no value lives into another block but as AcrossEdges

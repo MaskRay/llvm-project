@@ -233,10 +233,17 @@ void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
   auto Fuses = [&](const Operation &First, const Operation &Second) {
     return fuses(*STI, First, Second);
   };
-  hoistEdgeMoves(F, STI->hasFeature(X86::TuningBranchFusion) ||
-                            STI->hasFeature(X86::TuningMacroFusion)
-                        ? ShouldScheduleAdjacent(Fuses)
-                        : nullptr);
+  // Those of the C calling convention.
+  RegUnits CalleeSaved;
+  for (unsigned Reg :
+       {X86::RBX, X86::RBP, X86::R12, X86::R13, X86::R14, X86::R15})
+    CalleeSaved |= Tgt.getRegisters().getUnits(Reg);
+  hoistEdgeMoves(F,
+                 STI->hasFeature(X86::TuningBranchFusion) ||
+                         STI->hasFeature(X86::TuningMacroFusion)
+                     ? ShouldScheduleAdjacent(Fuses)
+                     : nullptr,
+                 CalleeSaved);
 }
 
 std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
