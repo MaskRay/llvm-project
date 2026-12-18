@@ -578,16 +578,25 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
     Units |= CarriedAhead.MayClobber;
     // A tied result is defined in the register of the operand it overwrites,
     // so where that operand dies, the register has to survive its life too.
+    // Across a clobber the operand is copied anyway.
+    ArrayRef<Operation *> Operations = Definition->Parent->Operations;
+    auto &Positions = Cursor.getFlow().Positions;
+    unsigned Index = indexOf(*Definition);
     for (Value *Result = V; Result->Type.TiedTo >= 0;) {
-      Operation &Op = *Result->getDefiningOperation();
+      Operation &Op = *Operations[Index];
       Value *Source = Op.Operands[Result->Type.TiedTo]->get();
       Operation *SourceDefinition = Source->getDefiningOperation();
+      auto At = Positions.find(&Op);
       if (!SourceDefinition || SourceDefinition->Parent != Op.Parent ||
-          any_of(Source->uses(), [&](Operand &Use) {
-            Operation *Reader = Use.getOperation();
-            return !Reader || Reader->Parent != Op.Parent ||
-                   indexOf(*Reader) > indexOf(Op);
+          At == Positions.end() || any_of(Source->uses(), [&](Operand &Use) {
+            auto ReadAt = Positions.find(Use.getOperation());
+            return ReadAt == Positions.end() || ReadAt->second > At->second;
           }))
+        break;
+      while (Operations[--Index] != SourceDefinition &&
+             !Operations[Index]->hasTrait(Trait::Clobbers))
+        ;
+      if (Operations[Index] != SourceDefinition)
         break;
       FlowCursor SourceCursor = cursor(*Op.Parent);
       SourceCursor.move(*SourceDefinition);
@@ -720,10 +729,14 @@ Allocator::headerRegisters(Value *Argument) {
 
 // The known registers that the value of a join feeds on back edges: the
 // header has chosen a location, and the join should keep the value there.
-// With Depth, also those of the arguments it is passed to in blocks not
-// allocated yet, Depth blocks on.
+// With Onward, also those of the arguments it is passed to in blocks not
+// allocated yet.
 SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
-                                                               unsigned Depth) {
+                                                               bool Onward) {
+  unsigned Stamp = EntryStates.size() + 1;
+  auto *Cached = Onward ? &OnwardPreferences[Argument] : nullptr;
+  if (Cached && Cached->first == Stamp)
+    return Cached->second;
   SmallVector<FlowHint, 2> Hints;
   Block &B = *cast<Block>(Argument->Owner);
   Loop *L = getLoop(B);
@@ -737,16 +750,17 @@ SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
   for (auto &[Reg, Weight] : headerRegisters(Argument))
     if (!joinRegisterConflicts(Argument, Reg))
       Hints.push_back({Reg, 0, Weight});
-  if (Depth == 0)
+  if (!Onward)
     return Hints;
   for (Operand &Use : Argument->uses()) {
     BlockEdge *Edge = Use.getEdge();
     if (!Edge || Edge->Dest == &B || entryState(*Edge->Dest))
       continue;
-    for (const FlowHint &Hint : allocatedHeaderPreferences(
-             Edge->Dest->Arguments[Use.Number], Depth - 1))
+    for (const FlowHint &Hint :
+         allocatedHeaderPreferences(Edge->Dest->Arguments[Use.Number]))
       Hints.push_back({Hint.Reg, 0, std::min(edgeWeight(*Edge), Hint.Weight)});
   }
+  *Cached = {Stamp, Hints};
   return Hints;
 }
 

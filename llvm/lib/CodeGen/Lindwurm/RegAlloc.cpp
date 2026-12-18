@@ -290,10 +290,11 @@ std::pair<unsigned, double> Allocator::desire(RegAllocState &S, Value *Result) {
     } else if (!Boundary && !TargetReg && Edge->Dest->Ins.size() > 1 &&
                TargetValue->Type.Kind == Constraint::RegClass) {
       // The home of a join is not known until its first arm is allocated; the
-      // loop header behind it, or behind the two blocks after it, guides the
-      // definitions before that.
+      // loop header behind it, or behind the block it passes the value on
+      // to, guides the definitions before that.
       FlowSummary TargetAhead = cursor(*Edge->Dest).lookahead(*TargetValue);
-      for (const FlowHint &Hint : allocatedHeaderPreferences(TargetValue, 2)) {
+      for (const FlowHint &Hint :
+           allocatedHeaderPreferences(TargetValue, true)) {
         if (Regs.contains(C.Class, Hint.Reg) &&
             !clobbered(TargetAhead.MayClobber, Hint.Reg)) {
           EdgeVotes[Hint.Reg] += std::min(edgeWeight(*Edge), Hint.Weight);

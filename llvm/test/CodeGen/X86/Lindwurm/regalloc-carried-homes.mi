@@ -110,6 +110,61 @@ func @seed_kept scheduled {
 //   ^exit(%26:state, %27:x.rsp):
 // }
 // ```
+// @seed_call: the sum lives across a call, which copies it anyway, so the
+// argument stays in RCX, where SHL64rCL reads it.
+func @seed_call scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:state, %5:x.gr64 = x.MOV64rm [(#1)] %0:state, %1:x.gr64
+    x.JMP_1
+    > ^loop %4, %5, %2
+  ^loop(%6:state, %7:x.gr64, %8:x.gr64):
+    %9:x.gr64, %10:x.eflags = x.SHL64rCL %7:x.rcx<sub_8bit>, %1:x.gr64
+    %11:x.gr64, %12:x.eflags = x.ADD64rr %9:x.gr64, %7:x.gr64
+    %13:state, %14:x.rax = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %6:state, %1:x.rdi, %3:x.rsp
+    %16:x.gr64, %17:x.eflags = x.SUB64rr %11:x.gr64, %14:x.gr64
+    %18:x.gr64, %19:x.eflags = x.DEC64r %8:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %19:x.eflags
+    > ^latch
+    > ^done %13
+  ^latch:
+    x.JMP_1
+    > ^loop %13, %16, %18
+  ^done(%20:state):
+    %21:state = x.MOV64mr [(#2)] %20:state, %1:x.gr64, %16:x.gr64
+    x.RET [0]
+    > ^exit %21, %3
+  ^exit(%22:state, %23:x.rsp):
+}
+// ```output
+// func @seed_call scheduled registers_assigned {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:state, %5:x.gr64[x.rcx] = x.MOV64rm [(#1)] %0:state, %1:x.gr64
+//     %6:x.gr64[x.r14] = x.MOV64rr %2:x.gr64
+//     %7:x.gr64[x.rbx] = x.MOV64rr %1:x.gr64
+//     x.JMP_1
+//     > ^loop %4, %5, %6, %7
+//   ^loop(%8:state, %9:x.gr64[x.rcx], %10:x.gr64[x.r14], %11:x.gr64[x.rbx]):
+//     %12:x.gr64[x.r15] = x.MOV64rr %11:x.gr64
+//     %13:x.gr64[x.r15], %14:x.eflags = x.SHL64rCL %9:x.rcx<sub_8bit>, %12:x.gr64
+//     %15:x.gr64[x.r15], %16:x.eflags = x.ADD64rr %13:x.gr64, %9:x.gr64
+//     %17:x.gr64[x.rdi] = x.MOV64rr %11:x.gr64
+//     %18:state, %19:x.rax = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %8:state, %17:x.rdi, %3:x.rsp
+//     %20:x.gr64[x.rcx] = x.MOV64rr %15:x.gr64
+//     %21:x.gr64[x.rcx], %22:x.eflags = x.SUB64rr %20:x.gr64, %19:x.gr64
+//     %23:x.gr64[x.r14], %24:x.eflags = x.DEC64r %10:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %24:x.eflags
+//     > ^latch
+//     > ^done %18
+//   ^latch:
+//     x.JMP_1
+//     > ^loop %18, %21, %23, %11
+//   ^done(%25:state):
+//     %26:state = x.MOV64mr [(#2)] %25:state, %11:x.gr64, %21:x.gr64
+//     x.RET [0]
+//     > ^exit %26, %3
+//   ^exit(%27:state, %28:x.rsp):
+// }
+// ```
 // @decode: the CMOV result reaches the back edge through the inner loop,
 // which carries it unchanged, and the join behind it: it is defined in the
 // register of the outer header argument.
@@ -320,6 +375,134 @@ func @decode_varying scheduled {
 //     x.RET [0]
 //     > ^exit %43, %4
 //   ^exit(%44:state, %45:x.rsp):
+// }
+// ```
+// @decode_cold: ^miss, the way on to ^latch, is cold, so its vote for RDX
+// loses to the call behind ^hit that wants it in RDI.
+func @decode_cold scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+    %5:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^outer %0, %5, %2, %5
+  ^outer(%6:state, %7:x.gr64, %8:x.gr64, %9:x.gr64):
+    %10:state, %11:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1,#2)] %6:state, %1:x.gr64, %8:x.gr64
+    %12:x.eflags = x.TEST32rr %8:x.gr64<sub_32bit>, %11:x.gr64<sub_32bit>
+    %13:x.gr64 = x.LEA64r [2(#0,#1)] %7:x.gr64, %7:x.gr64
+    %14:x.gr64 = x.LEA64r [1(#0,#1)] %7:x.gr64, %7:x.gr64
+    %15:x.gr64 = x.CMOV64rr [$x.equal] %12:x.eflags, %13:x.gr64, %14:x.gr64
+    x.JMP_1
+    > ^search %10, %9
+  ^search(%16:state, %17:x.gr64):
+    %18:x.gr64, %19:x.eflags = x.INC64r %17:x.gr64
+    %20:state, %21:x.eflags = x.CMP64mr [(#2,#3,8)] %16:state, %15:x.gr64, %2:x.gr64, %18:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %21:x.eflags
+    > ^again
+    > ^found %20
+  ^again:
+    x.JMP_1
+    > ^search %20, %18
+  ^found(%22:state):
+    x.JCC_1 [$x.not_equal, probabilities=(0x04000000, 0x7c000000)] %21:x.eflags
+    > ^miss
+    > ^hit %22
+  ^miss:
+    x.JMP_1
+    > ^latch %22, %15, %18
+  ^hit(%23:state):
+    %24:state = x.MOV64mr [(#2)] %23:state, %3:x.gr64, %18:x.gr64
+    %25:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %35:x.eflags = x.TEST64rr %18:x.gr64, %18:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %35:x.eflags
+    > ^plain
+    > ^shift %24
+  ^plain:
+    x.JMP_1
+    > ^latch %24, %25, %5
+  ^shift(%36:state):
+    %39:state, %37:x.rax = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %36:state, %15:x.rdi, %4:x.rsp
+    x.JMP_1
+    > ^latch %39, %25, %5
+  ^latch(%26:state, %27:x.gr64, %28:x.gr64):
+    %29:x.gr64, %30:x.eflags = x.INC64r %8:x.gr64
+    %31:x.eflags = x.CMP64ri32 [1000] %29:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %31:x.eflags
+    > ^back
+    > ^done %26
+  ^back:
+    x.JMP_1
+    > ^outer %26, %27, %29, %28
+  ^done(%32:state):
+    x.RET [0]
+    > ^exit %32, %4
+  ^exit(%33:state, %34:x.rsp):
+}
+// ```output
+// func @decode_cold scheduled registers_assigned {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+//     %5:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     %6:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [0]
+//     %7:x.gr64[x.rbx] = x.MOV64rr %2:x.gr64
+//     %8:x.gr64[x.r15] = x.MOV64rr %2:x.gr64
+//     %9:x.gr64[x.r14] = x.MOV64rr %1:x.gr64
+//     %10:x.gr64[x.r12] = x.MOV64rr %3:x.gr64
+//     x.JMP_1
+//     > ^outer %0, %6, %7, %5, %8, %9, %10
+//   ^outer(%11:state, %12:x.gr64[x.rcx], %13:x.gr64[x.rbx], %14:x.gr64[x.rax], %15:x.gr64[x.r15], %16:x.gr64[x.r14], %17:x.gr64[x.r12]):
+//     %18:state, %19:x.gr64<sub_32bit>[x.rdx] = x.MOVZX32rm8 [(#1,#2)] %11:state, %16:x.gr64, %13:x.gr64
+//     %20:x.eflags = x.TEST32rr %13:x.gr64<sub_32bit>, %19:x.gr64<sub_32bit>
+//     %21:x.gr64[x.rdi] = x.LEA64r [2(#0,#1)] %12:x.gr64, %12:x.gr64
+//     %22:x.gr64[x.rcx] = x.LEA64r [1(#0,#1)] %12:x.gr64, %12:x.gr64
+//     %23:x.gr64[x.rcx] = x.CMOV64rr [$x.not_equal] %20:x.eflags, %22:x.gr64, %21:x.gr64
+//     %24:x.gr64[x.rdi] = x.MOV64rr %23:x.gr64
+//     x.JMP_1
+//     > ^search %18, %14, %24
+//   ^search(%25:state, %26:x.gr64[x.rax], %27:x.gr64[x.rdi]):
+//     %28:x.gr64[x.rax], %29:x.eflags = x.INC64r %26:x.gr64
+//     %30:state, %31:x.eflags = x.CMP64mr [(#2,#3,8)] %25:state, %27:x.gr64, %15:x.gr64, %28:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %31:x.eflags
+//     > ^again
+//     > ^found %30
+//   ^again:
+//     x.JMP_1
+//     > ^search %30, %28, %27
+//   ^found(%32:state):
+//     x.JCC_1 [$x.not_equal, probabilities=(0x04000000, 0x7c000000)] %31:x.eflags
+//     > ^miss
+//     > ^hit %32
+//   ^miss:
+//     %33:x.gr64[x.rcx] = x.MOV64rr %27:x.gr64
+//     x.JMP_1
+//     > ^latch %32, %33, %28
+//   ^hit(%34:state):
+//     %35:state = x.MOV64mr [(#2)] %34:state, %17:x.gr64, %28:x.gr64
+//     %36:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [0]
+//     %37:x.eflags = x.TEST64rr %28:x.gr64, %28:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %37:x.eflags
+//     > ^plain
+//     > ^shift %35
+//   ^plain:
+//     %38:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^latch %35, %36, %38
+//   ^shift(%39:state):
+//     %40:state, %41:x.rax = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %39:state, %27:x.rdi, %4:x.rsp
+//     %42:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [0]
+//     %43:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^latch %40, %42, %43
+//   ^latch(%44:state, %45:x.gr64[x.rcx], %46:x.gr64[x.rax]):
+//     %47:x.gr64[x.rbx], %48:x.eflags = x.INC64r %13:x.gr64
+//     %49:x.eflags = x.CMP64ri32 [1000] %47:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %49:x.eflags
+//     > ^back
+//     > ^done %44
+//   ^back:
+//     x.JMP_1
+//     > ^outer %44, %45, %47, %46, %15, %16, %17
+//   ^done(%50:state):
+//     x.RET [0]
+//     > ^exit %50, %4
+//   ^exit(%51:state, %52:x.rsp):
 // }
 // ```
 // @sift: of the two arms of ^pick, the one that brings the argument of

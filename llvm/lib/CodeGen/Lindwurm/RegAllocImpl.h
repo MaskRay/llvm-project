@@ -182,6 +182,10 @@ struct Allocator {
   // exit states they were computed from.
   DenseMap<Block *, std::pair<unsigned, DenseMap<Value *, RegUnits>>>
       JoinClaims;
+  // allocatedHeaderPreferences() with Onward, per argument, and the number of
+  // entry states it was computed from.
+  DenseMap<Value *, std::pair<unsigned, SmallVector<FlowHint, 2>>>
+      OnwardPreferences;
   // What feeds a block argument that went to memory, per edge.
   MapVector<BlockEdge *, std::vector<Transfer>> PendingTransfers;
   std::vector<Value *> DemotedArguments;
@@ -487,7 +491,7 @@ struct Allocator {
   bool isBackEdge(BlockEdge &Edge);
   SmallVector<std::pair<unsigned, double>, 2> headerRegisters(Value *Argument);
   SmallVector<FlowHint, 2> allocatedHeaderPreferences(Value *Argument,
-                                                      unsigned Depth = 0);
+                                                      bool Onward = false);
   unsigned argumentRegister(Block &B, Value *Argument,
                             const RegUnits &AssignedUnits,
                             ArrayRef<Block *> Allocated,
