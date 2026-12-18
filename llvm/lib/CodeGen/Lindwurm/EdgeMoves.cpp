@@ -212,7 +212,7 @@ bool EdgeMoveHoisting::usesFrame(const Block &B) const {
 void EdgeMoveHoisting::updateSave() {
   Save = nullptr;
   for (Block *B : F.Blocks)
-    if (UsesFrame[B->Number])
+    if (UsesFrame[B->Number] && DT.getNode(B))
       Save = Save ? DT.findNearestCommonDominator(Save, B) : B;
   HasFrame = Save;
   if (Save == &F.getEntry()) {
@@ -221,9 +221,9 @@ void EdgeMoveHoisting::updateSave() {
   }
   Block *Restore = nullptr;
   for (Block *B : F.Blocks)
-    if (Save && DT.dominates(Save, B) && any_of(B->successors(), [&](Block *S) {
-          return !DT.dominates(Save, S);
-        })) {
+    if (Save && DT.getNode(B) && DT.dominates(Save, B) &&
+        any_of(B->successors(),
+               [&](Block *S) { return !DT.dominates(Save, S); })) {
       if (Restore)
         Save = nullptr;
       Restore = B;
@@ -232,8 +232,9 @@ void EdgeMoveHoisting::updateSave() {
 
 // Whether tail duplication copies J into the blocks that jump to it: LLVM's
 // pass after allocation one of at most two instructions that jumps or returns,
-// block placement one that branches, but neither a loop of one block. A return
-// has the epilogue in front unless shrink-wrapping leaves J out.
+// block placement one that branches, but neither a loop of one block. A jump
+// to the next block is deleted, and a block that falls through is not copied.
+// A return has the epilogue in front unless shrink-wrapping leaves J out.
 bool EdgeMoveHoisting::isTailDuplicated(const Block &J) const {
   if (countInstructions(J) > 2 || any_of(J.successors(), [&](const Block *S) {
         return S == &J || (S->Operations.size() == 1 && S->Outs.size() == 1 &&
@@ -241,7 +242,10 @@ bool EdgeMoveHoisting::isTailDuplicated(const Block &J) const {
       }))
     return false;
   switch (J.getTerminator()->Name->Shape) {
-  case ControlFlow::Jump:
+  case ControlFlow::Jump: {
+    auto Next = std::next(find(F.Blocks, &J));
+    return Next == F.Blocks.end() || *Next != J.Outs[0]->Dest;
+  }
   case ControlFlow::Conditional:
     return true;
   case ControlFlow::Exit:
