@@ -337,7 +337,7 @@ Block &lindwurm::splitEdge(MIFunction &F, BlockEdge &Edge) {
   New.Ins.push_back(F.Alloc, Replacement);
   Edge.Source = &New;
   New.Outs.push_back(F.Alloc, &Edge);
-  F.Blocks.insert(find(F.Blocks, &Source) + 1, &New);
+  F.Blocks.insert(find(reverse(F.Blocks), &Source).base(), &New);
 
   // It is read on the edge alone and stays uncommitted in the block of its
   // reader.

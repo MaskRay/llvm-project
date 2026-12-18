@@ -38,7 +38,7 @@ class Reconstruction {
   std::deque<Value *> Pending, Trivial;
   // Per argument made, the values its edges pass other than itself, with the
   // number of edges passing each.
-  MapVector<Value *, SmallDenseMap<Value *, unsigned, 2>> Incoming;
+  DenseMap<Value *, SmallDenseMap<Value *, unsigned, 2>> Incoming;
   // Per value, the arguments its uses on edges feed, with the number of
   // such uses, in the order of the first of them.
   DenseMap<Value *, MapVector<Value *, unsigned>> Feeds;

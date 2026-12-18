@@ -748,7 +748,10 @@ bool Exporter::exportBlock(const Block &B) {
 bool Exporter::placeUndefReads(ArrayRef<MachineBasicBlock *> New) {
   const TargetRegisterInfo &TRI = *MF.getSubtarget().getRegisterInfo();
   const MachineRegisterInfo &MRI = MF.getRegInfo();
-  fullyRecomputeLiveIns(New);
+  // Last block first: a round carries liveness back across every edge to a
+  // later block, where the order of New moves it one block a round.
+  SmallVector<MachineBasicBlock *, 16> Reversed(reverse(New));
+  fullyRecomputeLiveIns(Reversed);
   LiveRegUnits Live(TRI);
   for (MachineBasicBlock *NewMBB : New) {
     Live.init(TRI);

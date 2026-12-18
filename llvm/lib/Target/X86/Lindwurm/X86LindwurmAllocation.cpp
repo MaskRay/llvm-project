@@ -58,16 +58,23 @@ FunctionPass *llvm::createX86LindwurmAllocationLegacyPass() {
 // Give each edge that leaves a block with several successors and enters one
 // with several predecessors a block of its own, for the moves of the edge.
 static void splitCriticalEdges(MIFunction &F, const X86Target &Tgt) {
-  SmallVector<BlockEdge *, 8> Critical;
-  for (Block *B : F.Blocks)
-    if (B->Outs.size() > 1)
-      for (BlockEdge *Edge : B->Outs)
-        if (Edge->Dest->Ins.size() > 1)
-          Critical.push_back(Edge);
-  for (BlockEdge *Edge : Critical) {
-    Block &New = splitEdge(F, *Edge);
-    Operation &Jump = F.createOperation(*Tgt.getOperation(X86::JMP_1));
-    insertAtEnd(New, Jump);
+  // Refilled block by block, so that the blocks of a source's edges go in at
+  // the end of the list.
+  std::vector<Block *> Blocks = std::move(F.Blocks);
+  F.Blocks.clear();
+  for (Block *B : Blocks) {
+    F.Blocks.push_back(B);
+    if (B->Outs.size() <= 1)
+      continue;
+    SmallVector<BlockEdge *, 8> Critical;
+    for (BlockEdge *Edge : B->Outs)
+      if (Edge->Dest->Ins.size() > 1)
+        Critical.push_back(Edge);
+    for (BlockEdge *Edge : Critical) {
+      Block &New = splitEdge(F, *Edge);
+      Operation &Jump = F.createOperation(*Tgt.getOperation(X86::JMP_1));
+      insertAtEnd(New, Jump);
+    }
   }
 }
 

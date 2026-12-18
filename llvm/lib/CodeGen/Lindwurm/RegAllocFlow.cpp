@@ -16,7 +16,7 @@
 #include "llvm/CodeGen/Lindwurm/RegAlloc.h"
 #include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
-#include <deque>
+#include <queue>
 
 using namespace llvm;
 using namespace llvm::lindwurm;
@@ -138,9 +138,12 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
   for (Block *B : F.Blocks)
     collectEvents(*B, Live);
 
-  // A backward analysis: successors before predecessors on the first sweep,
-  // whatever the order of the blocks, and blocks nothing reaches as well.
-  std::deque<Block *> Worklist;
+  // A backward analysis: successors before predecessors, whatever the order of
+  // the blocks, and blocks nothing reaches as well. The pending block first in
+  // that order goes next, so that a loop settles before the blocks in front of
+  // it are looked at again.
+  std::vector<Block *> Order;
+  DenseMap<const Block *, unsigned> Index;
   DenseSet<const Block *> Seen, Pending;
   for (Block *Root : F.Blocks) {
     if (Seen.count(Root))
@@ -152,7 +155,8 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
     while (!Stack.empty()) {
       auto &[B, Next] = Stack.back();
       if (Next == B->Outs.size()) {
-        Worklist.push_back(B);
+        Index[B] = Order.size();
+        Order.push_back(B);
         Stack.pop_back();
         continue;
       }
@@ -163,9 +167,13 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
   }
   for (Block *B : F.Blocks)
     Pending.insert(B);
+  std::priority_queue<unsigned, std::vector<unsigned>, std::greater<unsigned>>
+      Worklist;
+  for (unsigned I = 0, E = Order.size(); I != E; ++I)
+    Worklist.push(I);
   while (!Worklist.empty()) {
-    Block *B = Worklist.front();
-    Worklist.pop_front();
+    Block *B = Order[Worklist.top()];
+    Worklist.pop();
     Pending.erase(B);
     BlockFlow &Flow = Blocks[B];
     MapVector<const Value *, FlowSummary> Entry = summarize(Flow);
@@ -184,7 +192,7 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
     Flow.Entry = std::move(Entry);
     for (Block *Predecessor : B->predecessors())
       if (Pending.insert(Predecessor).second)
-        Worklist.push_back(Predecessor);
+        Worklist.push(Index.lookup(Predecessor));
   }
 }
 

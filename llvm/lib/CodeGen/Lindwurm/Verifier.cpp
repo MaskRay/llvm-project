@@ -12,6 +12,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/CodeGen/Lindwurm/MIRText.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
@@ -30,6 +31,7 @@ class Verifier {
   // Where the checks are, for the message.
   const Block *CurrentBlock = nullptr;
   const Operation *CurrentOperation = nullptr;
+  DenseMap<const Value *, DenseSet<const Operand *>> LongUseLists;
 
 public:
   explicit Verifier(const MIFunction &F)
@@ -58,11 +60,19 @@ private:
     return any_of(Regs.getMembers(ClassA),
                   [&](MCPhysReg Reg) { return Regs.contains(ClassB, Reg); });
   }
-  bool hasUse(const Value &V, const Operand &O) const {
-    for (Operand &Use : V.uses())
-      if (&Use == &O)
-        return true;
-    return false;
+  bool hasUse(const Value &V, const Operand &O) {
+    if (V.getNumUses() <= 8) {
+      for (Operand &Use : V.uses())
+        if (&Use == &O)
+          return true;
+      return false;
+    }
+    // A long list is walked once, not once per operand.
+    auto [It, Inserted] = LongUseLists.try_emplace(&V);
+    if (Inserted)
+      for (Operand &Use : V.uses())
+        It->second.insert(&Use);
+    return It->second.contains(&O);
   }
   void checkSubRegister(unsigned Reg, unsigned SubReg) {
     if (SubReg && !Regs.getSubRegister(Reg, SubReg))

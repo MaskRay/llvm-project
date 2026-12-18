@@ -694,10 +694,12 @@ void Allocator::simplifyBoundaryParameters() {
     }
     Map[Key] = Count;
   };
-  DenseMap<Value *, Counts> Incoming, Feeds;
+  // Only a lone incoming value is ever taken, so their order does not matter.
+  DenseMap<Value *, SmallDenseMap<Value *, unsigned, 2>> Incoming;
+  DenseMap<Value *, Counts> Feeds;
   for (Value *Parameter : Pending) {
     Block &B = *cast<Block>(Parameter->Owner);
-    Counts &Count = Incoming[Parameter];
+    auto &Count = Incoming[Parameter];
     for (BlockEdge *Edge : B.Ins) {
       Value *V = Edge->Operands[Parameter->Number]->get();
       if (V != Parameter)
@@ -721,7 +723,7 @@ void Allocator::simplifyBoundaryParameters() {
     if (!Changed.contains(Parameter) || !Parameters.contains(Parameter))
       continue;
     Changed.erase(Parameter);
-    Counts &Count = Incoming[Parameter];
+    auto &Count = Incoming[Parameter];
     if (Count.size() != 1)
       continue;
     Value *Replacement = Count.begin()->first;
@@ -734,12 +736,12 @@ void Allocator::simplifyBoundaryParameters() {
       Changed.insert(Other);
       if (Other == Parameter)
         continue;
-      Counts &OtherCounts = Incoming[Other];
+      auto &OtherCounts = Incoming[Other];
       auto It = OtherCounts.find(Parameter);
-      unsigned Left = It->second - N;
-      OtherCounts.erase(It);
-      if (Left)
-        OtherCounts[Parameter] = Left;
+      if (It->second == N)
+        OtherCounts.erase(It);
+      else
+        It->second -= N;
       if (Replacement != Other)
         OtherCounts[Replacement] += N;
     }

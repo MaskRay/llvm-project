@@ -43,8 +43,12 @@ uint64_t PressureBank::domain(const RegisterTable &Regs,
                               const Constraint &C) const {
   if (C.Kind == Constraint::FixedReg)
     return mask(Regs, Regs.getUnits(C.Reg));
-  if (C.Kind == Constraint::RegClass)
-    return mask(Regs, Regs.getClassUnits(C.Class));
+  if (C.Kind == Constraint::RegClass) {
+    auto [It, Inserted] = ClassDomains.try_emplace(C.Class);
+    if (Inserted)
+      It->second = mask(Regs, Regs.getClassUnits(C.Class));
+    return It->second;
+  }
   return 0;
 }
 

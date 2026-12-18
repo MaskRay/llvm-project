@@ -13,6 +13,7 @@
 #ifndef LLVM_CODEGEN_LINDWURM_PASSES_H
 #define LLVM_CODEGEN_LINDWURM_PASSES_H
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/ADT/SetVector.h"
 #include "llvm/ADT/SmallString.h"
@@ -154,6 +155,11 @@ struct PressureBank {
   // The registers a value of this type, or an operand with this constraint,
   // may be in.
   uint64_t domain(const RegisterTable &Regs, const Constraint &C) const;
+
+private:
+  // The domain of each register class asked for; Registers stay as they are
+  // once one is.
+  mutable DenseMap<unsigned, uint64_t> ClassDomains;
 };
 
 struct ScheduleOptions {
