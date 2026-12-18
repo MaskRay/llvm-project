@@ -432,7 +432,15 @@ bool Exporter::exportOperation(const Operation &Op) {
     return true;
   }
   // An access to the arguments of a call in memory is inside the call's
-  // frame, and where the call pushes them, a push.
+  // frame, and where the call pushes them, a push; they are at the stack
+  // pointer, which nothing else in the frame reads or writes.
+  auto InSP = [](const Value *V) {
+    return V && V->Type.assignedReg() == X86::RSP;
+  };
+  if (FramedCall &&
+      (any_of(Op.Results, InSP) ||
+       any_of(Op.Operands, [&](const Operand *O) { return InSP(O->get()); })))
+    return fail(Op, "stack pointer in the frame of a call");
   if (const StackObject *Slot = MovingFrames ? getOutgoingSlot(Op) : nullptr) {
     const Operation *Call = R.OutgoingCalls.lookup(Slot);
     if (!Call)
@@ -532,7 +540,9 @@ bool Exporter::exportOperation(const Operation &Op) {
       MCRegister Reg = getResultRegister(Regs, Result);
       if (!Reg)
         return fail(Op, "result without a register");
-      MIB.addReg(Reg, RegState::Define | getDeadRegState(!Result.hasUses()));
+      // A stack pointer is live to the return.
+      MIB.addReg(Reg, RegState::Define | getDeadRegState(!Result.hasUses() &&
+                                                         Reg != X86::RSP));
       break;
     }
     case OperandSpec::ReadRegister: {

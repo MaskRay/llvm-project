@@ -431,6 +431,73 @@ entry:
   ret i64 %r
 }
 
+; Allocas that move the stack pointer: an array in a branch, and one in each
+; iteration between a save and a restore, copied into the arguments in memory
+; below it. Where the stack pointer differs on the edges in, it is an
+; argument of the block; a return and a tail call pass the last one.
+define i64 @dynamic(i64 %n, i1 %c) {
+entry:
+  br i1 %c, label %array, label %loop
+
+array:
+  %b = alloca i64, i64 %n
+  br label %fill
+
+fill:
+  %j = phi i64 [ 0, %array ], [ %j1, %fill ]
+  %p = getelementptr i64, ptr %b, i64 %j
+  store i64 %j, ptr %p
+  %j1 = add i64 %j, 1
+  %filled = icmp eq i64 %j1, %n
+  br i1 %filled, label %loop, label %fill
+
+loop:
+  %i = phi i64 [ 0, %entry ], [ 0, %fill ], [ %i1, %loop ]
+  %sp = call ptr @llvm.stacksave.p0()
+  %a = alloca %struct.big, i64 %i
+  call void @take_big(i64 %i, ptr byval(%struct.big) align 8 %a, ptr byval(%struct.big) align 8 %a)
+  call void @llvm.stackrestore.p0(ptr %sp)
+  %i1 = add i64 %i, 1
+  %done = icmp eq i64 %i1, %n
+  br i1 %done, label %exit, label %loop
+
+exit:
+  br i1 %c, label %tail, label %return
+
+tail:
+  %r = tail call i64 @callee(i64 %n, i32 0)
+  ret i64 %r
+
+return:
+  ret i64 0
+}
+
+; A byte inserted into a 32-bit value: its zero-extension ored into the value
+; with the low byte cleared.
+define void @insert_byte(ptr %p, ptr %q) {
+entry:
+  %x = load i32, ptr %p
+  %h = and i32 %x, -256
+  %b = load i32, ptr %q
+  %l = and i32 %b, 255
+  %r = or disjoint i32 %l, %h
+  store i32 %r, ptr %q
+  ret void
+}
+
+; Calls of a function and library calls of an intrinsic of the same name, the
+; symbol of the function in front and behind.
+declare double @log(double)
+define double @two_logs(double %x, double %y) {
+entry:
+  %a = call double @llvm.log.f64(double %x)
+  %b = call double @log(double %y)
+  %s = fadd double %a, %b
+  %c = call double @llvm.log.f64(double %s)
+  %t = fadd double %c, %x
+  ret double %t
+}
+
 ; Inline assembly: left to the allocator behind, with its virtual registers.
 define i32 @refused(i32 %x) {
 entry:
@@ -1074,6 +1141,102 @@ exit:
 ; IMPORT-NEXT: x.RET [0]
 ; IMPORT-NEXT: > ^exit %14, %17, %4
 ; IMPORT-NEXT: ^exit(%18:state, %19:x.rax, %20:x.rsp):
+; IMPORT-NEXT: }
+
+; IMPORT-LABEL: func @dynamic dynamic_stack {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="all"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+; IMPORT-NEXT: %4:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+; IMPORT-NEXT: %5:state = g.frame_setup %0:state
+; IMPORT-NEXT: x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %4:x.eflags
+; IMPORT-NEXT: > ^loop.preheader %0, %3
+; IMPORT-NEXT: > ^array %0
+; IMPORT-NEXT: ^array(%6:state):
+; IMPORT-NEXT: %7:x.gr64, %8:state = x.MOV64rr %3:x.gr64, %6:state
+; IMPORT-NEXT: %9:x.gr64 = x.LEA64r [15(,#0,8)] %1:x.gr64
+; IMPORT-NEXT: %10:x.gr64, %11:x.eflags = x.AND64ri32 [-16] %9:x.gr64
+; IMPORT-NEXT: %12:x.gr64, %13:x.eflags = x.SUB64rr %7:x.gr64, %10:x.gr64
+; IMPORT-NEXT: %14:x.rsp, %15:state = x.MOV64rr %12:x.gr64, %8:state
+; IMPORT-NEXT: %16:x.gr64<sub_32bit>, %17:x.eflags = x.MOV32r0
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^fill %15, %16
+; IMPORT-NEXT: ^fill(%18:state, %19:x.gr64):
+; IMPORT-NEXT: %20:state = x.MOV64mr [(#2,#3,8)] %18:state, %19:x.gr64, %12:x.gr64, %19:x.gr64
+; IMPORT-NEXT: %21:x.gr64, %22:x.eflags = x.INC64r %19:x.gr64
+; IMPORT-NEXT: %23:x.eflags = x.CMP64rr %1:x.gr64, %21:x.gr64
+; IMPORT-NEXT: x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %23:x.eflags
+; IMPORT-NEXT: > ^fill %20, %21
+; IMPORT-NEXT: > ^loop.preheader %20, %14
+; IMPORT-NEXT: ^loop.preheader(%24:state, %25:x.rsp):
+; IMPORT-NEXT: %26:x.gr64<sub_32bit>, %27:x.eflags = x.MOV32r0
+; IMPORT-NEXT: %28:x.gr64<sub_32bit> = x.MOV32ri [18]
+; IMPORT-NEXT: x.JMP_1
+; IMPORT-NEXT: > ^loop %24, %25, %26
+; IMPORT-NEXT: ^loop(%29:state, %30:x.rsp, %31:x.gr64):
+; IMPORT-NEXT: %32:x.gr64, %33:state = x.MOV64rr %30:x.gr64, %29:state
+; IMPORT-NEXT: %34:x.gr64, %35:state = x.MOV64rr %30:x.gr64, %33:state
+; IMPORT-NEXT: %36:x.gr64, %37:x.eflags = x.SHL64ri [4] %31:x.gr64
+; IMPORT-NEXT: %38:x.gr64 = x.LEA64r [(#0,#1,8)] %36:x.gr64, %36:x.gr64
+; IMPORT-NEXT: %39:x.gr64, %40:x.eflags = x.SUB64rr %34:x.gr64, %38:x.gr64
+; IMPORT-NEXT: %41:x.rsp, %42:state = x.MOV64rr %39:x.gr64, %35:state
+; IMPORT-NEXT: %43:x.gr64, %44:state = x.LEA64r [stack] %5:state, %42:state
+; IMPORT-NEXT: %45:state, %46:x.rcx, %47:x.rdi, %48:x.rsi = x.REP_MOVSQ_64 %44:state, %28:x.rcx, %43:x.rdi, %39:x.rsi
+; IMPORT-NEXT: %49:x.gr64, %50:state = x.LEA64r [stack] %5:state, %45:state
+; IMPORT-NEXT: %51:x.gr64, %52:x.eflags = x.ADD64ri32 [144] %49:x.gr64
+; IMPORT-NEXT: %53:state, %54:x.rcx, %55:x.rdi, %56:x.rsi = x.REP_MOVSQ_64 %50:state, %28:x.rcx, %51:x.rdi, %39:x.rsi
+; IMPORT-NEXT: %57:state = x.CALL64pcrel32 [@take_big@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %53:state, %31:x.rdi, %5:state
+; IMPORT-NEXT: %58:x.rsp, %59:state = x.MOV64rr %32:x.gr64, %57:state
+; IMPORT-NEXT: %60:x.gr64, %61:x.eflags = x.INC64r %31:x.gr64
+; IMPORT-NEXT: %62:x.eflags = x.CMP64rr %1:x.gr64, %60:x.gr64
+; IMPORT-NEXT: x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %62:x.eflags
+; IMPORT-NEXT: > ^loop %59, %58, %60
+; IMPORT-NEXT: > ^exit %59
+; IMPORT-NEXT: ^exit(%63:state):
+; IMPORT-NEXT: %64:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+; IMPORT-NEXT: x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %64:x.eflags
+; IMPORT-NEXT: > ^return %63
+; IMPORT-NEXT: > ^tail %63
+; IMPORT-NEXT: ^tail(%65:state):
+; IMPORT-NEXT: %66:x.gr64<sub_32bit>, %67:x.eflags = x.MOV32r0
+; IMPORT-NEXT: %68:state, %69:x.rax = x.TAILJMPd64 [@callee@PLT] %65:state, %1:x.rdi, %66:x.rsi<sub_32bit>
+; IMPORT-NEXT: > ^exit.0 %68, %69, %58
+; IMPORT-NEXT: ^return(%70:state):
+; IMPORT-NEXT: %71:x.gr64<sub_32bit>, %72:x.eflags = x.MOV32r0
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit.0 %70, %71, %58
+; IMPORT-NEXT: ^exit.0(%73:state, %74:x.rax, %75:x.rsp):
+; IMPORT-NEXT: frame {
+; IMPORT-NEXT: stack: size=288, align=16, outgoing=0
+; IMPORT-NEXT: }
+; IMPORT-NEXT: }
+
+; IMPORT-LABEL: func @insert_byte {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+; IMPORT-NEXT: %4:state, %5:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+; IMPORT-NEXT: %6:state, %7:x.gr64<sub_8bit> = x.MOV8rm [(#1)] %0:state, %2:x.gr64
+; IMPORT-NEXT: %8:state = g.state_join %4:state, %6:state
+; IMPORT-NEXT: %9:x.gr64<sub_32bit>, %10:x.eflags = x.AND32ri [-256] %5:x.gr64<sub_32bit>
+; IMPORT-NEXT: %11:x.gr64<sub_32bit> = x.MOVZX32rr8 %7:x.gr64<sub_8bit>
+; IMPORT-NEXT: %12:x.gr64<sub_32bit>, %13:x.eflags = x.OR32rr %9:x.gr64<sub_32bit>, %11:x.gr64<sub_32bit>
+; IMPORT-NEXT: %14:state = x.MOV32mr [(#2)] %8:state, %12:x.gr64<sub_32bit>, %2:x.gr64
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit %14, %3
+; IMPORT-NEXT: ^exit(%15:state, %16:x.rsp):
+; IMPORT-NEXT: }
+
+; IMPORT-LABEL: func @two_logs {
+; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+; IMPORT-NEXT: ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rsp):
+; IMPORT-NEXT: %4:state = g.frame_setup %0:state
+; IMPORT-NEXT: %5:state, %6:x.xmm0 = x.CALL64pcrel32 [@log@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %1:x.xmm0, %4:state
+; IMPORT-NEXT: %7:state, %8:x.xmm0 = x.CALL64pcrel32 [@log@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %5:state, %2:x.xmm0, %4:state
+; IMPORT-NEXT: %9:x.vr128 = x.ADDSDrr %6:x.vr128, %8:x.vr128
+; IMPORT-NEXT: %10:state, %11:x.xmm0 = x.CALL64pcrel32 [@log@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %7:state, %9:x.xmm0, %4:state
+; IMPORT-NEXT: %12:x.vr128 = x.ADDSDrr %11:x.vr128, %1:x.vr128
+; IMPORT-NEXT: x.RET [0]
+; IMPORT-NEXT: > ^exit %10, %12, %3
+; IMPORT-NEXT: ^exit(%13:state, %14:x.xmm0, %15:x.rsp):
 ; IMPORT-NEXT: }
 
 ; REPORT: lindwurm: @refused: inline assembly
@@ -1771,6 +1934,128 @@ exit:
 ; EXPORT-NEXT: $rax = ADD64ri32 $rax, 7, implicit-def $eflags
 ; EXPORT-NEXT: $rax = CMOV64rr $rax, $rbx, 4, implicit $eflags
 ; EXPORT-NEXT: RET 0, implicit $rax
+
+; EXPORT-LABEL: name:            dynamic
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: successors: %bb.1(0x40000000), %bb.2(0x40000000)
+; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT: TEST8ri $sil, 1, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.1, 4, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.2
+; EXPORT: bb.1:
+; EXPORT-NEXT: successors: %bb.6(0x80000000)
+; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT: JMP_1 %bb.6
+; EXPORT: bb.2.array:
+; EXPORT-NEXT: successors: %bb.3(0x80000000)
+; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT: $rcx = LEA64r $noreg, 8, $rdi, 15, $noreg
+; EXPORT-NEXT: $rcx = AND64ri32 $rcx, -16, implicit-def dead $eflags
+; EXPORT-NEXT: $rdx = MOV64rr $rsp
+; EXPORT-NEXT: $rdx = SUB64rr $rdx, $rcx, implicit-def dead $eflags
+; EXPORT-NEXT: $rsp = MOV64rr $rdx
+; EXPORT-NEXT: $ecx = MOV32ri 0
+; EXPORT-NEXT: JMP_1 %bb.3
+; EXPORT: bb.3.fill:
+; EXPORT-NEXT: successors: %bb.5(0x7c000000), %bb.4(0x04000000)
+; EXPORT-NEXT: liveins: $esi, $rcx, $rdi, $rdx
+; EXPORT: MOV64mr $rdx, 8, $rcx, 0, $noreg, $rcx
+; EXPORT-NEXT: $rcx = INC64r $rcx, implicit-def dead $eflags
+; EXPORT-NEXT: CMP64rr $rdi, $rcx, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.5, 5, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.4
+; EXPORT: bb.4:
+; EXPORT-NEXT: successors: %bb.6(0x80000000)
+; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT: JMP_1 %bb.6
+; EXPORT: bb.5:
+; EXPORT-NEXT: successors: %bb.3(0x80000000)
+; EXPORT-NEXT: liveins: $esi, $rcx, $rdi, $rdx
+; EXPORT: JMP_1 %bb.3
+; EXPORT: bb.6.loop.preheader:
+; EXPORT-NEXT: successors: %bb.7(0x80000000)
+; EXPORT-NEXT: liveins: $esi, $rdi
+; EXPORT: $ebx = MOV32rr $esi
+; EXPORT-NEXT: $r15d = MOV32ri 0
+; EXPORT-NEXT: $r12 = MOV64rr $rdi
+; EXPORT-NEXT: JMP_1 %bb.7
+; EXPORT: bb.7.loop:
+; EXPORT-NEXT: successors: %bb.8(0x7c000000), %bb.9(0x04000000)
+; EXPORT-NEXT: liveins: $bl, $r12, $r15
+; EXPORT: $rax = MOV64rr $r15
+; EXPORT-NEXT: $rax = SHL64ri $rax, 4, implicit-def dead $eflags
+; EXPORT-NEXT: $rax = LEA64r $rax, 8, $rax, 0, $noreg
+; EXPORT-NEXT: $r13 = MOV64rr $rsp
+; EXPORT-NEXT: $rdx = MOV64rr $rsp
+; EXPORT-NEXT: $rdx = SUB64rr $rdx, $rax, implicit-def dead $eflags
+; EXPORT-NEXT: $rsp = MOV64rr $rdx
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 288, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $rdi = LEA64r $rsp, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: $ecx = MOV32ri 18
+; EXPORT-NEXT: $rsi = MOV64rr $rdx
+; EXPORT-NEXT: REP_MOVSQ_64 implicit-def dead $rcx, implicit-def dead $rdi, implicit-def dead $rsi, implicit $rcx, implicit $rdi, implicit $rsi
+; EXPORT-NEXT: $rdi = LEA64r $rsp, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: $rdi = ADD64ri32 $rdi, 144, implicit-def dead $eflags
+; EXPORT-NEXT: $ecx = MOV32ri 18
+; EXPORT-NEXT: $rsi = MOV64rr $rdx
+; EXPORT-NEXT: REP_MOVSQ_64 implicit-def dead $rcx, implicit-def dead $rdi, implicit-def dead $rsi, implicit $rcx, implicit $rdi, implicit $rsi
+; EXPORT-NEXT: $rdi = MOV64rr $r15
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @take_big, csr_64, implicit $rsp, implicit $ssp, implicit $rdi
+; EXPORT-NEXT: ADJCALLSTACKUP64 288, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $rsp = MOV64rr $r13
+; EXPORT-NEXT: $r15 = INC64r $r15, implicit-def dead $eflags
+; EXPORT-NEXT: CMP64rr $r12, $r15, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.8, 5, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.9
+; EXPORT: bb.8:
+; EXPORT-NEXT: successors: %bb.7(0x80000000)
+; EXPORT-NEXT: liveins: $bl, $r12, $r15
+; EXPORT: JMP_1 %bb.7
+; EXPORT: bb.9.exit:
+; EXPORT-NEXT: successors: %bb.11(0x40000000), %bb.10(0x40000000)
+; EXPORT-NEXT: liveins: $bl, $r12
+; EXPORT: TEST8ri $bl, 1, implicit-def $eflags
+; EXPORT-NEXT: JCC_1 %bb.11, 4, implicit $eflags
+; EXPORT-NEXT: JMP_1 %bb.10
+; EXPORT: bb.10.tail:
+; EXPORT-NEXT: liveins: $r12
+; EXPORT: $rdi = MOV64rr $r12
+; EXPORT-NEXT: $esi = MOV32ri 0
+; EXPORT-NEXT: TCRETURNdi64 target-flags(x86-plt) @callee, 0, csr_64, implicit $rsp, implicit $ssp, implicit $rdi, implicit $esi
+; EXPORT: bb.11.return:
+; EXPORT-NEXT: $eax = MOV32ri 0
+; EXPORT-NEXT: RET 0, implicit $rax
+
+; EXPORT-LABEL: name:            insert_byte
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: liveins: $rdi, $rsi
+; EXPORT: $edi = MOV32rm $rdi, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: $edi = AND32ri $edi, -256, implicit-def dead $eflags
+; EXPORT-NEXT: $al = MOV8rm $rsi, 1, $noreg, 0, $noreg, implicit-def $rax
+; EXPORT-NEXT: $eax = MOVZX32rr8 $al
+; EXPORT-NEXT: $edi = OR32rr $edi, $eax, implicit-def dead $eflags
+; EXPORT-NEXT: MOV32mr $rsi, 1, $noreg, 0, $noreg, $edi
+; EXPORT-NEXT: RET 0
+
+; EXPORT-LABEL: name:            two_logs
+; EXPORT: bb.0.entry:
+; EXPORT-NEXT: liveins: $xmm0, $xmm1
+; EXPORT: MOVUPSmr %stack.0, 1, $noreg, 0, $noreg, $xmm1
+; EXPORT-NEXT: MOVUPSmr %stack.1, 1, $noreg, 0, $noreg, $xmm0
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @log, csr_64, implicit $rsp, implicit $ssp, implicit $xmm0, implicit-def $xmm0
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: MOVUPSmr %stack.2, 1, $noreg, 0, $noreg, $xmm0
+; EXPORT-NEXT: $xmm0 = MOVUPSrm %stack.0, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @log, csr_64, implicit $rsp, implicit $ssp, implicit $xmm0, implicit-def $xmm0
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $xmm0 = ADDSDrm $xmm0, %stack.2, 1, $noreg, 0, $noreg, implicit $mxcsr
+; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @log, csr_64, implicit $rsp, implicit $ssp, implicit $xmm0, implicit-def $xmm0
+; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: $xmm0 = ADDSDrm $xmm0, %stack.1, 1, $noreg, 0, $noreg, implicit $mxcsr
+; EXPORT-NEXT: RET 0, implicit $xmm0
 
 ; EXPORT-LABEL: name:            refused
 ; EXPORT: bb.0.entry:
