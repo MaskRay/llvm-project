@@ -80,23 +80,29 @@ void elf::reportRangeError(Ctx &ctx, uint8_t *loc, const Relocation &rel,
        << " out of range: " << v.str() << " is not in [" << min << ", " << max
        << ']';
 
-  if (rel.sym) {
-    if (!rel.sym->isSection())
-      diag << "; references '" << rel.sym << '\'';
-    else if (auto *d = dyn_cast<Defined>(rel.sym))
+  OutputSection *osec = nullptr;
+  Symbol *sym = nullptr;
+  if (InputSection *sec = rel.sym.getSection()) {
+    diag << "; references section '" << sec->name() << "'";
+    osec = sec->getOutputSection();
+  } else if (rel.sym) {
+    if (!rel.sym->isSection()) {
+      sym = &*rel.sym;
+      diag << "; references '" << sym << '\'';
+    } else if (auto *d = dyn_cast<Defined>(rel.sym)) {
       diag << "; references section '" << d->section->name() << "'";
-
-    if (ctx.arg.emachine == EM_X86_64 && rel.type == R_X86_64_PC32 &&
-        rel.sym->getOutputSection() &&
-        (rel.sym->getOutputSection()->flags & SHF_X86_64_LARGE)) {
-      diag << "; R_X86_64_PC32 should not reference a section marked "
-              "SHF_X86_64_LARGE";
     }
+    osec = rel.sym->getOutputSection();
+  }
+  if (ctx.arg.emachine == EM_X86_64 && rel.type == R_X86_64_PC32 && osec &&
+      (osec->flags & SHF_X86_64_LARGE)) {
+    diag << "; R_X86_64_PC32 should not reference a section marked "
+            "SHF_X86_64_LARGE";
   }
   if (!errPlace.srcLoc.empty())
     diag << "\n>>> referenced by " << errPlace.srcLoc;
-  if (rel.sym && !rel.sym->isSection())
-    printDefinedLocation(diag, *rel.sym);
+  if (sym)
+    printDefinedLocation(diag, *sym);
 
   if (errPlace.isec && errPlace.isec->name().starts_with(".debug"))
     diag << "; consider recompiling with -fdebug-types-section to reduce size "
@@ -1130,7 +1136,30 @@ void RelocScan::scanEhSection(EhInputSection &s) {
     // Skip if the relocation offset is within a dead piece.
     if (offset == uint64_t(-1))
       continue;
-    Symbol *sym = r.sym;
+    Symbol *sym;
+    if (InputSection *ts = r.sym.getSection()) {
+      // The section may have been folded by ICF.
+      ts = ts->repl();
+      if (ts->isLive()) {
+        sec->addReloc({r.expr, r.type, offset, r.addend, RelocTarget(ts)});
+        continue;
+      }
+      // Report the error with the file's section symbol of ts, which has been
+      // demoted.
+      auto &file = cast<ObjFile>(*ts->file);
+      uint32_t secIdx =
+          llvm::find(file.getSections(), ts) - file.getSections().begin();
+      ArrayRef<ELF64LE::Sym> eSyms = file.getELFSyms();
+      uint32_t i = 1, e = file.getLocalSymbols().size() + 1;
+      while (i != e &&
+             (eSyms[i].getType() != STT_SECTION || eSyms[i].st_shndx != secIdx))
+        ++i;
+      sym = i != e ? &file.getSymbol(i)
+                   : makeThreadLocal<Undefined>(&file, "", STB_LOCAL, 0,
+                                                STT_SECTION, secIdx);
+    } else {
+      sym = &*r.sym;
+    }
     if (sym->isUndefined() &&
         maybeReportUndefined(cast<Undefined>(*sym), offset))
       continue;
@@ -1789,7 +1818,7 @@ std::pair<Thunk *, bool> ThunkCreator::getThunk(InputSection *isec,
       thunkVec = &thunkedSymbolsBySectionAndAddend[{{d->section, d->value},
                                                     keyAddend}];
   if (!thunkVec)
-    thunkVec = &thunkedSymbols[{rel.sym, keyAddend}];
+    thunkVec = &thunkedSymbols[{&*rel.sym, keyAddend}];
 
   // Check existing Thunks for Sym to see if they can be reused
   for (auto &t : *thunkVec)
@@ -1817,7 +1846,7 @@ std::pair<Thunk *, bool> ThunkCreator::getSyntheticLandingPad(Defined &d,
 // was originally to a Thunk, but is no longer in range we revert the
 // relocation back to its original non-Thunk target.
 bool ThunkCreator::normalizeExistingThunk(Relocation &rel, uint64_t src) {
-  if (Thunk *t = thunks.lookup(rel.sym)) {
+  if (Thunk *t = thunks.lookup(&*rel.sym)) {
     if (ctx.target->inBranchRange(rel.type, src,
                                   rel.sym->getVA(ctx, rel.addend)))
       return true;

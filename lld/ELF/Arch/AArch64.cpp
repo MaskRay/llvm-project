@@ -987,15 +987,15 @@ AArch64Relaxer::AArch64Relaxer(Ctx &ctx, ArrayRef<Relocation> relocs,
   for (; i != size; ++i) {
     if (relocs[i].type == R_AARCH64_ADR_GOT_PAGE) {
       if (i + 1 < size && relocs[i + 1].type == R_AARCH64_LD64_GOT_LO12_NC &&
-          !unsafeToRelaxAdrpLdr.contains(relocs[i].sym) &&
+          !unsafeToRelaxAdrpLdr.contains(&*relocs[i].sym) &&
           isLegalAdrpLdrRelaxationCandidate(relocs[i], relocs[i + 1], secAddr,
                                             buf)) {
         ++i;
         continue;
       }
-      unsafeToRelaxAdrpLdr.insert(relocs[i].sym);
+      unsafeToRelaxAdrpLdr.insert(&*relocs[i].sym);
     } else if (relocs[i].type == R_AARCH64_LD64_GOT_LO12_NC) {
-      unsafeToRelaxAdrpLdr.insert(relocs[i].sym);
+      unsafeToRelaxAdrpLdr.insert(&*relocs[i].sym);
     }
   }
 }
@@ -1108,7 +1108,7 @@ bool AArch64Relaxer::tryRelaxAdrpLdr(const Relocation &adrpRel,
       ldrRel.type != R_AARCH64_LD64_GOT_LO12_NC)
     return false;
 
-  Symbol *sym = adrpRel.sym;
+  Symbol *sym = &*adrpRel.sym;
   if (unsafeToRelaxAdrpLdr.contains(sym))
     return false;
 

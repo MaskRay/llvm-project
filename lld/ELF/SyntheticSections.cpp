@@ -229,10 +229,10 @@ BssSection::BssSection(Ctx &ctx, StringRef name, uint64_t size,
 EhFrameSection::EhFrameSection(Ctx &ctx)
     : SyntheticSection(ctx, ".eh_frame", SHT_PROGBITS, SHF_ALLOC, 1) {}
 
-// There is one FDE per function. Returns a non-null pointer to the function
-// symbol if the given FDE points to a live function.
-Defined *EhFrameSection::isFdeLive(EhSectionPiece &fde,
-                                   ArrayRef<Relocation> rels) {
+// There is one FDE per function. Returns the section of the function if the
+// given FDE points to a live function.
+InputSection *EhFrameSection::isFdeLive(EhSectionPiece &fde,
+                                        ArrayRef<Relocation> rels) {
   // An FDE should point to some function because FDEs are to describe
   // functions. That's however not always the case due to an issue of
   // ld.gold with -r. ld.gold may discard only functions and leave their
@@ -243,9 +243,11 @@ Defined *EhFrameSection::isFdeLive(EhSectionPiece &fde,
     return nullptr;
 
   // FDEs for garbage-collected or merged-by-ICF sections are dead.
+  if (InputSection *s = rels[firstRelI].sym.getSection())
+    return !s->folded && s->partition == partition ? s : nullptr;
   if (auto *d = dyn_cast<Defined>(rels[firstRelI].sym))
     if (!d->folded && d->section && d->section->partition == partition)
-      return d;
+      return d->section;
   return nullptr;
 }
 
@@ -262,9 +264,9 @@ void EhFrameSection::iterateFDEWithLSDA(
         continue;
 
       // The CIE has a LSDA argument. Call fn with d's section.
-      if (Defined *d = isFdeLive(fde, sec->rels))
-        if (d->section && d->section->isDirectToOS())
-          fn(*d->section);
+      if (InputSection *s = isFdeLive(fde, sec->rels))
+        if (s->isDirectToOS())
+          fn(*s);
     }
   }
 }
@@ -279,15 +281,15 @@ void EhFrameSection::finalizeContents() {
   assert(!this->size); // Not finalized.
 
   // Uniquify CIEs by their contents and where their relocations point to.
-  DenseMap<std::pair<ArrayRef<uint8_t>, Symbol *>, uint32_t> cieMap;
+  DenseMap<std::pair<ArrayRef<uint8_t>, const void *>, uint32_t> cieMap;
   size_t off = 0;
   for (EhInputSection *sec : sections) {
     if (!sec->isLive())
       continue;
     for (EhSectionPiece &cie : sec->cies) {
-      Symbol *personality = nullptr;
+      const void *personality = nullptr;
       if (cie.firstRelocation != unsigned(-1))
-        personality = sec->rels[cie.firstRelocation].sym;
+        personality = sec->rels[cie.firstRelocation].sym.getOpaqueValue();
       auto [it, inserted] =
           cieMap.try_emplace({cie.data(*sec), personality}, off);
       if (inserted) {
@@ -401,11 +403,14 @@ template <class Fn> void EhFrameHeader::forEachFde(Fn fn) {
       // next function, which shares its address.
       if (hasZeroPcRange(*sec, fde, encs[fde.cie]))
         continue;
-      // The FDE has passed `isFdeLive`, so the first relocation's symbol is a
-      // live Defined.
+      // The FDE has passed `isFdeLive`, so the first relocation refers to a
+      // live section or Defined.
       const Relocation &reloc = sec->rels[fde.firstRelocation];
-      assert(isa<Defined>(reloc.sym) && "isFdeLive should have checked this");
-      int64_t pcRel = reloc.sym->getVA(ctx) + reloc.addend - hdrVA;
+      InputSection *s = reloc.sym.getSection();
+      assert((s || isa<Defined>(reloc.sym)) &&
+             "isFdeLive should have checked this");
+      int64_t pcRel =
+          (s ? s->getVA(0) : reloc.sym->getVA(ctx)) + reloc.addend - hdrVA;
       int64_t fdeVARel = ehFrameVA + fde.outputOff - hdrVA;
       fn(idx, pcRel, fdeVARel);
     }
@@ -2098,12 +2103,9 @@ void SymbolTableBaseSection::addSymbol(Symbol *b) {
   symbols.push_back({b, strTabSec.addString(b->getName(), false)});
 }
 
-size_t SymbolTableBaseSection::getSymbolIndex(const Symbol &sym) {
-  if (this == ctx.in.dynSymTab.get())
-    return sym.dynsymIndex;
-
-  // Initialize the symbol lookup table lazily. This is used for the static
-  // symbol table (.symtab), e.g. with -r or --emit-relocs.
+// Initialize the symbol lookup tables lazily. They are used for the static
+// symbol table (.symtab), e.g. with -r or --emit-relocs.
+void SymbolTableBaseSection::initIndexMaps() {
   llvm::call_once(onceFlag, [&] {
     symbolIndexMap.reserve(symbols.size());
     size_t i = 0;
@@ -2114,12 +2116,23 @@ size_t SymbolTableBaseSection::getSymbolIndex(const Symbol &sym) {
         symbolIndexMap[e.sym] = ++i;
     }
   });
+}
+
+size_t SymbolTableBaseSection::getSymbolIndex(const Symbol &sym) {
+  if (this == ctx.in.dynSymTab.get())
+    return sym.dynsymIndex;
 
   // Section symbols are mapped based on their output sections
   // to maintain their semantics.
   if (sym.type == STT_SECTION)
-    return sectionIndexMap.lookup(sym.getOutputSection());
+    return getSectionSymbolIndex(sym.getOutputSection());
+  initIndexMaps();
   return symbolIndexMap.lookup(&sym);
+}
+
+size_t SymbolTableBaseSection::getSectionSymbolIndex(OutputSection *osec) {
+  initIndexMaps();
+  return sectionIndexMap.lookup(osec);
 }
 
 SymbolTableSection::SymbolTableSection(Ctx &ctx, StringTableSection &strTabSec)

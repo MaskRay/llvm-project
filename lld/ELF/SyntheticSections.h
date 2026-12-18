@@ -63,7 +63,7 @@ public:
   void iterateFDEWithLSDA(llvm::function_ref<void(InputSection &)> fn);
 
 private:
-  Defined *isFdeLive(EhSectionPiece &piece, ArrayRef<Relocation> rels);
+  InputSection *isFdeLive(EhSectionPiece &piece, ArrayRef<Relocation> rels);
 };
 
 // .eh_frame_hdr contains a binary search table for .eh_frame FDEs. The section
@@ -638,10 +638,12 @@ public:
   void markGlobalPart() { firstGlobalIdx = symbols.size(); }
   size_t getNumSymbols() const { return symbols.size() + 1; }
   size_t getSymbolIndex(const Symbol &sym);
+  size_t getSectionSymbolIndex(OutputSection *osec);
   ArrayRef<SymbolTableEntry> getSymbols() const { return symbols; }
 
 protected:
   void sortSymTabSymbols();
+  void initIndexMaps();
 
   // A vector of symbols and their string table offsets.
   SmallVector<SymbolTableEntry, 0> symbols;

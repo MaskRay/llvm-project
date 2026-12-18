@@ -1773,7 +1773,7 @@ void PPC64::relocateAlloc(InputSection &sec, uint8_t *buf) const {
       // R_PPC64_TOC16_LO_DS. Don't relax. This loses some relaxation
       // opportunities but is safe.
       if (ctx.arg.tocOptimize &&
-          !ctx.ppc64noTocRelax.contains({rel.sym, rel.addend}) &&
+          !ctx.ppc64noTocRelax.contains({&*rel.sym, rel.addend}) &&
           tryRelaxPPC64TocIndirection(ctx, rel, loc))
         continue;
       break;

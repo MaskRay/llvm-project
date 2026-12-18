@@ -1129,7 +1129,7 @@ static void relaxPCHi20Lo12(Ctx &ctx, const InputSection &sec, size_t i,
     dest = ctx.in.got->getTlsDescAddr(*rHi20.sym);
   else {
     Err(ctx) << getErrorLoc(ctx, (const uint8_t *)loc) << "unknown expr ("
-             << rHi20.expr << ") against symbol " << rHi20.sym
+             << rHi20.expr << ") against symbol " << &*rHi20.sym
              << "in relaxPCHi20Lo12";
     return;
   }

@@ -520,6 +520,19 @@ void InputSection::copyRelocations(Ctx &ctx, uint8_t *buf) {
   }
 }
 
+// Return the VA of a relocation that refers to section sec with addend a,
+// matching Symbol::getVA for a section symbol.
+static uint64_t getSectionTargetVA(Ctx &ctx, InputSection &sec, int64_t a) {
+  if (auto *ms = dyn_cast<MergeInputSection>(&sec);
+      ms && uint64_t(a) >= ms->content().size()) {
+    if (uint64_t(a) > ms->content().size())
+      Err(ctx) << ms << ": offset 0x" << Twine::utohexstr(a)
+               << " is outside the section";
+    return a;
+  }
+  return sec.getVA(a);
+}
+
 // This is used for -r and --emit-relocs. We can't use memcpy to copy
 // relocations because we need to update symbol table offset and section index
 // for each relocation. So we copy relocations one by one.
@@ -533,7 +546,6 @@ void InputSection::copyRelocations(Ctx &ctx, uint8_t *buf,
   for (const Relocation &rel : rels) {
     RelType type = rel.type;
     const ObjFile *file = getFile();
-    Symbol &sym = *rel.sym;
 
     auto *p = reinterpret_cast<typename ELFT::Rela *>(buf);
     buf += sizeof(RelTy);
@@ -544,6 +556,14 @@ void InputSection::copyRelocations(Ctx &ctx, uint8_t *buf,
     // Output section VA is zero for -r, so r_offset is an offset within the
     // section, but for --emit-relocs it is a virtual address.
     p->r_offset = sec->getVA(rel.offset);
+    if (InputSection *section = rel.sym.getSection()) {
+      OutputSection *osec = section->getOutputSection();
+      p->setSymbolAndType(ctx.in.symTab->getSectionSymbolIndex(osec), type,
+                          ctx.arg.isMips64EL);
+      p->r_addend = getSectionTargetVA(ctx, *section, rel.addend) - osec->addr;
+      continue;
+    }
+    Symbol &sym = *rel.sym;
     p->setSymbolAndType(ctx.in.symTab->getSymbolIndex(sym), type,
                         ctx.arg.isMips64EL);
 
@@ -753,7 +773,7 @@ template <typename PCRel>
 static Relocation *getPCRelHi20(Ctx &ctx, const InputSection *loSec,
                                 const Relocation &loReloc) {
   int64_t addend = loReloc.addend;
-  Symbol *sym = loReloc.sym;
+  Symbol *sym = &*loReloc.sym;
 
   const Defined *d = dyn_cast<Defined>(sym);
   if (!d) {
@@ -858,6 +878,11 @@ static int64_t getTlsTpOffset(Ctx &ctx, const Symbol &s) {
 uint64_t InputSection::getRelocTargetVA(Ctx &ctx, const Relocation &r,
                                         uint64_t p) const {
   int64_t a = r.addend;
+  if (InputSection *sec = r.sym.getSection()) {
+    assert(r.expr == R_ABS || r.expr == R_PC);
+    uint64_t va = getSectionTargetVA(ctx, *sec, a);
+    return r.expr == R_PC ? va - p : va;
+  }
   switch (r.expr) {
   case R_ABS:
   case R_DTPREL:
@@ -1486,7 +1511,14 @@ void EhInputSection::preprocessRelocs() {
         implicitAddends
             ? ctx.target->getImplicitAddend(content().data() + offset, type)
             : rel.r_addend;
-    rels.push_back({expr, type, offset, addend, &sym});
+    // Let a PC-relative relocation against a section symbol (FDE initial
+    // location and LSDA pointers) refer to the section.
+    auto *d = dyn_cast<Defined>(&sym);
+    if (expr == R_PC && sym.isSection() && d && d->section)
+      rels.push_back({expr, type, offset, addend + int64_t(d->value),
+                      RelocTarget(d->section)});
+    else
+      rels.push_back({expr, type, offset, addend, &sym});
   }
 }
 

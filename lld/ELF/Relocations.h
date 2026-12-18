@@ -119,13 +119,41 @@ enum RelExpr {
   RE_LOONGARCH_TLSDESC_PAGE_PC,
 };
 
+// The target of a Relocation: a symbol, or the section of a local STT_SECTION
+// symbol, which saves loading the symbol.
+class RelocTarget {
+  uintptr_t v = 0;
+
+public:
+  RelocTarget() = default;
+  RelocTarget(Symbol *sym) : v(reinterpret_cast<uintptr_t>(sym)) {}
+  explicit RelocTarget(InputSection *sec)
+      : v(reinterpret_cast<uintptr_t>(sec) | 1) {}
+
+  // Return the section if this refers to a section, otherwise null.
+  InputSection *getSection() const {
+    return v & 1 ? reinterpret_cast<InputSection *>(v - 1) : nullptr;
+  }
+  Symbol *operator->() const {
+    assert(!(v & 1) && "relocation refers to a section");
+    return reinterpret_cast<Symbol *>(v);
+  }
+  Symbol &operator*() const { return *operator->(); }
+  const void *getOpaqueValue() const {
+    return reinterpret_cast<const void *>(v);
+  }
+  explicit operator bool() const { return v; }
+  bool operator==(RelocTarget other) const { return v == other.v; }
+  bool operator!=(RelocTarget other) const { return v != other.v; }
+};
+
 // Architecture-neutral representation of relocation.
 struct Relocation {
   RelExpr expr;
   RelType type;
   uint64_t offset;
   int64_t addend;
-  Symbol *sym;
+  RelocTarget sym;
 };
 
 // Manipulate jump instructions with these modifiers.  These are used to relax
@@ -333,5 +361,15 @@ RelocationBaseSection &getIRelativeSection(Ctx &ctx);
 // GOT differently than the regular variables.
 bool needsGot(RelExpr expr);
 } // namespace lld::elf
+
+// Allow isa/cast/dyn_cast on a RelocTarget that refers to a symbol.
+template <> struct llvm::simplify_type<lld::elf::RelocTarget> {
+  using SimpleType = lld::elf::Symbol *;
+  static SimpleType getSimplifiedValue(lld::elf::RelocTarget t) { return &*t; }
+};
+template <> struct llvm::simplify_type<const lld::elf::RelocTarget> {
+  using SimpleType = lld::elf::Symbol *;
+  static SimpleType getSimplifiedValue(lld::elf::RelocTarget t) { return &*t; }
+};
 
 #endif

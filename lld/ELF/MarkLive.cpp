@@ -97,14 +97,18 @@ template <class RelTy>
 void MarkLive<TrackWhyLive>::resolveReloc(InputSection &sec, const RelTy &rel,
                                           bool fromFDE) {
   // If a symbol is referenced in a live section, it is used.
-  Symbol *sym;
+  Symbol *sym = nullptr;
+  InputSection *relSec = nullptr;
   if constexpr (std::is_same_v<RelTy, Relocation>) {
     assert(isa<EhInputSection>(sec));
-    sym = rel.sym;
+    relSec = rel.sym.getSection();
+    if (!relSec)
+      sym = &*rel.sym;
   } else {
     sym = &sec.file->getRelocTargetSym(rel);
   }
-  sym->setFlags(USED);
+  if (sym)
+    sym->setFlags(USED);
 
   LiveReason reason;
   if (TrackWhyLive) {
@@ -114,13 +118,17 @@ void MarkLive<TrackWhyLive>::resolveReloc(InputSection &sec, const RelTy &rel,
       reason = {SecOffset(&sec, rel.r_offset), "referenced by"};
   }
 
-  if (auto *d = dyn_cast<Defined>(sym)) {
-    auto *relSec = d->section;
+  // A relocation that refers to a section references it at the addend, like a
+  // section symbol.
+  auto *d = dyn_cast_or_null<Defined>(sym);
+  if (relSec || d) {
+    if (d)
+      relSec = d->section;
     if (!relSec)
       return;
 
-    uint64_t offset = d->value;
-    if (d->isSection()) {
+    uint64_t offset = d ? d->value : 0;
+    if (!d || d->isSection()) {
       if constexpr (std::is_same_v<RelTy, Relocation>)
         offset += rel.addend;
       else
@@ -144,7 +152,7 @@ void MarkLive<TrackWhyLive>::resolveReloc(InputSection &sec, const RelTy &rel,
           ((relSec->flags & (SHF_EXECINSTR | SHF_LINK_ORDER)) ||
            relSec->nextInSectionGroup()))) {
       Symbol *canonicalSym = d;
-      if (TrackWhyLive && d->isSection()) {
+      if (TrackWhyLive && (!d || d->isSection())) {
         // This is expensive, so ideally this would be deferred until it's known
         // whether this reference contributes to a printed whyLive chain, but
         // that determination cannot be made without knowing the enclosing

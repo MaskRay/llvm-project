@@ -4,13 +4,19 @@
 # RUN: rm -rf %t && split-file %s %t && cd %t
 # RUN: llvm-mc -filetype=obj -triple=x86_64 a.s -o a.o
 # RUN: llvm-mc -filetype=obj -triple=x86_64 b.s -o b.o
-# RUN: not ld.lld --threads=1 -T a.lds a.o b.o -z undefs 2>&1 | FileCheck %s --check-prefix=LOCAL --implicit-check-not=error:
-# RUN: not ld.lld --threads=1 -T a.lds a.o b.o 2>&1 | FileCheck %s --check-prefixes=LOCAL,NONLOCAL --implicit-check-not=error:
+# RUN: llvm-mc -filetype=obj -triple=x86_64 c.s -o c.o
+# RUN: not ld.lld --threads=1 -T a.lds a.o b.o c.o -z undefs 2>&1 | FileCheck %s --check-prefixes=LOCAL,EH --implicit-check-not=error:
+# RUN: not ld.lld --threads=1 -T a.lds a.o b.o c.o 2>&1 | FileCheck %s --check-prefixes=LOCAL,NONLOCAL,EH --implicit-check-not=error:
 # RUN: ld.lld -r -T a.lds a.o b.o -o a.ro 2>&1 | FileCheck %s --check-prefix=WARNING --implicit-check-not=warning:
 # RUN: llvm-readelf -r -s a.ro | FileCheck %s --check-prefix=RELOC
 
 # RUN: ld.lld -r --gc-sections -T a.lds a.o b.o -o a.gc.ro --no-fatal-warnings
 # RUN: llvm-readelf -r -s a.gc.ro | FileCheck %s --check-prefix=RELOC-GC
+
+# EH:         error: relocation refers to a discarded section: .aaa
+# EH-NEXT:    >>> defined in c.o
+# EH-NEXT:    >>> referenced by c.o:(.eh_frame+0x29)
+# EH-NEXT:    >>> referenced by c.o:(.eh_frame+0x41)
 
 # LOCAL:      error: relocation refers to a discarded section: .aaa
 # LOCAL-NEXT: >>> defined in a.o
@@ -85,6 +91,20 @@ unused:
   .quad weak
   .quad weakref1
   .quad weakref2
+
+#--- c.s
+## LSDAs in a discarded section.
+.cfi_startproc
+.cfi_lsda 0x1b, .Lc
+ret
+.cfi_endproc
+.cfi_startproc
+.cfi_lsda 0x1b, .Lc
+ret
+.cfi_endproc
+.section .aaa,"a"
+.Lc:
+  .byte 0
 
 #--- a.lds
 SECTIONS { /DISCARD/ : { *(.aaa) } }

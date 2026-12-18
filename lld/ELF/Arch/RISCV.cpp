@@ -830,7 +830,7 @@ void RISCV::relocateAlloc(InputSection &sec, uint8_t *buf) const {
                      rel1.sym->getVA(ctx, rel1.addend);
           if (overwriteULEB128(loc, val) >= 0x80)
             Err(ctx) << sec.getLocation(rel.offset) << ": ULEB128 value " << val
-                     << " exceeds available space; references '" << rel.sym
+                     << " exceeds available space; references '" << &*rel.sym
                      << "'";
           ++i;
           continue;
