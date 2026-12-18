@@ -373,8 +373,19 @@ void Allocator::recordJoinPreferences(Block &B,
       unsigned Reg = Argument->Type.Kind == Constraint::FixedReg
                          ? Argument->Type.Reg
                          : Boundary.getRegister(origin(V));
-      if (Reg)
-        JoinPreferences.try_emplace(Argument, Reg);
+      if (!Reg)
+        continue;
+      // An arm that brings the argument in the home of the next join, which
+      // this one passes it on to, saves the copy between the two.
+      auto [It, Inserted] = JoinPreferences.try_emplace(Argument, Reg);
+      if (!Inserted && It->second != Reg &&
+          any_of(Argument->uses(), [&](Operand &Use) {
+            BlockEdge *Onward = Use.getEdge();
+            return Onward && Onward->Source == Edge->Dest &&
+                   JoinPreferences.lookup(
+                       Onward->Dest->Arguments[Use.Number]) == Reg;
+          }))
+        It->second = Reg;
     }
   }
 }

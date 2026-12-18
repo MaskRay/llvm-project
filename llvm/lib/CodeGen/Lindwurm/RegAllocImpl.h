@@ -486,7 +486,8 @@ struct Allocator {
   DenseMap<Value *, RegUnits> joinClaims(Block &B);
   bool isBackEdge(BlockEdge &Edge);
   SmallVector<std::pair<unsigned, double>, 2> headerRegisters(Value *Argument);
-  SmallVector<FlowHint, 2> allocatedHeaderPreferences(Value *Argument);
+  SmallVector<FlowHint, 2> allocatedHeaderPreferences(Value *Argument,
+                                                      unsigned Depth = 0);
   unsigned argumentRegister(Block &B, Value *Argument,
                             const RegUnits &AssignedUnits,
                             ArrayRef<Block *> Allocated,

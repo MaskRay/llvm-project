@@ -576,6 +576,24 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
     Cursor.move(*Definition);
     FlowSummary CarriedAhead = Cursor.lookahead(*V);
     Units |= CarriedAhead.MayClobber;
+    // A tied result is defined in the register of the operand it overwrites,
+    // so where that operand dies, the register has to survive its life too.
+    for (Value *Result = V; Result->Type.TiedTo >= 0;) {
+      Operation &Op = *Result->getDefiningOperation();
+      Value *Source = Op.Operands[Result->Type.TiedTo]->get();
+      Operation *SourceDefinition = Source->getDefiningOperation();
+      if (!SourceDefinition || SourceDefinition->Parent != Op.Parent ||
+          any_of(Source->uses(), [&](Operand &Use) {
+            Operation *Reader = Use.getOperation();
+            return !Reader || Reader->Parent != Op.Parent ||
+                   indexOf(*Reader) > indexOf(Op);
+          }))
+        break;
+      FlowCursor SourceCursor = cursor(*Op.Parent);
+      SourceCursor.move(*SourceDefinition);
+      Units |= SourceCursor.lookahead(*Source).MayClobber;
+      Result = Source;
+    }
     // A register the carried value cannot keep until the back edge is no
     // preference for the argument: the copy happens either way.
     for (const FlowHint &Hint : CarriedAhead.Hints)
@@ -702,18 +720,33 @@ Allocator::headerRegisters(Value *Argument) {
 
 // The known registers that the value of a join feeds on back edges: the
 // header has chosen a location, and the join should keep the value there.
-SmallVector<FlowHint, 2>
-Allocator::allocatedHeaderPreferences(Value *Argument) {
+// With Depth, also those of the arguments it is passed to in blocks not
+// allocated yet, Depth blocks on.
+SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
+                                                               unsigned Depth) {
   SmallVector<FlowHint, 2> Hints;
   Block &B = *cast<Block>(Argument->Owner);
   Loop *L = getLoop(B);
   // The carried value of a header is no preference for the definition in
-  // front of the loop: this describes an ordinary join only.
-  if (L->Depth && L->getHeader() == &B)
+  // front of the loop; one that the loop passes round unchanged is.
+  if (L->Depth && L->getHeader() == &B && any_of(B.Ins, [&](BlockEdge *Edge) {
+        return isBackEdge(*Edge) &&
+               Edge->Operands[Argument->Number]->get() != Argument;
+      }))
     return Hints;
   for (auto &[Reg, Weight] : headerRegisters(Argument))
     if (!joinRegisterConflicts(Argument, Reg))
       Hints.push_back({Reg, 0, Weight});
+  if (Depth == 0)
+    return Hints;
+  for (Operand &Use : Argument->uses()) {
+    BlockEdge *Edge = Use.getEdge();
+    if (!Edge || Edge->Dest == &B || entryState(*Edge->Dest))
+      continue;
+    for (const FlowHint &Hint : allocatedHeaderPreferences(
+             Edge->Dest->Arguments[Use.Number], Depth - 1))
+      Hints.push_back({Hint.Reg, 0, std::min(edgeWeight(*Edge), Hint.Weight)});
+  }
   return Hints;
 }
 
