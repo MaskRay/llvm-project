@@ -176,6 +176,8 @@ public:
 
   // If the current thread is in run(), buffer the diagnostic and return true.
   static bool defer(ErrorHandler &e, DiagLevel level, const Twine &msg);
+  // The index of the task that the current thread runs, or 0.
+  static size_t getCurrentTask();
 };
 
 // A class that synchronizes thread writing to the same stream similar

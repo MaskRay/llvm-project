@@ -1549,7 +1549,8 @@ void ObjFile::postParse() {
     if (sym.binding == STB_WEAK || binding == STB_WEAK)
       continue;
     std::lock_guard<std::mutex> lock(mu);
-    ctx.duplicates.push_back({&sym, this, sec, eSym.st_value});
+    ctx.duplicates.push_back(
+        {&sym, this, sec, eSym.st_value, DeferredDiags::getCurrentTask()});
   }
 }
 

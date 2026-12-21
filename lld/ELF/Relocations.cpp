@@ -649,7 +649,8 @@ bool elf::maybeReportUndefined(Ctx &ctx, Undefined &sym, InputSection &sec,
   // If versioned, issue an error (even if the symbol is weak) because we don't
   // know the defining filename which is required to construct a Verneed entry.
   if (sym.hasVersionSuffix) {
-    ctx.undefErrs.push_back({&sym, {{&sec, offset}}, false});
+    ctx.undefErrs.push_back(
+        {&sym, {{&sec, offset}}, false, DeferredDiags::getCurrentTask()});
     return true;
   }
   if (sym.isWeak())
@@ -675,7 +676,8 @@ bool elf::maybeReportUndefined(Ctx &ctx, Undefined &sym, InputSection &sec,
   bool isWarning =
       (ctx.arg.unresolvedSymbols == UnresolvedPolicy::Warn && canBeExternal) ||
       ctx.arg.noinhibitExec;
-  ctx.undefErrs.push_back({&sym, {{&sec, offset}}, isWarning});
+  ctx.undefErrs.push_back(
+      {&sym, {{&sec, offset}}, isWarning, DeferredDiags::getCurrentTask()});
   return !isWarning;
 }
 
@@ -1168,6 +1170,8 @@ void elf::scanRelocations(Ctx &ctx) {
             if (sec->isLive())
               ctx.target->scanSection(*sec, shard);
       });
+  llvm::stable_sort(ctx.undefErrs,
+                    [](auto &a, auto &b) { return a.task < b.task; });
 }
 
 RelocationSection &elf::getIRelativeSection(Ctx &ctx) {

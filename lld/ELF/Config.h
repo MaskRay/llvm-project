@@ -588,6 +588,8 @@ struct DuplicateSymbol {
   const InputFile *file;
   InputSection *section;
   uint64_t value;
+  // The postParse task that found the duplicate.
+  size_t task;
 };
 
 struct UndefinedDiag {
@@ -598,6 +600,8 @@ struct UndefinedDiag {
   };
   SmallVector<Loc, 0> locs;
   bool isWarning;
+  // The scanRelocations task that found the reference.
+  size_t task;
 };
 
 // Linker generated sections which can be used as inputs.

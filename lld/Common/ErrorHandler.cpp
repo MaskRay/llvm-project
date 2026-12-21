@@ -39,6 +39,10 @@ void DeferredDiags::run(size_t task, function_ref<void()> fn) {
   fn();
 }
 
+size_t DeferredDiags::getCurrentTask() {
+  return currentTask ? currentTask->index : 0;
+}
+
 bool DeferredDiags::defer(ErrorHandler &e, DiagLevel level, const Twine &msg) {
   DeferredTask *t = currentTask;
   if (!t)

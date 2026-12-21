@@ -3154,6 +3154,15 @@ static void linkDynamicDebug(Ctx &ctx, ArrayRef<WrappedSymbol> wrapped) {
   ctx.dynDbgOutput = std::move(dctx.dynDbgOutput);
 }
 
+// Report the duplicate symbols that postParse found, in file order.
+static void reportDuplicates(Ctx &ctx) {
+  llvm::stable_sort(ctx.duplicates,
+                    [](auto &a, auto &b) { return a.task < b.task; });
+  for (const DuplicateSymbol &d : ctx.duplicates)
+    reportDuplicate(ctx, *d.sym, d.file, d.section, d.value);
+  ctx.duplicates.clear();
+}
+
 // Do actual linking. Note that when this function is called,
 // all linker scripts have already been parsed.
 void LinkerDriver::link(opt::InputArgList &args) {
@@ -3266,9 +3275,7 @@ void LinkerDriver::link(opt::InputArgList &args) {
     cast<Undefined>(sym).nonPrevailing = true;
   }
   ctx.nonPrevailingSyms.clear();
-  for (const DuplicateSymbol &d : ctx.duplicates)
-    reportDuplicate(ctx, *d.sym, d.file, d.section, d.value);
-  ctx.duplicates.clear();
+  reportDuplicates(ctx);
 
   // Return if there were name resolution errors.
   if (errCount(ctx))
@@ -3352,8 +3359,7 @@ void LinkerDriver::link(opt::InputArgList &args) {
   parallelForEachFineGrained(newObjectFiles, [](ELFFileBase *file) {
     cast<ObjFile>(file)->postParse();
   });
-  for (const DuplicateSymbol &d : ctx.duplicates)
-    reportDuplicate(ctx, *d.sym, d.file, d.section, d.value);
+  reportDuplicates(ctx);
 
   // ELF dependent libraries may have introduced new input files after LTO has
   // completed. This is an error if the files haven't already been parsed, since
