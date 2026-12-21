@@ -393,7 +393,7 @@ template <class ELFT> void OutputSection::maybeCompress(Ctx &ctx) {
   auto buf = std::make_unique<uint8_t[]>(size);
   // Write uncompressed data to a temporary zero-initialized buffer.
   {
-    parallel::TaskGroup tg;
+    OrderedTaskGroup tg;
     writeTo<ELFT>(ctx, buf.get(), tg);
   }
   // The generic ABI specifies "The sh_size and sh_addralign fields of the
@@ -495,7 +495,7 @@ static void writeInt(Ctx &ctx, uint8_t *buf, uint64_t data, uint64_t size) {
 }
 
 template <class ELFT>
-void OutputSection::writeTo(Ctx &ctx, uint8_t *buf, parallel::TaskGroup &tg) {
+void OutputSection::writeTo(Ctx &ctx, uint8_t *buf, OrderedTaskGroup &tg) {
   llvm::TimeTraceScope timeScope("Write sections", name);
   if (type == SHT_NOBITS)
     return;
@@ -579,7 +579,7 @@ void OutputSection::writeTo(Ctx &ctx, uint8_t *buf, parallel::TaskGroup &tg) {
   for (SectionCommand *cmd : commands)
     if (auto *data = dyn_cast<ByteCommand>(cmd)) {
       if (!std::exchange(written, true))
-        fn(0, numSections);
+        tg.run([&] { fn(0, numSections); });
       writeInt(ctx, buf + data->offset, data->expression().getValue(),
                data->size);
     }
@@ -955,13 +955,13 @@ template void OutputSection::writeHeaderTo<ELF64LE>(ELF64LE::Shdr *Shdr);
 template void OutputSection::writeHeaderTo<ELF64BE>(ELF64BE::Shdr *Shdr);
 
 template void OutputSection::writeTo<ELF32LE>(Ctx &, uint8_t *,
-                                              llvm::parallel::TaskGroup &);
+                                              OrderedTaskGroup &);
 template void OutputSection::writeTo<ELF32BE>(Ctx &, uint8_t *,
-                                              llvm::parallel::TaskGroup &);
+                                              OrderedTaskGroup &);
 template void OutputSection::writeTo<ELF64LE>(Ctx &, uint8_t *,
-                                              llvm::parallel::TaskGroup &);
+                                              OrderedTaskGroup &);
 template void OutputSection::writeTo<ELF64BE>(Ctx &, uint8_t *,
-                                              llvm::parallel::TaskGroup &);
+                                              OrderedTaskGroup &);
 
 template void OutputSection::maybeCompress<ELF32LE>(Ctx &);
 template void OutputSection::maybeCompress<ELF32BE>(Ctx &);

@@ -1,7 +1,6 @@
 # REQUIRES: sparc
 # RUN: llvm-mc -filetype=obj -triple=sparcv9 -mattr=+osa2011 %s -o %t.o
-## --threads=1 applies the sections in order, so the diagnostics are ordered.
-# RUN: not ld.lld --threads=1 --error-limit=0 %t.o --defsym=abs=0x10000 --defsym=big=0x100000000000 \
+# RUN: not ld.lld --error-limit=0 %t.o --defsym=abs=0x10000 --defsym=big=0x100000000000 \
 # RUN:   --defsym=neg=-0x80000001 --defsym=far=pc+0x8000000 --defsym=huge=pc+0x200000000 \
 # RUN:   -o /dev/null 2>&1 | \
 # RUN:   FileCheck %s --implicit-check-not=error:

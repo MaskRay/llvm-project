@@ -1635,7 +1635,7 @@ template <typename ELFT> void elf::writeARMCmseImportLib(Ctx &ctx) {
 
   // Write section contents to a mmap'ed file.
   {
-    parallel::TaskGroup tg;
+    OrderedTaskGroup tg;
     for (auto &[osec, _] : osIsPairs)
       osec->template writeTo<ELFT>(ctx, buf + osec->offset, tg);
   }

@@ -9,8 +9,12 @@
 #ifndef LLD_PARALLEL_H
 #define LLD_PARALLEL_H
 
+#include "lld/Common/ErrorHandler.h"
 #include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/Support/Parallel.h"
 #include <cstddef>
+#include <functional>
+#include <optional>
 
 namespace lld {
 // Call fn(i) for each i in [0, end) in parallel, claiming one index at a time.
@@ -28,6 +32,25 @@ void parallelForEachFineGrained(Range &&range, Fn fn) {
 // fn. Diagnostics from fn are reported in index order after the loop.
 void parallelForSharded(size_t numShards, size_t end,
                         llvm::function_ref<void(size_t, size_t)> fn);
+
+// A TaskGroup whose destructor reports the diagnostics of the tasks in spawn
+// order.
+class OrderedTaskGroup {
+  DeferredDiags diags;
+  size_t numTasks = 0;
+  std::optional<llvm::parallel::TaskGroup> tg{std::in_place};
+
+public:
+  ~OrderedTaskGroup() {
+    tg.reset();
+    diags.flush();
+  }
+  void spawn(std::function<void()> fn) {
+    tg->spawn([this, i = numTasks++, fn = std::move(fn)] { diags.run(i, fn); });
+  }
+  // Run fn on the current thread.
+  void run(llvm::function_ref<void()> fn) { diags.run(numTasks++, fn); }
+};
 } // namespace lld
 
 #endif

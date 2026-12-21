@@ -2954,7 +2954,7 @@ void Writer::openFile() {
 }
 
 template <class ELFT> void Writer::writeSectionsBinary() {
-  parallel::TaskGroup tg;
+  OrderedTaskGroup tg;
   for (OutputSection *sec : ctx.outputSections)
     if (sec->flags & SHF_ALLOC)
       sec->writeTo<ELFT>(ctx, ctx.bufferStart + sec->offset, tg);
@@ -3017,13 +3017,13 @@ template <class ELFT> void Writer::writeSections() {
     // In -r or --emit-relocs mode, write the relocation sections first as in
     // ELf_Rel targets we might find out that we need to modify the relocated
     // section while doing it.
-    parallel::TaskGroup tg;
+    OrderedTaskGroup tg;
     for (OutputSection *sec : ctx.outputSections)
       if (isStaticRelSecType(sec->type))
         sec->writeTo<ELFT>(ctx, ctx.bufferStart + sec->offset, tg);
   }
   {
-    parallel::TaskGroup tg;
+    OrderedTaskGroup tg;
     for (OutputSection *sec : ctx.outputSections)
       if (!isStaticRelSecType(sec->type))
         sec->writeTo<ELFT>(ctx, ctx.bufferStart + sec->offset, tg);

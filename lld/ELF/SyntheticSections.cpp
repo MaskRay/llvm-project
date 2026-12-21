@@ -1564,12 +1564,15 @@ void DynamicReloc::finalize(Ctx &ctx, SymbolTableBaseSection *symt) {
 
 void RelocationSection::computeRels() {
   SymbolTableBaseSection *symTab = ctx.in.dynSymTab.get();
-  parallelForEach(relativeRelocs, [&ctx = ctx, symTab](DynamicReloc &rel) {
-    rel.finalize(ctx, symTab);
-  });
-  parallelForEach(relocs, [&ctx = ctx, symTab](DynamicReloc &rel) {
-    rel.finalize(ctx, symTab);
-  });
+  auto finalize = [&](MutableArrayRef<DynamicReloc> rels) {
+    const size_t chunkSize = 1024;
+    parallelForFineGrained(divideCeil(rels.size(), chunkSize), [&](size_t i) {
+      for (DynamicReloc &rel : rels.slice(i * chunkSize).take_front(chunkSize))
+        rel.finalize(ctx, symTab);
+    });
+  };
+  finalize(relativeRelocs);
+  finalize(relocs);
 
   // Place IRELATIVE relocations last so that other dynamic relocations are
   // applied before IFUNC resolvers run.

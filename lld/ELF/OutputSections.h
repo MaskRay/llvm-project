@@ -12,8 +12,8 @@
 #include "InputSection.h"
 #include "LinkerScript.h"
 #include "lld/Common/LLVM.h"
+#include "lld/Common/Parallel.h"
 #include "llvm/Support/Compiler.h"
-#include "llvm/Support/Parallel.h"
 
 #include <array>
 
@@ -124,8 +124,7 @@ public:
 
   template <bool is64> void finalizeNonAllocCrel(Ctx &);
   void finalize(Ctx &);
-  template <class ELFT>
-  void writeTo(Ctx &, uint8_t *buf, llvm::parallel::TaskGroup &tg);
+  template <class ELFT> void writeTo(Ctx &, uint8_t *buf, OrderedTaskGroup &tg);
   // Check that the addends for dynamic relocations were written correctly.
   void checkDynRelAddends(Ctx &);
   template <class ELFT> void maybeCompress(Ctx &);
