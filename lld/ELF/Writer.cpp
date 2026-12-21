@@ -2371,36 +2371,13 @@ SmallVector<std::unique_ptr<PhdrEntry>, 0> Writer::createPhdrs() {
   // PT_GNU_RELRO includes all sections that should be marked as read-only by
   // dynamic linker after processing relocations. Create one PT_GNU_RELRO for
   // each run of contiguous relro sections. No diagnostics even if some loaders
-  // only honor one PT_GNU_RELRO. Split otherwise contiguous relro sections if
-  // we start a new PT_LOAD in the middle below.
-  SmallPtrSet<OutputSection *, 1> relroStarts;
-  SmallPtrSet<OutputSection *, 1> relroEnds;
-  bool inRelRo = false;
+  // only honor one PT_GNU_RELRO. A PT_GNU_RELRO does not span PT_LOADs.
+  SmallVector<std::unique_ptr<PhdrEntry>, 0> relRos;
+  PhdrEntry *relRo = nullptr;
   for (OutputSection *sec : ctx.outputSections) {
     if (!needsPtLoad(sec))
       continue;
-    if (isRelroSection(ctx, sec)) {
-      if (!inRelRo) {
-        relroStarts.insert(sec);
-        inRelRo = true;
-      }
-    } else if (inRelRo) {
-      inRelRo = false;
-      relroEnds.insert(sec);
-    }
-  }
-
-  inRelRo = false;
-  for (OutputSection *sec : ctx.outputSections) {
-    if (!needsPtLoad(sec))
-      continue;
-
-    bool endsRelRo = relroEnds.contains(sec);
-    bool startsRelRo = relroStarts.contains(sec);
-    if (startsRelRo)
-      inRelRo = true;
-    else if (endsRelRo)
-      inRelRo = false;
+    bool isRelro = isRelroSection(ctx, sec);
 
     // Segments are contiguous memory regions that has the same attributes
     // (e.g. executable or writable). There is one phdr for each segment.
@@ -2434,7 +2411,8 @@ SmallVector<std::unique_ptr<PhdrEntry>, 0> Writer::createPhdrs() {
 
     bool sameLMARegion =
         load && !sec->lmaExpr && sec->lmaRegion == load->firstSec->lmaRegion;
-    if (load && !endsRelRo && sec->memRegion == load->firstSec->memRegion &&
+    if (load && (isRelro || !relRo) &&
+        sec->memRegion == load->firstSec->memRegion &&
         (sameLMARegion || load->lastSec == ctx.out.programHeaders.get()) &&
         (ctx.script->hasSectionsCommand || sec->type == SHT_NOBITS ||
          load->lastSec->type != SHT_NOBITS)) {
@@ -2442,17 +2420,17 @@ SmallVector<std::unique_ptr<PhdrEntry>, 0> Writer::createPhdrs() {
     } else {
       load = addHdr(PT_LOAD, newFlags);
       flags = newFlags;
-      // If we start a new PT_LOAD within a contiguous run of relro sections,
-      // split the run so the PT_GNU_RELRO doesn't try to span multiple
-      // PT_LOAD segments, which can confuse objcopy-like tools and gives odd
-      // p_filesz values due to gaps in memory that aren't only at the end.
-      if (inRelRo && !startsRelRo) {
-        relroEnds.insert(sec);
-        relroStarts.insert(sec);
-      }
+      relRo = nullptr;
     }
 
     load->add(sec);
+    if (isRelro) {
+      if (!relRo) {
+        relRos.push_back(std::make_unique<PhdrEntry>(ctx, PT_GNU_RELRO, PF_R));
+        relRo = relRos.back().get();
+      }
+      relRo->add(sec);
+    }
   }
 
   // Add a TLS segment if any.
@@ -2468,22 +2446,10 @@ SmallVector<std::unique_ptr<PhdrEntry>, 0> Writer::createPhdrs() {
     if (OutputSection *sec = ctx.in.dynamic->getParent())
       addHdr(PT_DYNAMIC, sec->getPhdrFlags())->add(sec);
 
-  auto finalizeRelRo = [](PhdrEntry *phdr) { phdr->p_align = 1; };
-  PhdrEntry *activeRelRo = nullptr;
-  for (OutputSection *sec : ctx.outputSections) {
-    if (!needsPtLoad(sec))
-      continue;
-    if (relroEnds.contains(sec)) {
-      finalizeRelRo(activeRelRo);
-      activeRelRo = nullptr;
-    }
-    if (relroStarts.contains(sec))
-      activeRelRo = addHdr(PT_GNU_RELRO, PF_R);
-    if (activeRelRo)
-      activeRelRo->add(sec);
+  for (std::unique_ptr<PhdrEntry> &phdr : relRos) {
+    phdr->p_align = 1;
+    ret.push_back(std::move(phdr));
   }
-  if (activeRelRo)
-    finalizeRelRo(activeRelRo);
 
   // PT_GNU_EH_FRAME is a special section pointing on .eh_frame_hdr.
   if (ctx.in.ehFrameHdr && ctx.in.ehFrameHdr->isNeeded())
