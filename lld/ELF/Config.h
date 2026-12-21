@@ -188,7 +188,7 @@ struct VersionDefinition {
 
 // Deferred file-load job: one per input, expanded by loadFiles().
 struct LoadJob {
-  enum Kind : uint8_t { Obj, Bitcode, Archive, Shared, Binary };
+  enum Kind : uint8_t { Obj, Bitcode, Archive, Repeated, Shared, Binary };
   llvm::MemoryBufferRef mbref;
   llvm::StringRef path;
   Kind kind;
@@ -238,6 +238,15 @@ public:
   bool isInGroup;
   std::unique_ptr<InputFile> armCmseImpLib;
   SmallVector<std::pair<StringRef, unsigned>, 0> archiveFiles;
+
+  // Archives by path. The members are files[begin, end).
+  struct ArchiveRange {
+    size_t begin, end;
+  };
+  llvm::DenseMap<StringRef, ArchiveRange> archives;
+  // Lazy archives named again, which are not loaded, and their positions in
+  // `files`.
+  SmallVector<std::pair<size_t, ArchiveRange>, 0> repeatedArchives;
 };
 
 // This struct contains the global configuration for the linker.
@@ -733,6 +742,9 @@ struct Ctx : CommonLinkerContext {
   SmallVector<EhInputSection *, 0> ehInputSections;
 
   SmallVector<SymbolAux, 0> symAux;
+  // True if a reference with non-default visibility has demoted a SharedSymbol
+  // to Undefined.
+  bool hasDemotedShared = false;
   // Duplicate symbol candidates.
   SmallVector<DuplicateSymbol, 0> duplicates;
   // Undefined diagnostics are collected in a vector and emitted once all of

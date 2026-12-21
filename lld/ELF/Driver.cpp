@@ -235,6 +235,18 @@ std::vector<std::pair<MemoryBufferRef, uint64_t>> static getArchiveMembers(
 void LinkerDriver::addFile(StringRef path, bool withLOption) {
   using namespace sys::fs;
 
+  // A lazy archive named again normally extracts nothing. See parseFiles().
+  // --warn-backrefs needs the group ID of each occurrence.
+  if (!inWholeArchive && !ctx.arg.formatBinary && !ctx.arg.warnBackrefs &&
+      archives.contains(path)) {
+    LoadJob &job = loadJobs.emplace_back();
+    job.path = path;
+    job.kind = LoadJob::Repeated;
+    if (!deferLoad)
+      loadFiles();
+    return;
+  }
+
   std::optional<MemoryBufferRef> buffer = readFile(ctx, path);
   if (!buffer)
     return;
@@ -248,6 +260,7 @@ void LinkerDriver::addFile(StringRef path, bool withLOption) {
       return;
     case file_magic::archive:
       kind = LoadJob::Archive;
+      archives.try_emplace(path);
       break;
     case file_magic::elf_relocatable:
       kind = LoadJob::Obj;
@@ -2081,6 +2094,8 @@ void LinkerDriver::loadFiles() {
         }
         break;
       }
+      case LoadJob::Repeated:
+        break;
       case LoadJob::Shared: {
         // Shared objects are identified by soname. soname is (if specified)
         // DT_SONAME and falls back to filename. If a file was specified by
@@ -2108,8 +2123,14 @@ void LinkerDriver::loadFiles() {
     numFiles += job.out.size();
   files.reserve(files.size() + numFiles);
   for (auto &job : loadJobs) {
-    if (job.kind == LoadJob::Archive)
-      archiveFiles.emplace_back(job.path, (unsigned)job.out.size());
+    if (job.kind == LoadJob::Archive || job.kind == LoadJob::Repeated) {
+      ArchiveRange &range = archives[job.path];
+      if (job.kind == LoadJob::Archive)
+        range = {files.size(), files.size() + job.out.size()};
+      else
+        repeatedArchives.emplace_back(files.size(), range);
+      archiveFiles.emplace_back(job.path, unsigned(range.end - range.begin));
+    }
     if (ctx.tar)
       for (const auto &[path, data] : job.tarEntries)
         ctx.tar->append(path, data);

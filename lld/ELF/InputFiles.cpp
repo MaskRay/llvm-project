@@ -355,7 +355,7 @@ void elf::parseFiles(Ctx &ctx,
   // Add all files to the symbol table. This will add almost all symbols that we
   // need to the symbol table. This process might add files to the link due to
   // addDependentLibrary.
-  for (size_t i = 0, j = 0; i < files.size(); ++i) {
+  for (size_t i = 0, j = 0, nextRepeated = 0; i < files.size(); ++i) {
     llvm::TimeTraceScope timeScope("Parse input files", files[i]->getName());
     // Claim the file unless a worker has. If one has, intern symbols from later
     // files until it finishes, since with few threads this loop often outruns
@@ -375,6 +375,19 @@ void elf::parseFiles(Ctx &ctx,
       ++j;
     }
     parseFile(ctx, files[i].get());
+
+    // Handle repeated archives before the next file. Parsing an archive leaves
+    // no symbol that it defines undefined, so parsing it again is only needed
+    // if a SharedSymbol has been demoted since.
+    auto &repeated = ctx.driver.repeatedArchives;
+    for (; nextRepeated != repeated.size() &&
+           repeated[nextRepeated].first <= i + 1;
+         ++nextRepeated) {
+      auto [k, end] = repeated[nextRepeated].second;
+      for (; ctx.hasDemotedShared && k != end; ++k)
+        if (files[k]->lazy)
+          parseFile(ctx, files[k].get());
+    }
   }
   queue.reset();
   ctx.symtab->concurrent = false;

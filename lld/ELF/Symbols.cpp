@@ -428,6 +428,7 @@ void Symbol::resolve(Ctx &ctx, const Undefined &other) {
   // An undefined symbol with non default visibility must be resolved
   // within the component being linked. Demote SharedSymbol to Undefined.
   if (isPlaceholder() || (isShared() && other.visibility() != STV_DEFAULT)) {
+    ctx.hasDemotedShared |= isShared();
     other.overwrite(*this);
     return;
   }
