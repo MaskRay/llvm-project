@@ -183,6 +183,41 @@ bool lindwurm::isFrameReady(const Value *V) {
   return Def && Def->Name == &GenericOp::FrameSetup;
 }
 
+Value &lindwurm::makeFrameState(MIFunction &F) {
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations)
+      if (Op->Name == &GenericOp::FrameSetup)
+        return *Op->Results[0];
+  Block &Entry = F.getEntry();
+  Value *State = nullptr;
+  for (Value *Argument : Entry.Arguments)
+    if (Argument->Type.isState()) {
+      State = Argument;
+      break;
+    }
+  if (!State) {
+    for (Operation *Op : Entry.Operations)
+      if (Op->Name == &GenericOp::ArbitraryState)
+        State = Op->Results[0];
+    if (!State) {
+      Operation &Arbitrary = F.createOperation(GenericOp::ArbitraryState);
+      State = &Arbitrary.addResult(Constraint::state());
+      Entry.Operations.insert(F.Alloc, 0, &Arbitrary);
+      Arbitrary.Parent = &Entry;
+    }
+  }
+  Operation &Setup = F.createOperation(GenericOp::FrameSetup);
+  Setup.addOperand(Constraint::state(), State);
+  Value &FrameState = Setup.addResult(Constraint::state());
+  unsigned Position = 0;
+  while (Position != Entry.Operations.size() &&
+         Entry.Operations[Position]->hasTrait(Trait::Unscheduled))
+    ++Position;
+  Entry.Operations.insert(F.Alloc, Position, &Setup);
+  Setup.Parent = &Entry;
+  return FrameState;
+}
+
 bool lindwurm::isArbitrary(const Value *V) {
   if (!V)
     return false;
@@ -358,4 +393,28 @@ Block &lindwurm::splitEdge(MIFunction &F, BlockEdge &Edge) {
     Def->Parent = &New;
   }
   return New;
+}
+
+void lindwurm::splitCriticalEdges(MIFunction &F, const OperationName &Jump) {
+  // Refilled block by block, so that the blocks of a source's edges go in at
+  // the end of the list.
+  std::vector<Block *> Blocks = std::move(F.Blocks);
+  F.Blocks.clear();
+  for (Block *B : Blocks) {
+    F.Blocks.push_back(B);
+    if (B->Outs.size() <= 1)
+      continue;
+    SmallVector<BlockEdge *, 8> Critical;
+    for (BlockEdge *Edge : B->Outs)
+      if (Edge->Dest->Ins.size() > 1 ||
+          any_of(Edge->Dest->Arguments, [](const Value *Argument) {
+            return Argument->Type.Kind == Constraint::RegClass;
+          }))
+        Critical.push_back(Edge);
+    for (BlockEdge *Edge : Critical) {
+      Block &New = splitEdge(F, *Edge);
+      insertAtEnd(New, F.createOperation(Jump));
+    }
+  }
+  sortIncomingEdges(F);
 }

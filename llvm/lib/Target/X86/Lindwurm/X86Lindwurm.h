@@ -148,13 +148,6 @@ Value &makeX86RegisterCopy(MIFunction &F, const X86Target &Tgt,
 void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt,
                         const Liveness &Live);
 
-// Give each edge that leaves a block with several successors a block of its
-// own for the moves of the edge, unless it can need none: its destination has
-// no other predecessor and no argument that allocation places. Then put the
-// incoming edges of each block into the order of their sources: of edges that
-// run equally often, a join takes the first.
-void splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt);
-
 // hoistEdgeMoves() with the pairs the processor fuses kept adjacent.
 void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
                        const CFGInfo &CFG);
@@ -185,20 +178,13 @@ Value *prepareX86FlagRematerialization(const X86Target &Tgt, Value &Flags);
 void widenSignExtendedX86Arguments(MIFunction &F);
 
 // Give every register value of F a register: prepareX86Allocation(), the
-// allocation itself, and the VEX and EVEX forms of what it inserted.
-void allocateX86Registers(MIFunction &F, const X86Target &Tgt,
-                          const CFGInfo &CFG);
-
-// Have the entry of F take, and its exit take back, the caller's value of each
-// general purpose register of the null-terminated list CalleeSaved that is not
-// an argument or a result, so that allocation knows what it costs to use one.
-void addX86CallerValues(MIFunction &F, const X86Target &Tgt,
-                        const MCPhysReg *CalleeSaved);
-// Take out of the allocated F the caller's values, which are the arguments of
-// the entry from NumArguments on, with the code that keeps them. False if
-// something else reads one, which is not to happen.
-bool removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
-                           unsigned NumArguments);
+// allocation itself, and the VEX and EVEX forms of what it inserted. With the
+// null-terminated list CalleeSaved allocation weighs what it costs to use one
+// of the general purpose registers in it. False if F is of no use then, which
+// is not to happen.
+[[nodiscard]] bool
+allocateX86Registers(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG,
+                     const MCPhysReg *CalleeSaved = nullptr);
 
 // Let spill slots of the allocated F share memory where they are not live at
 // the same time.

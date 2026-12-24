@@ -93,7 +93,7 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   };
   if (Wrong("import"))
     return false;
-  splitX86CriticalEdges(F, *Tgt);
+  splitCriticalEdges(F, *Tgt->getOperation(X86::JMP_1));
   CFGInfo CFG(F);
   placeOperations(F, *Tgt, CFG);
   if (Wrong("placement"))
@@ -105,10 +105,7 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   std::optional<X86ValueFlowCheck> ValueFlow;
   if (Options.lindwurm_check)
     ValueFlow.emplace(F, *Tgt);
-  unsigned NumArguments = F.getEntry().Arguments.size();
-  addX86CallerValues(F, *Tgt, MF.getRegInfo().getCalleeSavedRegs());
-  allocateX86Registers(F, *Tgt, CFG);
-  if (!removeX86CallerValues(F, *Tgt, NumArguments))
+  if (!allocateX86Registers(F, *Tgt, CFG, MF.getRegInfo().getCalleeSavedRegs()))
     return Refuse("a caller's value of a register is read");
   if (Wrong("allocation"))
     return false;

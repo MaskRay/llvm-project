@@ -2,6 +2,7 @@ include(CheckCXXCompilerFlag)
 
 add_llvm_component_library(LLVMLindwurm
   Analysis.cpp
+  CallerValues.cpp
   ClassConstraints.cpp
   CSE.cpp
   DeadCode.cpp
@@ -26,6 +27,7 @@ add_llvm_component_library(LLVMLindwurm
   RegAllocSpill.cpp
   Registers.cpp
   Scheduler.cpp
+  SpillSlots.cpp
   Verifier.cpp
 
   ADDITIONAL_HEADER_DIRS

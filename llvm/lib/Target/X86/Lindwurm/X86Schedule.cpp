@@ -228,31 +228,6 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
   };
 }
 
-void lindwurm::splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt) {
-  // Refilled block by block, so that the blocks of a source's edges go in at
-  // the end of the list.
-  std::vector<Block *> Blocks = std::move(F.Blocks);
-  F.Blocks.clear();
-  for (Block *B : Blocks) {
-    F.Blocks.push_back(B);
-    if (B->Outs.size() <= 1)
-      continue;
-    SmallVector<BlockEdge *, 8> Critical;
-    for (BlockEdge *Edge : B->Outs)
-      if (Edge->Dest->Ins.size() > 1 ||
-          any_of(Edge->Dest->Arguments, [](const Value *Argument) {
-            return Argument->Type.Kind == Constraint::RegClass;
-          }))
-        Critical.push_back(Edge);
-    for (BlockEdge *Edge : Critical) {
-      Block &New = splitEdge(F, *Edge);
-      Operation &Jump = F.createOperation(*Tgt.getOperation(X86::JMP_1));
-      insertAtEnd(New, Jump);
-    }
-  }
-  sortIncomingEdges(F);
-}
-
 void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
                                  const CFGInfo &CFG) {
   const MCSubtargetInfo &STI = *F.STI;

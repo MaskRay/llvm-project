@@ -106,7 +106,6 @@ set(sources
   GISel/X86PostLegalizerCombiner.cpp
   GISel/X86PreLegalizerCombiner.cpp
   GISel/X86RegisterBankInfo.cpp
-  Lindwurm/X86CallerValues.cpp
   Lindwurm/X86Evex.cpp
   Lindwurm/X86Extensions.cpp
   Lindwurm/X86Flags.cpp
@@ -118,7 +117,6 @@ set(sources
   Lindwurm/X86Placement.cpp
   Lindwurm/X86RegAlloc.cpp
   Lindwurm/X86Schedule.cpp
-  Lindwurm/X86SpillSlots.cpp
   )
 
 # They name the Value of the SSA machine IR, which the precompiled header's

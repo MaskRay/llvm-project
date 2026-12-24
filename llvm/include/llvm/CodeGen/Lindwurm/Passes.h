@@ -219,6 +219,12 @@ void schedulePressure(MIFunction &F, Liveness &Live,
 void hoistFlagProducers(MIFunction &F, ArrayRef<MCPhysReg> Registers,
                         ShouldScheduleAdjacent Policy);
 
+// Let spill slots of the allocated F share memory where they are not live at
+// the same time. GetStoredBytes says how many bytes an operation that does
+// nothing but store to the start of a slot writes, 0 for any other.
+void shareSpillSlots(MIFunction &F,
+                     function_ref<unsigned(const Operation &)> GetStoredBytes);
+
 // How a target copies a value from one register to another, and reloads one.
 struct RegisterCopies {
   // Whether an operation does nothing but copy its operand to its result.

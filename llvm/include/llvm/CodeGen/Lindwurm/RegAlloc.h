@@ -478,6 +478,19 @@ public:
   std::vector<std::string> check();
 };
 
+// Have the entry of F take, and its exit take back, the caller's value of each
+// of Registers that is not an argument or a result, so that allocation knows
+// what it costs to use one.
+void addCallerValues(MIFunction &F, ArrayRef<MCPhysReg> Registers);
+// Copy V, allocated, into Reg in front of Before.
+using CopyIntoRegister =
+    function_ref<Value &(Operation &Before, Value &V, unsigned Reg)>;
+// Take out of the allocated F the caller's values, which are the arguments of
+// the entry from NumArguments on, with the code that keeps them. False if
+// something else reads one, which is not to happen.
+bool removeCallerValues(MIFunction &F, unsigned NumArguments,
+                        RegAllocTarget &Target, CopyIntoRegister Copy);
+
 // Give every register value of the scheduled F a register, with the copies,
 // spills and reloads that takes. Critical edges have to be split and the
 // lives of unspillable values repaired.

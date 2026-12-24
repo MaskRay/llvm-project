@@ -18,31 +18,25 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "MCTargetDesc/X86MCTargetDesc.h"
-#include "X86Lindwurm.h"
 #include "llvm/ADT/SetVector.h"
+#include "llvm/CodeGen/Lindwurm/RegAlloc.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-void lindwurm::addX86CallerValues(MIFunction &F, const X86Target &Tgt,
-                                  const MCPhysReg *CalleeSaved) {
-  const RegisterTable &Regs = Tgt.getRegisters();
+void lindwurm::addCallerValues(MIFunction &F, ArrayRef<MCPhysReg> Registers) {
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   Block &Entry = F.getEntry(), &Exit = F.getExit();
   // Nothing to keep in a function that does not return.
   if (Exit.Ins.empty())
     return;
-  RegUnits Taken = Regs.getUnits(X86::RSP);
-  if (F.hasProperty(FunctionProperty::FramePointer))
-    Taken |= Regs.getUnits(X86::RBP);
+  RegUnits Taken;
   for (const Block *B : {&Entry, &Exit})
     for (const Value *V : B->Arguments)
       if (V->Type.Kind == Constraint::FixedReg)
         Taken |= Regs.getUnits(V->Type.Reg);
-  for (; *CalleeSaved; ++CalleeSaved) {
-    unsigned Reg = *CalleeSaved;
-    if (!Regs.contains(X86::GR64RegClassID, Reg) ||
-        Regs.getUnits(Reg).intersects(Taken))
+  for (MCPhysReg Reg : Registers) {
+    if (Regs.getUnits(Reg).intersects(Taken))
       continue;
     Value &V = Entry.addArgument(Constraint::fixedReg(Reg));
     Exit.addArgument(Constraint::fixedReg(Reg));
@@ -51,15 +45,9 @@ void lindwurm::addX86CallerValues(MIFunction &F, const X86Target &Tgt,
   }
 }
 
-// The result of the exchange Op that holds what its operand Number did, in the
-// register of the other operand.
-static lindwurm::Value &getExchanged(const Operation &Op, unsigned Number) {
-  bool IsFirst = Number == unsigned(Op.Name->findMCOperand(2)->Index);
-  return *Op.Results[Op.Name->findMCOperand(IsFirst ? 1 : 0)->Index];
-}
-
-bool lindwurm::removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
-                                     unsigned NumArguments) {
+bool lindwurm::removeCallerValues(MIFunction &F, unsigned NumArguments,
+                                  RegAllocTarget &Target,
+                                  CopyIntoRegister Copy) {
   Block &Entry = F.getEntry();
   // Everything that holds a caller's value: copies, slots, what is reloaded
   // from them and the arguments of joins.
@@ -70,11 +58,12 @@ bool lindwurm::removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
   SmallSetVector<const StackObject *, 8> Slots;
   SetVector<Operation *> Moves;
   DenseMap<const StackObject *, SmallVector<Operation *, 2>> Reloads;
+  ValueTransfer Transfer;
   for (Block *B : F.Blocks)
     for (Operation *Op : B->Operations)
-      if (Op->Name->MCOpcode == X86::MOV64rm)
-        if (const StackObject *Slot = getX86SpillSlot(*Op))
-          Reloads[Slot].push_back(Op);
+      if (Op->hasTrait(Trait::MayLoad) && Target.classify(*Op, Transfer) &&
+          Transfer.Kind == ValueTransfer::SlotLoad)
+        Reloads[Transfer.Slot].push_back(Op);
   for (unsigned I = 0; I != Held.size(); ++I)
     for (Operand &Use : Held[I]->uses()) {
       if (BlockEdge *Edge = Use.getEdge()) {
@@ -82,23 +71,18 @@ bool lindwurm::removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
         continue;
       }
       Operation &Op = *Use.getOperation();
-      if (isX86RegisterCopy(Op)) {
-        Moves.insert(&Op);
-        Held.insert(Op.Results[0]);
-        continue;
-      }
-      if (Op.Name->MCOpcode == X86::XCHG64rr) {
-        Moves.insert(&Op);
-        Held.insert(&getExchanged(Op, Use.Number));
-        continue;
-      }
-      const StackObject *Slot =
-          Op.Name->MCOpcode == X86::MOV64mr ? getX86SpillSlot(Op) : nullptr;
-      if (!Slot)
+      if (!Target.classify(Op, Transfer))
+        return false;
+      auto Move = find_if(Transfer.Moves, [&](std::pair<unsigned, unsigned> M) {
+        return M.first == Use.Number;
+      });
+      if (Move == Transfer.Moves.end())
         return false;
       Moves.insert(&Op);
-      if (Slots.insert(Slot))
-        for (Operation *Reload : Reloads.lookup(Slot)) {
+      if (Transfer.Kind == ValueTransfer::Move)
+        Held.insert(Op.Results[Move->second]);
+      else if (Slots.insert(Transfer.Slot))
+        for (Operation *Reload : Reloads.lookup(Transfer.Slot)) {
           Moves.insert(Reload);
           Held.insert_range(Reload->Results);
         }
@@ -107,14 +91,15 @@ bool lindwurm::removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
     return Held.contains(const_cast<Value *>(&V));
   };
   // Of an exchange with another value the move of that one stays.
-  for (Operation *Op : Moves)
-    if (Op->Name->MCOpcode == X86::XCHG64rr)
-      for (Operand *O : Op->Operands)
-        if (!IsHeld(*O->get())) {
-          Value &Moved = getExchanged(*Op, O->Number);
-          Moved.replaceAllUsesWith(
-              makeX86RegisterCopy(F, Tgt, *Op, *O->get(), Moved.Type.Reg));
-        }
+  for (Operation *Op : Moves) {
+    if (!Target.classify(*Op, Transfer) || Transfer.Moves.size() < 2)
+      continue;
+    for (auto [From, To] : Transfer.Moves) {
+      Value &V = *Op->Operands[From]->get(), &Moved = *Op->Results[To];
+      if (!IsHeld(V))
+        Moved.replaceAllUsesWith(Copy(*Op, V, Moved.Type.Reg));
+    }
+  }
   for (Block *B : F.Blocks)
     removeBlockArguments(*B, IsHeld);
   for (Operation *Op : reverse(Moves))

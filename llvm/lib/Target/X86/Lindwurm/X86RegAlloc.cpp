@@ -833,7 +833,11 @@ class X86RegAllocTarget : public RegAllocTarget {
   // The frame-ready state, which the stack accesses read.
   Value *FrameState = nullptr;
 
-  Value &getFrameState();
+  Value &getFrameState() {
+    if (!FrameState)
+      FrameState = &makeFrameState(F);
+    return *FrameState;
+  }
   bool isNarrowMove(const Value &V) const {
     return Moves.Narrow.count(&V) || X86Moves::isNarrow(V);
   }
@@ -981,43 +985,6 @@ X86RegAllocTarget::X86RegAllocTarget(const X86Target &Tgt, MIFunction &F,
     CheaperRegisters[X86::VR128XRegClassID] = {X86::VR128RegClassID, 4};
     CheaperRegisters[X86::VR256XRegClassID] = {X86::VR256RegClassID, 4};
   }
-}
-
-Value &X86RegAllocTarget::getFrameState() {
-  if (FrameState)
-    return *FrameState;
-  for (Block *B : F.Blocks)
-    for (Operation *Op : B->Operations)
-      if (Op->Name == &GenericOp::FrameSetup)
-        return *(FrameState = Op->Results[0]);
-  Block &Entry = F.getEntry();
-  Value *State = nullptr;
-  for (Value *Argument : Entry.Arguments)
-    if (Argument->Type.isState()) {
-      State = Argument;
-      break;
-    }
-  if (!State) {
-    for (Operation *Op : Entry.Operations)
-      if (Op->Name == &GenericOp::ArbitraryState)
-        State = Op->Results[0];
-    if (!State) {
-      Operation &Arbitrary = F.createOperation(GenericOp::ArbitraryState);
-      State = &Arbitrary.addResult(Constraint::state());
-      Entry.Operations.insert(F.Alloc, 0, &Arbitrary);
-      Arbitrary.Parent = &Entry;
-    }
-  }
-  Operation &Setup = F.createOperation(GenericOp::FrameSetup);
-  Setup.addOperand(Constraint::state(), State);
-  FrameState = &Setup.addResult(Constraint::state());
-  unsigned Position = 0;
-  while (Position != Entry.Operations.size() &&
-         Entry.Operations[Position]->hasTrait(Trait::Unscheduled))
-    ++Position;
-  Entry.Operations.insert(F.Alloc, Position, &Setup);
-  Setup.Parent = &Entry;
-  return *FrameState;
 }
 
 Value &X86RegAllocTarget::rematerialize(Operation &Before, Value &V) {
@@ -1470,15 +1437,71 @@ void X86RegAllocTarget::prepare() {
   constrainClasses(F, Moves, Unallocatable);
 }
 
-void lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt,
-                                    const CFGInfo &CFG) {
+bool lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt,
+                                    const CFGInfo &CFG,
+                                    const MCPhysReg *CalleeSaved) {
   const MCSubtargetInfo &STI = *F.STI;
+  const RegisterTable &Regs = Tgt.getRegisters();
+  unsigned NumArguments = F.getEntry().Arguments.size();
+  if (CalleeSaved) {
+    RegUnits Unallocatable = getUnallocatable(F, Tgt);
+    SmallVector<MCPhysReg, 6> Registers;
+    for (; *CalleeSaved; ++CalleeSaved)
+      if (Regs.contains(X86::GR64RegClassID, *CalleeSaved) &&
+          !Regs.getUnits(*CalleeSaved).intersects(Unallocatable))
+        Registers.push_back(*CalleeSaved);
+    addCallerValues(F, Registers);
+  }
   X86RegAllocTarget Target(Tgt, F, STI);
   Target.prepare();
   allocateRegisters(F, CFG, Target);
   useVexMoves(F, Tgt, STI);
   admitExtendedRegisters(F, Tgt, STI);
   F.Properties |= FunctionProperty::RegistersAssigned;
+  return removeCallerValues(
+      F, NumArguments, Target,
+      [&](Operation &Before, Value &V, unsigned Reg) -> Value & {
+        return makeX86RegisterCopy(F, Tgt, Before, V, Reg);
+      });
+}
+
+// The bytes that a plain store writes, 0 for any other operation.
+static unsigned getStoredBytes(unsigned Opcode) {
+  switch (Opcode) {
+  case X86::KMOVWmk:
+    return 2;
+  case X86::MOV32mr:
+  case X86::MOV32mi:
+  case X86::MOVSSmr:
+  case X86::VMOVSSmr:
+  case X86::VMOVSSZmr:
+    return 4;
+  case X86::MOV64mr:
+  case X86::MOV64mi32:
+  case X86::MOVSDmr:
+  case X86::VMOVSDmr:
+  case X86::VMOVSDZmr:
+  case X86::KMOVQmk:
+    return 8;
+  case X86::MOVUPSmr:
+  case X86::VMOVUPSmr:
+  case X86::VMOVUPSZ128mr:
+    return 16;
+  case X86::VMOVUPSYmr:
+  case X86::VMOVUPSZ256mr:
+    return 32;
+  case X86::VMOVUPSZmr:
+    return 64;
+  default:
+    return 0;
+  }
+}
+
+void lindwurm::shareX86SpillSlots(MIFunction &F) {
+  shareSpillSlots(F, [](const Operation &Op) {
+    unsigned Bytes = getStoredBytes(Op.Name->MCOpcode);
+    return Bytes && getX86SpillSlot(Op) ? Bytes : 0;
+  });
 }
 
 void lindwurm::dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,

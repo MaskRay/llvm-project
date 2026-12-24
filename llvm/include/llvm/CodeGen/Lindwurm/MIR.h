@@ -128,9 +128,9 @@ struct PropertyField {
 };
 
 struct OperationName {
-  enum NamespaceTy : uint8_t { Generic, X86 };
+  enum NamespaceTy : uint8_t { Generic, Machine };
   StringRef Name;
-  NamespaceTy Namespace = X86;
+  NamespaceTy Namespace = Machine;
   unsigned Traits = 0;
   ControlFlow Shape = ControlFlow::None;
   // The MCInstrInfo opcode, 0 for an opcode LLVM does not have.
@@ -330,6 +330,8 @@ bool isArbitrary(const Value *V);
 // Whether V is the state that FrameSetup defines. Reading it only says that
 // the frame exists: it confines an operation to no block.
 bool isFrameReady(const Value *V);
+// That state, defined at the start of the entry if F has none yet.
+Value &makeFrameState(MIFunction &F);
 
 // The register units Op overwrites: its fixed results and what it clobbers.
 RegUnits getClobberedUnits(const Operation &Op, const RegisterTable &Regs);
@@ -355,6 +357,12 @@ void sortIncomingEdges(MIFunction &F);
 // outgoing edges of the source. An uncommitted arbitrary value that only Edge
 // reads moves into the new block. The caller adds the terminator.
 Block &splitEdge(MIFunction &F, BlockEdge &Edge);
+// Give each edge that leaves a block with several successors a block of its
+// own for the moves of the edge, which ends in Jump, unless it can need none:
+// its destination has no other predecessor and no argument that allocation
+// places. Then put the incoming edges of each block into the order of their
+// sources: of edges that run equally often, a join takes the first.
+void splitCriticalEdges(MIFunction &F, const OperationName &Jump);
 
 // What MIR needs to know of a target.
 class Target {

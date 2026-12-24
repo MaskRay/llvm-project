@@ -225,7 +225,7 @@ static const Property &immediateOf(const Operation &Op) {
 // Readers of the carry flag alone.
 static bool readsCarry(const Operation &Op) {
   StringRef Name = Op.Name->Name;
-  return Op.Name->Namespace == OperationName::X86 &&
+  return Op.Name->Namespace == OperationName::Machine &&
          (Name.starts_with("ADC") || Name.starts_with("SBB") ||
           Name.starts_with("SETB_C"));
 }

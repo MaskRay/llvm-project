@@ -149,7 +149,7 @@ struct X86Target::Implementation {
                               unsigned MCOpcode = 0) const {
     auto *Op = new (Alloc) OperationName;
     Op->Name = Name;
-    Op->Namespace = OperationName::X86;
+    Op->Namespace = OperationName::Machine;
     Op->Traits = Traits;
     Op->Shape = Shape;
     Op->MCOpcode = MCOpcode;

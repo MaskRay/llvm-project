@@ -12,44 +12,11 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "MCTargetDesc/X86MCTargetDesc.h"
-#include "X86Lindwurm.h"
 #include "llvm/ADT/BitVector.h"
+#include "llvm/CodeGen/Lindwurm/Passes.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
-
-// The bytes that a plain store writes, 0 for any other operation.
-static unsigned getStoredBytes(unsigned Opcode) {
-  switch (Opcode) {
-  case X86::KMOVWmk:
-    return 2;
-  case X86::MOV32mr:
-  case X86::MOV32mi:
-  case X86::MOVSSmr:
-  case X86::VMOVSSmr:
-  case X86::VMOVSSZmr:
-    return 4;
-  case X86::MOV64mr:
-  case X86::MOV64mi32:
-  case X86::MOVSDmr:
-  case X86::VMOVSDmr:
-  case X86::VMOVSDZmr:
-  case X86::KMOVQmk:
-    return 8;
-  case X86::MOVUPSmr:
-  case X86::VMOVUPSmr:
-  case X86::VMOVUPSZ128mr:
-    return 16;
-  case X86::VMOVUPSYmr:
-  case X86::VMOVUPSZ256mr:
-    return 32;
-  case X86::VMOVUPSZmr:
-    return 64;
-  default:
-    return 0;
-  }
-}
 
 namespace {
 struct SpillSlots {
@@ -76,7 +43,7 @@ struct SpillSlots {
 
   SpillSlots(MIFunction &F) : F(F) {}
   void find();
-  void collect();
+  void collect(function_ref<unsigned(const Operation &)> GetStoredBytes);
   void solve();
   void findConflicts();
   void merge();
@@ -103,7 +70,8 @@ void SpillSlots::find() {
           Slots.push_back(Slot);
 }
 
-void SpillSlots::collect() {
+void SpillSlots::collect(
+    function_ref<unsigned(const Operation &)> GetStoredBytes) {
   NumAccesses.resize(Slots.size());
   Blocks.resize(F.getNumBlockNumbers());
   for (Block *B : F.Blocks) {
@@ -119,8 +87,7 @@ void SpillSlots::collect() {
         continue;
       unsigned Slot = It->second;
       ++NumAccesses[Slot];
-      bool Fills = getX86SpillSlot(*Op) &&
-                   getStoredBytes(Op->Name->MCOpcode) == Slots[Slot]->Size;
+      bool Fills = GetStoredBytes(*Op) == Slots[Slot]->Size;
       Info.Accesses.push_back({Slot, Op->hasTrait(Trait::MayStore), Fills});
       if (Fills)
         Info.Fills.set(Slot);
@@ -210,12 +177,14 @@ void SpillSlots::merge() {
           P->Address.Address.Object = PlaceOf[It->second];
 }
 
-void lindwurm::shareX86SpillSlots(MIFunction &F) {
+void lindwurm::shareSpillSlots(
+    MIFunction &F,
+    function_ref<unsigned(const Operation &)> GetStoredBytes) {
   SpillSlots S(F);
   S.find();
   if (S.Slots.size() < 2)
     return;
-  S.collect();
+  S.collect(GetStoredBytes);
   S.solve();
   S.findConflicts();
   S.merge();

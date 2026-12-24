@@ -55,11 +55,16 @@ static cl::opt<bool> CheckRegAlloc(
 // whose results nothing reads.
 static cl::opt<std::string> BreakAllocation("break-allocation", cl::Hidden);
 
+static void allocate(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG) {
+  if (!allocateX86Registers(F, Tgt, CFG))
+    report_fatal_error("allocation failed");
+}
+
 using PassFn = void (*)(MIFunction &, const X86Target &, const CFGInfo &);
 static const std::pair<StringLiteral, PassFn> Passes[] = {
     {"split-critical-edges",
      [](MIFunction &F, const X86Target &Tgt, const CFGInfo &) {
-       splitX86CriticalEdges(F, Tgt);
+       splitCriticalEdges(F, *Tgt.lookupOperation("JMP_1"));
      }},
     {"place", placeOperations},
     {"schedule",
@@ -73,7 +78,7 @@ static const std::pair<StringLiteral, PassFn> Passes[] = {
      [](MIFunction &F, const X86Target &Tgt, const CFGInfo &) {
        prepareX86Allocation(F, Tgt);
      }},
-    {"allocate", allocateX86Registers},
+    {"allocate", allocate},
     {"hoist-edge-moves", hoistX86EdgeMoves},
 };
 
@@ -183,7 +188,7 @@ int main(int argc, char **argv) {
     if (!Fn)
       ExitOnErr(createStringError(inconvertibleErrorCode(),
                                   "unknown pass '" + Name + "'"));
-    bool Allocate = Fn == allocateX86Registers;
+    bool Allocate = Fn == allocate;
     bool Check = CheckRegAlloc && (Allocate || Fn == hoistX86EdgeMoves);
     if (Check && !Allocate && none_of(ValueFlows, [](const auto &ValueFlow) {
           return ValueFlow.has_value();

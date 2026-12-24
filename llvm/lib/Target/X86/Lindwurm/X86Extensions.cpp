@@ -201,7 +201,7 @@ static bool getImmediate(const Operation &Op, uint64_t &Immediate) {
 
 Extensions KnownExtensions::ofResult(const Value &Result) {
   const Operation &Op = *Result.getDefiningOperation();
-  unsigned Opcode = Op.Name->Namespace == OperationName::X86
+  unsigned Opcode = Op.Name->Namespace == OperationName::Machine
                         ? Op.Name->MCOpcode
                         : unsigned(X86::INSTRUCTION_LIST_END);
   Extensions Facts;
@@ -267,7 +267,7 @@ Extensions KnownExtensions::ofResult(const Value &Result) {
       break;
     // The control has a start and a length byte.
     const Operation *Control = Source(1)->getDefiningOperation();
-    if (!Control || Control->Name->Namespace != OperationName::X86)
+    if (!Control || Control->Name->Namespace != OperationName::Machine)
       break;
     unsigned ControlOpcode = Control->Name->MCOpcode;
     if ((ControlOpcode == X86::MOV32ri || ControlOpcode == X86::MOV64ri32 ||
