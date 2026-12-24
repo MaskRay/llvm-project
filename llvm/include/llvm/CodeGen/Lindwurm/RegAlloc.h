@@ -272,6 +272,8 @@ public:
     if (int64_t New = Flow->getPosition(Op); New >= 0)
       Position = New;
   }
+  // Go from the operation moved to past its reads, to its clobbers.
+  void passReads() { Position += 2; }
   FlowSummary lookahead(const Value &V) const {
     return Flow->lookahead(*B, Position, V);
   }

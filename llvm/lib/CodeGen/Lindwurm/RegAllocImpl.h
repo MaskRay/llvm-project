@@ -425,7 +425,8 @@ struct Allocator {
   bool moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
                         unsigned Reg);
   void claimDesired(RegAllocState &S, Operation &Op, Value *Result,
-                    unsigned Reg, const SortedValueSet &Pinned);
+                    unsigned Reg, const SortedValueSet &Pinned,
+                    bool OperandsRead = false);
   bool onlyStoredAhead(RegAllocState &S, Value *V);
   std::optional<bool> storedOn(BlockEdge &Edge, Value *V,
                                const Loop &L,

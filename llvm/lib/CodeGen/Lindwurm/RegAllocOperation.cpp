@@ -469,15 +469,21 @@ bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
 // Empty the register Result wants where that costs nothing: an old carried
 // value in it moves to its own header register, and occupants with a valid
 // slot, or that a clobber evicts before their next use anyway, are
-// displaced.
+// displaced. With OperandsRead, where S.NextUses is behind the reads of Op,
+// that goes for its operands as well.
 void Allocator::claimDesired(RegAllocState &S, Operation &Op, Value *Result,
-                             unsigned Reg, const SortedValueSet &Pinned) {
+                             unsigned Reg, const SortedValueSet &Pinned,
+                             bool OperandsRead) {
   if (available(S.AssignedUnits, Reg))
     return;
   moveCarriedValue(S, Op, Result, Reg);
   SmallVector<Value *, 2> Occupants = registerOccupants(S, Reg);
-  if (Occupants.empty() ||
-      any_of(Occupants, [&](Value *V) { return Pinned.contains(V); }))
+  if (Occupants.empty() || any_of(Occupants, [&](Value *V) {
+        return Pinned.contains(V) &&
+               !(OperandsRead && any_of(Op.Operands, [&](Operand *O) {
+                   return origin(O->get()) == V;
+                 }));
+      }))
     return;
   SmallVector<Value *, 2> Stored;
   for (Value *V : Occupants)
@@ -591,8 +597,14 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
     unsigned DesiredReg = desiredRegister(S, Result);
     bool CanUseDesired =
         DesiredReg && !clobbered(loopLocalClobbers(S, AvoidUnits), DesiredReg);
-    if (CanUseDesired)
-      claimDesired(S, Op, Result, DesiredReg, Pinned);
+    if (CanUseDesired) {
+      FlowCursor AtOperation = S.NextUses;
+      if (!Type.EarlyClobber)
+        S.NextUses.passReads();
+      claimDesired(S, Op, Result, DesiredReg, Pinned,
+                   /*OperandsRead=*/!Type.EarlyClobber);
+      S.NextUses = AtOperation;
+    }
     AvoidUnits = fallbackClobbers(S, Result, Type.Class, AvoidUnits);
     // The register of an operand that is the home of another argument is no
     // reuse: the edge would have to move this value out before the other
