@@ -86,6 +86,7 @@ LLVMInitializeAArch64Target() {
   initializeAArch64LoadStoreOptLegacyPass(PR);
   initializeAArch64MIPeepholeOptLegacyPass(PR);
   initializeAArch64PTrueCoalescingLegacyPass(PR);
+  initializeAArch64LindwurmAllocationPass(PR);
   initializeAArch64SIMDInstrOptLegacyPass(PR);
   initializeAArch64O0PreLegalizerCombinerLegacyPass(PR);
   initializeAArch64PredicateAsCounterLoopRewritesPass(PR);
@@ -451,6 +452,7 @@ public:
   void addMachineSSAOptimization() override;
   bool addILPOpts() override;
   void addPreRegAlloc() override;
+  void addOptimizedRegAlloc() override;
   void addPostRewrite() override;
   void addPostRegAlloc() override;
   void addPreSched2() override;
@@ -700,6 +702,14 @@ bool AArch64PassConfig::addILPOpts() {
   if (TM->getOptLevel() != CodeGenOptLevel::None)
     addPass(createAArch64StackTaggingPreRALegacyPass());
   return true;
+}
+
+void AArch64PassConfig::addOptimizedRegAlloc() {
+  // Behind the last pass that needs SSA form and in front of the first that
+  // leaves it.
+  if (CLOpts.lindwurm)
+    insertPass(&UnreachableMachineBlockElimID, &AArch64LindwurmAllocationID);
+  TargetPassConfig::addOptimizedRegAlloc();
 }
 
 void AArch64PassConfig::addPreRegAlloc() {

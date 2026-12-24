@@ -105,6 +105,11 @@ add_llvm_target(AArch64CodeGen
   AArch64SRLTDefineSuperRegs.cpp
   AArch64SIMDInstrOpt.cpp
   AArch64PrologueEpilogue.cpp
+  Lindwurm/AArch64Allocation.cpp
+  Lindwurm/AArch64LindwurmAllocation.cpp
+  Lindwurm/AArch64MachineExport.cpp
+  Lindwurm/AArch64MachineImport.cpp
+  Lindwurm/AArch64Operations.cpp
 
   DEPENDS
   intrinsics_gen
@@ -120,6 +125,7 @@ add_llvm_target(AArch64CodeGen
   CodeGenTypes
   Core
   GlobalISel
+  Lindwurm
   MC
   Option
   Passes

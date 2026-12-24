@@ -37,6 +37,16 @@ defm : EnumField<"aarch64-ptrauth-auth-checks", "std::optional<AArch64PAuth::Ptr
   "none,poison,trap", ["AArch64PAuth::PtrauthCheckMode::Unchecked", "AArch64PAuth::PtrauthCheckMode::Poison", "AArch64PAuth::PtrauthCheckMode::Trap"],
   "Check pointer authentication auth/resign failures">;
 
+// Lindwurm/AArch64LindwurmAllocation.cpp
+defm : BoolField<"aarch64-lindwurm", "false",
+  "Allocate registers on the SSA graph, where a function has nothing that its machine IR lacks">;
+defm : BoolField<"aarch64-lindwurm-report", "false",
+  "Print why a function is left to the register allocator of LLVM">;
+defm : BoolField<"aarch64-lindwurm-print", "false",
+  "Print each function as the machine IR on the SSA graph that it becomes">;
+defm : BoolField<"aarch64-lindwurm-check", "false",
+  "Check that allocation on the SSA graph keeps the value every operand reads">;
+
 // AArch64CodeLayoutOpt.cpp
 defm : ValueField<"aarch64-code-layout-opt-align-functions", "unsigned", "64",
   "Function alignment in bytes for code layout optimization (must be a power of 2)">;
