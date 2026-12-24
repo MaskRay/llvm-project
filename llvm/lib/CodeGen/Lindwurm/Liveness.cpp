@@ -12,20 +12,7 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-void lindwurm::livenessStepBackward(const Operation &Op, LiveValues &Live) {
-  for (Value *Result : Op.Results)
-    Live.remove(Result);
-  for (Operand *O : Op.Operands)
-    if (O->get() && !isArbitrary(O->get()))
-      Live.insert(O->get());
-}
-
 bool Liveness::isLive(const Block &B, const Value &V, bool Out) const {
-  if (!isKnown(B)) {
-    const auto &Sets = Added.find(B.Number)->second;
-    return (Out ? Sets.second : Sets.first)
-        .contains(const_cast<Value *>(&V));
-  }
   if (V.Id + 1 >= BlocksBegin.size())
     return false;
   return std::binary_search(BlocksOf.begin() + BlocksBegin[V.Id],

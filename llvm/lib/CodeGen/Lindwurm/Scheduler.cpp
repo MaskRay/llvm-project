@@ -585,15 +585,16 @@ std::string FlagRepair::run() {
 }
 
 namespace {
-// The order of one block. Its operations go by their place in it when the
-// scheduler starts.
+// The order of the block looked at. Its operations go by their place in it when
+// the scheduler starts.
 class BlockScheduler {
-  Block &B;
+  Block *B = nullptr;
   const RegisterSet &Set;
   ArrayRef<PressureBank> Banks;
   Positions &Pos;
   std::vector<Operation *> Operations;
-  // What each operation waits for, in the order to compute it.
+  // What each operation waits for, in the order to compute it. Lists beyond
+  // the operations of the block are left from others.
   std::vector<SmallVector<unsigned, 4>> Before;
   // What computing an operation, and what it waits for, comes behind.
   DenseMap<unsigned, BitVector> ReachedCache;
@@ -603,8 +604,9 @@ class BlockScheduler {
     return !V.Type.isState() && !Set.holds(V.Type);
   }
   // Whether Op is null or not of the block.
-  bool isOutside(const Operation *Op) const { return !Op || Op->Parent != &B; }
-  SmallVector<unsigned, 4> localDefinitions(const Operation &Op) const;
+  bool isOutside(const Operation *Op) const { return !Op || Op->Parent != B; }
+  void findLocalDefinitions(const Operation &Op,
+                            SmallVectorImpl<unsigned> &Result) const;
   unsigned registerNeed(const Operation &Op, ArrayRef<unsigned> Need) const;
   void orderDefinitions(unsigned Op, ArrayRef<unsigned> Need);
   BitVector reached(unsigned Op) const;
@@ -617,22 +619,22 @@ class BlockScheduler {
   Operation *flagInput(const Operation &Op) const;
   void addFlagChainOrder();
   std::vector<unsigned> postOrder(ArrayRef<unsigned> Roots) const;
+  void splitFlagChains();
 
 public:
-  BlockScheduler(Block &B, const RegisterSet &Set, ArrayRef<PressureBank> Banks,
+  BlockScheduler(const RegisterSet &Set, ArrayRef<PressureBank> Banks,
                  Positions &Pos)
-      : B(B), Set(Set), Banks(Banks), Pos(Pos) {}
-  void splitFlagChains();
-  void run();
+      : Set(Set), Banks(Banks), Pos(Pos) {}
+  void run(Block &Current);
 };
 } // namespace
 
 // The operations of the block whose results Op reads. The terminator also
 // reads what its block passes along its edges: those have to exist when it
 // branches.
-SmallVector<unsigned, 4>
-BlockScheduler::localDefinitions(const Operation &Op) const {
-  SmallVector<unsigned, 4> Result;
+void BlockScheduler::findLocalDefinitions(
+    const Operation &Op, SmallVectorImpl<unsigned> &Result) const {
+  Result.clear();
   auto Add = [&](ArrayRef<Operand *> Operands) {
     for (Operand *O : Operands) {
       Operation *Def = O->get() ? O->get()->getDefiningOperation() : nullptr;
@@ -642,9 +644,8 @@ BlockScheduler::localDefinitions(const Operation &Op) const {
   };
   Add(Op.Operands);
   if (Op.hasTrait(Trait::Terminator))
-    for (BlockEdge *Edge : B.Outs)
+    for (BlockEdge *Edge : B->Outs)
       Add(Edge->Operands);
-  return Result;
 }
 
 // The registers needed to compute Op with its operands of the block, by
@@ -727,7 +728,7 @@ bool BlockScheduler::skipReached(const Value &Old, unsigned Reader,
     for (const Value *R : Operations[Op]->Results) {
       if (!holdsRegister(*R) || none_of(R->uses(), [&](const Operand &Use) {
             const Operation *User = Use.getOperation();
-            return !User || (User->Parent == &B && Pos[*User] != Reader &&
+            return !User || (User->Parent == B && Pos[*User] != Reader &&
                              !Needed.test(Pos[*User]));
           }))
         continue;
@@ -787,9 +788,9 @@ void BlockScheduler::addTiedChainOrder(unsigned Definition,
 // edge on the edge out of its new block, so the edges of a successor that
 // only this block reaches count as well.
 void BlockScheduler::addLoopCarriedOrder() {
-  SmallVector<BlockEdge *, 4> Edges(B.Outs.begin(), B.Outs.end());
-  for (BlockEdge *Edge : B.Outs)
-    if (Edge->Dest->Ins.size() == 1 && Edge->Dest != &B)
+  SmallVector<BlockEdge *, 4> Edges(B->Outs.begin(), B->Outs.end());
+  for (BlockEdge *Edge : B->Outs)
+    if (Edge->Dest->Ins.size() == 1 && Edge->Dest != B)
       append_range(Edges, Edge->Dest->Outs);
   for (BlockEdge *Edge : Edges)
     for (Operand *O : Edge->Operands) {
@@ -806,7 +807,7 @@ void BlockScheduler::addLoopCarriedOrder() {
   for (Operation *Definition : Operations) {
     SmallPtrSet<const Value *, 4> Arguments;
     for (Operand *O : Definition->Operands)
-      if (O->get() && O->get()->Owner == &B)
+      if (O->get() && O->get()->Owner == B)
         Arguments.insert(O->get());
     if (Arguments.empty())
       continue;
@@ -844,8 +845,8 @@ Operation *BlockScheduler::flagInput(const Operation &Op) const {
 // each read its flags and overwrite them, so no order keeps both chains
 // together: all but the first get a copy of the links in front of them.
 void BlockScheduler::splitFlagChains() {
-  SmallVector<Operation *, 32> Operations(B.Operations.begin(),
-                                          B.Operations.end());
+  SmallVector<Operation *, 32> Operations(B->Operations.begin(),
+                                          B->Operations.end());
   for (Operation *Producer : Operations) {
     SmallVector<Value *, 2> Results(Producer->Results.begin(),
                                     Producer->Results.end());
@@ -869,7 +870,7 @@ void BlockScheduler::splitFlagChains() {
       if (!all_of(Shared,
                   [](Operation *Link) { return isRepeatableLink(*Link); }))
         continue;
-      Pos.setBlock(B);
+      Pos.setBlock(*B);
       stable_sort(Links, [&](const Operand *A, const Operand *C) {
         return Pos[*A->getOperation()] < Pos[*C->getOperation()];
       });
@@ -1015,17 +1016,22 @@ void BlockScheduler::orderDefinitions(unsigned Index, ArrayRef<unsigned> Need) {
     Definitions[I] = Entries[I].Definition;
 }
 
-void BlockScheduler::run() {
-  if (B.Operations.empty())
+void BlockScheduler::run(Block &Current) {
+  B = &Current;
+  if (!Set.empty())
+    splitFlagChains();
+  if (B->Operations.empty())
     return;
-  if (any_of(B.Outs, [](const BlockEdge *E) { return !E->Operands.empty(); }))
-    terminator(B);
-  Operations.assign(B.Operations.begin(), B.Operations.end());
-  Pos.setBlock(B);
+  if (any_of(B->Outs, [](const BlockEdge *E) { return !E->Operands.empty(); }))
+    terminator(*B);
+  Operations.assign(B->Operations.begin(), B->Operations.end());
+  Pos.setBlock(*B);
   unsigned Size = Operations.size();
-  Before.reserve(Size);
-  for (Operation *Op : Operations)
-    Before.push_back(localDefinitions(*Op));
+  if (Before.size() < Size)
+    Before.resize(Size);
+  for (unsigned I = 0; I != Size; ++I)
+    findLocalDefinitions(*Operations[I], Before[I]);
+  ReachedCache.clear();
   std::vector<unsigned> All(Size), Need(Size);
   std::iota(All.begin(), All.end(), 0);
   for (unsigned Op : postOrder(All))
@@ -1039,7 +1045,7 @@ void BlockScheduler::run() {
   // The roots are the operations nothing waits for: the terminator last, and
   // those whose results leave the block behind those without any.
   BitVector Used(Size);
-  for (ArrayRef<unsigned> List : Before)
+  for (ArrayRef<unsigned> List : ArrayRef(Before).take_front(Size))
     for (unsigned Op : List)
       Used.set(Op);
   std::vector<unsigned> Roots;
@@ -1067,7 +1073,7 @@ void BlockScheduler::run() {
     std::rotate(Terminator, Terminator + 1, Schedule.end());
   assert(Schedule.size() == Size);
   for (unsigned I = 0; I != Size; ++I)
-    B.Operations[I] = Operations[Schedule[I]];
+    B->Operations[I] = Operations[Schedule[I]];
 }
 
 std::string lindwurm::scheduleFunction(MIFunction &F, const DomTree &DT,
@@ -1079,11 +1085,9 @@ std::string lindwurm::scheduleFunction(MIFunction &F, const DomTree &DT,
   // pass left an operation in its block says nothing.
   sortIntoDefinitionOrder(F);
   Positions Pos(F);
+  BlockScheduler Scheduler(Unspillable, Options.CarriedReaderBanks, Pos);
   for (Block *B : F.Blocks) {
-    BlockScheduler Scheduler(*B, Unspillable, Options.CarriedReaderBanks, Pos);
-    if (!Unspillable.empty())
-      Scheduler.splitFlagChains();
-    Scheduler.run();
+    Scheduler.run(*B);
     fixRanges(*B, Unspillable, Pos);
     fixRanges(*B, Single, Pos);
   }

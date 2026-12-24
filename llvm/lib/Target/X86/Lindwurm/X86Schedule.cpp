@@ -333,8 +333,9 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
     Policy = Fuses;
   SmallVector<MCPhysReg, 4> Single(Reserved.begin(), Reserved.end());
   Single.push_back(X86::EFLAGS);
-  schedulePressure(F, Banks, Single, Policy, getX86Commutations, rebaseRead);
+  Liveness Live(F);
+  schedulePressure(F, Live, Banks, Single, Policy, getX86Commutations, rebaseRead);
   hoistFlagProducers(F, Unspillable, Policy);
-  unfoldX86TiedReads(F, Tgt);
+  unfoldX86TiedReads(F, Tgt, Live);
   return std::string();
 }

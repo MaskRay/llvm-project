@@ -859,8 +859,8 @@ static std::pair<unsigned, unsigned> unfoldCommutative(unsigned Opcode) {
 #undef X86_LINDWURM_UNFOLD
 }
 
-void lindwurm::unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt) {
-  std::optional<Liveness> Live;
+void lindwurm::unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt,
+                                  const Liveness &Live) {
   SmallVector<Operation *, 8> Unfold;
   SmallPtrSet<const Value *, 16> ReadLater;
   for (Block *B : F.Blocks) {
@@ -871,13 +871,8 @@ void lindwurm::unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt) {
         for (const OperandSpec &Spec : Op->Name->Specs)
           if (Spec.Kind == OperandSpec::ReadRegister && Spec.MCOperand >= 0)
             Tied = Op->Operands[Spec.Index]->get();
-        // The one reader in the block of the value is the last.
-        if (Tied && !(Tied->getSingleUse() && Tied->getBlock() == B)) {
-          if (!Live)
-            Live.emplace(F);
-          if (ReadLater.count(Tied) || Live->isLiveOut(*B, *Tied))
-            Unfold.push_back(Op);
-        }
+        if (Tied && (ReadLater.count(Tied) || Live.isLiveOut(*B, *Tied)))
+          Unfold.push_back(Op);
       }
       for (const Operand *O : Op->Operands)
         ReadLater.insert(O->get());

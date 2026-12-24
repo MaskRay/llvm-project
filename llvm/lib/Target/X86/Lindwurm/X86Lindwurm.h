@@ -145,7 +145,8 @@ Value &makeX86RegisterCopy(MIFunction &F, const X86Target &Tgt,
 // Split a commutative instruction that reads memory, where the register source
 // it overwrites is read again, into a load and the instruction on registers
 // with its sources swapped. The load takes the place of a copy of the source.
-void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt);
+void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt,
+                        const Liveness &Live);
 
 // Give each edge that leaves a block with several successors a block of its
 // own for the moves of the edge, unless it can need none: its destination has

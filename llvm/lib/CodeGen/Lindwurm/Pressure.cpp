@@ -292,15 +292,10 @@ struct Score {
 
 struct State {
   Score S;
-  // The last operation placed and the state it was placed in, by the index of
-  // its step; -1 for the initial state.
-  int Trail = -1;
-  // The operations still to place and those of them that nothing still to
-  // place reads; the values live in front of what is placed; and per carried
-  // value those that may take the register of its old value before it is
-  // defined, while the last read of the old value is still to come above,
-  // empty once decided.
-  SmallVector<Word, 24> Sets;
+  // The values live in front of what is placed; and per carried value those
+  // that may take the register of its old value before it is defined, while
+  // the last read of the old value is still to come above, empty once decided.
+  SmallVector<Word, 8> Sets;
 };
 
 // A complete order of the block, by place in it.
@@ -334,11 +329,11 @@ struct PressureContext {
   RegUnits UnspillableUnits;
   Numbering Numbers;
   // Up to date but for what Rebase changed since.
-  std::optional<Liveness> Live;
+  Liveness &Live;
 
-  PressureContext(const MIFunction &F, ArrayRef<PressureBank> Banks,
-                  ArrayRef<MCPhysReg> Unspillable)
-      : F(F), Regs(F.Tgt.getRegisters()), Banks(Banks), Numbers(F) {
+  PressureContext(const MIFunction &F, Liveness &Live,
+                  ArrayRef<PressureBank> Banks, ArrayRef<MCPhysReg> Unspillable)
+      : F(F), Regs(F.Tgt.getRegisters()), Banks(Banks), Numbers(F), Live(Live) {
     assert(Banks.size() <= MaxBanks);
     for (MCPhysReg Reg : Unspillable)
       UnspillableUnits |= Regs.getUnits(Reg);
@@ -347,13 +342,9 @@ struct PressureContext {
     return V.Type.Kind == Constraint::FixedReg &&
            Regs.getUnits(V.Type.Reg).intersects(UnspillableUnits);
   }
-  const Liveness &liveness() {
-    if (!Live)
-      Live.emplace(F);
-    return *Live;
-  }
 };
 
+// The operations of a block by number, and what an order of them costs.
 class BlockProblem {
   // What an operation does, by the numbers of values and operations.
   struct OperationInfo {
@@ -365,6 +356,8 @@ class BlockProblem {
     RegUnits Clobbers;
     bool ClobbersUnspillable = false;
     bool UsesUnspillable = false;
+    // The banks it reads, writes or clobbers a register of, one bit each.
+    unsigned Banks = 0;
     // Whether it takes an instruction, and whether it is one for the pairs.
     bool Weight = false;
     // The first operation of the requested pair it ends, or -1.
@@ -377,29 +370,28 @@ class BlockProblem {
   };
 
   PressureContext &Ctx;
+  const Block &B;
   ArrayRef<PressureBank> Banks;
   std::vector<OperationInfo> Infos;
   // Which banks each value takes a register of, one bit each, and what
   // unspillable units.
   std::vector<uint8_t> ValueBanks;
   std::vector<unsigned> UnspillableValues;
-  unsigned OperationWords = 0, ValueWords = 0;
+  unsigned ValueWords = 0;
   // Whether an operation clobbers registers of a bank.
   bool HasClobbers = false;
-  // Per operation, those that come behind it and in front of it.
-  std::vector<Word> SuccessorSets, PredecessorSets;
   // The footprint of an operation depends on which of its operands cross it,
   // not on the other live values. -1 until asked for.
   static constexpr unsigned MaxCachedUses = 6;
   std::vector<int16_t> Footprints;
-  // The steps of the states kept by a search.
-  std::vector<std::pair<int, unsigned>> Trails;
 
 public:
   std::vector<Operation *> Operations;
   // The values that take a register of a bank or an unspillable one.
   std::vector<Value *> Values;
   std::vector<CarriedUpdate> Carried;
+  // The pairs that the policy wants adjacent.
+  SmallVector<std::pair<unsigned, unsigned>, 4> Pairs;
   State Initial;
 
   BlockProblem(PressureContext &Ctx, const Block &B,
@@ -408,30 +400,12 @@ public:
   void activate();
   unsigned size() const { return Operations.size(); }
 
-  Word *remaining(State &S) const { return S.Sets.data(); }
-  Word *ready(State &S) const { return S.Sets.data() + OperationWords; }
-  Word *live(State &S) const { return S.Sets.data() + 2 * OperationWords; }
-  Word *watch(State &S, unsigned K) const {
-    return live(S) + (1 + K) * ValueWords;
+  // The number of the operation of the block that defines V, or -1.
+  int definition(const Value *V) const {
+    const Operation *Def = V ? V->getDefiningOperation() : nullptr;
+    return Def && Def->Parent == &B ? Ctx.Numbers.Positions.lookup(Def)
+                                    : Numbering::None;
   }
-  const Word *remaining(const State &S) const { return S.Sets.data(); }
-  const Word *ready(const State &S) const {
-    return S.Sets.data() + OperationWords;
-  }
-  const Word *live(const State &S) const {
-    return S.Sets.data() + 2 * OperationWords;
-  }
-  const Word *watch(const State &S, unsigned K) const {
-    return live(S) + (1 + K) * ValueWords;
-  }
-  unsigned getOperationWords() const { return OperationWords; }
-  const Word *successors(unsigned I) const {
-    return &SuccessorSets[I * OperationWords];
-  }
-  const Word *predecessors(unsigned I) const {
-    return &PredecessorSets[I * OperationWords];
-  }
-  const OperationInfo &info(unsigned I) const { return Infos[I]; }
   bool hasClobbers() const { return HasClobbers; }
 
   unsigned excess(const Score &S) const {
@@ -483,24 +457,18 @@ public:
   // Change the sets of S, whose score is that of S with Index in front, to
   // match.
   void place(State &S, unsigned Index);
-  void addTrail(State &S, unsigned Index) {
-    Trails.push_back({S.Trail, Index});
-    S.Trail = Trails.size() - 1;
-  }
-  void clearTrails() { Trails.clear(); }
-  Schedule getSchedule(const State &S) const;
-  bool step(State &S, unsigned Index) {
-    Score New;
-    if (!score(S, Index, New))
-      return false;
-    S.S = New;
-    place(S, Index);
-    return true;
-  }
   // The score of an order of the block; nothing if it is not legal.
   std::optional<Score> evaluate(ArrayRef<Operation *> Order);
 
 private:
+  Word *live(State &S) const { return S.Sets.data(); }
+  Word *watch(State &S, unsigned K) const {
+    return S.Sets.data() + (1 + K) * ValueWords;
+  }
+  const Word *live(const State &S) const { return S.Sets.data(); }
+  const Word *watch(const State &S, unsigned K) const {
+    return S.Sets.data() + (1 + K) * ValueWords;
+  }
   int valueIndex(const Value &V);
   int getFootprint(unsigned Index, unsigned Bank, uint64_t Crossing);
 };
@@ -607,53 +575,29 @@ void BlockProblem::activate() {
 
 BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
                            ShouldScheduleAdjacent Policy, CanCommute Commute)
-    : Ctx(Ctx), Banks(Ctx.Banks) {
+    : Ctx(Ctx), B(B), Banks(Ctx.Banks) {
   const RegisterTable &Regs = Ctx.Regs;
   for (Operation *Op : B.Operations)
     if (!Op->hasTrait(Trait::Unscheduled))
       Operations.push_back(Op);
   activate();
-  auto PositionOf = [&](const Value *V) {
-    const Operation *Def = V ? V->getDefiningOperation() : nullptr;
-    return Def && Def->Parent == &B ? Ctx.Numbers.Positions.lookup(Def)
-                                    : Numbering::None;
-  };
   unsigned Size = Operations.size();
-  OperationWords = numWords(Size);
-  SuccessorSets.resize(Size * OperationWords);
-  PredecessorSets.resize(Size * OperationWords);
-  auto Order = [&](unsigned First, unsigned Second) {
-    setBit(&SuccessorSets[First * OperationWords], Second);
-    setBit(&PredecessorSets[Second * OperationWords], First);
-  };
   Infos.resize(Size);
   SmallVector<std::pair<unsigned, unsigned>, 2> Commutations;
   for (unsigned I = 0; I != Size; ++I) {
     Operation &Op = *Operations[I];
     OperationInfo &Info = Infos[I];
-    auto DependOn = [&](const Value *V) {
-      if (int Def = PositionOf(V); Def >= 0 && Def != int(I))
-        Order(Def, I);
-    };
-    for (Operand *O : Op.Operands)
-      DependOn(O->get());
-    if (Op.hasTrait(Trait::Terminator)) {
-      for (BlockEdge *Edge : B.Outs)
-        for (Operand *O : Edge->Operands)
-          DependOn(O->get());
-      // The terminator is last even where it does not depend on an operation
-      // whose result is live in another block.
-      for (unsigned J = 0; J != Size; ++J)
-        if (J != I)
-          Order(J, I);
-    }
     for (Operand *O : Op.Operands)
       if (int Index = valueIndex(*O->get());
-          Index >= 0 && !containsNumber(Info.Uses, Index))
+          Index >= 0 && !containsNumber(Info.Uses, Index)) {
         Info.Uses.push_back(Index);
+        Info.Banks |= ValueBanks[Index];
+      }
     for (Value *R : Op.Results)
-      if (int Index = valueIndex(*R); Index >= 0)
+      if (int Index = valueIndex(*R); Index >= 0) {
         Info.Definitions.push_back(Index);
+        Info.Banks |= ValueBanks[Index];
+      }
     Info.Clobbers = getClobberedUnits(Op, Regs) & Ctx.UnspillableUnits;
     Info.ClobbersUnspillable = Info.Clobbers.any();
     Commutations.clear();
@@ -678,11 +622,14 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
           Info.Ties.back().second.push_back(Partner);
       }
     }
-    if (Op.hasTrait(Trait::Clobbers))
-      HasClobbers |= any_of(Banks, [&, Clobbers = getClobberMask(Op)](
-                                       const PressureBank &Bank) {
-        return Bank.mask(Regs, Clobbers);
-      });
+    if (Op.hasTrait(Trait::Clobbers)) {
+      RegUnits Clobbers = getClobberMask(Op);
+      for (unsigned Bank = 0, E = Banks.size(); Bank != E; ++Bank)
+        if (Banks[Bank].mask(Regs, Clobbers)) {
+          Info.Banks |= 1u << Bank;
+          HasClobbers = true;
+        }
+    }
     Info.Weight = !Op.hasTrait(Trait::NoCode);
     if (Info.Uses.size() <= MaxCachedUses) {
       Info.Footprints = Footprints.size();
@@ -694,7 +641,7 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
   // gives up its register: its next read is beyond the block, so it is the
   // first to go. Only unspillable ones stay in the model.
   SmallVector<unsigned, 8> LiveIndices;
-  for (Value *V : Ctx.liveness().getLiveOut(B))
+  for (Value *V : Ctx.Live.getLiveOut(B))
     if (Ctx.Numbers.Values.lookup(V) != Numbering::Unseen ||
         Ctx.isUnspillable(*V))
       if (int Index = valueIndex(*V); Index >= 0)
@@ -721,7 +668,7 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
       Edges.push_back(Edge);
   for (BlockEdge *Edge : Edges)
     for (Operand *O : Edge->Operands) {
-      int Definition = PositionOf(O->get());
+      int Definition = definition(O->get());
       if (Definition < 0)
         continue;
       int New = Ctx.Numbers.Values.lookup(O->get());
@@ -743,8 +690,7 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
       Ctx.Numbers.Values[R] = Numbering::Unseen;
   }
 
-  Initial.Sets.assign(2 * OperationWords + (1 + Carried.size()) * ValueWords,
-                      0);
+  Initial.Sets.assign((1 + Carried.size()) * ValueWords, 0);
   for (unsigned V : LiveIndices)
     setBit(live(Initial), V);
   for (unsigned Bank = 0, E = Banks.size(); Bank != E; ++Bank) {
@@ -755,47 +701,13 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
   Initial.S.LiveUnspillable = count_if(LiveIndices, [&](unsigned V) {
     return containsNumber(UnspillableValues, V);
   });
-  for (unsigned I = 0; I != Size; ++I)
-    setBit(remaining(Initial), I);
 
-  if (Policy) {
-    auto Pairs = requestedPairs(Operations, Policy);
-    for (auto [First, Second] : Pairs)
-      Infos[Ctx.Numbers.Positions.lookup(Second)].AdjacentFirst =
-          Ctx.Numbers.Positions.lookup(First);
-    bool Fits = false;
-    if (!Pairs.empty()) {
-      std::optional<Score> Baseline = evaluate(Operations);
-      Fits = Baseline.has_value();
-      for (unsigned Bank = 0, E = Banks.size(); Fits && Bank != E; ++Bank)
-        Fits = Baseline->Peaks[Bank] <= Banks[Bank].Registers.size();
+  if (Policy)
+    for (auto [First, Second] : requestedPairs(Operations, Policy)) {
+      Pairs.push_back({unsigned(Ctx.Numbers.Positions.lookup(First)),
+                       unsigned(Ctx.Numbers.Positions.lookup(Second))});
+      Infos[Pairs.back().second].AdjacentFirst = Pairs.back().first;
     }
-    // Keep the accepted pairs together while the block is within capacity. An
-    // overfull block keeps a soft preference, so that the search may split a
-    // pair to lower the demand for spills.
-    for (auto [First, Second] : Pairs) {
-      if (!Fits)
-        break;
-      unsigned A = Ctx.Numbers.Positions.lookup(First),
-               C = Ctx.Numbers.Positions.lookup(Second);
-      if (!areAdjacent(Operations, First, C))
-        continue;
-      for (unsigned I = 0; I != Size; ++I) {
-        if (!emitsInstruction(*Operations[I]))
-          continue;
-        if (I < A)
-          Order(I, A);
-        else if (I > C)
-          Order(C, I);
-      }
-    }
-  }
-  for (unsigned I = 0; I != Size; ++I) {
-    const Word *Successors = successors(I);
-    if (all_of(ArrayRef<Word>(Successors, OperationWords),
-               [](Word W) { return W == 0; }))
-      setBit(ready(Initial), I);
-  }
 }
 
 // The registers of Bank that operation Index needs besides those of the
@@ -803,6 +715,8 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
 int BlockProblem::getFootprint(unsigned Index, unsigned Bank,
                                uint64_t Crossing) {
   const OperationInfo &Info = Infos[Index];
+  if (!(Info.Banks >> Bank & 1))
+    return 0;
   int16_t *Cached = nullptr;
   if (Info.Footprints >= 0) {
     Cached = &Footprints[Info.Footprints + Crossing * Banks.size() + Bank];
@@ -930,14 +844,7 @@ bool BlockProblem::score(const State &Old, unsigned Index, Score &New) {
 
 void BlockProblem::place(State &S, unsigned Index) {
   const OperationInfo &Info = Infos[Index];
-  Word *Remaining = remaining(S), *Ready = ready(S), *Live = live(S);
-  resetBit(Remaining, Index);
-  resetBit(Ready, Index);
-  forEachBit(predecessors(Index), OperationWords, [&](unsigned I) {
-    if (testBit(Remaining, I) &&
-        !intersects(successors(I), Remaining, OperationWords))
-      setBit(Ready, I);
-  });
+  Word *Live = live(S);
   // Live is what crosses the operation from here on, until its uses join.
   for (unsigned V : Info.Definitions)
     resetBit(Live, V);
@@ -962,22 +869,18 @@ void BlockProblem::place(State &S, unsigned Index) {
     setBit(Live, V);
 }
 
-Schedule BlockProblem::getSchedule(const State &S) const {
-  Schedule Result;
-  Result.S = S.S;
-  Result.Order.reserve(size());
-  for (int I = S.Trail; I >= 0; I = Trails[I].first)
-    Result.Order.push_back(Trails[I].second);
-  assert(Result.Order.size() == size());
-  return Result;
-}
-
 std::optional<Score> BlockProblem::evaluate(ArrayRef<Operation *> Order) {
   State S = Initial;
-  for (Operation *Op : reverse(Order))
-    if (!Op->hasTrait(Trait::Unscheduled) &&
-        !step(S, Ctx.Numbers.Positions.lookup(Op)))
+  for (Operation *Op : reverse(Order)) {
+    if (Op->hasTrait(Trait::Unscheduled))
+      continue;
+    unsigned Index = Ctx.Numbers.Positions.lookup(Op);
+    Score New;
+    if (!score(S, Index, New))
       return std::nullopt;
+    S.S = New;
+    place(S, Index);
+  }
   return S.S;
 }
 
@@ -1080,7 +983,7 @@ static void scheduleAdjacent(MIFunction &F, PressureContext &Ctx,
     }
   }
   if (Rebased)
-    Ctx.Live.reset();
+    Ctx.Live = Liveness(F);
 }
 
 // Where a carried update must come in front of readers of the old value, as
@@ -1138,7 +1041,17 @@ static bool rebaseCarriedReaders(Block &B, PressureContext &Ctx,
 
 namespace {
 class PressureSearch {
-  // An operation placed in front of a state of the beam.
+  // A schedule of a suffix of the block.
+  struct Node {
+    State S;
+    // The operations still to place, and those of them that nothing still to
+    // place comes behind.
+    SmallVector<Word, 2> Remaining, Ready;
+    // The last operation placed and the node it was placed in, by the index of
+    // its step; -1 for none.
+    int Trail = -1;
+  };
+  // An operation placed in front of a node of the beam.
   struct Candidate {
     Key K;
     unsigned Parent;
@@ -1148,55 +1061,122 @@ class PressureSearch {
 
   BlockProblem &P;
   ArrayRef<PressureBank> Banks;
-  std::vector<State> Beam, NextBeam;
+  unsigned Words;
+  // Per operation, those that come behind it and in front of it.
+  std::vector<Word> SuccessorSets, PredecessorSets;
+  Node Initial;
+  std::vector<Node> Beam, NextBeam;
   std::vector<Candidate> Candidates;
+  std::vector<std::pair<int, unsigned>> Trails;
 
-  bool dominates(const State &A, const State &B) const;
+  void order(unsigned First, unsigned Second) {
+    setBit(&SuccessorSets[First * Words], Second);
+    setBit(&PredecessorSets[Second * Words], First);
+  }
+  void place(Node &N, const Candidate &C);
+  bool dominates(const Node &A, const Node &B) const;
 
 public:
-  PressureSearch(BlockProblem &P, ArrayRef<PressureBank> Banks)
-      : P(P), Banks(Banks) {}
+  PressureSearch(BlockProblem &P, const Block &B, ArrayRef<PressureBank> Banks,
+                 const Score &Baseline);
   std::optional<Schedule> search(const Score &Baseline, unsigned Width);
   void retry(Schedule &Incumbent);
 };
 } // namespace
 
+PressureSearch::PressureSearch(BlockProblem &P, const Block &B,
+                               ArrayRef<PressureBank> Banks,
+                               const Score &Baseline)
+    : P(P), Banks(Banks), Words(numWords(P.size())) {
+  unsigned Size = P.size();
+  SuccessorSets.resize(Size * Words);
+  PredecessorSets.resize(Size * Words);
+  for (unsigned I = 0; I != Size; ++I) {
+    for (const Operand *O : P.Operations[I]->Operands)
+      if (int Def = P.definition(O->get()); Def >= 0 && Def != int(I))
+        order(Def, I);
+    // The terminator is last even where it does not depend on an operation
+    // whose result is live in another block.
+    if (P.Operations[I]->hasTrait(Trait::Terminator))
+      for (unsigned J = 0; J != Size; ++J)
+        if (J != I)
+          order(J, I);
+  }
+  // Keep the requested pairs that are together while the block is within
+  // capacity. An overfull block keeps a soft preference, so that the search may
+  // split a pair to lower the demand for spills.
+  if (!P.excess(Baseline))
+    for (auto [First, Second] : P.Pairs)
+      if (areAdjacent(P.Operations, P.Operations[First], Second))
+        for (unsigned I = 0; I != Size; ++I)
+          if (emitsInstruction(*P.Operations[I])) {
+            if (I < First)
+              order(I, First);
+            else if (I > Second)
+              order(Second, I);
+          }
+  Initial.S = P.Initial;
+  Initial.Remaining.resize(Words);
+  Initial.Ready.resize(Words);
+  for (unsigned I = 0; I != Size; ++I) {
+    setBit(Initial.Remaining.data(), I);
+    if (all_of(ArrayRef<Word>(&SuccessorSets[I * Words], Words),
+               [](Word W) { return W == 0; }))
+      setBit(Initial.Ready.data(), I);
+  }
+}
+
+// Put the operation of C, a candidate for N, in front of N.
+void PressureSearch::place(Node &N, const Candidate &C) {
+  N.S.S = C.S;
+  P.place(N.S, C.Index);
+  Word *Remaining = N.Remaining.data(), *Ready = N.Ready.data();
+  resetBit(Remaining, C.Index);
+  resetBit(Ready, C.Index);
+  forEachBit(&PredecessorSets[C.Index * Words], Words, [&](unsigned I) {
+    if (testBit(Remaining, I) &&
+        !intersects(&SuccessorSets[I * Words], Remaining, Words))
+      setBit(Ready, I);
+  });
+}
+
 // Whether A is at least as good as B in every respect. Only schedules of the
 // same suffix compare: what is live above them then agrees.
-bool PressureSearch::dominates(const State &A, const State &B) const {
-  if (A.Sets != B.Sets)
+bool PressureSearch::dominates(const Node &NodeA, const Node &NodeB) const {
+  if (NodeA.Remaining != NodeB.Remaining || NodeA.S.Sets != NodeB.S.Sets)
     return false;
+  const Score &A = NodeA.S.S, &B = NodeB.S.S;
   for (unsigned I = 0, E = Banks.size(); I != E; ++I)
-    if (A.S.Peaks[I] > B.S.Peaks[I])
+    if (A.Peaks[I] > B.Peaks[I])
       return false;
-  return A.S.ExcessArea <= B.S.ExcessArea && A.S.Copies <= B.S.Copies &&
-         A.S.LiveArea <= B.S.LiveArea &&
-         A.S.UnspillableArea <= B.S.UnspillableArea &&
-         A.S.AdjacencyMisses <= B.S.AdjacencyMisses &&
-         A.S.PendingFirst == B.S.PendingFirst &&
-         A.S.CarriedCopies <= B.S.CarriedCopies;
+  return A.ExcessArea <= B.ExcessArea && A.Copies <= B.Copies &&
+         A.LiveArea <= B.LiveArea && A.UnspillableArea <= B.UnspillableArea &&
+         A.AdjacencyMisses <= B.AdjacencyMisses &&
+         A.PendingFirst == B.PendingFirst &&
+         A.CarriedCopies <= B.CarriedCopies;
 }
 
 // A beam search from the bottom of the block for a complete schedule with a
 // lower final key than Baseline.
 std::optional<Schedule> PressureSearch::search(const Score &Baseline,
                                                unsigned Width) {
-  P.clearTrails();
-  Beam.assign(1, P.Initial);
+  Trails.clear();
+  Beam.assign(1, Initial);
+  auto AddTrail = [&](Node &N, unsigned Index) {
+    Trails.push_back({N.Trail, Index});
+    N.Trail = Trails.size() - 1;
+  };
   unsigned Evaluations = 0;
   // No peak goes beyond that of the baseline, but for a bank that fits and
   // stays within capacity: such a peak costs nothing.
   SmallVector<unsigned, MaxBanks> Bound = getLimits(Banks, Baseline);
-  unsigned Words = P.getOperationWords();
   for (unsigned Round = 0, E = P.size(); Round != E; ++Round) {
     Candidates.clear();
     for (unsigned Parent = 0, N = Beam.size(); Parent != N; ++Parent) {
-      const State &S = Beam[Parent];
       // The original suffix first, which wins exact ties.
       unsigned Legal = 0;
-      const Word *Ready = P.ready(S);
       for (unsigned W = Words; W-- != 0 && Legal < ReadyLimit;)
-        for (Word Bits = Ready[W]; Bits && Legal < ReadyLimit;) {
+        for (Word Bits = Beam[Parent].Ready[W]; Bits && Legal < ReadyLimit;) {
           unsigned Bit = Log2_64(Bits);
           Bits &= ~(Word(1) << Bit);
           if (++Evaluations > MaxEvaluations)
@@ -1204,7 +1184,7 @@ std::optional<Schedule> PressureSearch::search(const Score &Baseline,
           Candidate C;
           C.Parent = Parent;
           C.Index = W * WordBits + Bit;
-          if (!P.score(S, C.Index, C.S) || exceeds(C.S, Bound))
+          if (!P.score(Beam[Parent].S, C.Index, C.S) || exceeds(C.S, Bound))
             continue;
           C.K = P.key(C.S);
           Candidates.push_back(C);
@@ -1213,18 +1193,14 @@ std::optional<Schedule> PressureSearch::search(const Score &Baseline,
     }
     if (Candidates.empty())
       return std::nullopt;
-    auto Take = [&](const Candidate &C, State &New) {
-      New.S = C.S;
-      P.place(New, C.Index);
-    };
     if (Width == 1) {
       // The first of the lowest key.
       const Candidate *Best = &Candidates.front();
       for (const Candidate &C : Candidates)
         if (C.K < Best->K)
           Best = &C;
-      Take(*Best, Beam[0]);
-      P.addTrail(Beam[0], Best->Index);
+      place(Beam[0], *Best);
+      AddTrail(Beam[0], Best->Index);
       continue;
     }
     SmallVector<unsigned, 64> Order(Candidates.size());
@@ -1237,14 +1213,13 @@ std::optional<Schedule> PressureSearch::search(const Score &Baseline,
     unsigned Taken = 0;
     for (unsigned I : Order) {
       const Candidate &C = Candidates[I];
-      State &New = NextBeam[Taken];
-      New.Sets = Beam[C.Parent].Sets;
-      New.Trail = Beam[C.Parent].Trail;
-      Take(C, New);
-      if (any_of(ArrayRef<State>(NextBeam).take_front(Taken),
-                 [&](const State &Other) { return dominates(Other, New); }))
+      Node &New = NextBeam[Taken];
+      New = Beam[C.Parent];
+      place(New, C);
+      if (any_of(ArrayRef<Node>(NextBeam).take_front(Taken),
+                 [&](const Node &Other) { return dominates(Other, New); }))
         continue;
-      P.addTrail(New, C.Index);
+      AddTrail(New, C.Index);
       if (++Taken == Width)
         break;
     }
@@ -1253,9 +1228,16 @@ std::optional<Schedule> PressureSearch::search(const Score &Baseline,
       std::swap(Beam[I], NextBeam[I]);
   }
   // The beam is in the order of its keys.
-  if (!(P.finalKey(Beam.front().S) < P.finalKey(Baseline)))
+  const Node &Best = Beam.front();
+  if (!(P.finalKey(Best.S.S) < P.finalKey(Baseline)))
     return std::nullopt;
-  return P.getSchedule(Beam.front());
+  Schedule Result;
+  Result.S = Best.S.S;
+  Result.Order.reserve(P.size());
+  for (int I = Best.Trail; I >= 0; I = Trails[I].first)
+    Result.Order.push_back(Trails[I].second);
+  assert(Result.Order.size() == P.size());
+  return Result;
 }
 
 // Search a block that still exceeds capacity again with a wider beam. A block
@@ -1273,13 +1255,14 @@ void PressureSearch::retry(Schedule &Incumbent) {
     Incumbent = std::move(*New);
 }
 
-void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
+void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
+                                ArrayRef<PressureBank> Banks,
                                 ArrayRef<MCPhysReg> Unspillable,
                                 ShouldScheduleAdjacent Policy,
                                 CanCommute Commute, RebaseRead Rebase) {
   assert(F.hasProperty(FunctionProperty::Scheduled) &&
          !F.hasProperty(FunctionProperty::RegistersAssigned));
-  PressureContext Ctx(F, Banks, Unspillable);
+  PressureContext Ctx(F, Live, Banks, Unspillable);
   bool Rebased = false;
   for (Block *B : F.Blocks) {
     unsigned Size = count_if(B->Operations, [](const Operation *Op) {
@@ -1295,7 +1278,7 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
     // A lower peak within capacity is no instruction less.
     if (Problem.costKey(*Baseline) == Key())
       continue;
-    PressureSearch Search(Problem, Banks);
+    PressureSearch Search(Problem, *B, Banks, *Baseline);
     // The greedy run, then a beam for a short block.
     Schedule Best;
     Best.S = *Baseline;
@@ -1325,7 +1308,7 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
       Rebased |= rebaseCarriedReaders(*B, Ctx, Rebase);
   }
   if (Rebased)
-    Ctx.Live.reset();
+    Live = Liveness(F);
   if (Policy)
     scheduleAdjacent(F, Ctx, Policy, Rebase);
 }

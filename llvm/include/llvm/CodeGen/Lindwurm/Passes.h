@@ -24,9 +24,6 @@
 
 namespace llvm::lindwurm {
 
-// Live values in an order that depends on the function alone.
-using LiveValues = SetVector<Value *>;
-
 // The values live at the boundaries of each block: SSA liveness, which looks
 // at neither physical registers nor frame slots. An edge operand is read
 // behind the terminator of its source. An arbitrary value is never live.
@@ -38,25 +35,20 @@ class Liveness {
   // Per value, the boundaries it is live at, numbered as the lists above.
   std::vector<unsigned> BlocksOf;
   std::vector<unsigned> BlocksBegin;
-  // Of the blocks made after the analysis.
-  DenseMap<unsigned, std::pair<LiveValues, LiveValues>> Added;
 
   ArrayRef<Value *> get(unsigned Index) const {
     return ArrayRef<Value *>(Values).slice(Begin[Index],
                                            Begin[Index + 1] - Begin[Index]);
   }
-  bool isKnown(const Block &B) const { return 2 * B.Number + 2 < Begin.size(); }
   bool isLive(const Block &B, const Value &V, bool Out) const;
 
 public:
   explicit Liveness(const MIFunction &F);
   ArrayRef<Value *> getLiveIn(const Block &B) const {
-    return isKnown(B) ? get(2 * B.Number)
-                      : Added.find(B.Number)->second.first.getArrayRef();
+    return get(2 * B.Number);
   }
   ArrayRef<Value *> getLiveOut(const Block &B) const {
-    return isKnown(B) ? get(2 * B.Number + 1)
-                      : Added.find(B.Number)->second.second.getArrayRef();
+    return get(2 * B.Number + 1);
   }
   bool isLiveIn(const Block &B, const Value &V) const {
     return isLive(B, V, /*Out=*/false);
@@ -72,14 +64,7 @@ public:
         if (BlocksOf[I] % 2 == 0)
           Visit(BlocksOf[I] / 2);
   }
-  // For a block made after the analysis.
-  void set(const Block &B, LiveValues LiveIn, LiveValues LiveOut) {
-    Added[B.Number] = {std::move(LiveIn), std::move(LiveOut)};
-  }
 };
-
-// From the values live behind Op to those live in front of it.
-void livenessStepBackward(const Operation &Op, LiveValues &Live);
 
 // What makes operations equal for common subexpression elimination: those
 // with the same bytes are candidates for merging.
@@ -218,8 +203,9 @@ using CanCommute =
 // finds an order that needs fewer spills, copies or saved registers without
 // raising the peak demand of a bank above that of the given order and its
 // capacity, and where Rebase saves a loop edge its copy. Policy, Commute and
-// Rebase may be null.
-void schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
+// Rebase may be null. Live is kept up to date.
+void schedulePressure(MIFunction &F, Liveness &Live,
+                      ArrayRef<PressureBank> Banks,
                       ArrayRef<MCPhysReg> Unspillable,
                       ShouldScheduleAdjacent Policy, CanCommute Commute,
                       RebaseRead Rebase);
