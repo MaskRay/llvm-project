@@ -20,19 +20,15 @@
 
 #include "clang/CIR/Dialect/Analysis/CIRFunctionExitAnalysis.h"
 
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/Remarks.h"
-#include "mlir/IR/SymbolTable.h"
-#include "mlir/IR/Threading.h"
-#include "mlir/Interfaces/ControlFlowInterfaces.h"
 #include "clang/CIR/Dialect/Analysis/CIRConstantFolding.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Remark.h"
 #include "llvm/ADT/BitmaskEnum.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/SmallVectorExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
-#include "llvm/Support/Threading.h"
 #include "llvm/Support/TimeProfiler.h"
 
 using namespace cir;
@@ -41,96 +37,95 @@ namespace {
 
 LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE();
 
-/// How control can leave a region or a structured operation.
+// How control can leave a region or a structured operation.
 enum class Exits : uint8_t {
   None = 0,
-  /// Falls through to the next operation.
+  // Falls through to the next operation.
   Normal = 1 << 0,
-  /// `cir.break` out of the enclosing loop or switch.
+  // `cir.break` out of the enclosing loop or switch.
   Break = 1 << 1,
-  /// `cir.continue` to the next loop iteration.
+  // `cir.continue` to the next loop iteration.
   Continue = 1 << 2,
-  /// `cir.return` from a return statement, or `cir.co_return`.
+  // `cir.return` from a return statement, or `cir.co_return`.
   ExplicitReturn = 1 << 3,
-  /// Reaches the implicit `cir.return` at the end of the body.
+  // Reaches the implicit `cir.return` at the end of the body.
   ImplicitReturn = 1 << 4,
-  /// Noreturn call, trap, throw or `__builtin_unreachable`.
+  // Noreturn call, trap, throw or `__builtin_unreachable`.
   NoReturn = 1 << 5,
   LLVM_MARK_AS_BITMASK_ENUM(/*LargestValue=*/NoReturn)
 };
 
 } // namespace
 
-/// The exits that leave the whole function.
+// The exits that leave the whole function.
 static constexpr Exits functionExits =
     Exits::ExplicitReturn | Exits::ImplicitReturn | Exits::NoReturn;
 
-/// The exits that leave an enclosing operation too, not just the region.
+// The exits that leave an enclosing operation too, not just the region.
 static constexpr Exits escapingExits =
     Exits::Break | Exits::Continue | functionExits;
 
-/// Whether control may leave through any of `kinds`.
+// Whether control may leave through any of `kinds`.
 static bool mayExitVia(Exits exits, Exits kinds) {
   return (exits & kinds) != Exits::None;
 }
 
 namespace {
 
-/// The labels whose address a global takes, by function. Collected once per
-/// module, when an analysis first reaches an indirect goto; thread-safe.
+// The labels whose address a global takes, by function. Collected once per
+// module, when an analysis first reaches an indirect goto.
 class GlobalBlockAddresses {
 public:
-  explicit GlobalBlockAddresses(mlir::ModuleOp module) : module(module) {}
+  explicit GlobalBlockAddresses(Module module) : module(module) {}
 
-  llvm::ArrayRef<LabelAttr> lookup(mlir::StringAttr func) {
-    llvm::call_once(collected, [&] { collect(); });
+  llvm::ArrayRef<LabelAttr> lookup(StringAttr func) {
+    if (!std::exchange(collected, true))
+      collect();
     auto it = labels.find(func);
     return it == labels.end() ? llvm::ArrayRef<LabelAttr>() : it->second;
   }
 
 private:
   void collect() {
-    if (!module)
-      return;
     for (GlobalOp global : module.getOps<GlobalOp>())
-      global->walk([&](mlir::Operation *op) {
-        walkBlockAddressLabels(op, [&](mlir::StringAttr func, LabelAttr label) {
+      global->walk([&](Operation *op) {
+        walkBlockAddressLabels(op, [&](StringAttr func, LabelAttr label) {
           labels[func].push_back(label);
         });
       });
   }
 
-  mlir::ModuleOp module;
-  llvm::once_flag collected;
-  llvm::DenseMap<mlir::StringAttr, llvm::SmallVector<LabelAttr>> labels;
+  Module module;
+  bool collected = false;
+  llvm::DenseMap<StringAttr, llvm::SmallVector<LabelAttr>> labels;
 };
 
-/// The labels gotos can reach. A reached goto may target a label in a region
-/// a walk saw as dead, so the function is walked again until no new label
-/// becomes a target.
+// The labels gotos can reach. A reached goto may target a label in a region
+// a walk saw as dead, so the function is walked again until no new label
+// becomes a target.
 class GotoTargets {
 public:
   GotoTargets(FuncOp func, GlobalBlockAddresses &globalAddresses)
       : func(func), globalAddresses(globalAddresses) {}
 
-  /// Forget the gotos the previous walk reached.
+  // Forget the gotos the previous walk reached.
   void startWalk() {
     reachedGotos.clear();
     reachedIndirectGoto = false;
   }
   void addReachedGoto(GotoOp op) { reachedGotos.insert(op.getLabelAttr()); }
-  /// A cir.indirect_goto can reach every label whose address is taken.
+  // A cir.indirect_goto can reach every label whose address is taken.
   void addReachedIndirectGoto() { reachedIndirectGoto = true; }
-  /// Add the labels the walk's gotos target; whether any of them is new.
+  // Add the labels the walk's gotos target; whether any of them is new.
   bool finishWalk();
 
   bool empty() const { return targets.empty(); }
-  bool isTarget(mlir::Operation *op) const {
-    auto label = mlir::dyn_cast<LabelOp>(op);
+  bool isTarget(Operation *op) const {
+    auto label = dyn_cast<LabelOp>(op);
     return label && targets.contains(label.getLabelAttr());
   }
-  /// Whether a target is nested in `op`, so a dead `op` still needs a visit.
-  bool enclosesTarget(mlir::Operation *op) const {
+  // Whether a target is nested in `op`, so a dead `op` still needs a visit.
+  bool enclosesTarget(Operation *op) const {
     return targetAncestors.contains(op);
   }
 
@@ -141,12 +136,12 @@ private:
   FuncOp func;
   GlobalBlockAddresses &globalAddresses;
   llvm::DenseSet<LabelAttr> targets;
-  llvm::DenseSet<mlir::Operation *> targetAncestors;
+  llvm::DenseSet<Operation *> targetAncestors;
   llvm::DenseSet<LabelAttr> reachedGotos;
   bool reachedIndirectGoto = false;
   bool addedAddressTakenLabels = false;
-  /// The function's labels, collected once a goto makes them matter. Never
-  /// empty after that, since a goto only targets a label of this function.
+  // The function's labels, collected once a goto makes them matter. Never
+  // empty after that, since a goto only targets a label of this function.
   llvm::SmallVector<LabelOp> labels;
 };
 
@@ -159,46 +154,46 @@ public:
 
 private:
   using BranchTerminators =
-      llvm::SmallVectorImpl<mlir::RegionBranchTerminatorOpInterface>;
+      llvm::SmallVectorImpl<RegionBranchTerminatorOpInterface>;
 
-  /// With `branchTerms`, the reached region branch terminators are collected
-  /// there; otherwise reaching one is a Normal exit.
-  Exits visitRegion(mlir::Region &region, bool entered,
+  // With `branchTerms`, the reached region branch terminators are collected
+  // there; otherwise reaching one is a Normal exit.
+  Exits visitRegion(Region &region, bool entered,
                     BranchTerminators *branchTerms = nullptr);
-  Exits visitStructured(mlir::Operation *op, bool entered);
-  Exits visitRegionBranch(mlir::RegionBranchOpInterface op, bool entered);
+  Exits visitStructured(Operation *op, bool entered);
+  Exits visitRegionBranch(RegionBranchOpInterface op, bool entered);
   Exits visitSwitch(SwitchOp op, bool entered);
   Exits visitCleanupScope(CleanupScopeOp op, bool entered);
-  void visitTerminator(mlir::Operation *op, Exits &exits,
-                       llvm::SmallVectorImpl<mlir::Block *> &liveSuccessors,
+  void visitTerminator(Operation *op, Exits &exits,
+                       llvm::SmallVectorImpl<Block *> &liveSuccessors,
                        BranchTerminators *branchTerms);
   bool isCaughtByCatchAll(ThrowOp op) const;
-  bool setsNoReturnFlag(mlir::Operation &op) const;
+  bool setsNoReturnFlag(Operation &op) const;
 
-  /// Records an operation the analysis does not support, once.
-  void markUnsupported(mlir::Operation *op, llvm::StringRef reason) {
+  // Records an operation the analysis does not support, once.
+  void markUnsupported(Operation *op, llvm::StringRef reason) {
     unsupported.try_emplace(op, reason);
   }
 
   FuncOp func;
-  /// The region analyzed: the function's body, or a coroutine's user body.
-  mlir::Region *body = nullptr;
+  // The region analyzed: the function's body, or a coroutine's user body.
+  Region *body = nullptr;
   GotoTargets gotoTargets;
   ConstantFolder folder;
-  /// The unsupported operations reached, in the order they were reached.
-  llvm::SmallMapVector<mlir::Operation *, llvm::StringRef, 1> unsupported;
-  /// Flags of the enclosing cleanup scopes that guard a noreturn call in their
-  /// cleanup.
-  llvm::SmallVector<mlir::Value> noReturnFlags;
-  /// The enclosing switches, innermost last. A reachable switch dispatches to
-  /// all of its cases, wherever they are nested in its body.
+  // The unsupported operations reached, in the order they were reached.
+  llvm::SmallMapVector<Operation *, llvm::StringRef, 1> unsupported;
+  // Flags of the enclosing cleanup scopes that guard a noreturn call in their
+  // cleanup.
+  llvm::SmallVector<Value> noReturnFlags;
+  // The enclosing switches, innermost last. A reachable switch dispatches to
+  // all of its cases, wherever they are nested in its body.
   struct SwitchState {
     bool entered = false;
     bool hasDefault = false;
   };
   llvm::SmallVector<SwitchState> switches;
 
-  /// Makes a switch the innermost one while it is in scope.
+  // Makes a switch the innermost one while it is in scope.
   class SwitchScope {
   public:
     SwitchScope(FunctionExitAnalyzer &analyzer, bool entered)
@@ -209,7 +204,7 @@ private:
     SwitchScope &operator=(const SwitchScope &) = delete;
     ~SwitchScope() { switches.pop_back(); }
 
-    /// Whether a default case was dispatched to so far.
+    // Whether a default case was dispatched to so far.
     bool hasDefault() const { return switches.back().hasDefault; }
 
   private:
@@ -223,75 +218,75 @@ private:
 
 } // namespace
 
-/// The constant values of `op`'s operands, null where unknown, as the region
-/// branch interfaces take them. Only conditions select successors, so only
-/// `!cir.bool` operands are folded.
-static llvm::SmallVector<mlir::Attribute>
-getConstantOperands(ConstantFolder &folder, mlir::Operation *op) {
-  return llvm::map_to_vector(op->getOperands(), [&](mlir::Value value) {
-    return mlir::isa<BoolType>(value.getType()) ? folder.fold(value)
-                                                : mlir::Attribute();
+// The constant values of `op`'s operands, null where unknown, as the region
+// branch interfaces take them. Only conditions select successors, so only
+// `!cir.bool` operands are folded.
+static llvm::SmallVector<Attribute> getConstantOperands(ConstantFolder &folder,
+                                                        Operation *op) {
+  return llvm::map_to_vector(op->getOperands(), [&](Value value) {
+    return isa<BoolType>(value.getType()) ? folder.fold(value) : Attribute();
   });
 }
 
-/// Where a `cir.continue` in `loop`'s body goes: where the end of the body
-/// goes.
-static mlir::Region &getLatch(LoopOpInterface loop) {
-  if (mlir::Region *step = loop.maybeGetStep())
+// Where a `cir.continue` in `loop`'s body goes: where the end of the body
+// goes.
+static Region &getLatch(LoopOpInterface loop) {
+  if (Region *step = loop.maybeGetStep())
     return *step;
-  if (mlir::Region *cleanup = loop.maybeGetCleanup())
+  if (Region *cleanup = loop.maybeGetCleanup())
     return *cleanup;
   return loop.getCond();
 }
 
-/// Whether `op` is a call known not to return, e.g. to a [[noreturn]]
-/// function.
-static bool isNoReturnCall(mlir::Operation *op) {
-  auto call = mlir::dyn_cast<CIRCallOpInterface>(op);
+// Whether `op` is a call known not to return, e.g. to a [[noreturn]]
+// function.
+static bool isNoReturnCall(Operation *op) {
+  auto call = dyn_cast<CIRCallOpInterface>(op);
   return call && call.isNoReturn();
 }
 
-/// Whether `value` is the address of a noreturn function.
-static bool isNoReturnFunctionAddress(mlir::Value value) {
-  mlir::FlatSymbolRefAttr symbol;
+// Whether `value` is the address of a noreturn function.
+static bool isNoReturnFunctionAddress(Value value) {
+  SymbolRefAttr symbol;
   if (auto getGlobal = value.getDefiningOp<GetGlobalOp>()) {
     symbol = getGlobal.getNameAttr();
   } else if (auto constant = value.getDefiningOp<ConstantOp>()) {
-    auto view = mlir::dyn_cast<GlobalViewAttr>(constant.getValue());
+    auto view = dyn_cast<GlobalViewAttr>(constant.getValue());
     if (view && !view.getIndices())
       symbol = view.getSymbol();
   }
   if (!symbol)
     return false;
-  auto callee = mlir::SymbolTable::lookupNearestSymbolFrom<FuncOp>(
+  auto callee = SymbolTable::lookupNearestSymbolFrom<FuncOp>(
       value.getParentRegion()->getParentOp(), symbol);
   return callee && hasUnitAttr(callee, UnitAttrKind::NoReturn);
 }
 
-/// Whether the indirect `call` may call a noreturn function: its callee is a
-/// constant address of one, or is loaded from a variable one is stored into.
-/// Sema then treats a call right before the end of the body as noreturn.
+// Whether the indirect `call` may call a noreturn function: its callee is a
+// constant address of one, or is loaded from a variable one is stored into.
+// Sema then treats a call right before the end of the body as noreturn.
 // TODO: Mirror Sema's areAllValuesNoReturn.
 static bool mayCallNoReturnFunctionPointer(CIRCallOpInterface call) {
   if (!call.isIndirect())
     return false;
-  mlir::Value callee = call.getIndirectCall();
+  Value callee = call.getIndirectCall();
   if (isNoReturnFunctionAddress(callee))
     return true;
   auto load = callee.getDefiningOp<LoadOp>();
   auto alloca = load ? load.getAddr().getDefiningOp<AllocaOp>() : AllocaOp();
-  return alloca && llvm::any_of(alloca->getUsers(), [&](mlir::Operation *user) {
-           auto store = mlir::dyn_cast<StoreOp>(user);
+  return alloca &&
+         llvm::any_of(alloca.getResult().getUsers(), [&](Operation *user) {
+           auto store = dyn_cast<StoreOp>(user);
            return store && store.getAddr() == alloca.getResult() &&
                   isNoReturnFunctionAddress(store.getValue());
          });
 }
 
-/// Adds to `flags` the variables guarding a noreturn call in the `cleanup`
-/// region of a cleanup scope, e.g. destroying a temporary with a noreturn
-/// destructor made in one arm of a conditional operator.
-static void collectNoReturnFlags(mlir::Region &cleanup,
-                                 llvm::SmallVectorImpl<mlir::Value> &flags) {
+// Adds to `flags` the variables guarding a noreturn call in the `cleanup`
+// region of a cleanup scope, e.g. destroying a temporary with a noreturn
+// destructor made in one arm of a conditional operator.
+static void collectNoReturnFlags(Region &cleanup,
+                                 llvm::SmallVectorImpl<Value> &flags) {
   if (!cleanup.hasOneBlock())
     return;
   for (IfOp ifOp : cleanup.front().getOps<IfOp>()) {
@@ -299,23 +294,23 @@ static void collectNoReturnFlags(mlir::Region &cleanup,
     // The call is in the entry block, which runs whole.
     if (load && load.getAddr().getDefiningOp<AllocaOp>() &&
         llvm::any_of(ifOp.getThenRegion().front(),
-                     [](mlir::Operation &op) { return isNoReturnCall(&op); }))
+                     [](Operation &op) { return isNoReturnCall(&op); }))
       flags.push_back(load.getAddr());
   }
 }
 
-/// `__builtin_assume(0)` is noreturn for the CFG check.
-static bool isAssumeFalse(ConstantFolder &folder, mlir::Operation *op) {
-  auto assume = mlir::dyn_cast<AssumeOp>(op);
+// `__builtin_assume(0)` is noreturn for the CFG check.
+static bool isAssumeFalse(ConstantFolder &folder, Operation *op) {
+  auto assume = dyn_cast<AssumeOp>(op);
   return assume && folder.foldBool(assume.getPredicate()) == false;
 }
 
-/// The only operation with regions in a single-block \p region, if any.
-static mlir::Operation *getOnlyRegionOp(mlir::Region &region) {
+// The only operation with regions in a single-block `region`, if any.
+static Operation *getOnlyRegionOp(Region &region) {
   if (!region.hasOneBlock())
     return nullptr;
-  mlir::Operation *found = nullptr;
-  for (mlir::Operation &op : region.front()) {
+  Operation *found = nullptr;
+  for (Operation &op : region.front()) {
     if (op.getNumRegions() == 0)
       continue;
     if (found)
@@ -325,19 +320,19 @@ static mlir::Operation *getOnlyRegionOp(mlir::Region &region) {
   return found;
 }
 
-/// The code written in a coroutine's body, without the implicit `try` (and the
-/// `if` around it) CIRGen adds with exceptions: leaving those is not reaching
-/// the end of the body.
+// The code written in a coroutine's body, without the implicit `try` (and the
+// `if` around it) CIRGen adds with exceptions: leaving those is not reaching
+// the end of the body.
 // TODO: Drop this once CIRGen emits that handling in the coroutine's planned
 // `unwind` region, leaving only the user's code in `body`.
-static mlir::Region &getCoroutineUserBody(CoroutineOp coro) {
-  mlir::Operation *op = getOnlyRegionOp(coro.getBody());
-  if (auto ifOp = mlir::dyn_cast_if_present<IfOp>(op);
+static Region &getCoroutineUserBody(CoroutineOp coro) {
+  Operation *op = getOnlyRegionOp(coro.getBody());
+  if (auto ifOp = dyn_cast_if_present<IfOp>(op);
       ifOp && ifOp.getElseRegion().empty())
     op = getOnlyRegionOp(ifOp.getThenRegion());
-  if (auto scope = mlir::dyn_cast_if_present<ScopeOp>(op))
+  if (auto scope = dyn_cast_if_present<ScopeOp>(op))
     op = getOnlyRegionOp(scope.getScopeRegion());
-  if (auto tryOp = mlir::dyn_cast_if_present<TryOp>(op))
+  if (auto tryOp = dyn_cast_if_present<TryOp>(op))
     return tryOp.getTryRegion();
   return coro.getBody();
 }
@@ -348,9 +343,9 @@ void FunctionExitAnalyzer::run(FunctionExitResult &result) {
   body = &func.getBody();
   if (func.getCoroutineKind().has_value()) {
     CoroutineOp coro;
-    func.walk<mlir::WalkOrder::PreOrder>([&](CoroutineOp op) {
+    func.walk<WalkOrder::PreOrder>([&](CoroutineOp op) {
       coro = op;
-      return mlir::WalkResult::interrupt();
+      return WalkResult::interrupt();
     });
     if (!coro) {
       result.unsupported.push_back({func, "coroutine without a cir.coroutine"});
@@ -396,13 +391,12 @@ void GotoTargets::addAddressTakenLabels() {
   if (addedAddressTakenLabels)
     return;
   addedAddressTakenLabels = true;
-  mlir::StringAttr funcName = func.getSymNameAttr();
-  auto addFromOp = [&](mlir::Operation *op) {
-    walkBlockAddressLabels(op,
-                           [&](mlir::StringAttr labelFunc, LabelAttr label) {
-                             if (labelFunc == funcName)
-                               targets.insert(label);
-                           });
+  StringAttr funcName = func.getSymNameAttr();
+  auto addFromOp = [&](Operation *op) {
+    walkBlockAddressLabels(op, [&](StringAttr labelFunc, LabelAttr label) {
+      if (labelFunc == funcName)
+        targets.insert(label);
+    });
   };
   func.getBody().walk(addFromOp);
   // As in the CFG, addresses taken in static initializers count too.
@@ -416,14 +410,14 @@ void GotoTargets::updateTargetAncestors() {
   for (LabelOp label : labels) {
     if (!targets.contains(label.getLabelAttr()))
       continue;
-    for (mlir::Operation *parent = label->getParentOp(); parent != func;
+    for (Operation *parent = label->getParentOp(); parent != func;
          parent = parent->getParentOp())
       if (!targetAncestors.insert(parent).second)
         break;
   }
 }
 
-Exits FunctionExitAnalyzer::visitRegion(mlir::Region &region, bool entered,
+Exits FunctionExitAnalyzer::visitRegion(Region &region, bool entered,
                                         BranchTerminators *branchTerms) {
   if (region.empty())
     return entered ? Exits::Normal : Exits::None;
@@ -431,19 +425,19 @@ Exits FunctionExitAnalyzer::visitRegion(mlir::Region &region, bool entered,
   // Dead code is still walked when a goto or a switch dispatch may enter it,
   // and walked again if it turns out live.
   bool mayHideCase = inEnteredSwitch();
-  auto mustVisitDead = [&](mlir::Operation &op) {
+  auto mustVisitDead = [&](Operation &op) {
     return (mayHideCase && op.getNumRegions() != 0) ||
            gotoTargets.enclosesTarget(&op);
   };
   // Most regions have a single block, which an inline map holds without
   // allocating.
   Exits exits = Exits::None;
-  llvm::SmallDenseMap<mlir::Block *, bool, 4> visited;
-  llvm::SmallVector<std::pair<mlir::Block *, bool>> worklist;
+  llvm::SmallDenseMap<Block *, bool, 4> visited;
+  llvm::SmallVector<std::pair<Block *, bool>> worklist;
   worklist.push_back({&region.front(), entered});
   if (!region.hasOneBlock() && (mayHideCase || !gotoTargets.empty()))
-    for (mlir::Block &block : llvm::drop_begin(region))
-      if (llvm::any_of(block, [&](mlir::Operation &op) {
+    for (Block &block : llvm::drop_begin(region))
+      if (llvm::any_of(block, [&](Operation &op) {
             return gotoTargets.isTarget(&op) || mustVisitDead(op);
           }))
         worklist.push_back({&block, false});
@@ -459,10 +453,10 @@ Exits FunctionExitAnalyzer::visitRegion(mlir::Region &region, bool entered,
 
     // Querying the terminator trait once per block rather than per operation
     // is measurably faster.
-    mlir::Operation *terminator =
+    Operation *terminator =
         block->mightHaveTerminator() ? &block->back() : nullptr;
-    llvm::SmallVector<mlir::Block *> liveSuccessors;
-    for (mlir::Operation &op : *block) {
+    llvm::SmallVector<Block *> liveSuccessors;
+    for (Operation &op : *block) {
       if (!live) {
         if (gotoTargets.isTarget(&op)) {
           live = true;
@@ -482,19 +476,19 @@ Exits FunctionExitAnalyzer::visitRegion(mlir::Region &region, bool entered,
       if (!live)
         continue;
 
-      auto call = mlir::dyn_cast<CIRCallOpInterface>(op);
+      auto call = dyn_cast<CIRCallOpInterface>(op);
       if (call && mayCallNoReturnFunctionPointer(call))
         markUnsupported(&op, "call through a pointer to a noreturn function");
 
-      if (auto throwOp = mlir::dyn_cast<ThrowOp>(op);
+      if (auto throwOp = dyn_cast<ThrowOp>(op);
           throwOp && isCaughtByCatchAll(throwOp)) {
         // The handlers are entered with the try.
         live = false;
       } else if ((call && call.isNoReturn()) || isAssumeFalse(folder, &op) ||
-                 mlir::isa<ThrowOp>(op) || setsNoReturnFlag(op)) {
+                 isa<ThrowOp>(op) || setsNoReturnFlag(op)) {
         exits |= Exits::NoReturn;
         // A noreturn cir.try_call may still unwind.
-        if (auto tryCall = mlir::dyn_cast<TryCallOp>(op))
+        if (auto tryCall = dyn_cast<TryCallOp>(op))
           liveSuccessors.push_back(tryCall.getUnwindDest());
         live = false;
       } else if (&op == terminator) {
@@ -507,17 +501,16 @@ Exits FunctionExitAnalyzer::visitRegion(mlir::Region &region, bool entered,
     if (live)
       exits |= Exits::Normal;
 
-    for (mlir::Block *succ : liveSuccessors)
+    for (Block *succ : liveSuccessors)
       worklist.push_back({succ, true});
   }
   return exits;
 }
 
 void FunctionExitAnalyzer::visitTerminator(
-    mlir::Operation *op, Exits &exits,
-    llvm::SmallVectorImpl<mlir::Block *> &liveSuccessors,
+    Operation *op, Exits &exits, llvm::SmallVectorImpl<Block *> &liveSuccessors,
     BranchTerminators *branchTerms) {
-  llvm::TypeSwitch<mlir::Operation *>(op)
+  llvm::TypeSwitch<Operation *>(op)
       // cir.resume unwinds: its edge to the parent is not a normal exit.
       .Case<ResumeOp>([](ResumeOp) {})
       // Check the terminators leaving the function first: some are
@@ -531,7 +524,7 @@ void FunctionExitAnalyzer::visitTerminator(
       .Case<TrapOp, UnreachableOp>([&](auto term) {
         exits |= term.getImplicit() ? Exits::ImplicitReturn : Exits::NoReturn;
       })
-      .Case<mlir::RegionBranchTerminatorOpInterface>([&](auto branchTerm) {
+      .Case<RegionBranchTerminatorOpInterface>([&](auto branchTerm) {
         if (branchTerms)
           branchTerms->push_back(branchTerm);
         else
@@ -551,44 +544,46 @@ void FunctionExitAnalyzer::visitTerminator(
           [&](IndirectGotoOp) { gotoTargets.addReachedIndirectGoto(); })
       // Everything else with successors (cir.br, cir.switch.flat, ...)
       // reaches all of them.
-      .Default([&](mlir::Operation *op) {
+      .Default([&](Operation *op) {
         llvm::append_range(liveSuccessors, op->getSuccessors());
       });
 }
 
-/// Whether a catch-all handler catches `op`. As in the CFG, a try without one
-/// passes the exception on to the enclosing try.
+// Whether a catch-all handler catches `op`. As in the CFG, a try without one
+// passes the exception on to the enclosing try.
 bool FunctionExitAnalyzer::isCaughtByCatchAll(ThrowOp op) const {
-  for (mlir::Region *region = op->getParentRegion(); region != body;
+  for (Region *region = op->getParentRegion(); region != body;
        region = region->getParentOp()->getParentRegion()) {
-    auto tryOp = mlir::dyn_cast<TryOp>(region->getParentOp());
-    if (tryOp && region == &tryOp.getTryRegion() &&
-        llvm::any_of(tryOp.getHandlerTypes(), llvm::IsaPred<CatchAllAttr>))
+    auto tryOp = dyn_cast<TryOp>(region->getParentOp());
+    if (!tryOp || region != &tryOp.getTryRegion())
+      continue;
+    ArrayAttr handlers = tryOp.getHandlerTypesAttr();
+    if (handlers && llvm::any_of(handlers, llvm::IsaPred<CatchAllAttr>))
       return true;
   }
   return false;
 }
 
-/// Whether `op` sets a flag guarding a noreturn call in the cleanup of an
-/// enclosing cleanup scope: leaving the scope then does not return.
-bool FunctionExitAnalyzer::setsNoReturnFlag(mlir::Operation &op) const {
+// Whether `op` sets a flag guarding a noreturn call in the cleanup of an
+// enclosing cleanup scope: leaving the scope then does not return.
+bool FunctionExitAnalyzer::setsNoReturnFlag(Operation &op) const {
   if (noReturnFlags.empty())
     return false;
-  auto store = mlir::dyn_cast<StoreOp>(op);
+  auto store = dyn_cast<StoreOp>(op);
   if (!store || !llvm::is_contained(noReturnFlags, store.getAddr()))
     return false;
   auto value = store.getValue().getDefiningOp<ConstantOp>();
-  auto set = value ? mlir::dyn_cast<BoolAttr>(value.getValue()) : BoolAttr();
+  auto set = value ? dyn_cast<BoolAttr>(value.getValue()) : BoolAttr();
   return set && set.getValue();
 }
 
-Exits FunctionExitAnalyzer::visitStructured(mlir::Operation *op, bool entered) {
-  if (auto switchOp = mlir::dyn_cast<SwitchOp>(op))
+Exits FunctionExitAnalyzer::visitStructured(Operation *op, bool entered) {
+  if (auto switchOp = dyn_cast<SwitchOp>(op))
     return visitSwitch(switchOp, entered);
-  if (auto cleanupScope = mlir::dyn_cast<CleanupScopeOp>(op))
+  if (auto cleanupScope = dyn_cast<CleanupScopeOp>(op))
     return visitCleanupScope(cleanupScope, entered);
 
-  if (auto caseOp = mlir::dyn_cast<CaseOp>(op)) {
+  if (auto caseOp = dyn_cast<CaseOp>(op)) {
     // A case is entered by falling through from the previous one or by the
     // switch dispatching to it.
     bool dispatched = inEnteredSwitch();
@@ -597,28 +592,25 @@ Exits FunctionExitAnalyzer::visitStructured(mlir::Operation *op, bool entered) {
     return visitRegion(caseOp.getCaseRegion(), entered || dispatched);
   }
 
-  // The region successors of other dialects' operations may end in
-  // terminators this analysis does not know.
-  auto regionBranch = mlir::dyn_cast<mlir::RegionBranchOpInterface>(op);
-  if (regionBranch && mlir::isa<CIRDialect>(op->getDialect()))
+  if (auto regionBranch = dyn_cast<RegionBranchOpInterface>(op))
     return visitRegionBranch(regionBranch, entered);
 
   // Anything else completes whenever reached.
   Exits exits = entered ? Exits::Normal : Exits::None;
-  for (mlir::Region &region : op->getRegions())
+  for (Region &region : op->getRegions())
     exits |= visitRegion(region, entered) & escapingExits;
   return exits;
 }
 
-Exits FunctionExitAnalyzer::visitRegionBranch(mlir::RegionBranchOpInterface op,
+Exits FunctionExitAnalyzer::visitRegionBranch(RegionBranchOpInterface op,
                                               bool entered) {
   enum class Visit : uint8_t { None, Dead, Live };
   llvm::SmallVector<Visit, 4> visits(op->getNumRegions(), Visit::None);
-  llvm::SmallVector<std::pair<mlir::Region *, bool>, 4> worklist;
+  llvm::SmallVector<std::pair<Region *, bool>, 4> worklist;
   bool completes = false;
-  auto addSuccessors = [&](llvm::ArrayRef<mlir::RegionSuccessor> successors) {
-    for (const mlir::RegionSuccessor &successor : successors) {
-      if (successor.isOperation())
+  auto addSuccessors = [&](llvm::ArrayRef<RegionSuccessor> successors) {
+    for (const RegionSuccessor &successor : successors) {
+      if (successor.isParent())
         completes = true;
       else if (visits[successor.getSuccessor()->getRegionNumber()] !=
                Visit::Live)
@@ -626,7 +618,7 @@ Exits FunctionExitAnalyzer::visitRegionBranch(mlir::RegionBranchOpInterface op,
     }
   };
 
-  llvm::SmallVector<mlir::RegionSuccessor> successors;
+  llvm::SmallVector<RegionSuccessor> successors;
   if (entered) {
     op.getEntrySuccessorRegions(getConstantOperands(folder, op), successors);
     addSuccessors(successors);
@@ -635,7 +627,7 @@ Exits FunctionExitAnalyzer::visitRegionBranch(mlir::RegionBranchOpInterface op,
   // Regions control does not enter are still walked when a goto or a switch
   // dispatch may enter them.
   bool mayVisitDead = inEnteredSwitch() || gotoTargets.enclosesTarget(op);
-  auto loop = mlir::dyn_cast<LoopOpInterface>(op.getOperation());
+  auto loop = dyn_cast<LoopOpInterface>(op.getOperation());
   Exits exits = Exits::None;
   while (true) {
     while (!worklist.empty()) {
@@ -645,34 +637,34 @@ Exits FunctionExitAnalyzer::visitRegionBranch(mlir::RegionBranchOpInterface op,
         continue;
       visit = live ? Visit::Live : Visit::Dead;
 
-      llvm::SmallVector<mlir::RegionBranchTerminatorOpInterface> branchTerms;
+      llvm::SmallVector<RegionBranchTerminatorOpInterface> branchTerms;
       Exits regionExits = visitRegion(*region, live, &branchTerms);
       exits |= regionExits & escapingExits;
       // Falling off the end of a region returns to the operation.
       if (mayExitVia(regionExits, Exits::Normal))
         completes = true;
-      for (mlir::RegionBranchTerminatorOpInterface term : branchTerms) {
-        llvm::SmallVector<mlir::Attribute> operands =
+      for (RegionBranchTerminatorOpInterface term : branchTerms) {
+        llvm::SmallVector<Attribute> operands =
             getConstantOperands(folder, term);
         successors.clear();
         term.getSuccessorRegions(operands, successors);
         // A loop condition keeps its exit for any cir.break in the body, but
         // the reached breaks are already Break exits.
-        auto cond = mlir::isa<ConditionOp>(term)
-                        ? mlir::dyn_cast_if_present<BoolAttr>(operands.front())
+        auto cond = isa<ConditionOp>(term)
+                        ? dyn_cast_if_present<BoolAttr>(operands.front())
                         : BoolAttr();
         if (loop && cond && cond.getValue())
-          llvm::erase_if(successors, [&](const mlir::RegionSuccessor &succ) {
+          llvm::erase_if(successors, [&](const RegionSuccessor &succ) {
             return succ.getSuccessor() != &loop.getBody();
           });
         addSuccessors(successors);
       }
       if (loop && mayExitVia(regionExits, Exits::Continue))
-        addSuccessors(mlir::RegionSuccessor(&getLatch(loop)));
+        addSuccessors(RegionSuccessor(&getLatch(loop)));
     }
 
     if (!entered || mayVisitDead) {
-      for (mlir::Region &region : op->getRegions())
+      for (Region &region : op->getRegions())
         if (visits[region.getRegionNumber()] == Visit::None)
           worklist.push_back({&region, false});
     }
@@ -732,7 +724,7 @@ Exits FunctionExitAnalyzer::visitCleanupScope(CleanupScopeOp op, bool entered) {
   return bodyExits | (cleanupExits & functionExits);
 }
 
-/// The remark tag for `kind`.
+// The remark tag for `kind`.
 static llvm::StringRef stringifyFunctionExitKind(FunctionExitKind kind) {
   switch (kind) {
   case FunctionExitKind::Unknown:
@@ -749,7 +741,7 @@ static llvm::StringRef stringifyFunctionExitKind(FunctionExitKind kind) {
   llvm_unreachable("unknown FunctionExitKind");
 }
 
-/// A plain description of `kind`.
+// A plain description of `kind`.
 static llvm::StringRef describeFunctionExitKind(FunctionExitKind kind) {
   switch (kind) {
   case FunctionExitKind::Unknown:
@@ -771,8 +763,7 @@ bool cir::mustReturnValue(FuncOp func) {
   // co_return, which the analysis classifies as a return.
   if (func.getFunctionType().hasVoidReturn() && !func.getCoroutineKind())
     return false;
-  return !func->hasAttr(CIRDialect::getNoReturnAttrName()) &&
-         !func->hasAttr(CIRDialect::getNakedAttrName());
+  return !func->hasAttr(AttrName::NoReturn) && !func->hasAttr(AttrName::Naked);
 }
 
 bool FunctionExitResult::mayReachEndWithoutValue() const {
@@ -782,19 +773,16 @@ bool FunctionExitResult::mayReachEndWithoutValue() const {
 }
 
 void FunctionExitResult::emitRemark(llvm::StringRef subCategory) const {
-  auto opts = mlir::remark::RemarkOpts::name("function-exit")
-                  .category("function-exit")
-                  .subCategory(subCategory);
-  mlir::remark::analysis(func->getLoc(), opts)
-      << mlir::remark::metric("Kind", stringifyFunctionExitKind(kind))
-      << mlir::remark::add("{0}", describeFunctionExitKind(kind));
+  RemarkInfo info = {"function-exit", "function-exit", subCategory};
+  cir::emitRemark(func->getLoc(), RemarkKind::Analysis, info,
+                  {{"Kind", stringifyFunctionExitKind(kind).str()},
+                   {"Remark", describeFunctionExitKind(kind).str()}});
   for (const Unsupported &entry : unsupported)
-    mlir::remark::missed(entry.op->getLoc(), opts)
-        << mlir::remark::reason("{0}", entry.reason);
+    cir::emitRemark(entry.op->getLoc(), RemarkKind::Missed, info,
+                    {{"Reason", entry.reason.str()}});
 }
 
-llvm::SmallVector<FunctionExitResult>
-cir::analyzeFunctionExits(mlir::ModuleOp module) {
+llvm::SmallVector<FunctionExitResult> cir::analyzeFunctionExits(Module module) {
   // Declarations and aliases have no body to analyze.
   llvm::SmallVector<FuncOp> funcs;
   for (FuncOp func : module.getOps<FuncOp>())
@@ -804,7 +792,7 @@ cir::analyzeFunctionExits(mlir::ModuleOp module) {
 }
 
 llvm::SmallVector<FunctionExitResult>
-cir::analyzeFunctionExits(mlir::ModuleOp module, llvm::ArrayRef<FuncOp> funcs) {
+cir::analyzeFunctionExits(Module module, llvm::ArrayRef<FuncOp> funcs) {
   llvm::TimeTraceScope timeScope("CIRFunctionExitAnalysis");
   llvm::SmallVector<FunctionExitResult> results;
   results.reserve(funcs.size());
@@ -814,18 +802,8 @@ cir::analyzeFunctionExits(mlir::ModuleOp module, llvm::ArrayRef<FuncOp> funcs) {
     results.emplace_back().func = func;
   }
 
-  // Waking the thread pool costs about as much as analyzing a thousand
-  // functions, so smaller modules stay on this thread. Otherwise each task
-  // takes every `numTasks`-th function, spreading out costly ones.
-  constexpr size_t minFuncsForThreads = 1024;
-  constexpr size_t funcsPerTask = 64;
-  size_t numTasks = results.size() < minFuncsForThreads
-                        ? 1
-                        : llvm::divideCeil(results.size(), funcsPerTask);
   GlobalBlockAddresses globalAddresses(module);
-  mlir::parallelFor(module.getContext(), 0, numTasks, [&](size_t task) {
-    for (size_t i = task; i < results.size(); i += numTasks)
-      FunctionExitAnalyzer(results[i].func, globalAddresses).run(results[i]);
-  });
+  for (FunctionExitResult &result : results)
+    FunctionExitAnalyzer(result.func, globalAddresses).run(result);
   return results;
 }

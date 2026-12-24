@@ -12,40 +12,23 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/IR/Block.h"
-#include "mlir/IR/Region.h"
-#include "mlir/Interfaces/ControlFlowInterfaces.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
-#include "llvm/ADT/STLExtras.h"
 
-using namespace mlir;
 using namespace cir;
 
-#define GEN_PASS_DEF_CIRFOLDEMPTYBRANCHES
-#include "clang/CIR/Dialect/Passes.h.inc"
-
-namespace {
-
-struct CIRFoldEmptyBranchesPass
-    : public impl::CIRFoldEmptyBranchesBase<CIRFoldEmptyBranchesPass> {
-  using CIRFoldEmptyBranchesBase::CIRFoldEmptyBranchesBase;
-
-  void runOnOperation() override;
-};
-
-/// Erase `block` if it is a non-entry block with no arguments whose only
-/// operation is a `cir.br` to another block, and `block` is the only
-/// predecessor of that block. A `cir.br` with a loop id is a loop back edge
-/// that carries the loop's metadata, so it is kept. Every predecessor
-/// terminator must implement BranchOpInterface so the `cir.br` operands can be
-/// forwarded.
+// Erase `block` if it is a non-entry block with no arguments whose only
+// operation is a `cir.br` to another block, and `block` is the only
+// predecessor of that block. A `cir.br` with a loop id is a loop back edge
+// that carries the loop's metadata, so it is kept. Every predecessor
+// terminator must implement BranchOpInterface so the `cir.br` operands can be
+// forwarded.
 static bool foldEmptyBranch(Block &block) {
   if (block.isEntryBlock() || block.getNumArguments() != 0 ||
       !llvm::hasSingleElement(block))
     return false;
 
-  auto br = dyn_cast<cir::BrOp>(block.front());
+  auto br = dyn_cast<BrOp>(block.front());
   if (!br || br.getDest() == &block || br.getLoopIdAttr())
     return false;
 
@@ -59,29 +42,34 @@ static bool foldEmptyBranch(Block &block) {
     return false;
 
   SmallVector<Value> operands(br.getDestOperands());
-  for (BlockOperand &use : llvm::make_early_inc_range(block.getUses())) {
-    auto branch = cast<BranchOpInterface>(use.getOwner());
-    unsigned index = use.getOperandNumber();
+  while (!block.use_empty()) {
+    Block::pred_iterator pred = block.pred_begin();
+    auto branch = cast<BranchOpInterface>((*pred)->getTerminator());
+    unsigned index = pred.getSuccessorIndex();
     branch.getSuccessorOperands(index).append(operands);
-    branch->setSuccessor(dest, index);
+    branch.setSuccessor(dest, index);
   }
   block.erase();
   return true;
 }
 
-void CIRFoldEmptyBranchesPass::runOnOperation() {
-  getOperation()->walk([](Region *region) {
-    bool changed;
-    do {
-      changed = false;
-      for (Block &block : llvm::make_early_inc_range(*region))
-        changed |= foldEmptyBranch(block);
-    } while (changed);
-  });
-}
-
+namespace {
+struct CIRFoldEmptyBranchesPass : Pass {
+  CIRFoldEmptyBranchesPass()
+      : Pass("CIRFoldEmptyBranches", "cir-fold-empty-branches") {}
+  void runOnModule() override {
+    getModule().walk([](Region *region) {
+      bool changed;
+      do {
+        changed = false;
+        for (Block &block : llvm::make_early_inc_range(*region))
+          changed |= foldEmptyBranch(block);
+      } while (changed);
+    });
+  }
+};
 } // namespace
 
-std::unique_ptr<Pass> mlir::createCIRFoldEmptyBranchesPass() {
+std::unique_ptr<Pass> cir::createCIRFoldEmptyBranchesPass() {
   return std::make_unique<CIRFoldEmptyBranchesPass>();
 }

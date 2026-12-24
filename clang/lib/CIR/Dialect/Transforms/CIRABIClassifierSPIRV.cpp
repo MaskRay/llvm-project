@@ -1,4 +1,4 @@
-//===- CIRABIClassifierSPIRV.cpp - SPIR-V classification ------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -14,39 +14,32 @@
 #include "CIRABIClassifier.h"
 #include "TargetLowering/LowerModule.h"
 
-#include "clang/CIR/Dialect/IR/CIRDialect.h"
-
-using namespace mlir;
-using namespace mlir::abi;
 using namespace cir;
 
 namespace {
 
 class SPIRVABIClassifier final : public CIRABIClassifierCommon {
 public:
-  SPIRVABIClassifier(const mlir::DataLayout &dl, mlir::ModuleOp modOp)
+  SPIRVABIClassifier(const DataLayout &dl, Module modOp)
       : CIRABIClassifierCommon(dl, modOp) {}
 
-  mlir::FailureOr<ArgClassification>
-  classifyVAArg(cir::VAArgOp vaArg) override {
-    vaArg->emitOpError()
-        << "not yet implemented in CallConvLowering for SPIR-V";
-    return mlir::failure();
+  FailureOr<ArgClassification> classifyVAArg(VAArgOp vaArg) override {
+    return vaArg->emitOpError()
+           << "not yet implemented in CallConvLowering for SPIR-V";
   }
 
 protected:
-  /// SPIR-V has no per-function feature that changes its ABI rules.
-  const llvm::abi::TargetInfo &getTargetInfo(cir::FuncOp) override;
+  // SPIR-V has no per-function feature that changes its ABI rules.
+  const llvm::abi::TargetInfo &getTargetInfo(FuncOp) override;
 
 private:
   std::unique_ptr<llvm::abi::TargetInfo> target;
 };
 
-const llvm::abi::TargetInfo &SPIRVABIClassifier::getTargetInfo(cir::FuncOp) {
+const llvm::abi::TargetInfo &SPIRVABIClassifier::getTargetInfo(FuncOp) {
   if (!target) {
     // Without cir.triple there is no target, so use 0 as default address space.
-    std::unique_ptr<cir::LowerModule> lowerModule =
-        cir::createLowerModule(modOp);
+    std::unique_ptr<LowerModule> lowerModule = createLowerModule(modOp);
     assert(lowerModule && "LowerModule shouldn't be null");
     unsigned defaultAddrSpace =
         lowerModule->hasTarget()
@@ -55,7 +48,7 @@ const llvm::abi::TargetInfo &SPIRVABIClassifier::getTargetInfo(cir::FuncOp) {
             : 0;
 
     target = llvm::abi::createSPIRVTargetInfo(
-        typeMapper.getTypeBuilder(), defaultAddrSpace,
+        typeBuilder, defaultAddrSpace,
         /*KernelPassAggregatesIndirect=*/
         lowerModule->getLangOpts().isTargetDevice());
   }
@@ -65,7 +58,6 @@ const llvm::abi::TargetInfo &SPIRVABIClassifier::getTargetInfo(cir::FuncOp) {
 } // namespace
 
 std::unique_ptr<CIRABIClassifier>
-cir::createSPIRVABIClassifier(const mlir::DataLayout &dl,
-                              mlir::ModuleOp modOp) {
+cir::createSPIRVABIClassifier(const DataLayout &dl, Module modOp) {
   return std::make_unique<SPIRVABIClassifier>(dl, modOp);
 }

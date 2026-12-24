@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // Two-step host-BC ->  device pipeline that mirrors the offloading driver.
 //
 // Step 1: Host compilation to bitcode (provides offload entry info to device pass).

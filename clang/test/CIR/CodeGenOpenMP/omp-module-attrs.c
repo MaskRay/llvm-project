@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // Test OpenMP module attributes in CIR output.
 
 // Host, x86_64, no target triples

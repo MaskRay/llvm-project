@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // Verifies the omp-host-op-filtering pass runs in the CIR-to-LLVM device
 // pipeline.//
 // RUN: %clang_cc1 -fopenmp -triple x86_64-linux-gnu -fopenmp-targets=amdgpu9.00-amd-amdhsa \

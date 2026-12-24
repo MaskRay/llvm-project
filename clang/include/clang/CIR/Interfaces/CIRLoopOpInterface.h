@@ -13,22 +13,6 @@
 #ifndef CLANG_CIR_INTERFACES_CIRLOOPOPINTERFACE_H
 #define CLANG_CIR_INTERFACES_CIRLOOPOPINTERFACE_H
 
-#include "mlir/IR/BuiltinTypes.h"
-#include "mlir/IR/Operation.h"
-#include "clang/CIR/Dialect/IR/CIRAttrs.h"
-#include "llvm/ADT/APInt.h"
-
-using llvm::APInt;
-namespace cir {
-namespace detail {
-
-/// Verify invariants of the LoopOpInterface.
-mlir::LogicalResult verifyLoopOpInterface(::mlir::Operation *op);
-
-} // namespace detail
-} // namespace cir
-
-/// Include the tablegen'd interface declarations.
-#include "clang/CIR/Interfaces/CIRLoopOpInterface.h.inc"
+#include "clang/CIR/Interfaces/CIROpInterfaces.h"
 
 #endif // CLANG_CIR_INTERFACES_CIRLOOPOPINTERFACE_H

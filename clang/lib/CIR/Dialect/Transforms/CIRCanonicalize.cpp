@@ -11,60 +11,120 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "PassDetail.h"
-#include "mlir/IR/Operation.h"
-#include "mlir/IR/PatternMatch.h"
-#include "mlir/Support/LogicalResult.h"
-#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
+#include "clang/CIR/IR/Rewriter.h"
 #include "clang/CIR/MissingFeatures.h"
 
-using namespace mlir;
 using namespace cir;
 
-#define GEN_PASS_DEF_CIRCANONICALIZE
-#include "clang/CIR/Dialect/Passes.h.inc"
+static bool isTrivial(Region &region) {
+  assert(!region.empty() && "CleanupScopeOp regions must not be empty");
+  return region.hasOneBlock() && llvm::hasSingleElement(region.front()) &&
+         isa<YieldOp>(region.front().front());
+}
 
 namespace {
+// Merges blocks connected by a unique unconditional branch.
+//
+//   ^bb0:              ^bb0:
+//     ...                ...
+//     cir.br ^bb1  =>    ...
+//   ^bb1:                cir.return
+//     ...
+//     cir.return
+struct MergeBlocks final : OpRewritePattern<BrOp> {
+  LogicalResult matchAndRewrite(BrOp op, Rewriter &rewriter) const override {
+    Block *src = op->getBlock();
+    Block *dst = op.getDest();
 
-//===----------------------------------------------------------------------===//
-// CIRCanonicalizePass
-//===----------------------------------------------------------------------===//
+    // Do not fold self-loops.
+    if (src == dst)
+      return failure();
 
-struct CIRCanonicalizePass
-    : public impl::CIRCanonicalizeBase<CIRCanonicalizePass> {
-  using CIRCanonicalizeBase::CIRCanonicalizeBase;
+    // Only merge when this is the unique edge between the blocks.
+    if (src->getNumSuccessors() != 1 || dst->getSinglePredecessor() != src)
+      return failure();
 
-  // The same operation rewriting done here could have been performed
-  // by CanonicalizerPass (adding hasCanonicalizer for target Ops and
-  // implementing the same from above in CIRDialects.cpp). However, it's
-  // currently too aggressive for static analysis purposes, since it might
-  // remove things where a diagnostic can be generated.
-  //
-  // FIXME: perhaps we can add one more mode to GreedyRewriteConfig to
-  // disable this behavior.
-  void runOnOperation() override;
+    // Don't merge blocks that start with LabelOp or IndirectBrOp.
+    // This is to avoid merging blocks that have an indirect predecessor.
+    if (isa<LabelOp, IndirectBrOp>(dst->front()))
+      return failure();
+
+    // The merged block takes the source's place in the region. Keep a region
+    // exit in the last block, where CFG flattening and the cir.await verifier
+    // expect it.
+    if (src->getNextNode() != dst && dst == &dst->getParent()->back() &&
+        isa<RegionBranchTerminatorOpInterface>(dst->getTerminator()))
+      return failure();
+
+    // An operand that is an argument of the destination itself (possible in an
+    // unreachable cycle) would be replaced by itself, leaving its other uses
+    // dangling once the destination is erased.
+    if (llvm::any_of(op.getDestOperands(), [&](Value operand) {
+          auto arg = dyn_cast<BlockArgument>(operand);
+          return arg && arg.getOwner() == dst;
+        }))
+      return failure();
+
+    // Copy the operands out: erasing the branch frees its operand storage.
+    SmallVector<Value> operands(op.getDestOperands());
+    rewriter.eraseOp(op);
+    rewriter.mergeBlocks(dst, src, operands);
+    return success();
+  }
 };
 
-void CIRCanonicalizePass::runOnOperation() {
-  RewritePatternSet patterns(&getContext());
+struct SimplifyCleanupScope final : OpRewritePattern<CleanupScopeOp> {
+  LogicalResult matchAndRewrite(CleanupScopeOp op,
+                                Rewriter &rewriter) const override {
+    Region &body = op.getBodyRegion();
 
-  // Collect canonicalization patterns from CIR ops.
-  mlir::Dialect *cir = getContext().getLoadedDialect<cir::CIRDialect>();
-  for (mlir::RegisteredOperationName op :
-       getContext().getRegisteredOperations())
-    if (&op.getDialect() == cir)
-      op.getCanonicalizationPatterns(patterns, &getContext());
+    // An EH-only cleanup scope with an empty body can never trigger its cleanup
+    // region, as there are no operations in the body that could throw. Erase
+    // it.
+    if (op.getCleanupKind() == CleanupKind::EH && isTrivial(body)) {
+      rewriter.eraseOp(op);
+      return success();
+    }
 
-  // Collect operations to apply patterns.
-  llvm::SmallVector<Operation *, 16> ops;
-  getOperation()->walk([&](Operation *op) {
-    assert(!cir::MissingFeatures::tryOp());
-    assert(!cir::MissingFeatures::callOp());
+    // A cleanup scope with a trivial cleanup region has no cleanup to perform.
+    // Inline the body into the parent block and erase the scope.
+    if (!isTrivial(op.getCleanupRegion()) || !body.hasOneBlock())
+      return failure();
 
-    // Many operations are here to perform a manual `fold` in
-    // applyOpPatternsGreedily.
+    Block &bodyBlock = body.front();
+    Operation *yield = bodyBlock.getTerminator();
+    if (!isa<YieldOp>(yield))
+      return failure();
+
+    // A cir.label must start its block, and inlining could put it behind other
+    // operations, so keep a body that starts with one.
+    if (isa<LabelOp>(bodyBlock.front()))
+      return failure();
+
+    rewriter.inlineBlockBefore(&bodyBlock, op);
+    rewriter.eraseOp(yield);
+    rewriter.eraseOp(op);
+    return success();
+  }
+};
+
+// Not every operation is rewritten: that would remove operations that static
+// analysis can diagnose.
+struct CIRCanonicalizePass : Pass {
+  CIRCanonicalizePass() : Pass("CIRCanonicalize", "cir-canonicalize") {}
+  void runOnModule() override;
+};
+} // namespace
+
+void CIRCanonicalizePass::runOnModule() {
+  SmallVector<Operation *, 16> ops;
+  getModule().walk([&](Operation *op) {
+    assert(!MissingFeatures::tryOp());
+    assert(!MissingFeatures::callOp());
+
+    // Many operations are here only for the driver to fold them.
     if (isa<BrOp, BrCondOp, BuiltinIntCastOp, CastOp, ScopeOp, SwitchOp,
             SelectOp, IncOp, DecOp, MinusOp, FNegOp, NotOp, AddOp, SubOp, MulOp,
             DivOp, RemOp, AndOp, OrOp, XorOp, ShiftOp, MaxOp, MinOp,
@@ -76,16 +136,12 @@ void CIRCanonicalizePass::runOnOperation() {
       ops.push_back(op);
   });
 
-  // Apply patterns. Scope the rewrite to the body region, which encloses
-  // the common ancestor the driver would otherwise search for.
-  GreedyRewriteConfig config;
-  config.setScope(&getOperation()->getRegion(0));
-  if (applyOpPatternsGreedily(ops, std::move(patterns), config).failed())
-    signalPassFailure();
+  MergeBlocks mergeBlocks;
+  SimplifyCleanupScope simplifyCleanupScope;
+  applyPatternsGreedily(ops, getModule().getBodyRegion(),
+                        {&mergeBlocks, &simplifyCleanupScope});
 }
 
-} // namespace
-
-std::unique_ptr<Pass> mlir::createCIRCanonicalizePass() {
+std::unique_ptr<Pass> cir::createCIRCanonicalizePass() {
   return std::make_unique<CIRCanonicalizePass>();
 }

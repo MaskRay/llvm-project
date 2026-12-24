@@ -34,7 +34,7 @@ class TargetInfo;
 class Type;
 } // namespace clang
 
-namespace mlir {
+namespace cir {
 class Type;
 }
 
@@ -46,8 +46,8 @@ class CIRGenCXXABI;
 class CIRGenModule;
 class FunctionArgList;
 
-/// This class organizes the cross-module state that is used while lowering
-/// AST types to CIR types.
+// This class organizes the cross-module state that is used while lowering
+// AST types to CIR types.
 class CIRGenTypes {
   CIRGenModule &cgm;
   clang::ASTContext &astContext;
@@ -56,32 +56,32 @@ class CIRGenTypes {
 
   const ABIInfo &theABIInfo;
 
-  /// Contains the CIR type for any converted RecordDecl.
+  // Contains the CIR type for any converted RecordDecl.
   llvm::DenseMap<const clang::Type *, std::unique_ptr<CIRGenRecordLayout>>
       cirGenRecordLayouts;
 
-  /// Contains the CIR type for any converted RecordDecl
+  // Contains the CIR type for any converted RecordDecl
   llvm::DenseMap<const clang::Type *, cir::RecordType> recordDeclTypes;
 
-  /// Hold memoized CIRGenFunctionInfo results
+  // Hold memoized CIRGenFunctionInfo results
   llvm::FoldingSet<CIRGenFunctionInfo> functionInfos;
 
-  /// This set keeps track of records that we're currently converting to a CIR
-  /// type. For example, when converting:
-  /// struct A { struct B { int x; } } when processing 'x', the 'A' and 'B'
-  /// types will be in this set.
+  // This set keeps track of records that we're currently converting to a CIR
+  // type. For example, when converting:
+  // struct A { struct B { int x; } } when processing 'x', the 'A' and 'B'
+  // types will be in this set.
   llvm::SmallPtrSet<const clang::Type *, 4> recordsBeingLaidOut;
 
   llvm::SmallVector<const clang::RecordDecl *, 8> deferredRecords;
 
-  /// Cache of record type keys known to be safe to convert (i.e.,
-  /// isSafeToConvert returned true). Cleared whenever recordsBeingLaidOut
-  /// changes, since the safety result depends on which records are currently
-  /// being laid out.
+  // Cache of record type keys known to be safe to convert (i.e.,
+  // isSafeToConvert returned true). Cleared whenever recordsBeingLaidOut
+  // changes, since the safety result depends on which records are currently
+  // being laid out.
   llvm::DenseSet<const clang::Type *> safeToConvertCache;
 
-  /// Heper for convertType.
-  mlir::Type convertFunctionTypeInternal(clang::QualType ft);
+  // Heper for convertType.
+  cir::Type convertFunctionTypeInternal(clang::QualType ft);
 
 public:
   CIRGenTypes(CIRGenModule &cgm);
@@ -90,22 +90,22 @@ public:
   CIRGenBuilderTy &getBuilder() const { return builder; }
   CIRGenModule &getCGModule() const { return cgm; }
 
-  /// Utility to check whether a function type can be converted to a CIR type
-  /// (i.e. doesn't depend on an incomplete tag type).
+  // Utility to check whether a function type can be converted to a CIR type
+  // (i.e. doesn't depend on an incomplete tag type).
   bool isFuncTypeConvertible(const clang::FunctionType *ft);
   bool isFuncParamTypeConvertible(clang::QualType type);
 
-  /// Derives the 'this' type for CIRGen purposes, i.e. ignoring method CVR
-  /// qualification.
+  // Derives the 'this' type for CIRGen purposes, i.e. ignoring method CVR
+  // qualification.
   clang::CanQualType deriveThisType(const clang::CXXRecordDecl *rd,
                                     const clang::CXXMethodDecl *md);
 
-  /// This map of clang::Type to mlir::Type (which includes CIR type) is a
-  /// cache of types that have already been processed.
-  using TypeCacheTy = llvm::DenseMap<const clang::Type *, mlir::Type>;
+  // This map of clang::Type to cir::Type (which includes CIR type) is a
+  // cache of types that have already been processed.
+  using TypeCacheTy = llvm::DenseMap<const clang::Type *, cir::Type>;
   TypeCacheTy typeCache;
 
-  mlir::MLIRContext &getMLIRContext() const;
+  cir::Context &getCIRContext() const;
   clang::ASTContext &getASTContext() const { return astContext; }
 
   bool isRecordLayoutComplete(const clang::Type *ty) const;
@@ -114,22 +114,22 @@ public:
     return recordsBeingLaidOut.count(ty);
   }
 
-  /// Check if a record type key is in the safe-to-convert cache.
+  // Check if a record type key is in the safe-to-convert cache.
   bool isCachedSafeToConvert(const clang::Type *key) const {
     return safeToConvertCache.count(key);
   }
 
-  /// Add a record type key to the safe-to-convert cache.
+  // Add a record type key to the safe-to-convert cache.
   void cacheSafeToConvert(const clang::Type *key) {
     safeToConvertCache.insert(key);
   }
 
   const ABIInfo &getABIInfo() const { return theABIInfo; }
 
-  /// Convert a Clang type into a mlir::Type.
-  mlir::Type convertType(clang::QualType type);
+  // Convert a Clang type into a cir::Type.
+  cir::Type convertType(clang::QualType type);
 
-  mlir::Type convertRecordDeclType(const clang::RecordDecl *recordDecl);
+  cir::Type convertRecordDeclType(const clang::RecordDecl *recordDecl);
 
   std::unique_ptr<CIRGenRecordLayout>
   computeRecordLayout(const clang::RecordDecl *rd, cir::RecordType *ty);
@@ -139,20 +139,19 @@ public:
 
   const CIRGenRecordLayout &getCIRGenRecordLayout(const clang::RecordDecl *rd);
 
-  /// Convert type T into an mlir::Type. This differs from convertType in that
-  /// it is used to convert to the memory representation for a type. For
-  /// example, the scalar representation for bool is i1, but the memory
-  /// representation is usually i8 or i32, depending on the target.
-  // TODO: convert this comment to account for MLIR's equivalence
-  mlir::Type convertTypeForMem(clang::QualType, bool forBitField = false);
+  // Convert type T into an cir::Type. This differs from convertType in that
+  // it is used to convert to the memory representation for a type. For
+  // example, the scalar representation for bool is i1, but the memory
+  // representation is usually i8 or i32, depending on the target.
+  cir::Type convertTypeForMem(clang::QualType, bool forBitField = false);
 
-  /// Get the CIR function type for \arg Info.
+  // Get the CIR function type for \arg Info.
   cir::FuncType getFunctionType(const CIRGenFunctionInfo &info);
 
   cir::FuncType getFunctionType(clang::GlobalDecl gd);
 
-  /// Determine if a C++ inheriting constructor should have parameters matching
-  /// those of its inherited constructor.
+  // Determine if a C++ inheriting constructor should have parameters matching
+  // those of its inherited constructor.
   bool inheritingCtorHasParams(const InheritedConstructor &inherited,
                                CXXCtorType type);
 
@@ -178,33 +177,33 @@ public:
 
   const CIRGenFunctionInfo &arrangeGlobalDeclaration(GlobalDecl gd);
 
-  /// UpdateCompletedType - when we find the full definition for a TagDecl,
-  /// replace the 'opaque' type we previously made for it if applicable.
+  // UpdateCompletedType - when we find the full definition for a TagDecl,
+  // replace the 'opaque' type we previously made for it if applicable.
   void updateCompletedType(const clang::TagDecl *td);
 
-  /// Free functions are functions that are compatible with an ordinary C
-  /// function pointer type.
+  // Free functions are functions that are compatible with an ordinary C
+  // function pointer type.
   const CIRGenFunctionInfo &
   arrangeFunctionDeclaration(const clang::FunctionDecl *fd);
 
-  /// Arrange the function info for a device kernel caller entry point (e.g. a
-  /// SYCL kernel caller).
+  // Arrange the function info for a device kernel caller entry point (e.g. a
+  // SYCL kernel caller).
   const CIRGenFunctionInfo &
   arrangeDeviceKernelCallerDeclaration(clang::QualType resultType,
                                        const FunctionArgList &args);
 
-  /// A builtin function is a freestanding function using the default
-  /// C conventions.
+  // A builtin function is a freestanding function using the default
+  // C conventions.
   const CIRGenFunctionInfo &arrangeBuiltinFunctionCall(QualType resultType,
                                                        const CallArgList &args);
 
-  /// Return whether a type can be zero-initialized (in the C++ sense) with an
-  /// LLVM zeroinitializer.
+  // Return whether a type can be zero-initialized (in the C++ sense) with an
+  // LLVM zeroinitializer.
   bool isZeroInitializable(clang::QualType ty);
   bool isZeroInitializable(const RecordDecl *rd);
 
-  /// Check if the pointer type can be zero-initialized (in the C++ sense)
-  /// with an LLVM zeroinitializer.
+  // Check if the pointer type can be zero-initialized (in the C++ sense)
+  // with an LLVM zeroinitializer.
   bool isPointerZeroInitializable(clang::QualType t);
 
   const CIRGenFunctionInfo &arrangeCXXConstructorCall(
@@ -217,7 +216,7 @@ public:
                        const clang::FunctionProtoType *type,
                        RequiredArgs required, unsigned numPrefixArgs);
 
-  /// C++ methods have some special rules and also have implicit parameters.
+  // C++ methods have some special rules and also have implicit parameters.
   const CIRGenFunctionInfo &
   arrangeCXXMethodDeclaration(const clang::CXXMethodDecl *md);
   const CIRGenFunctionInfo &arrangeCXXStructorDeclaration(clang::GlobalDecl gd);
@@ -230,7 +229,7 @@ public:
   const CIRGenFunctionInfo &arrangeFreeFunctionCall(const CallArgList &args,
                                                     const FunctionType *fnType);
 
-  /// Convert a clang calling convention to a CIR calling convention.
+  // Convert a clang calling convention to a CIR calling convention.
   cir::CallingConv clangCallConvToCIRCallConv(clang::CallingConv cc);
 
   const CIRGenFunctionInfo &
@@ -245,12 +244,12 @@ public:
 
   unsigned getTargetAddressSpace(QualType ty) const;
 
-  /// Returns the CIR address space for a pointer/reference to \p pointeeTy, or
-  /// a null attribute for the default address space. A default-address-space
-  /// pointee is resolved through getTargetAddressSpace (e.g. generic for SYCL
-  /// device data, program address space for functions), matching classic
-  /// CodeGen.
-  mlir::ptr::MemorySpaceAttrInterface
+  // Returns the CIR address space for a pointer/reference to \p pointeeTy, or
+  // a null attribute for the default address space. A default-address-space
+  // pointee is resolved through getTargetAddressSpace (e.g. generic for SYCL
+  // device data, program address space for functions), matching classic
+  // CodeGen.
+  cir::ptr::MemorySpaceAttrInterface
   getPointerAddressSpace(clang::QualType pointeeTy) const;
 };
 

@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // REQUIRES: amdgpu-registered-target
 
 // At -O1 and above, locals get lifetime markers whose end markers are emitted

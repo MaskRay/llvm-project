@@ -13,17 +13,46 @@
 #ifndef CLANG_CIR_INTERFACES_CIR_OP_H
 #define CLANG_CIR_INTERFACES_CIR_OP_H
 
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/Operation.h"
-#include "mlir/IR/Value.h"
-
-#include "clang/AST/Attr.h"
-#include "clang/AST/DeclTemplate.h"
-#include "clang/AST/Mangle.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIROpsEnums.h"
+#include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/ControlFlow.h"
+#include "clang/CIR/IR/SideEffects.h"
+#include "clang/CIR/IR/SymbolTable.h"
 
-/// Include the generated interface declarations.
-#include "clang/CIR/Interfaces/CIROpInterfaces.h.inc"
+namespace cir {
+class BranchOpInterface;
+class FunctionOpInterface;
+class RegionBranchOpInterface;
+
+namespace detail {
+// Where the parent op says that control goes from `terminator`.
+void getTerminatorSuccessorRegions(Operation *terminator,
+                                   SmallVectorImpl<RegionSuccessor> &regions);
+LogicalResult verifyBranchOpInterface(BranchOpInterface op);
+LogicalResult verifyRegionBranchOpInterface(RegionBranchOpInterface op);
+LogicalResult verifyFunctionOpInterface(FunctionOpInterface op);
+} // namespace detail
+
+// An array with the attribute dictionary of each argument or result, or null if
+// none has attributes.
+namespace function_interface_impl {
+Block *addEntryBlock(Operation *func, ArrayRef<Type> argTypes);
+// Null if there are no attributes.
+DictionaryAttr getAttrDict(ArrayAttr dicts, unsigned index);
+ArrayRef<NamedAttribute> getAttrs(ArrayAttr dicts, unsigned index);
+void getAllAttrDicts(ArrayAttr dicts, unsigned count, Context *ctx,
+                     SmallVectorImpl<DictionaryAttr> &result);
+ArrayAttr getAttrDictArray(Context *ctx, ArrayRef<DictionaryAttr> dicts);
+ArrayAttr replaceAttrDict(ArrayAttr dicts, unsigned count, unsigned index,
+                          DictionaryAttr dict);
+// Removes the attribute if `value` is null.
+DictionaryAttr setAttr(Context *ctx, DictionaryAttr dict, StringRef name,
+                       Attribute value);
+} // namespace function_interface_impl
+} // namespace cir
+
+#define GET_OP_INTERFACE_DECLS
+#include "clang/CIR/Interfaces/CIROpInterfaces.inc"
 
 #endif // CLANG_CIR_INTERFACES_CIR_OP_H

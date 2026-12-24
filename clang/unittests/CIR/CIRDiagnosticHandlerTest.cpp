@@ -8,20 +8,15 @@
 //
 // Unit tests for cir::CIRDiagnosticHandler.
 //
-// The handler routes MLIR-side diagnostics emitted during CIR passes, the
-// verifier, and CIR-to-LLVM lowering through clang::DiagnosticsEngine. These
-// tests exercise severity mapping, location translation, note attachment, and
-// edge cases (missing files, fused/callsite/name locations, 0-line/0-col)
-// without depending on a particular pass-side trigger.
+// The handler routes the diagnostics of the CIR passes, the verifier, and
+// CIR-to-LLVM lowering through clang::DiagnosticsEngine. These tests exercise
+// severity mapping, location translation, note attachment, and edge cases
+// (missing files, fused/callsite/name locations, 0-line/0-col) without
+// depending on a particular pass-side trigger.
 //
 //===----------------------------------------------------------------------===//
 
 #include "../../lib/CIR/FrontendAction/CIRDiagnosticHandler.h"
-
-#include "mlir/IR/Builders.h"
-#include "mlir/IR/Diagnostics.h"
-#include "mlir/IR/Location.h"
-#include "mlir/IR/MLIRContext.h"
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticCodeGen.h"
@@ -29,12 +24,14 @@
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Context.h"
 
 #include "llvm/Support/MemoryBuffer.h"
 #include "gtest/gtest.h"
 
-// Don't pull `using namespace clang;` or `using namespace mlir;` here:
-// `clang::Diagnostic` and `mlir::Diagnostic` would clash.
+// Don't pull `using namespace clang;` or `using namespace cir;` here:
+// `clang::Diagnostic` and `cir::Diagnostic` would clash.
 
 namespace {
 
@@ -94,9 +91,9 @@ protected:
 
   static llvm::StringRef srcName() { return "/virtual/file.c"; }
 
-  mlir::Location fileLoc(unsigned Line, unsigned Col,
-                         llvm::StringRef Path = srcName()) {
-    return mlir::FileLineColLoc::get(&MLIRCtx, Path, Line, Col);
+  cir::Location fileLoc(unsigned Line, unsigned Col,
+                        llvm::StringRef Path = srcName()) {
+    return cir::FileLineColLoc::get(&Ctx, Path, Line, Col);
   }
 
   std::unique_ptr<CapturingConsumer> Consumer;
@@ -105,17 +102,17 @@ protected:
   clang::DiagnosticOptions DiagOpts;
   clang::DiagnosticsEngine Diags;
   clang::SourceManager SrcMgr;
-  mlir::MLIRContext MLIRCtx{mlir::MLIRContext::Threading::DISABLED};
+  cir::Context Ctx;
 };
 
 TEST_F(CIRDiagnosticHandlerTest, ErrorRoutedWithSeverityAndLocation) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitError(fileLoc(2, 3)) << "boom";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitError(fileLoc(2, 3)) << "boom";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   const CapturedDiag &D = Consumer->Diags.front();
   EXPECT_EQ(D.Level, clang::DiagnosticsEngine::Error);
-  EXPECT_EQ(D.ID, static_cast<unsigned>(clang::diag::err_cir_mlir_diagnostic));
+  EXPECT_EQ(D.ID, static_cast<unsigned>(clang::diag::err_cir_diagnostic));
   EXPECT_EQ(D.Message, "boom");
   EXPECT_TRUE(D.HasLoc);
   EXPECT_EQ(D.Line, 2u);
@@ -123,13 +120,13 @@ TEST_F(CIRDiagnosticHandlerTest, ErrorRoutedWithSeverityAndLocation) {
 }
 
 TEST_F(CIRDiagnosticHandlerTest, WarningRoutesToWarningId) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitWarning(fileLoc(1, 1)) << "soft";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitWarning(fileLoc(1, 1)) << "soft";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_EQ(Consumer->Diags[0].Level, clang::DiagnosticsEngine::Warning);
   EXPECT_EQ(Consumer->Diags[0].ID,
-            static_cast<unsigned>(clang::diag::warn_cir_mlir_diagnostic));
+            static_cast<unsigned>(clang::diag::warn_cir_diagnostic));
 }
 
 TEST_F(CIRDiagnosticHandlerTest, RemarkRoutesToRemarkId) {
@@ -138,29 +135,29 @@ TEST_F(CIRDiagnosticHandlerTest, RemarkRoutesToRemarkId) {
       Diags.setSeverityForGroup(clang::diag::Flavor::Remark, "remark-clangir",
                                 clang::diag::Severity::Remark);
   ASSERT_FALSE(unknownGroup) << "remark-clangir group not registered";
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitRemark(fileLoc(1, 1)) << "fyi";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitRemark(fileLoc(1, 1)) << "fyi";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_EQ(Consumer->Diags[0].Level, clang::DiagnosticsEngine::Remark);
   EXPECT_EQ(Consumer->Diags[0].ID,
-            static_cast<unsigned>(clang::diag::remark_cir_mlir_diagnostic));
+            static_cast<unsigned>(clang::diag::remark_cir_diagnostic));
 }
 
 TEST_F(CIRDiagnosticHandlerTest, NotesAttachAfterPrimary) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
   {
-    mlir::InFlightDiagnostic d = mlir::emitError(fileLoc(3, 4)) << "primary";
+    cir::InFlightDiagnostic d = cir::emitError(fileLoc(3, 4)) << "primary";
     d.attachNote(fileLoc(4, 5)) << "extra info";
   } // InFlightDiagnostic dtor reports.
 
   ASSERT_EQ(Consumer->Diags.size(), 2u);
   EXPECT_EQ(Consumer->Diags[0].Level, clang::DiagnosticsEngine::Error);
   EXPECT_EQ(Consumer->Diags[0].ID,
-            static_cast<unsigned>(clang::diag::err_cir_mlir_diagnostic));
+            static_cast<unsigned>(clang::diag::err_cir_diagnostic));
   EXPECT_EQ(Consumer->Diags[1].Level, clang::DiagnosticsEngine::Note);
   EXPECT_EQ(Consumer->Diags[1].ID,
-            static_cast<unsigned>(clang::diag::note_cir_mlir_diagnostic));
+            static_cast<unsigned>(clang::diag::note_cir_diagnostic));
   EXPECT_EQ(Consumer->Diags[1].Message, "extra info");
   EXPECT_EQ(Consumer->Diags[1].Line, 4u);
   EXPECT_EQ(Consumer->Diags[1].Column, 5u);
@@ -169,8 +166,8 @@ TEST_F(CIRDiagnosticHandlerTest, NotesAttachAfterPrimary) {
 TEST_F(CIRDiagnosticHandlerTest, ZeroLineColumnFallsBackToInvalidLoc) {
   // Module-level locations use line 0 / column 0; SourceManager would assert.
   // The handler must guard and emit without a source location.
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitError(fileLoc(0, 0)) << "module-level";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitError(fileLoc(0, 0)) << "module-level";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_FALSE(Consumer->Diags[0].HasLoc);
@@ -180,8 +177,8 @@ TEST_F(CIRDiagnosticHandlerTest, ZeroLineColumnFallsBackToInvalidLoc) {
 TEST_F(CIRDiagnosticHandlerTest, FileNotInManagerKeepsLocationAsText) {
   // A file the SourceManager does not know cannot be attached to the
   // diagnostic, so the handler prefixes the message with file:line:col.
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitError(fileLoc(1, 1, "/not/registered.c")) << "stray";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitError(fileLoc(1, 1, "/not/registered.c")) << "stray";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_FALSE(Consumer->Diags[0].HasLoc);
@@ -189,11 +186,11 @@ TEST_F(CIRDiagnosticHandlerTest, FileNotInManagerKeepsLocationAsText) {
 }
 
 TEST_F(CIRDiagnosticHandlerTest, FusedLocResolvesToFirstTranslatableChild) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::Location unknown = mlir::UnknownLoc::get(&MLIRCtx);
-  mlir::Location good = fileLoc(2, 1);
-  mlir::Location fused = mlir::FusedLoc::get({unknown, good}, {}, &MLIRCtx);
-  mlir::emitError(fused) << "fused";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::Location unknown = cir::UnknownLoc::get(&Ctx);
+  cir::Location good = fileLoc(2, 1);
+  cir::Location fused = cir::FusedLoc::get(&Ctx, {unknown, good});
+  cir::emitError(fused) << "fused";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_TRUE(Consumer->Diags[0].HasLoc);
@@ -201,11 +198,11 @@ TEST_F(CIRDiagnosticHandlerTest, FusedLocResolvesToFirstTranslatableChild) {
 }
 
 TEST_F(CIRDiagnosticHandlerTest, CallSiteLocFollowsCallee) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::Location callee = fileLoc(3, 2);
-  mlir::Location caller = fileLoc(5, 1);
-  mlir::Location cs = mlir::CallSiteLoc::get(callee, caller);
-  mlir::emitError(cs) << "cs";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::Location callee = fileLoc(3, 2);
+  cir::Location caller = fileLoc(5, 1);
+  cir::Location cs = cir::CallSiteLoc::get(callee, caller);
+  cir::emitError(cs) << "cs";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_EQ(Consumer->Diags[0].Line, 3u);
@@ -213,33 +210,33 @@ TEST_F(CIRDiagnosticHandlerTest, CallSiteLocFollowsCallee) {
 }
 
 TEST_F(CIRDiagnosticHandlerTest, NameLocFollowsChild) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::Location child = fileLoc(4, 1);
-  mlir::Location named =
-      mlir::NameLoc::get(mlir::StringAttr::get(&MLIRCtx, "tag"), child);
-  mlir::emitError(named) << "named";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::Location child = fileLoc(4, 1);
+  cir::Location named =
+      cir::NameLoc::get(cir::StringAttr::get(&Ctx, "tag"), child);
+  cir::emitError(named) << "named";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_EQ(Consumer->Diags[0].Line, 4u);
 }
 
 TEST_F(CIRDiagnosticHandlerTest, UnknownLocEmitsUnattached) {
-  cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-  mlir::emitError(mlir::UnknownLoc::get(&MLIRCtx)) << "lost";
+  cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+  cir::emitError(cir::UnknownLoc::get(&Ctx)) << "lost";
 
   ASSERT_EQ(Consumer->Diags.size(), 1u);
   EXPECT_FALSE(Consumer->Diags[0].HasLoc);
 }
 
 TEST_F(CIRDiagnosticHandlerTest, ScopedLifetimeUnregistersOnDestruction) {
-  // After the handler scope ends, MLIR's default handler takes over.
+  // After the handler scope ends, the default handler takes over.
   // Verify the consumer no longer receives diagnostics through our path.
   {
-    cir::CIRDiagnosticHandler Handler(&MLIRCtx, Diags, SrcMgr, FileMgr);
-    mlir::emitError(fileLoc(1, 1)) << "in-scope";
+    cir::CIRDiagnosticHandler Handler(&Ctx, Diags, SrcMgr, FileMgr);
+    cir::emitError(fileLoc(1, 1)) << "in-scope";
   }
   size_t scopedCount = Consumer->Diags.size();
-  mlir::emitError(fileLoc(1, 1)) << "out-of-scope";
+  cir::emitError(fileLoc(1, 1)) << "out-of-scope";
   // Default handler prints to stderr but does not call our consumer.
   EXPECT_EQ(Consumer->Diags.size(), scopedCount);
 }

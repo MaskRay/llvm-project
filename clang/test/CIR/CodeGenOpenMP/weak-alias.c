@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: %clang_cc1 -triple amdgpu-amd-amdhsa -fopenmp -fopenmp-is-target-device \
 // RUN:   -fclangir -emit-cir %s -o - \
 // RUN:   | FileCheck %s --check-prefix=CIR --implicit-check-not=One --implicit-check-not=Missing

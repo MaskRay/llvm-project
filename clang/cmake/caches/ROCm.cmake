@@ -27,9 +27,7 @@
 #   LLVM_INSTALL_UTILS  ON by default. The utils distribution is only declared
 #                       when this is ON, because LLVM creates the utility
 #                       install targets only then.
-#   CLANG_ENABLE_CIR    Builds ClangIR. Clang's libraries then link MLIR, so the
-#                       MLIR package ships in dev instead of fortran. OFF on
-#                       Windows, where MLIR is not built.
+#   CLANG_ENABLE_CIR    Builds ClangIR. OFF on Windows.
 
 get_filename_component(_ROCM_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
 
@@ -50,8 +48,6 @@ set(LLVM_TARGETS_TO_BUILD "Native;AMDGPU;SPIRV" CACHE STRING "")
 if(CMAKE_HOST_WIN32)
   set(LLVM_ENABLE_PROJECTS "clang;clang-tools-extra;lld" CACHE STRING "")
   set(_ROCM_HOST_RUNTIMES "compiler-rt")
-  # MLIR is not an enabled project here. ClangIR would pull it in as a
-  # dependency-only project whose targets are not exported with Clang.
   set(CLANG_ENABLE_CIR OFF CACHE BOOL "")
 else()
   set(LLVM_ENABLE_PROJECTS "clang;clang-tools-extra;mlir;flang;lld" CACHE STRING "")
@@ -243,8 +239,7 @@ endif()
 # omitted from the exported CMake packages. Each distribution installs its own
 # exported targets, in the <project>-<name>-cmake-exports components, and the
 # packages load them in this order, so a distribution must come after those it
-# links against. fortran links the MLIR libraries that dev ships with ClangIR,
-# so it comes after dev.
+# links against.
 if(CMAKE_HOST_WIN32)
   set(_ROCM_DISTRIBUTIONS "compiler;runtimes;dev;tools")
 else()
@@ -286,25 +281,6 @@ else()
 endif()
 set(LLVM_compiler_DISTRIBUTION_COMPONENTS ${_ROCM_COMPILER_COMPONENTS} CACHE STRING "")
 
-# With ClangIR, Clang's libraries link MLIR's, and an export set belongs to the
-# distribution that owns the target. dev therefore ships the MLIR package and
-# fortran only adds libMLIR and the tools. Without ClangIR, fortran ships it all.
-if(CLANG_ENABLE_CIR)
-  set(_ROCM_MLIR_DEV_COMPONENTS
-    mlir-cmake-exports
-    mlir-dev-cmake-exports
-    mlir-headers
-    mlir-libraries)
-  set(_ROCM_MLIR_FORTRAN_COMPONENTS mlir-fortran-cmake-exports)
-else()
-  set(_ROCM_MLIR_DEV_COMPONENTS)
-  set(_ROCM_MLIR_FORTRAN_COMPONENTS
-    mlir-cmake-exports
-    mlir-fortran-cmake-exports
-    mlir-headers
-    mlir-libraries)
-endif()
-
 if(CMAKE_HOST_WIN32)
   set(LLVM_runtimes_DISTRIBUTION_COMPONENTS
     compiler-rt
@@ -342,7 +318,10 @@ else()
     flang-headers
     flang-libraries
     flang-rt-headers-${ROCM_HOST_TRIPLE}
-    ${_ROCM_MLIR_FORTRAN_COMPONENTS}
+    mlir-cmake-exports
+    mlir-fortran-cmake-exports
+    mlir-headers
+    mlir-libraries
     # Flang and MLIR tools.
     bbc
     f18-parse-demo
@@ -385,7 +364,6 @@ set(LLVM_dev_DISTRIBUTION_COMPONENTS
   lld-dev-cmake-exports
   lld-headers
   lld-libraries
-  ${_ROCM_MLIR_DEV_COMPONENTS}
   CACHE STRING "")
 
 set(_ROCM_TOOLS_COMPONENTS

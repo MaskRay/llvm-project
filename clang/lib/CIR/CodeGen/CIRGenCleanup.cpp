@@ -27,8 +27,8 @@ using namespace clang;
 using namespace clang::CIRGen;
 
 namespace {
-/// Return true if the expression tree contains a construct that causes cleanups
-/// to be deferred via pushFullExprCleanup.
+// Return true if the expression tree contains a construct that causes cleanups
+// to be deferred via pushFullExprCleanup.
 class ConditionalEvaluationFinder
     : public RecursiveASTVisitor<ConditionalEvaluationFinder> {
   bool foundConditional = false;
@@ -38,8 +38,8 @@ class ConditionalEvaluationFinder
     return TraverseStmt(e->getCommonExpr()) && traverseResumeExpr(e);
   }
 
-  /// Traverse the resume expression of \p e, except for the binding of its
-  /// result, which emitSuspendExpression destroys after the cir.await.
+  // Traverse the resume expression of \p e, except for the binding of its
+  // result, which emitSuspendExpression destroys after the cir.await.
   bool traverseResumeExpr(CoroutineSuspendExpr *e) {
     Expr *resume = e->getResumeExpr();
     if (auto *bind = dyn_cast_if_present<CXXBindTemporaryExpr>(resume))
@@ -128,15 +128,15 @@ public:
   }
 };
 
-/// Owns a copy of a cleanup and its metadata so they remain valid after the EH
-/// stack entry is popped.
-///
-/// Every popped cleanup is copied, so the copy must not allocate memory in the
-/// common case. It goes into \c data, which holds cleanups of up to 8 pointers
-/// on the stack. A SavedCleanup is normally a local variable, so its inline
-/// storage, and with it the copy, lives on the stack. Only a larger cleanup
-/// falls back to the heap. SavedCleanups are trivially copyable, meaning a
-/// bitwise copy will be performed.
+// Owns a copy of a cleanup and its metadata so they remain valid after the EH
+// stack entry is popped.
+//
+// Every popped cleanup is copied, so the copy must not allocate memory in the
+// common case. It goes into \c data, which holds cleanups of up to 8 pointers
+// on the stack. A SavedCleanup is normally a local variable, so its inline
+// storage, and with it the copy, lives on the stack. Only a larger cleanup
+// falls back to the heap. SavedCleanups are trivially copyable, meaning a
+// bitwise copy will be performed.
 class SavedCleanup {
   struct alignas(EHScopeStack::ScopeStackAlignment) StorageUnit {
     char bytes[EHScopeStack::ScopeStackAlignment];
@@ -190,7 +190,7 @@ bool CIRGenFunction::resumeExprDefersCleanups(const CoroutineSuspendExpr &s) {
   return ConditionalEvaluationFinder::resumeExprDefersCleanups(s);
 }
 
-/// Emits all the code to cause the given temporary to be cleaned up.
+// Emits all the code to cause the given temporary to be cleaned up.
 void CIRGenFunction::emitCXXTemporary(const CXXTemporary *temporary,
                                       QualType tempType, Address ptr) {
   pushDestroy(NormalAndEHCleanup, ptr, tempType, destroyCXXObject);
@@ -198,7 +198,7 @@ void CIRGenFunction::emitCXXTemporary(const CXXTemporary *temporary,
 
 Address CIRGenFunction::createCleanupActiveFlag() {
   assert(isInConditionalBranch());
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
 
   // Place the alloca in the function entry block so it dominates everything,
   // including both regions of any enclosing cir.cleanup.scope.  We can't rely
@@ -211,7 +211,7 @@ Address CIRGenFunction::createCleanupActiveFlag() {
 
   // Initialize to false before the outermost conditional.
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.restoreInsertionPoint(outermostConditional->getInsertPoint());
     cir::StoreOp store =
         builder.createFlagStore(loc, false, active.getPointer());
@@ -248,13 +248,13 @@ CIRGenFunction::FullExprCleanupScope::FullExprCleanupScope(CIRGenFunction &cgf,
 
   assert(s && "expected an AST root for a cleanup boundary");
   if (ConditionalEvaluationFinder::needsCleanupScope(s)) {
-    mlir::Location loc = cgf.builder.getUnknownLoc();
+    cir::Location loc = cgf.builder.getUnknownLoc();
     scope = cir::CleanupScopeOp::create(
         cgf.builder, loc, cgf.getNormalAndEHCleanupKind(),
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {},
+        [&](cir::OpBuilder &b, cir::Location loc) {},
         /*cleanupBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {});
+        [&](cir::OpBuilder &b, cir::Location loc) {});
     cgf.builder.setInsertionPointToEnd(&scope.getBodyRegion().front());
   }
 
@@ -270,8 +270,8 @@ CIRGenFunction::FullExprCleanupScope::FullExprCleanupScope(CIRGenFunction &cgf,
   cgf.outermostConditional = nullptr;
 }
 
-/// If the alloca that backs \p addr is currently nested inside the body
-/// region of \p scope, hoist it, and any cast chain leading to it, out of the
+// If the alloca that backs \p addr is currently nested inside the body
+// region of \p scope, hoist it, and any cast chain leading to it, out of the
 // scope so the alloca dominates the scope's sibling cleanup region.
 static void hoistAllocaOutOfCleanupScope(CIRGenFunction &cgf, Address addr,
                                          cir::CleanupScopeOp scope) {
@@ -290,8 +290,8 @@ static void hoistAllocaOutOfCleanupScope(CIRGenFunction &cgf, Address addr,
   // Place the alloca at the canonical alloca insertion point of the block
   // containing the cleanup scope op, so it groups with any preceding
   // allocas / labels and dominates both the body and cleanup regions.
-  mlir::Block *parentBlock = scope->getBlock();
-  mlir::OpBuilder::InsertPoint ip =
+  cir::Block *parentBlock = scope->getBlock();
+  cir::OpBuilder::InsertPoint ip =
       CIRGenBuilderTy::getBestAllocaInsertPoint(parentBlock);
   alloca->moveBefore(parentBlock, ip.getPoint());
 
@@ -300,27 +300,27 @@ static void hoistAllocaOutOfCleanupScope(CIRGenFunction &cgf, Address addr,
   // cleanup region. We walk down the chain starting from the alloca's user
   // that the Address was built from. This is very conservative. In practice,
   // we should only ever see alloca or address_space(alloca) operations here.
-  mlir::Value ptr = addr.getPointer();
+  cir::Value ptr = addr.getPointer();
   llvm::SmallVector<cir::CastOp> casts;
-  for (mlir::Operation *cur = ptr.getDefiningOp(); cur && cur != alloca;) {
-    auto cast = mlir::dyn_cast<cir::CastOp>(cur);
+  for (cir::Operation *cur = ptr.getDefiningOp(); cur && cur != alloca;) {
+    auto cast = cir::dyn_cast<cir::CastOp>(cur);
     if (!cast)
       break;
     casts.push_back(cast);
     cur = cast.getSrc().getDefiningOp();
   }
   // Move casts in source order (closest to the alloca first).
-  mlir::Operation *prev = alloca;
+  cir::Operation *prev = alloca;
   for (cir::CastOp cast : llvm::reverse(casts)) {
     cast->moveAfter(prev);
     prev = cast;
   }
 }
 
-/// Close a cleanup scope opened by a ConditionalEvaluation. Terminate its body
-/// region and emit this scope's slice of deferredConditionalCleanupStack into
-/// its cleanup region, in reverse of push order. An insertion point that was
-/// inside the scope's body is moved to immediately after the scope op.
+// Close a cleanup scope opened by a ConditionalEvaluation. Terminate its body
+// region and emit this scope's slice of deferredConditionalCleanupStack into
+// its cleanup region, in reverse of push order. An insertion point that was
+// inside the scope's body is moved to immediately after the scope op.
 static void closeConditionalCleanupScope(
     CIRGenFunction &cgf,
     const CIRGenFunction::ConditionalCleanupScope &condScope) {
@@ -332,11 +332,11 @@ static void closeConditionalCleanupScope(
 
   // Make sure the body region has a terminator.
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
-    mlir::Block &lastBodyBlock = scope.getBodyRegion().back();
+    cir::OpBuilder::InsertionGuard guard(builder);
+    cir::Block &lastBodyBlock = scope.getBodyRegion().back();
     builder.setInsertionPointToEnd(&lastBodyBlock);
     if (lastBodyBlock.empty() ||
-        !lastBodyBlock.back().hasTrait<mlir::OpTrait::IsTerminator>())
+        !lastBodyBlock.back().hasTrait(cir::OpTrait::IsTerminator))
       builder.createYield(scope.getLoc());
   }
 
@@ -351,8 +351,8 @@ static void closeConditionalCleanupScope(
   }
 
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
-    mlir::Block &cleanupBlock = scope.getCleanupRegion().front();
+    cir::OpBuilder::InsertionGuard guard(builder);
+    cir::Block &cleanupBlock = scope.getCleanupRegion().front();
     builder.setInsertionPointToEnd(&cleanupBlock);
 
     for (const CIRGenFunction::PendingCleanupEntry &entry :
@@ -369,10 +369,10 @@ static void closeConditionalCleanupScope(
                (entry.addr.getUnderlyingAllocaOp()->getBlock() ==
                 entry.addr.getPointer().getDefiningOp()->getBlock()) &&
                "alloca and cast are in different blocks");
-        mlir::Value flag = builder.createLoad(scope.getLoc(), entry.activeFlag);
+        cir::Value flag = builder.createLoad(scope.getLoc(), entry.activeFlag);
         cir::IfOp::create(builder, scope.getLoc(), flag,
                           /*withElseRegion=*/false,
-                          [&](mlir::OpBuilder &b, mlir::Location loc) {
+                          [&](cir::OpBuilder &b, cir::Location loc) {
                             cgf.emitDestroy(entry.addr, entry.type,
                                             entry.destroyer);
                             builder.createYield(loc);
@@ -390,14 +390,14 @@ static void closeConditionalCleanupScope(
   // inside it. Moving it unconditionally can strand it outside the region it
   // belonged to, leaving an enclosing scope unterminated. popCleanup guards
   // this the same way.
-  mlir::Block *insertBlock = builder.getInsertionBlock();
+  cir::Block *insertBlock = builder.getInsertionBlock();
   if (insertBlock &&
       scope.getBodyRegion().findAncestorBlockInRegion(*insertBlock))
     builder.setInsertionPointAfter(scope);
 }
 
 void CIRGenFunction::FullExprCleanupScope::exit(
-    ArrayRef<mlir::Value *> valuesToReload) {
+    ArrayRef<cir::Value *> valuesToReload) {
   assert(!exited && "FullExprCleanupScope::exit called twice");
   exited = true;
 
@@ -417,8 +417,8 @@ void CIRGenFunction::FullExprCleanupScope::exit(
 
   // Spill any values that callers need after the scope is closed.
   SmallVector<Address> tempAllocas;
-  for (mlir::Value *valPtr : valuesToReload) {
-    mlir::Value val = *valPtr;
+  for (cir::Value *valPtr : valuesToReload) {
+    cir::Value val = *valPtr;
     if (!val) {
       tempAllocas.push_back(Address::invalid());
       continue;
@@ -443,11 +443,11 @@ void CIRGenFunction::FullExprCleanupScope::exit(
 
   // Make sure the cleanup scope body region has a terminator.
   {
-    mlir::OpBuilder::InsertionGuard guard(cgf.builder);
-    mlir::Block &lastBodyBlock = scope.getBodyRegion().back();
+    cir::OpBuilder::InsertionGuard guard(cgf.builder);
+    cir::Block &lastBodyBlock = scope.getBodyRegion().back();
     cgf.builder.setInsertionPointToEnd(&lastBodyBlock);
     if (lastBodyBlock.empty() ||
-        !lastBodyBlock.back().hasTrait<mlir::OpTrait::IsTerminator>())
+        !lastBodyBlock.back().hasTrait(cir::OpTrait::IsTerminator))
       cgf.builder.createYield(scope.getLoc());
   }
 
@@ -455,8 +455,8 @@ void CIRGenFunction::FullExprCleanupScope::exit(
   // so this scope's cleanup region is empty and canonicalization will inline
   // the scope away.
   {
-    mlir::OpBuilder::InsertionGuard guard(cgf.builder);
-    mlir::Block &cleanupBlock = scope.getCleanupRegion().front();
+    cir::OpBuilder::InsertionGuard guard(cgf.builder);
+    cir::Block &cleanupBlock = scope.getCleanupRegion().front();
     cgf.builder.setInsertionPointToEnd(&cleanupBlock);
     cgf.builder.createYield(scope.getLoc());
   }
@@ -498,7 +498,7 @@ EHScopeStack::getInnermostActiveNormalCleanup() const {
   return stable_end();
 }
 
-/// Push an entry of the given size onto this protected-scope stack.
+// Push an entry of the given size onto this protected-scope stack.
 char *EHScopeStack::allocate(size_t size) {
   size = llvm::alignTo(size, ScopeStackAlignment);
   if (!startOfBuffer) {
@@ -570,15 +570,15 @@ void *EHScopeStack::pushCleanup(CleanupKind kind, size_t size) {
   cir::CleanupScopeOp cleanupScope = nullptr;
   if (!skipCleanupScope) {
     CIRGenBuilderTy &builder = cgf->getBuilder();
-    mlir::Location loc = builder.getUnknownLoc();
+    cir::Location loc = builder.getUnknownLoc();
     cleanupScope = cir::CleanupScopeOp::create(
         builder, loc, cleanupKind,
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           // Terminations will be handled in popCleanup
         },
         /*cleanupBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           // Terminations will be handled after emiting cleanup
         });
 
@@ -619,14 +619,14 @@ void EHScopeStack::popCleanup() {
   if (cleanupScope) {
     auto *block = &cleanupScope.getBodyRegion().back();
     if (!block->mightHaveTerminator()) {
-      mlir::OpBuilder::InsertionGuard guard(cgf->getBuilder());
+      cir::OpBuilder::InsertionGuard guard(cgf->getBuilder());
       cgf->getBuilder().setInsertionPointToEnd(block);
       cir::YieldOp::create(cgf->getBuilder(),
                            cgf->getBuilder().getUnknownLoc());
     }
     // If the insertion point was inside the cleanup scope we just closed, move
     // it to immediate after the scope.
-    mlir::Block *insertBlock = cgf->getBuilder().getInsertionBlock();
+    cir::Block *insertBlock = cgf->getBuilder().getInsertionBlock();
     if (insertBlock &&
         cleanupScope.getBodyRegion().findAncestorBlockInRegion(*insertBlock))
       cgf->getBuilder().setInsertionPointAfter(cleanupScope);
@@ -683,11 +683,11 @@ bool EHScopeStack::requiresCatchOrCleanup() const {
   return false;
 }
 
-/// The given cleanup block is being deactivated. Configure a cleanup variable
-/// if necessary.
+// The given cleanup block is being deactivated. Configure a cleanup variable
+// if necessary.
 static void setupCleanupBlockDeactivation(CIRGenFunction &cgf,
                                           EHScopeStack::stable_iterator c,
-                                          mlir::Operation *dominatingIP) {
+                                          cir::Operation *dominatingIP) {
   EHCleanupScope &scope = cast<EHCleanupScope>(*cgf.ehStack.find(c));
 
   // An EH-only cleanup has both flags clear when pushCleanup dropped
@@ -707,7 +707,7 @@ static void setupCleanupBlockDeactivation(CIRGenFunction &cgf,
   // initialized before the conditional branch begins.
   Address var = scope.getActiveFlag();
   if (!var.isValid()) {
-    mlir::Location loc = builder.getUnknownLoc();
+    cir::Location loc = builder.getUnknownLoc();
 
     var = cgf.createTempAllocaWithoutCast(builder.getBoolTy(), CharUnits::One(),
                                           loc, "cleanup.isactive");
@@ -716,10 +716,10 @@ static void setupCleanupBlockDeactivation(CIRGenFunction &cgf,
     assert(dominatingIP && "no existing variable and no dominating IP!");
 
     if (cgf.isInConditionalBranch()) {
-      mlir::Value val = builder.getBool(true, loc);
+      cir::Value val = builder.getBool(true, loc);
       cgf.setBeforeOutermostConditional(val, var);
     } else {
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPoint(dominatingIP);
       builder.createFlagStore(loc, true, var.getPointer());
     }
@@ -728,7 +728,7 @@ static void setupCleanupBlockDeactivation(CIRGenFunction &cgf,
   // The code above sets the `isActive` flag to `true` as its initial state
   // at the point where the variable is created. The code below sets it to
   // `false` at the point where the cleanup is deactivated.
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
   builder.createFlagStore(loc, false, var.getPointer());
 }
 
@@ -741,9 +741,9 @@ static bool enclosesOpenConditionalCleanupScope(CIRGenFunction &cgf,
          });
 }
 
-/// Deactivate a cleanup that was created in an active state.
+// Deactivate a cleanup that was created in an active state.
 void CIRGenFunction::deactivateCleanupBlock(EHScopeStack::stable_iterator c,
-                                            mlir::Operation *dominatingIP) {
+                                            cir::Operation *dominatingIP) {
   assert(c != ehStack.stable_end() && "deactivating bottom of stack?");
   EHCleanupScope &scope = cast<EHCleanupScope>(*ehStack.find(c));
   assert(scope.isActive() && "double deactivation");
@@ -766,18 +766,18 @@ void CIRGenFunction::deactivateCleanupBlock(EHScopeStack::stable_iterator c,
 
 static void emitCleanupBody(CIRGenFunction &cgf, EHScopeStack::Cleanup *cleanup,
                             EHScopeStack::Cleanup::Flags flags,
-                            Address activeFlag, mlir::Location loc) {
+                            Address activeFlag, cir::Location loc) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
   // Ask the cleanup to emit itself.
   assert(cgf.haveInsertPoint() && "expected insertion point");
 
   if (activeFlag.isValid()) {
-    mlir::Value isActive = builder.createFlagLoad(loc, activeFlag.getPointer());
+    cir::Value isActive = builder.createFlagLoad(loc, activeFlag.getPointer());
     cir::IfOp::create(builder, loc, isActive,
                       /*withElseRegion=*/false,
                       /*thenBuilder=*/
-                      [&](mlir::OpBuilder &, mlir::Location) {
+                      [&](cir::OpBuilder &, cir::Location) {
                         cleanup->emit(cgf, flags);
                         assert(cgf.haveInsertPoint() &&
                                "cleanup ended with no insertion point?");
@@ -794,40 +794,40 @@ static void emitCleanup(CIRGenFunction &cgf, cir::CleanupScopeOp cleanupScope,
                         EHScopeStack::Cleanup::Flags flags,
                         Address activeFlag) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Block &block = cleanupScope.getCleanupRegion().back();
+  cir::Block &block = cleanupScope.getCleanupRegion().back();
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   builder.setInsertionPointToStart(&block);
 
   emitCleanupBody(cgf, cleanup, flags, activeFlag, cleanupScope.getLoc());
 
-  mlir::Block &cleanupRegionLastBlock = cleanupScope.getCleanupRegion().back();
+  cir::Block &cleanupRegionLastBlock = cleanupScope.getCleanupRegion().back();
   if (cleanupRegionLastBlock.empty() ||
-      !cleanupRegionLastBlock.back().hasTrait<mlir::OpTrait::IsTerminator>()) {
-    mlir::OpBuilder::InsertionGuard guardCase(builder);
+      !cleanupRegionLastBlock.back().hasTrait(cir::OpTrait::IsTerminator)) {
+    cir::OpBuilder::InsertionGuard guardCase(builder);
     builder.setInsertionPointToEnd(&cleanupRegionLastBlock);
     builder.createYield(cleanupScope.getLoc());
   }
 }
 
-/// Check whether a cleanup scope body contains any non-yield exits that branch
-/// through the cleanup. These exits branch through the cleanup and require
-/// the normal cleanup to be executed even when the cleanup has been
-/// deactivated.
-static bool bodyHasBranchThroughExits(mlir::Region &bodyRegion) {
+// Check whether a cleanup scope body contains any non-yield exits that branch
+// through the cleanup. These exits branch through the cleanup and require
+// the normal cleanup to be executed even when the cleanup has been
+// deactivated.
+static bool bodyHasBranchThroughExits(cir::Region &bodyRegion) {
   return bodyRegion
-      .walk([&](mlir::Operation *op) {
+      .walk([&](cir::Operation *op) {
         if (isa<cir::ReturnOp, cir::GotoOp>(op))
-          return mlir::WalkResult::interrupt();
-        return mlir::WalkResult::advance();
+          return cir::WalkResult::interrupt();
+        return cir::WalkResult::advance();
       })
       .wasInterrupted();
 }
 
-/// Pop a cleanup block from the stack.
-///
-/// \param forDeactivation - When true, this indicates that the cleanup block
-/// is being popped because it was deactivated while at the top of the stack.
+// Pop a cleanup block from the stack.
+//
+// \param forDeactivation - When true, this indicates that the cleanup block
+// is being popped because it was deactivated while at the top of the stack.
 void CIRGenFunction::popCleanupBlock(bool forDeactivation) {
   assert(!ehStack.empty() && "cleanup stack is empty!");
   assert(isa<EHCleanupScope>(*ehStack.begin()) && "top not a cleanup!");
@@ -868,14 +868,14 @@ void CIRGenFunction::popCleanupBlock(bool forDeactivation) {
       assert(!scope.getActiveFlag().isValid() && "active flag already set");
 
       // Create the flag.
-      mlir::Location loc = builder.getUnknownLoc();
+      cir::Location loc = builder.getUnknownLoc();
       Address activeFlag = createTempAllocaWithoutCast(
           builder.getBoolTy(), CharUnits::One(), loc, "cleanup.isactive");
 
       // Initialize the flag to true before the cleanup scope (the point where
       // the cleanup becomes active).
       {
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPoint(cleanupScope);
         builder.createFlagStore(loc, true, activeFlag.getPointer());
       }
@@ -910,9 +910,9 @@ void CIRGenFunction::popCleanupBlock(bool forDeactivation) {
     // the contents of its body region out of the cleanup and erase it, we just
     // add a yield to the cleanup region to make it valid but no-op. It will be
     // erased during canonicalization.
-    mlir::Block &cleanupBlock = cleanupScope.getCleanupRegion().back();
+    cir::Block &cleanupBlock = cleanupScope.getCleanupRegion().back();
     if (!cleanupBlock.mightHaveTerminator()) {
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointToEnd(&cleanupBlock);
       cir::YieldOp::create(builder, builder.getUnknownLoc());
     }
@@ -939,7 +939,7 @@ void CIRGenFunction::popCleanupBlock(bool forDeactivation) {
 }
 
 void CIRGenFunction::emitCapturedCleanups(EHScopeStack::stable_iterator depth,
-                                          mlir::Location loc) {
+                                          cir::Location loc) {
   // The captured cleanups were pushed while EHScopeStack was capturing
   // cleanups, so they own no cir.cleanup.scope. Emit them directly into the
   // owning op's cleanup region (the current insertion point), popping each off
@@ -966,7 +966,7 @@ void CIRGenFunction::emitCapturedCleanups(EHScopeStack::stable_iterator depth,
 }
 
 void CIRGenFunction::emitCapturedCleanupsAsScopes(
-    EHScopeStack::stable_iterator depth, mlir::Location loc) {
+    EHScopeStack::stable_iterator depth, cir::Location loc) {
   // Copy the captured cleanups off the EH stack, the last captured one first.
   // Unlike popCleanupBlock, this is not on a hot path, so the copies may live
   // on the heap.
@@ -992,10 +992,10 @@ void CIRGenFunction::emitCapturedCleanupsAsScopes(
   popCleanupBlocks(depth);
 }
 
-/// Pops cleanup blocks until the given savepoint is reached.
+// Pops cleanup blocks until the given savepoint is reached.
 void CIRGenFunction::popCleanupBlocks(
     EHScopeStack::stable_iterator oldCleanupStackDepth,
-    ArrayRef<mlir::Value *> valuesToReload) {
+    ArrayRef<cir::Value *> valuesToReload) {
   // If the current stack depth is the same as the cleanup stack depth,
   // we won't be exiting any cleanup scopes, so we don't need to reload
   // any values.
@@ -1009,12 +1009,12 @@ void CIRGenFunction::popCleanupBlocks(
   }
 
   // If there are values that we need to keep live, spill them now before
-  // we pop the cleanup blocks. These are passed as pointers to mlir::Value
+  // we pop the cleanup blocks. These are passed as pointers to cir::Value
   // because we're going to replace them with the reloaded value.
   SmallVector<Address> tempAllocas;
   if (requiresCleanup) {
-    for (mlir::Value *valPtr : valuesToReload) {
-      mlir::Value val = *valPtr;
+    for (cir::Value *valPtr : valuesToReload) {
+      cir::Value val = *valPtr;
       if (!val)
         continue;
 
@@ -1035,17 +1035,17 @@ void CIRGenFunction::popCleanupBlocks(
   // Reload the values that we spilled, if necessary.
   if (requiresCleanup) {
     for (auto [addr, valPtr] : llvm::zip(tempAllocas, valuesToReload)) {
-      mlir::Location loc = valPtr->getLoc();
+      cir::Location loc = valPtr->getLoc();
       *valPtr = builder.createLoad(loc, addr);
     }
   }
 }
 
-/// Pops cleanup blocks until the given savepoint is reached, then add the
-/// cleanups from the given savepoint in the lifetime-extended cleanups stack.
+// Pops cleanup blocks until the given savepoint is reached, then add the
+// cleanups from the given savepoint in the lifetime-extended cleanups stack.
 void CIRGenFunction::popCleanupBlocks(
     EHScopeStack::stable_iterator oldCleanupStackDepth,
-    size_t oldLifetimeExtendedSize, ArrayRef<mlir::Value *> valuesToReload) {
+    size_t oldLifetimeExtendedSize, ArrayRef<cir::Value *> valuesToReload) {
   popCleanupBlocks(oldCleanupStackDepth, valuesToReload);
 
   // Promote deferred lifetime-extended cleanups onto the EH scope stack.

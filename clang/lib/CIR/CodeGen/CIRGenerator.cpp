@@ -12,19 +12,15 @@
 
 #include "CIRGenModule.h"
 
-#include "mlir/Dialect/Arith/IR/Arith.h"
-#include "mlir/Dialect/DLTI/DLTI.h"
-#include "mlir/Dialect/LLVMIR/LLVMDialectDecl.h"
-#include "mlir/Dialect/OpenACC/OpenACC.h"
-#include "mlir/Dialect/OpenMP/OpenMPDialect.h"
-#include "mlir/IR/MLIRContext.h"
+#include "clang/CIR/IR/Context.h"
+#include "clang/CIR/IR/DataLayout.h"
 
 #include "clang/AST/DeclGroup.h"
 #include "clang/AST/DeclOpenACC.h"
+#include "clang/AST/DeclOpenMP.h"
 #include "clang/AST/GlobalDecl.h"
 #include "clang/CIR/CIRDataLayoutSpec.h"
 #include "clang/CIR/CIRGenerator.h"
-#include "clang/CIR/InitAllDialects.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "llvm/IR/DataLayout.h"
 
@@ -48,34 +44,22 @@ void CIRGenerator::Initialize(ASTContext &astContext) {
 
   this->astContext = &astContext;
 
-  mlirContext = std::make_unique<mlir::MLIRContext>();
-  // MLIR multithreading stays enabled; the CIRDiagnosticHandler is only ever
-  // invoked from a single thread.
-  cir::registerAllDialects(*mlirContext);
-  mlirContext->loadDialect<mlir::DLTIDialect, mlir::LLVM::LLVMDialect,
-                           cir::CIRDialect>();
+  cirContext = std::make_unique<cir::Context>();
   const LangOptions &langOpts = astContext.getLangOpts();
-  // OpenACC lowering emits Arith constants for bounds and clause operands.
-  if (langOpts.OpenACC)
-    mlirContext
-        ->loadDialect<mlir::acc::OpenACCDialect, mlir::arith::ArithDialect>();
-  if (langOpts.OpenMP)
-    mlirContext->getOrLoadDialect<mlir::omp::OpenMPDialect>();
-
   cgm = std::make_unique<clang::CIRGen::CIRGenModule>(
-      *mlirContext.get(), astContext, codeGenOpts, diags);
-  mlir::ModuleOp mod = cgm->getModule();
+      *cirContext.get(), astContext, codeGenOpts, diags);
+  cir::Module mod = cgm->getModule();
   llvm::DataLayout layout =
       llvm::DataLayout(astContext.getTargetInfo().getDataLayoutString());
-  cir::setMLIRDataLayout(mod, layout,
-                         astContext.getTargetInfo().getBitIntMaxAlign(),
-                         astContext.getTargetInfo().getMaxVectorAlign(),
-                         langOpts.RelativeCXXABIVTables);
+  cir::setDataLayout(mod, layout,
+                     astContext.getTargetInfo().getBitIntMaxAlign(),
+                     astContext.getTargetInfo().getMaxVectorAlign(),
+                     langOpts.RelativeCXXABIVTables);
 }
 
 bool CIRGenerator::verifyModule() const { return cgm->verifyModule(); }
 
-mlir::ModuleOp CIRGenerator::getModule() const { return cgm->getModule(); }
+cir::Module CIRGenerator::getModule() const { return cgm->getModule(); }
 
 const Decl *CIRGenerator::getDeclForMangledName(llvm::StringRef mangledName) {
   GlobalDecl result;
@@ -150,10 +134,10 @@ void CIRGenerator::emitDeferredDecls() {
   deferredInlineMemberFuncDefs.clear();
 }
 
-/// HandleTagDeclDefinition - This callback is invoked each time a TagDecl to
-/// (e.g. struct, union, enum, class) is completed. This allows the client to
-/// hack on the type, which can occur at any point in the file (because these
-/// can be defined in declspecs).
+// HandleTagDeclDefinition - This callback is invoked each time a TagDecl to
+// (e.g. struct, union, enum, class) is completed. This allows the client to
+// hack on the type, which can occur at any point in the file (because these
+// can be defined in declspecs).
 void CIRGenerator::HandleTagDeclDefinition(TagDecl *d) {
   if (diags.hasErrorOccurred())
     return;
@@ -212,12 +196,12 @@ void CIRGenerator::HandleOpenACCRoutineReference(const FunctionDecl *FD,
                                                  const OpenACCRoutineDecl *RD) {
   llvm::StringRef mangledName = cgm->getMangledName(FD);
   cir::FuncOp entry =
-      mlir::dyn_cast_if_present<cir::FuncOp>(cgm->getGlobalValue(mangledName));
+      cir::dyn_cast_if_present<cir::FuncOp>(cgm->getGlobalValue(mangledName));
 
   // if this wasn't generated, don't force it to be.
   if (!entry)
     return;
-  cgm->emitOpenACCRoutineDecl(FD, entry, RD->getBeginLoc(), RD->clauses());
+  cgm->errorNYI(RD->getSourceRange(), "OpenACC routine");
 }
 
 void CIRGenerator::CompleteTentativeDefinition(VarDecl *d) {

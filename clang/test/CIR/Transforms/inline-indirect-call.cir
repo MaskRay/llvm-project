@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s -inline -o - | FileCheck %s
 
 // The inliner builds a call graph, which asks every call for its callee. An

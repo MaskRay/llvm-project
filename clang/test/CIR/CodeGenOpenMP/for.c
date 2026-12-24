@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -fclangir -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-CIR
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-llvm %s -o - \

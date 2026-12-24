@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: %clang_cc1 -fopenmp -triple x86_64-linux-gnu -emit-cir -fclangir %s -o - | FileCheck %s
 
 void before(int);

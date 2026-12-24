@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // Host compilation (x86 host, AMDGPU offload target): no address space on allocas.
 // RUN: %clang_cc1 -fopenmp -triple x86_64-linux-gnu -fopenmp-targets=amdgpu-amd-amdhsa -emit-cir -fclangir %s -o - \
 // RUN:   | FileCheck %s --check-prefix=CIR-HOST

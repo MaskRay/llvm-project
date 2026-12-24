@@ -1829,7 +1829,7 @@ def OpenMP : DiagGroup<"openmp", [
 def SourceUsesOpenACC : DiagGroup<"source-uses-openacc">;
 def OpenACC : DiagGroup<"openacc", [SourceUsesOpenACC]>;
 
-// ClangIR (CIR) warnings emitted by MLIR-side passes routed through clang.
+// ClangIR (CIR) warnings emitted by CIR passes.
 def ClangIR : DiagGroup<"clangir">;
 def RemarkClangIR : DiagGroup<"remark-clangir">;
 

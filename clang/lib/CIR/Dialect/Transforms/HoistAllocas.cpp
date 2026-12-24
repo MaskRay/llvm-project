@@ -6,61 +6,33 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/Dialect/OpenMP/OpenMPDialect.h"
-#include "mlir/IR/PatternMatch.h"
-#include "mlir/Transforms/DialectConversion.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
 #include "clang/CIR/Dialect/Transforms/CIRTransformUtils.h"
-#include "llvm/Support/TimeProfiler.h"
 
-using namespace mlir;
 using namespace cir;
 
-#define GEN_PASS_DEF_HOISTALLOCAS
-#include "clang/CIR/Dialect/Passes.h.inc"
-
-namespace {
-
-struct HoistAllocasPass : public impl::HoistAllocasBase<HoistAllocasPass> {
-
-  HoistAllocasPass() = default;
-  void runOnOperation() override;
-};
-
-// Find the block that an alloca should be hoisted into. Allocas are normally
-// hoisted to the entry block of the enclosing function. However, an alloca may
-// be nested inside an OpenMP region such as omp.parallel, omp.teams
-// etc. Hoisting it out of these ops breaks the isolated from above requirement
-// for omp.teams and it changes privatization semantics.
-static mlir::Block *getHoistDestBlock(cir::AllocaOp alloca) {
-  mlir::Region *region = alloca->getParentRegion();
-  while (true) {
-    mlir::Operation *parentOp = region->getParentOp();
-
-    // Note: We may want some kind of interface in the future for blocking
-    // alloca hoisting since other dialects may have similar restrictions.
-    if (parentOp->hasTrait<mlir::OpTrait::IsIsolatedFromAbove>() ||
-        mlir::isa<mlir::omp::OutlineableOpenMPOpInterface>(parentOp))
-      return &region->front();
-    region = parentOp->getParentRegion();
-  }
+// Find the block that an alloca should be hoisted into: the entry block of the
+// enclosing function, or of a nested op that is isolated from above, such as
+// cir.register_exit_dtor.
+static Block *getHoistDestBlock(AllocaOp alloca) {
+  Region *region = alloca->getParentRegion();
+  while (!region->getParentOp()->hasTrait(OpTrait::IsIsolatedFromAbove))
+    region = region->getParentRegion();
+  return &region->front();
 }
 
-static void process(mlir::ModuleOp mod, cir::FuncOp func) {
-  if (func.getRegion().empty())
-    return;
-
+static void process(FuncOp func) {
   // Keep track of destination so that the order of allocas is preserved.
-  llvm::DenseMap<mlir::Block *, mlir::Operation *> insertPoints;
+  DenseMap<Block *, Operation *> insertPoints;
 
   // Post-order is the default, but the code below requires it, so
   // let's not depend on the default staying that way.
-  func.getBody().walk<mlir::WalkOrder::PostOrder>([&](cir::AllocaOp alloca) {
-    mlir::Block *destBlock = getHoistDestBlock(alloca);
+  func.getBody().walk<WalkOrder::PostOrder>([&](AllocaOp alloca) {
     // Don't hoist allocas with dynamic alloca size.
     if (alloca.getDynAllocSize())
       return;
+    Block *destBlock = getHoistDestBlock(alloca);
     if (alloca->getBlock() == destBlock) {
       // Already in the right block, but not necessarily ahead of the control
       // flow in it. This pass runs before FlattenCFG, which splits the body at
@@ -69,35 +41,28 @@ static void process(mlir::ModuleOp mod, cir::FuncOp func) {
       // entry block, so it would never be promoted at all.
       // Only a region-carrying op ahead of the alloca can strand it that way;
       // straight-line code cannot.
-      if (std::all_of(destBlock->begin(), alloca->getIterator(),
-                      [](mlir::Operation &blockOp) {
-                        return blockOp.getNumRegions() == 0;
-                      }))
+      if (std::all_of(
+              destBlock->begin(), alloca->getIterator(),
+              [](Operation &blockOp) { return blockOp.getNumRegions() == 0; }))
         return;
     }
 
-    cir::hoistAlloca(alloca, *destBlock, insertPoints[destBlock]);
+    hoistAlloca(alloca, *destBlock, insertPoints[destBlock]);
   });
 }
 
-void HoistAllocasPass::runOnOperation() {
-  llvm::TimeTraceScope scope("Hoist Allocas");
-
-  Operation *op = getOperation();
-  auto mod = mlir::dyn_cast<mlir::ModuleOp>(op);
-  if (!mod)
-    mod = op->getParentOfType<mlir::ModuleOp>();
-
-  // If we ever introduce nested cir.function ops, we'll need to make this
-  // walk in post-order and recurse into nested functions.
-  getOperation()->walk<mlir::WalkOrder::PreOrder>([&](cir::FuncOp op) {
-    process(mod, op);
-    return mlir::WalkResult::skip();
-  });
-}
-
+namespace {
+struct HoistAllocasPass : Pass {
+  HoistAllocasPass() : Pass("HoistAllocas", "cir-hoist-allocas") {}
+  void runOnModule() override {
+    getModule().walk<WalkOrder::PreOrder>([](FuncOp func) {
+      process(func);
+      return WalkResult::skip();
+    });
+  }
+};
 } // namespace
 
-std::unique_ptr<Pass> mlir::createHoistAllocasPass() {
+std::unique_ptr<Pass> cir::createHoistAllocasPass() {
   return std::make_unique<HoistAllocasPass>();
 }

@@ -1,4 +1,4 @@
-// RUN: cir-opt %s -cir-to-llvm -o - | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 module attributes {
   cir.cl.cxx.version = #cir.cl.version<2021, 0>,
@@ -11,9 +11,8 @@ module attributes {
   }
 }
 
-// CHECK-NOT: cir.cl.version
-// CHECK-NOT: cir.cl.cxx.version
-// CHECK-NOT: cir.cl.spir.version
-// CHECK-DAG: llvm.named_metadata "opencl.ocl.version" [#llvm.md_node<#llvm.md_const<3 : i32>, #llvm.md_const<0 : i32>>]
-// CHECK-DAG: llvm.named_metadata "opencl.cxx.version" [#llvm.md_node<#llvm.md_const<2021 : i32>, #llvm.md_const<0 : i32>>]
-// CHECK-DAG: llvm.named_metadata "opencl.spir.version" [#llvm.md_node<#llvm.md_const<3 : i32>, #llvm.md_const<0 : i32>>]
+// CHECK-DAG: !opencl.ocl.version = !{![[V3:[0-9]+]]}
+// CHECK-DAG: !opencl.cxx.version = !{![[V2021:[0-9]+]]}
+// CHECK-DAG: !opencl.spir.version = !{![[V3]]}
+// CHECK-DAG: ![[V3]] = !{i32 3, i32 0}
+// CHECK-DAG: ![[V2021]] = !{i32 2021, i32 0}

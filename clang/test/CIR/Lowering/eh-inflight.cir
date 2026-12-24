@@ -1,5 +1,4 @@
-// RUN: cir-opt %s -cir-to-llvm -o %t.cir
-// RUN: FileCheck --input-file=%t.cir %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 !s32i = !cir.int<s, 32>
 !u8i = !cir.int<u, 8>
@@ -7,33 +6,43 @@
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 
 cir.func private @__gxx_personality_v0(...) -> !s32i
+cir.func private @may_throw()
 
-// CHECK: llvm.func @__gxx_personality_v0(...) -> i32
+// CHECK: declare i32 @__gxx_personality_v0(...)
 
 cir.func @inflight_exception() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception
   cir.return
 }
 
-// CHECK: llvm.func @inflight_exception() attributes {personality = @__gxx_personality_v0} {
-// CHECK:   %[[CONST_0:.*]] = llvm.mlir.zero : !llvm.ptr
-// CHECK:   %[[LP:.*]] = llvm.landingpad (catch %[[CONST_0]] : !llvm.ptr) : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[EXCEPTION_PTR:.*]] = llvm.extractvalue %[[LP]][0] : !llvm.struct<(ptr, i32)> 
-// CHECK:   %[[TYPE_ID:.*]] = llvm.extractvalue %[[LP]][1] : !llvm.struct<(ptr, i32)> 
-// CHECK:   llvm.return
-// CHECK: }
+// CHECK: define void @inflight_exception() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     catch ptr null{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_with_cleanup() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception cleanup
   cir.return
 }
 
-// CHECK: llvm.func @inflight_exception_with_cleanup() attributes {personality = @__gxx_personality_v0} {
-// CHECK:   %[[LP:.*]] = llvm.landingpad cleanup : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[EXCEPTION_PTR:.*]] = llvm.extractvalue %[[LP]][0] : !llvm.struct<(ptr, i32)> 
-// CHECK:   %[[TYPE_ID:.*]] = llvm.extractvalue %[[LP]][1] : !llvm.struct<(ptr, i32)> 
-// CHECK:   llvm.return
-// CHECK: }
+// CHECK: define void @inflight_exception_with_cleanup() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     cleanup{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 
 cir.global "private" constant external @_ZTIi : !cir.ptr<!u8i>
@@ -41,75 +50,110 @@ cir.global "private" constant external @_ZTIPKc : !cir.ptr<!u8i>
 cir.global "private" constant external @_ZTIl : !cir.ptr<!u8i>
 
 cir.func @inflight_exception_with_catch_type_list() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception [@_ZTIi, @_ZTIPKc]
   cir.return
 }
 
-// CHECK: llvm.func @inflight_exception_with_catch_type_list() attributes {personality = @__gxx_personality_v0} {
-// CHECK:   %[[TI_1_ADDR:.*]] = llvm.mlir.addressof @_ZTIPKc : !llvm.ptr
-// CHECK:   %[[TI_2_ADDR:.*]] = llvm.mlir.addressof @_ZTIi : !llvm.ptr
-// CHECK:   %[[LP:.*]] = llvm.landingpad (catch %[[TI_2_ADDR]] : !llvm.ptr) (catch %[[TI_1_ADDR]] : !llvm.ptr) : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[EXCEPTION_PTR:.*]] = llvm.extractvalue %[[LP]][0] : !llvm.struct<(ptr, i32)> 
-// CHECK:   %[[TYPE_ID:.*]] = llvm.extractvalue %[[LP]][1] : !llvm.struct<(ptr, i32)> 
-// CHECK:   llvm.return
-// CHECK: }
+// CHECK: define void @inflight_exception_with_catch_type_list() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     catch ptr @_ZTIi{{$}}
+// CHECK-NEXT:     catch ptr @_ZTIPKc{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_catch_all_with_type_list() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception catch_all [@_ZTIi]
   cir.return
 }
 
-// CHECK: llvm.func @inflight_exception_catch_all_with_type_list() attributes {personality = @__gxx_personality_v0} {
-// CHECK:   %[[NULL:.*]] = llvm.mlir.zero : !llvm.ptr
-// CHECK:   %[[TI_ADDR:.*]] = llvm.mlir.addressof @_ZTIi : !llvm.ptr
-// CHECK:   %[[LP:.*]] = llvm.landingpad (catch %[[TI_ADDR]] : !llvm.ptr) (catch %[[NULL]] : !llvm.ptr) : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[EXCEPTION_PTR:.*]] = llvm.extractvalue %[[LP]][0] : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[TYPE_ID:.*]] = llvm.extractvalue %[[LP]][1] : !llvm.struct<(ptr, i32)>
-// CHECK:   llvm.return
-// CHECK: }
+// CHECK: define void @inflight_exception_catch_all_with_type_list() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     catch ptr @_ZTIi{{$}}
+// CHECK-NEXT:     catch ptr null{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_catch_all_only() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception catch_all
   cir.return
 }
 
-// CHECK: llvm.func @inflight_exception_catch_all_only() attributes {personality = @__gxx_personality_v0} {
-// CHECK:   %[[NULL:.*]] = llvm.mlir.zero : !llvm.ptr
-// CHECK:   %[[LP:.*]] = llvm.landingpad (catch %[[NULL]] : !llvm.ptr) : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[EXCEPTION_PTR:.*]] = llvm.extractvalue %[[LP]][0] : !llvm.struct<(ptr, i32)>
-// CHECK:   %[[TYPE_ID:.*]] = llvm.extractvalue %[[LP]][1] : !llvm.struct<(ptr, i32)>
-// CHECK:   llvm.return
-// CHECK: }
+// CHECK: define void @inflight_exception_catch_all_only() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     catch ptr null{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_filter() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception filter [@_ZTIi]
   cir.return
 }
 
-// CHECK-LABEL: llvm.func @inflight_exception_filter()
-// CHECK:   %[[UNDEF:.*]] = llvm.mlir.undef : !llvm.array<1 x ptr>
-// CHECK:   %[[TI:.*]] = llvm.mlir.addressof @_ZTIi : !llvm.ptr
-// CHECK:   %[[FILTER:.*]] = llvm.insertvalue %[[TI]], %[[UNDEF]][0] : !llvm.array<1 x ptr>
-// CHECK:   %[[LP:.*]] = llvm.landingpad (filter %[[FILTER]] : !llvm.array<1 x ptr>) : !llvm.struct<(ptr, i32)>
+// CHECK: define void @inflight_exception_filter() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     filter [1 x ptr] [ptr @_ZTIi]{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_empty_filter() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id = cir.eh.inflight_exception filter []
   cir.return
 }
 
-// CHECK-LABEL: llvm.func @inflight_exception_empty_filter()
-// CHECK:   %[[ZERO:.*]] = llvm.mlir.zero : !llvm.array<0 x ptr>
-// CHECK:   %[[LP:.*]] = llvm.landingpad (filter %[[ZERO]] : !llvm.array<0 x ptr>) : !llvm.struct<(ptr, i32)>
+// CHECK: define void @inflight_exception_empty_filter() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     filter [0 x ptr] zeroinitializer{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 cir.func @inflight_exception_catch_and_filter() personality(@__gxx_personality_v0) {
+  cir.try_call @may_throw() ^normal, ^unwind : () -> ()
+^normal:
+  cir.return
+^unwind:
   %exception_ptr, %type_id =
       cir.eh.inflight_exception cleanup [@_ZTIl] filter []
   cir.return
 }
 
-// CHECK-LABEL: llvm.func @inflight_exception_catch_and_filter()
-// CHECK:   %[[ZERO:.*]] = llvm.mlir.zero : !llvm.array<0 x ptr>
-// CHECK:   %[[TI:.*]] = llvm.mlir.addressof @_ZTIl : !llvm.ptr
-// CHECK:   %[[LP:.*]] = llvm.landingpad cleanup (catch %[[TI]] : !llvm.ptr) (filter %[[ZERO]] : !llvm.array<0 x ptr>) : !llvm.struct<(ptr, i32)>
+// CHECK: define void @inflight_exception_catch_and_filter() personality ptr @__gxx_personality_v0 {
+// CHECK:   %[[LP:.*]] = landingpad { ptr, i32 }
+// CHECK-NEXT:     cleanup{{$}}
+// CHECK-NEXT:     catch ptr @_ZTIl{{$}}
+// CHECK-NEXT:     filter [0 x ptr] zeroinitializer{{$}}
+// CHECK-NEXT:   %[[EXCEPTION_PTR:.*]] = extractvalue { ptr, i32 } %[[LP]], 0
+// CHECK-NEXT:   %[[TYPE_ID:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
+// CHECK-NEXT:   ret void
+// CHECK-NEXT: }
 
 }

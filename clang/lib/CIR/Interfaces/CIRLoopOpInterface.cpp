@@ -8,14 +8,13 @@
 
 #include "clang/CIR/Interfaces/CIRLoopOpInterface.h"
 
-#include "clang/CIR/Interfaces/CIRLoopOpInterface.cpp.inc"
 #include "llvm/Support/ErrorHandling.h"
 
 namespace cir {
 
 void LoopOpInterface::getLoopOpSuccessorRegions(
-    LoopOpInterface op, mlir::RegionBranchPoint point,
-    llvm::SmallVectorImpl<mlir::RegionSuccessor> &regions) {
+    LoopOpInterface op, RegionBranchPoint point,
+    SmallVectorImpl<RegionSuccessor> &regions) {
   assert(point.isParent() || point.getTerminatorPredecessorOrNull());
 
   // Branching to first region: go to condition or body (do-while).
@@ -24,11 +23,11 @@ void LoopOpInterface::getLoopOpSuccessorRegions(
     return;
   }
 
-  mlir::Region *parentRegion =
+  Region *parentRegion =
       point.getTerminatorPredecessorOrNull()->getParentRegion();
 
-  mlir::Region *step = op.maybeGetStep();
-  mlir::Region *cleanup = op.maybeGetCleanup();
+  Region *step = op.maybeGetStep();
+  Region *cleanup = op.maybeGetCleanup();
 
   // Branching from condition: go to body, or (on the false edge) route
   // through the cleanup region if present, otherwise exit the loop.
@@ -36,7 +35,7 @@ void LoopOpInterface::getLoopOpSuccessorRegions(
     if (cleanup)
       regions.emplace_back(cleanup);
     else
-      regions.emplace_back(op);
+      regions.push_back(RegionSuccessor::parent());
     regions.emplace_back(&op.getBody());
     return;
   }
@@ -68,31 +67,19 @@ void LoopOpInterface::getLoopOpSuccessorRegions(
   // end-of-iteration) or exit the loop (condition-false edge).
   if (cleanup == parentRegion) {
     regions.emplace_back(&op.getCond());
-    regions.emplace_back(op);
+    regions.push_back(RegionSuccessor::parent());
     return;
   }
 
   llvm_unreachable("unexpected branch origin");
 }
 
-mlir::ValueRange
+ValueRange
 LoopOpInterface::getLoopOpSuccessorInputs(LoopOpInterface op,
-                                          mlir::RegionSuccessor successor) {
-  if (successor.isOperation())
+                                          RegionSuccessor successor) {
+  if (successor.isParent())
     return op->getResults();
-  if (mlir::Region *region = successor.getSuccessor())
-    return region->getArguments();
-  llvm_unreachable("invalid region successor");
-}
-
-/// Verify invariants of the LoopOpInterface.
-llvm::LogicalResult detail::verifyLoopOpInterface(mlir::Operation *op) {
-  // FIXME: fix this so the conditionop isn't requiring MLIRCIR
-  // auto loopOp = mlir::cast<LoopOpInterface>(op);
-  // if (!mlir::isa<ConditionOp>(loopOp.getCond().back().getTerminator()))
-  //   return op->emitOpError(
-  //       "expected condition region to terminate with 'cir.condition'");
-  return llvm::success();
+  return successor.getSuccessor()->getArguments();
 }
 
 } // namespace cir

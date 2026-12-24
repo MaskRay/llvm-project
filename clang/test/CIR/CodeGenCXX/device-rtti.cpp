@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RTTI is not emitted when compiling for a GPU offload device (SYCL, OpenMP,
 // CUDA or HIP), but is emitted for the host. Without RTTI, the vtable's RTTI
 // slot is null and no type info (_ZTI) is emitted.

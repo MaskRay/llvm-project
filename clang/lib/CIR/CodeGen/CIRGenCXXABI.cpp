@@ -66,16 +66,15 @@ cir::GlobalLinkageKind CIRGenCXXABI::getCXXDestructorLinkage(
   return cgm.getCIRLinkageForDeclarator(dtor, linkage);
 }
 
-mlir::Value CIRGenCXXABI::loadIncomingCXXThis(CIRGenFunction &cgf) {
+cir::Value CIRGenCXXABI::loadIncomingCXXThis(CIRGenFunction &cgf) {
   ImplicitParamDecl *vd = getThisDecl(cgf);
   Address addr = cgf.getAddrOfLocalVar(vd);
   return cir::LoadOp::create(cgf.getBuilder(), cgf.getLoc(vd->getLocation()),
                              addr.getElementType(), addr.getPointer());
 }
 
-void CIRGenCXXABI::setCXXABIThisValue(CIRGenFunction &cgf,
-                                      mlir::Value thisPtr) {
-  /// Initialize the 'this' slot.
+void CIRGenCXXABI::setCXXABIThisValue(CIRGenFunction &cgf, cir::Value thisPtr) {
+  // Initialize the 'this' slot.
   assert(getThisDecl(cgf) && "no 'this' variable for function");
   cgf.cxxabiThisValue = thisPtr;
 }
@@ -104,6 +103,6 @@ void CIRGenCXXABI::emitReturnFromThunk(CIRGenFunction &cgf, RValue rv,
                                        QualType resultType) {
   assert(!cgf.hasAggregateEvaluationKind(resultType) &&
          "cannot handle aggregates");
-  mlir::Location loc = cgf.getBuilder().getUnknownLoc();
+  cir::Location loc = cgf.getBuilder().getUnknownLoc();
   cgf.emitReturnOfRValue(loc, rv, resultType);
 }

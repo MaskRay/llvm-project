@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: cir-opt %s --cir-to-llvm | FileCheck %s
 
 // Verify that OpenMP operations have their CIR types properly converted to

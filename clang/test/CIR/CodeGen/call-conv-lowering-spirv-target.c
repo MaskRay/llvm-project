@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // Checks which SPIR-V triples run CallConvLowering in the Clang pipeline. The
 // SPIR-V ABI extends a char argument with signext, as classic codegen does on
 // every triple here. Where the pass runs, ClangIR matches classic codegen

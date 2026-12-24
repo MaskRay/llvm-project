@@ -1,4 +1,4 @@
-// RUN: cir-opt %s --cir-to-llvm -split-input-file | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering -split-input-file | FileCheck %s
 
 // The lowering of the definition of a vtable in the relative layout. The first
 // module is the vtables themselves, the second has aliases for the entries, and
@@ -47,48 +47,32 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
   }
 }
 
-// CHECK:      llvm.comdat @__llvm_comdat {
-// CHECK-NEXT:   llvm.comdat_selector @_ZTI1A.rtti_proxy any
-// CHECK-NEXT:   llvm.comdat_selector @_ZTV1A any
-// CHECK-NEXT: }
+// CHECK-DAG: $_ZTI1A.rtti_proxy = comdat any
+// CHECK-DAG: $_ZTV1A = comdat any
 
-// CHECK:      llvm.mlir.global linkonce_odr hidden unnamed_addr constant @_ZTI1A.rtti_proxy() comdat(@__llvm_comdat::@_ZTI1A.rtti_proxy) {addr_space = 0 : i32, dso_local} : !llvm.ptr {
-// CHECK-NEXT:   %[[RTTI:.*]] = llvm.mlir.addressof @_ZTI1A : !llvm.ptr
-// CHECK-NEXT:   llvm.return %[[RTTI]]
+// CHECK:      @_ZTI1A.rtti_proxy = linkonce_odr hidden unnamed_addr constant ptr @_ZTI1A, comdat{{$}}
 
-// CHECK:      llvm.mlir.global linkonce_odr hidden unnamed_addr constant @_ZTV1A.local() comdat(@__llvm_comdat::@_ZTV1A) {{{.*}}alignment = 4 : i64, dso_local} : !llvm.struct<(array<4 x i32>, array<3 x i32>)> {
-// CHECK-NEXT:   %[[SELF:.*]] = llvm.mlir.addressof @_ZTV1A.local
-// CHECK:        %[[AP0:.*]] = llvm.getelementptr inbounds %[[SELF]][0, 0, 2]
-// CHECK-NEXT:   %[[AP0INT:.*]] = llvm.ptrtoint %[[AP0]] : !llvm.ptr to i64
-// CHECK:        llvm.mlir.constant(0 : i32) : i32
-// CHECK:        %[[PROXY:.*]] = llvm.mlir.addressof @_ZTI1A.rtti_proxy
-// CHECK-NEXT:   %[[PROXYINT:.*]] = llvm.ptrtoint %[[PROXY]] : !llvm.ptr to i64
-// CHECK-NEXT:   %[[DIST:.*]] = llvm.sub %[[PROXYINT]], %[[AP0INT]] : i64
-// CHECK-NEXT:   llvm.trunc %[[DIST]] : i64 to i32
-// CHECK:        %[[FN:.*]] = llvm.dso_local_equivalent @_ZN1A1fEv
-// CHECK-NEXT:   %[[FNINT:.*]] = llvm.ptrtoint %[[FN]] : !llvm.ptr to i64
-// CHECK-NEXT:   %[[FNDIST:.*]] = llvm.sub %[[FNINT]], %[[AP0INT]] : i64
-// CHECK-NEXT:   llvm.trunc %[[FNDIST]] : i64 to i32
-// CHECK:        llvm.mlir.constant(0 : i32) : i32
-// CHECK:        %[[AP1:.*]] = llvm.getelementptr inbounds %[[SELF]][0, 1, 2]
-// CHECK-NEXT:   %[[AP1INT:.*]] = llvm.ptrtoint %[[AP1]] : !llvm.ptr to i64
-// CHECK:        llvm.mlir.constant(-8 : i32) : i32
-// CHECK:        llvm.sub %{{.*}}, %[[AP1INT]] : i64
-// CHECK:        llvm.dso_local_equivalent @_ZThn8_N1A1fEv
-// CHECK:        llvm.sub %{{.*}}, %[[AP1INT]] : i64
-// CHECK:        llvm.return %{{.*}} : !llvm.struct<(array<4 x i32>, array<3 x i32>)>
-// CHECK-NEXT: }
-// CHECK-NEXT: llvm.mlir.alias linkonce_odr unnamed_addr @_ZTV1A : !llvm.struct<(array<4 x i32>, array<3 x i32>)> {
-// CHECK-NEXT:   %[[ALIASEE:.*]] = llvm.mlir.addressof @_ZTV1A.local
-// CHECK-NEXT:   llvm.return %[[ALIASEE]]
+// CHECK:      @_ZTV1A.local = linkonce_odr hidden unnamed_addr constant { [4 x i32], [3 x i32] } {
+// CHECK-SAME:   [4 x i32] [i32 0,
+// CHECK-SAME:   i32 trunc (i64 sub (i64 ptrtoint (ptr @_ZTI1A.rtti_proxy to i64), i64 ptrtoint (ptr getelementptr inbounds ({ [4 x i32], [3 x i32] }, ptr @_ZTV1A.local, i32 0, i32 0, i32 2) to i64)) to i32),
+// CHECK-SAME:   i32 trunc (i64 sub (i64 ptrtoint (ptr dso_local_equivalent @_ZN1A1fEv to i64), i64 ptrtoint (ptr getelementptr inbounds ({ [4 x i32], [3 x i32] }, ptr @_ZTV1A.local, i32 0, i32 0, i32 2) to i64)) to i32),
+// CHECK-SAME:   i32 0],
+// CHECK-SAME:   [3 x i32] [i32 -8,
+// CHECK-SAME:   i32 trunc (i64 sub (i64 ptrtoint (ptr @_ZTI1A.rtti_proxy to i64), i64 ptrtoint (ptr getelementptr inbounds ({ [4 x i32], [3 x i32] }, ptr @_ZTV1A.local, i32 0, i32 1, i32 2) to i64)) to i32),
+// CHECK-SAME:   i32 trunc (i64 sub (i64 ptrtoint (ptr dso_local_equivalent @_ZThn8_N1A1fEv to i64), i64 ptrtoint (ptr getelementptr inbounds ({ [4 x i32], [3 x i32] }, ptr @_ZTV1A.local, i32 0, i32 1, i32 2) to i64)) to i32)]
+// CHECK-SAME: }, comdat($_ZTV1A), align 4
 
-// CHECK:      llvm.mlir.global internal unnamed_addr constant @_ZTI1B.rtti_proxy() {addr_space = 0 : i32, dso_local} : !llvm.ptr {
-// CHECK:      llvm.mlir.global internal constant @_ZTV1B() {{{.*}}alignment = 4 : i64, dso_local} : !llvm.struct<(array<3 x i32>)> {
-// CHECK-NEXT:   llvm.mlir.addressof @_ZTV1B :
+// CHECK:      @_ZTI1B.rtti_proxy = internal unnamed_addr constant ptr @_ZTI1B{{$}}
+// CHECK:      @_ZTV1B = internal constant { [3 x i32] } {
+// CHECK-SAME:   i64 ptrtoint (ptr getelementptr inbounds ({ [3 x i32] }, ptr @_ZTV1B, i32 0, i32 0, i32 2) to i64)
+// CHECK-SAME: }, align 4
 
-// CHECK:      llvm.func @address_point()
-// CHECK-NEXT:   %[[VTABLE:.*]] = llvm.mlir.addressof @_ZTV1A.local
-// CHECK-NEXT:   llvm.getelementptr {{.*}} %[[VTABLE]][0, 1, 2] : (!llvm.ptr) -> !llvm.ptr, !llvm.struct<(array<4 x i32>, array<3 x i32>)>
+// CHECK:      @_ZTV1A = linkonce_odr unnamed_addr alias { [4 x i32], [3 x i32] }, ptr @_ZTV1A.local{{$}}
+
+// The address point is at byte 24 of the group, which is entry 2 of the second
+// vtable.
+// CHECK:      define ptr @address_point()
+// CHECK-NEXT:   ret ptr getelementptr inbounds nuw inrange(-8, 4) (i8, ptr @_ZTV1A.local, i64 24)
 
 // -----
 
@@ -106,8 +90,7 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
 
   // The entry of an alias is of what it is an alias of, as it is in classic
   // codegen, whether the alias has been lowered by the time the vtable is, or
-  // is yet to be. Aliases that are lowered first are `llvm.mlir.alias`, and are
-  // not functions, so they must not be taken for the RTTI.
+  // is yet to be. An alias of a function must not be taken for the RTTI.
 
   cir.func @_ZN1A1fEv() {
     cir.return
@@ -115,7 +98,7 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
   // Lowered before the vtable that uses it.
   cir.func @_ZN1A1fBeforeEv() alias(@_ZN1A1fEv)
 
-  cir.global "private" external @_ZTI1A : !cir.ptr<!u8i>
+  cir.global external @_ZTI1A = #cir.ptr<null> : !cir.ptr<!u8i>
   cir.global external @_ZTI1A_before alias(@_ZTI1A) : !cir.ptr<!u8i>
 
   // The entries of this vtable are aliases that are lowered already.
@@ -136,27 +119,26 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
   cir.global external @_ZTI1A_after alias(@_ZTI1A) : !cir.ptr<!u8i>
 }
 
-// CHECK: // -----
+// CHECK: {{^// -+$}}
 // Both the functions and the RTTI that the vtables have are the ones that they
 // are aliases of, and there is no proxy or equivalent of an alias.
 
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.mlir.global internal unnamed_addr constant @_ZTI1A.rtti_proxy()
-// CHECK-NEXT: llvm.mlir.addressof @_ZTI1A : !llvm.ptr
+// CHECK: @_ZTI1A.rtti_proxy = internal unnamed_addr constant ptr @_ZTI1A{{$}}
 
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.mlir.global internal constant @_ZTV1B()
+// CHECK: @_ZTV1B = internal constant { [3 x i32] } { [3 x i32] [i32 0,
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.mlir.addressof @_ZTI1A.rtti_proxy
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr @_ZTI1A.rtti_proxy to i64),
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.dso_local_equivalent @_ZN1A1fEv : !llvm.ptr
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr dso_local_equivalent @_ZN1A1fEv to i64),
 
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.mlir.global internal constant @_ZTV1C()
+// CHECK: @_ZTV1C = internal constant { [3 x i32] } { [3 x i32] [i32 0,
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.mlir.addressof @_ZTI1A.rtti_proxy
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr @_ZTI1A.rtti_proxy to i64),
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
-// CHECK: llvm.dso_local_equivalent @_ZN1A1fEv : !llvm.ptr
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr dso_local_equivalent @_ZN1A1fEv to i64),
 // CHECK-NOT: {{_(before|after)\.rtti_proxy|dso_local_equivalent @_ZN1A1f(Before|After)Ev}}
 
 // -----
@@ -196,23 +178,17 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
     }, address_points = [#cir.address_point<index = 0, offset = 2>]> : !rec_anon_struct align(4)
 }
 
-// CHECK: // -----
-// CHECK: llvm.mlir.global internal unnamed_addr constant @_ZTI1A.rtti_proxy() {addr_space = 0 : i32, dso_local} : !llvm.ptr<1> {
-// CHECK-NEXT: %[[RTTI:.*]] = llvm.mlir.addressof @_ZTI1A : !llvm.ptr<1>
-// CHECK-NEXT: llvm.return %[[RTTI]] : !llvm.ptr<1>
+// CHECK: {{^// -+$}}
+// CHECK: @_ZTI1A.rtti_proxy = internal unnamed_addr constant ptr addrspace(1) @_ZTI1A{{$}}
 
-// CHECK: llvm.mlir.global internal constant @_ZTV1A() {addr_space = 3 : i32, {{.*}}dso_local}
-// CHECK-NEXT: %[[SELF:.*]] = llvm.mlir.addressof @_ZTV1A : !llvm.ptr<3>
-// CHECK: llvm.getelementptr inbounds %[[SELF]][0, 0, 2] : (!llvm.ptr<3>) -> !llvm.ptr<3>, !llvm.struct<(array<3 x i32>)>
-// CHECK: llvm.mlir.addressof @_ZTI1A.rtti_proxy : !llvm.ptr
-// CHECK: llvm.dso_local_equivalent @_ZN1A1fEv : !llvm.ptr
+// CHECK: @_ZTV1A = internal addrspace(3) constant { [3 x i32] } { [3 x i32] [i32 0,
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr @_ZTI1A.rtti_proxy to i64), i64 ptrtoint (ptr addrspace(3) getelementptr inbounds ({ [3 x i32] }, ptr addrspace(3) @_ZTV1A, i32 0, i32 0, i32 2) to i64)) to i32),
+// CHECK-SAME: i32 trunc (i64 sub (i64 ptrtoint (ptr dso_local_equivalent @_ZN1A1fEv to i64), i64 ptrtoint (ptr addrspace(3) getelementptr inbounds ({ [3 x i32] }, ptr addrspace(3) @_ZTV1A, i32 0, i32 0, i32 2) to i64)) to i32)] }, align 4
 
 // The alias has no address space of its own. It is the one of what it refers to.
-// CHECK: llvm.mlir.global linkonce_odr hidden constant @_ZTV1B.local() {{.*}}addr_space = 3 : i32
-// CHECK: llvm.mlir.addressof @_ZTV1B.local : !llvm.ptr<3>
-// CHECK: llvm.mlir.alias linkonce_odr @_ZTV1B : !llvm.struct<(array<3 x i32>)> {
-// CHECK-NEXT: %[[ALIASEE:.*]] = llvm.mlir.addressof @_ZTV1B.local : !llvm.ptr<3>
-// CHECK-NEXT: llvm.return %[[ALIASEE]] : !llvm.ptr<3>
+// CHECK: @_ZTV1B.local = linkonce_odr hidden addrspace(3) constant { [3 x i32] } {
+// CHECK-SAME: i64 ptrtoint (ptr addrspace(3) getelementptr inbounds ({ [3 x i32] }, ptr addrspace(3) @_ZTV1B.local, i32 0, i32 0, i32 2) to i64)
+// CHECK: @_ZTV1B = linkonce_odr alias { [3 x i32] }, ptr addrspace(3) @_ZTV1B.local{{$}}
 
 // -----
 
@@ -232,9 +208,9 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
     sanitize_kernel_address = false, sanitize_hwaddress = false,
     enable_noundef_attrs = true, no_trapping_math = false, ssp_buffer_size = 0>,
     dlti.dl_spec = #dlti.dl_spec<!cir.vtable_entry = #cir.vtable_kind<relative>>} {
-  // CHECK-DAG: llvm.mlir.global external constant @_ZTV1A() {{.*}} : !llvm.struct<(array<4 x i32>, array<3 x i32>)>
+  // CHECK-DAG: @_ZTV1A = external constant { [4 x i32], [3 x i32] }, align 4
   cir.global "private" constant external @_ZTV1A : !rec_anon_struct1 align(4)
-  // CHECK-DAG: llvm.mlir.global external constant @_ZTV1B() {{.*}} : !llvm.struct<(array<3 x i32>)>
+  // CHECK-DAG: @_ZTV1B = external constant { [3 x i32] }, align 4
   cir.global "private" constant external @_ZTV1B : !rec_anon_struct2 align(4)
 }
 
@@ -250,9 +226,9 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
     clang_abi_compat = 0, long_double_size = 64, sanitize_address = false,
     sanitize_kernel_address = false, sanitize_hwaddress = false,
     enable_noundef_attrs = true, no_trapping_math = false, ssp_buffer_size = 0>} {
-  // CHECK-DAG: llvm.mlir.global external constant @_ZTV1C() {{.*}} : !llvm.struct<(array<4 x ptr>, array<3 x ptr>)>
+  // CHECK-DAG: @_ZTV1C = external constant { [4 x ptr], [3 x ptr] }, align 8
   cir.global "private" constant external @_ZTV1C : !rec_anon_struct1 align(8)
-  // CHECK-DAG: llvm.mlir.global external constant @_ZTV1D() {{.*}} : !llvm.struct<(array<3 x ptr>)>
+  // CHECK-DAG: @_ZTV1D = external constant { [3 x ptr] }, align 8
   cir.global "private" constant external @_ZTV1D : !rec_anon_struct2 align(8)
 }
 
@@ -275,13 +251,10 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
     sanitize_kernel_address = false, sanitize_hwaddress = false,
     enable_noundef_attrs = true, no_trapping_math = false, ssp_buffer_size = 0>,
     dlti.dl_spec = #dlti.dl_spec<!cir.vtable_entry = #cir.vtable_kind<relative>>} {
-  // CHECK-DAG: llvm.mlir.global external @_ZTVN10__cxxabiv117__class_type_infoE() {{.*}} : !llvm.array<0 x ptr>
+  // CHECK: @_ZTVN10__cxxabiv117__class_type_infoE = external global [0 x ptr], align 8
   cir.global "private" external @_ZTVN10__cxxabiv117__class_type_infoE : !cir.array<!ptr x 0> align(8)
   cir.global "private" constant external @_ZTS3Foo : !u8i
-  // CHECK-LABEL: llvm.mlir.global external constant @_ZTI3Foo()
-  // CHECK: %[[VTABLE:.*]] = llvm.mlir.addressof @_ZTVN10__cxxabiv117__class_type_infoE : !llvm.ptr
-  // CHECK: %[[OFFSET:.*]] = llvm.mlir.constant(8 : i64) : i64
-  // CHECK: llvm.getelementptr inbounds %[[VTABLE]][%[[OFFSET]]] : (!llvm.ptr, i64) -> !llvm.ptr, i8
+  // CHECK: @_ZTI3Foo = constant { ptr, ptr } { ptr getelementptr inbounds nuw (i8, ptr @_ZTVN10__cxxabiv117__class_type_infoE, i64 8), ptr @_ZTS3Foo }, align 8
   cir.global constant external @_ZTI3Foo = #cir.typeinfo<{#cir.global_offset<@_ZTVN10__cxxabiv117__class_type_infoE, 8, inbounds true> : !ptr, #cir.global_view<@_ZTS3Foo> : !ptr}> : !rec_anon_struct align(8)
 }
 
@@ -321,5 +294,5 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
     }, address_points = [#cir.address_point<index = 0, offset = 2>]> : !rec_anon_struct align(4)
 }
 
-// CHECK: llvm.mlir.global linkonce_odr hidden unnamed_addr constant @_ZTI1A.rtti_proxy() comdat(@__llvm_comdat::@_ZTI1A.rtti_proxy) {addr_space = 0 : i32, cir.sanitizer_metadata = #cir.sanitizer_metadata<no_hw_address = true>, dso_local} : !llvm.ptr {
-// CHECK: llvm.mlir.global internal unnamed_addr constant @_ZTI1B.rtti_proxy() {addr_space = 0 : i32, cir.sanitizer_metadata = #cir.sanitizer_metadata<no_hw_address = true>, dso_local} : !llvm.ptr {
+// CHECK: @_ZTI1A.rtti_proxy = linkonce_odr hidden unnamed_addr constant ptr @_ZTI1A, no_sanitize_hwaddress, comdat{{$}}
+// CHECK: @_ZTI1B.rtti_proxy = internal unnamed_addr constant ptr @_ZTI1B, no_sanitize_hwaddress{{$}}

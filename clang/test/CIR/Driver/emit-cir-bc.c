@@ -1,3 +1,4 @@
+// REQUIRES: cir-bytecode
 // -emit-cir follows the -emit-llvm model: -c selects the binary form,
 // bare -emit-cir and -emit-cir -S keep emitting text. -emit-cir-bc is
 // cc1-only.

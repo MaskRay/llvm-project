@@ -24,7 +24,7 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-mlir::LogicalResult
+cir::LogicalResult
 CIRGenFunction::emitSYCLKernelCallStmt(const SYCLKernelCallStmt &s) {
   // SYCLKernelCallStmt nodes are only present in the bodies of functions
   // declared with the sycl_kernel_entry_point attribute. ODR-use of such a
@@ -56,17 +56,15 @@ void CIRGenFunction::emitSYCLKernelCaller(
 
   SourceLocRAIIObject fnLoc{*this, loc};
 
-  mlir::Location fusedLoc = getLoc(bodyRange);
-  mlir::Block *entryBB = funcOp.addEntryBlock();
+  cir::Location fusedLoc = getLoc(bodyRange);
+  cir::Block *entryBB = funcOp.addEntryBlock();
 
   SymTableScopeTy varScope(symbolTable);
   {
     LexicalScope lexScope(*this, fusedLoc, entryBB);
     startFunction(GlobalDecl(), getContext().VoidTy, funcOp, funcType, args,
                   loc, bodyRange.getBegin());
-    if (mlir::failed(emitFunctionBody(body)))
-      return;
-    if (mlir::failed(funcOp.verifyBody()))
+    if (cir::failed(emitFunctionBody(body)))
       return;
     finishFunction(body->getEndLoc());
   }
@@ -89,8 +87,8 @@ void CIRGenModule::addSYCLModuleIdAttr(cir::FuncOp fn) {
   // main file name so the attribute is never empty, matching classic CodeGen.
   StringRef moduleId =
       getModule().getSymName().value_or(codeGenOpts.MainFileName);
-  fn->setAttr(cir::CIRDialect::getSYCLModuleIdAttrName(),
-              mlir::StringAttr::get(&getMLIRContext(), moduleId));
+  fn->setAttr(cir::AttrName::SYCLModuleId,
+              cir::StringAttr::get(&getCIRContext(), moduleId));
 }
 
 void CIRGenModule::emitSYCLKernelCaller(const FunctionDecl *kernelEntryPointFn,
@@ -154,11 +152,11 @@ void CIRGenModule::emitSYCLKernelCaller(const FunctionDecl *kernelEntryPointFn,
   // Emit the SYCL kernel caller function.
   llvm::SaveAndRestore<CIRGenFunction *> savedCGF(curCGF, &cgf);
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     cgf.emitSYCLKernelCaller(outlinedFnDecl, funcOp, funcType, args);
   }
 
-  setDSOLocal(static_cast<mlir::Operation *>(funcOp));
+  setDSOLocal(static_cast<cir::Operation *>(funcOp));
 
   setNonAliasAttributes(GlobalDecl(), funcOp);
   setCIRFunctionAttributesForDefinition(outlinedFnDecl, funcOp);

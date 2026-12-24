@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: cir-opt --omp-mark-declare-target %s -o - | FileCheck %s
 
 // Test that the MarkDeclareTarget pass propagates the declare_target

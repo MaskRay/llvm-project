@@ -13,8 +13,7 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRATTRS_TD
 #define CLANG_CIR_DIALECT_IR_CIRATTRS_TD
 
-include "mlir/IR/BuiltinAttributeInterfaces.td"
-include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.td"
+include "clang/CIR/IR/Interfaces.td"
 
 include "clang/CIR/Dialect/IR/CIRAttrConstraints.td"
 include "clang/CIR/Dialect/IR/CIRDialect.td"
@@ -28,7 +27,7 @@ include "clang/CIR/Interfaces/ASTAttrInterfaces.td"
 //===----------------------------------------------------------------------===//
 
 class CIR_Attr<string name, string attrMnemonic, list<Trait> traits = [],
-               string baseCppClass = "::mlir::Attribute">
+               string baseCppClass = "::cir::Attribute">
     : AttrDef<CIR_Dialect, name, traits, baseCppClass> {
   let cppIncludes = ["clang/CIR/Dialect/IR/CIRAttrs.h"];
   let mnemonic = attrMnemonic;
@@ -58,7 +57,7 @@ class CIR_TypedAttr<string name, string attrMnemonic, list<Trait> traits = []>
   let parameters = (ins AttributeSelfTypeParameter<"">:$type);
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type), [{
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type), [{
       return $_get(type.getContext(), type);
     }]>
   ];
@@ -138,7 +137,7 @@ def CIR_OffloadKindAttr : CIR_EnumAttr<CIR_OffloadKind, "offload"> {
     granting the offload merge/split pipeline passes the cross-boundary view.
 
     Example:
-    ```mlir
+    ```
     module attributes {cir.offload.container} {
       module @host attributes {cir.offload.kind = #cir.offload<host>} {}
       module @device1 attributes {cir.offload.kind = #cir.offload<device>} {}
@@ -377,15 +376,15 @@ def CIR_IntAttr : CIR_ValueLikeAttr<"Int", "int"> {
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
                                         "const llvm::APInt &":$value), [{
-      auto intType = mlir::cast<cir::IntTypeInterface>(type);
+      auto intType = cir::cast<cir::IntTypeInterface>(type);
       return $_get(type.getContext(), intType, value);
     }]>,
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
                                         "int64_t":$value), [{
-      auto intType = mlir::cast<cir::IntTypeInterface>(type);
-      mlir::APInt apValue(intType.getWidth(), value, intType.isSigned());
+      auto intType = cir::cast<cir::IntTypeInterface>(type);
+      cir::APInt apValue(intType.getWidth(), value, intType.isSigned());
       return $_get(intType.getContext(), intType, apValue);
     }]>,
   ];
@@ -410,13 +409,13 @@ def CIR_IntAttr : CIR_ValueLikeAttr<"Int", "int"> {
       return getValue() == 0;
     }
     bool $cppClass::isSigned() const {
-      return mlir::cast<IntTypeInterface>(getType()).isSigned();
+      return cir::cast<IntTypeInterface>(getType()).isSigned();
     }
     bool $cppClass::isUnsigned() const {
-      return mlir::cast<IntTypeInterface>(getType()).isUnsigned();
+      return cir::cast<IntTypeInterface>(getType()).isUnsigned();
     }
     uint64_t $cppClass::getBitWidth() const {
-      return mlir::cast<IntTypeInterface>(getType()).getWidth();
+      return cir::cast<IntTypeInterface>(getType()).getWidth();
     }
   }];
 
@@ -445,14 +444,14 @@ def CIR_FPAttr : CIR_ValueLikeAttr<"FP", "fp"> {
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
                                         "const llvm::APFloat &":$value), [{
-      return $_get(type.getContext(), mlir::cast<FPTypeInterface>(type), value);
+      return $_get(type.getContext(), cir::cast<FPTypeInterface>(type), value);
     }]>
   ];
 
   let extraClassDeclaration = [{
-    static FPAttr getZero(mlir::Type type);
+    static FPAttr getZero(cir::Type type);
   }];
 
   let assemblyFormat = [{
@@ -475,25 +474,25 @@ def CIR_ConstArrayAttr : CIR_ValueLikeAttr<"ConstArray", "const_array"> {
   }];
 
   let parameters = (ins AttributeSelfTypeParameter<"">:$type,
-                        "mlir::Attribute":$elts,
+                        "cir::Attribute":$elts,
                         "int":$trailingZerosNum);
 
   // Define a custom builder for the type; that removes the need to pass
-  // in an MLIRContext instance, as it can be infered from the `type`.
+  // in a Context instance, as it can be infered from the `type`.
   let builders = [
     AttrBuilderWithInferredContext<(ins "cir::ArrayType":$type,
-                                        "mlir::Attribute":$elts), [{
+                                        "cir::Attribute":$elts), [{
       int zeros = 0;
-      auto typeSize = mlir::cast<cir::ArrayType>(type).getSize();
-      if (auto str = mlir::dyn_cast<mlir::StringAttr>(elts))
+      auto typeSize = cir::cast<cir::ArrayType>(type).getSize();
+      if (auto str = cir::dyn_cast<cir::StringAttr>(elts))
         zeros = typeSize - str.size();
       else
-        zeros = typeSize - mlir::cast<mlir::ArrayAttr>(elts).size();
+        zeros = typeSize - cir::cast<cir::ArrayAttr>(elts).size();
 
       return $_get(type.getContext(), type, elts, zeros);
     }]>,
     AttrBuilderWithInferredContext<(ins "cir::ArrayType":$type,
-                                        "mlir::Attribute":$elts,
+                                        "cir::Attribute":$elts,
                                         "int":$trailingZerosNum), [{
       return $_get(type.getContext(), type, elts, trailingZerosNum);
     }]>
@@ -522,13 +521,13 @@ def CIR_ConstVectorAttr : CIR_ValueLikeAttr<"ConstVector", "const_vector"> {
   }];
 
   let parameters = (ins AttributeSelfTypeParameter<"">:$type,
-		        "mlir::ArrayAttr":$elts);
+		        "cir::ArrayAttr":$elts);
 
-  // Define a custom builder for the type; that removes the need to pass in an
-  // MLIRContext instance, as it can be inferred from the `type`.
+  // Define a custom builder for the type; that removes the need to pass in a
+  // Context instance, as it can be inferred from the `type`.
   let builders = [
     AttrBuilderWithInferredContext<(ins "cir::VectorType":$type,
-		                        "mlir::ArrayAttr":$elts), [{
+		                        "cir::ArrayAttr":$elts), [{
       return $_get(type.getContext(), type, elts);
     }]>
   ];
@@ -550,8 +549,8 @@ def CIR_ConstRecordAttr : CIR_ValueLikeAttr<"ConstRecord", "const_record"> {
   let summary = "Represents a constant record";
   let description = [{
     Effectively supports "struct-like" constants. It's must be built from
-    an `mlir::ArrayAttr` instance where each element is a typed attribute
-    (`mlir::TypedAttribute`).
+    an `cir::ArrayAttr` instance where each element is a typed attribute
+    (`cir::TypedAttribute`).
 
     These must be initialized with a set of types that exactly match the type of
     the attribute, with one exception: flexible array members. If the last
@@ -569,11 +568,11 @@ def CIR_ConstRecordAttr : CIR_ValueLikeAttr<"ConstRecord", "const_record"> {
   }];
 
   let parameters = (ins AttributeSelfTypeParameter<"">:$type,
-                        "mlir::ArrayAttr":$members);
+                        "cir::ArrayAttr":$members);
 
   let builders = [
     AttrBuilderWithInferredContext<(ins "cir::RecordType":$type,
-                                        "mlir::ArrayAttr":$members), [{
+                                        "cir::ArrayAttr":$members), [{
       return $_get(type.getContext(), type, members);
     }]>
   ];
@@ -593,15 +592,15 @@ def CIR_ConstPtrAttr : CIR_ValueLikeAttr<"ConstPtr", "ptr"> {
   let summary = "Holds a constant pointer value";
   let parameters = (ins
     AttributeSelfTypeParameter<"", "::cir::PointerType">:$type,
-    "mlir::IntegerAttr":$value);
+    "cir::IntegerAttr":$value);
   let description = [{
     A pointer attribute is a literal attribute that represents an integral
     value of a pointer type.
   }];
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
-                                        "mlir::IntegerAttr":$value), [{
-      return $_get(type.getContext(), mlir::cast<cir::PointerType>(type),
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
+                                        "cir::IntegerAttr":$value), [{
+      return $_get(type.getContext(), cir::cast<cir::PointerType>(type),
                    value);
     }]>
   ];
@@ -623,7 +622,7 @@ def CIR_DataMemberAttr : CIR_ValueLikeAttr<"DataMember", "data_member"> {
   let parameters = (ins AttributeSelfTypeParameter<
                             "", "cir::DataMemberType">:$type,
                         OptionalParameter<
-                            "mlir::DenseI32ArrayAttr">:$member_path);
+                            "cir::DenseI32ArrayAttr">:$member_path);
   let description = [{
     A data member attribute is a literal attribute that represents a constant
     pointer-to-data-member value.
@@ -648,17 +647,17 @@ def CIR_DataMemberAttr : CIR_ValueLikeAttr<"DataMember", "data_member"> {
   let builders = [
     // Null pointer-to-data-member.
     AttrBuilderWithInferredContext<(ins "cir::DataMemberType":$type), [{
-      return $_get(type.getContext(), type, mlir::DenseI32ArrayAttr{});
+      return $_get(type.getContext(), type, cir::DenseI32ArrayAttr{});
     }]>,
     // Non-null pointer-to-data-member with an explicit field-index path.
     AttrBuilderWithInferredContext<(ins "cir::DataMemberType":$type,
                                        "llvm::ArrayRef<int32_t>":$path), [{
       return $_get(type.getContext(), type,
-                   mlir::DenseI32ArrayAttr::get(type.getContext(), path));
+                   cir::DenseI32ArrayAttr::get(type.getContext(), path));
     }]>,
     // Pointer-to-data-member reusing an existing path attribute.
     AttrBuilderWithInferredContext<(ins "cir::DataMemberType":$type,
-                                       "mlir::DenseI32ArrayAttr":$member_path),
+                                       "cir::DenseI32ArrayAttr":$member_path),
                                   [{
       return $_get(type.getContext(), type, member_path);
     }]>,
@@ -761,7 +760,7 @@ def CIR_MethodAttr : CIR_ValueLikeAttr<"Method", "method"> {
   let parameters = (ins AttributeSelfTypeParameter<
                             "", "cir::MethodType">:$type,
                         OptionalParameter<
-                            "std::optional<mlir::FlatSymbolRefAttr>">:$symbol,
+                            "std::optional<cir::SymbolRefAttr>">:$symbol,
                         OptionalParameter<
                             "std::optional<uint64_t>">:$vtable_index);
 
@@ -770,7 +769,7 @@ def CIR_MethodAttr : CIR_ValueLikeAttr<"Method", "method"> {
       return $_get(type.getContext(), type, std::nullopt, std::nullopt);
     }]>,
     AttrBuilderWithInferredContext<(ins "cir::MethodType":$type,
-                                        "mlir::FlatSymbolRefAttr":$symbol), [{
+                                        "cir::SymbolRefAttr":$symbol), [{
       return $_get(type.getContext(), type, symbol, std::nullopt);
     }]>,
     AttrBuilderWithInferredContext<(ins "cir::MethodType":$type,
@@ -974,16 +973,16 @@ def CIR_FenvAttr : CIR_Attr<"Fenv", "fenv"> {
 // CIR_FlagParam
 //===----------------------------------------------------------------------===//
 
-/// A simple UnitAttr wrapper so that an attributes parameter can print JUST its
-/// name and be used with the ($keyword^)? syntax in assemblyFormat.
-class CIR_FlagParam<string keyword> : OptionalParameter<"mlir::UnitAttr"> {
+/// A bool parameter that prints JUST its name and can be used with the
+/// ($keyword^)? syntax in assemblyFormat.
+class CIR_FlagParam<string keyword> : DefaultValuedParameter<"bool", "false"> {
   let printer = "$_printer << \"" # keyword # "\"";
-  let parser = "[&]() -> ::mlir::FailureOr<::mlir::UnitAttr> {\n"
-               "  if (::mlir::succeeded($_parser.parseOptionalKeyword(\""
-               # keyword # "\")))\n"
-               "    return ::mlir::UnitAttr::get($_ctxt);\n"
-               "  return ::mlir::UnitAttr();\n"
-               "}()";
+  let parser = "FailureOr<bool>(succeeded($_parser.parseOptionalKeyword(\"" # keyword # "\")))";
+}
+
+/// `true`, `false` or absent.
+class CIR_OptionalBoolParam<string desc = ""> : OptionalParameter<"std::optional<bool>", desc> {
+  let parser = "::cir::detail::parseBool($_parser)";
 }
 
 //===----------------------------------------------------------------------===//
@@ -1057,16 +1056,16 @@ def CIR_LoopHintAttr : CIR_Attr<"LoopHint", "loop_hint"> {
 
   let parameters = (ins
     CIR_FlagParam<"must_progress">:$must_progress,
-    OptionalParameter<"mlir::BoolAttr">:$vectorize_enable,
+    CIR_OptionalBoolParam<>:$vectorize_enable,
     OptionalParameter<"uint32_t">:$vectorize_width,
-    OptionalParameter<"mlir::BoolAttr">:$vectorize_scalable,
-    OptionalParameter<"mlir::BoolAttr">:$vectorize_predicate,
+    CIR_OptionalBoolParam<>:$vectorize_scalable,
+    CIR_OptionalBoolParam<>:$vectorize_predicate,
     OptionalParameter<"uint32_t">:$interleave_count,
     OptionalParameter<"std::optional<cir::LoopUnrollMode>">:$unroll,
     OptionalParameter<"uint32_t">:$unroll_count,
     OptionalParameter<"std::optional<cir::LoopUnrollMode>">:$unroll_and_jam,
     OptionalParameter<"uint32_t">:$unroll_and_jam_count,
-    OptionalParameter<"mlir::BoolAttr">:$distribute,
+    CIR_OptionalBoolParam<>:$distribute,
     CIR_FlagParam<"pipeline_disabled">:$pipeline_disabled,
     OptionalParameter<"uint32_t">:$pipeline_initiation_interval,
     CIR_FlagParam<"licm_disabled">:$licm_disabled,
@@ -1075,7 +1074,7 @@ def CIR_LoopHintAttr : CIR_Attr<"LoopHint", "loop_hint"> {
     CIR_FlagParam<"vectorized">:$vectorized,
     // This is a LoopHintAttr, but the attribute can't have a parameter of its
     // own type, so this is checked by the verifier.
-    OptionalParameter<"mlir::Attribute">:$unroll_and_jam_inner);
+    OptionalParameter<"cir::Attribute">:$unroll_and_jam_inner);
 
   let genVerifyDecl = 1;
 
@@ -1120,7 +1119,7 @@ def CIR_LoopHintAttr : CIR_Attr<"LoopHint", "loop_hint"> {
     /// The hints for the first loop inside of this one, after this one has
     /// been unrolled and jammed. Null if there are none.
     cir::LoopHintAttr getUnrollAndJamInnerHints() const {
-      return mlir::cast_or_null<cir::LoopHintAttr>(getUnrollAndJamInner());
+      return cir::cast_or_null<cir::LoopHintAttr>(getUnrollAndJamInner());
     }
   }];
 
@@ -1274,14 +1273,14 @@ def CIR_GlobalViewAttr : CIR_ValueLikeAttr<"GlobalView", "global_view"> {
   }];
 
   let parameters = (ins AttributeSelfTypeParameter<"">:$type,
-                        "mlir::FlatSymbolRefAttr":$symbol,
-                        OptionalParameter<"mlir::ArrayAttr">:$indices,
+                        "cir::SymbolRefAttr":$symbol,
+                        OptionalParameter<"cir::ArrayAttr">:$indices,
                         DefaultValuedParameter<"bool", "false">:$address_point);
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
-                                        "mlir::FlatSymbolRefAttr":$symbol,
-                                        CArg<"mlir::ArrayAttr", "{}">:$indices,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
+                                        "cir::SymbolRefAttr":$symbol,
+                                        CArg<"cir::ArrayAttr", "{}">:$indices,
                                         CArg<"bool", "false">:$addressPoint), [{
       return $_get(type.getContext(), type, symbol, indices, addressPoint);
     }]>
@@ -1344,13 +1343,13 @@ def CIR_GlobalOffsetAttr : CIR_ValueLikeAttr<"GlobalOffset", "global_offset"> {
   }];
 
   let parameters = (ins AttributeSelfTypeParameter<"">:$type,
-                        "mlir::FlatSymbolRefAttr":$symbol,
+                        "cir::SymbolRefAttr":$symbol,
                         "int64_t":$offset,
                         DefaultValuedParameter<"bool", "false">:$inbounds);
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
-                                        "mlir::FlatSymbolRefAttr":$symbol,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
+                                        "cir::SymbolRefAttr":$symbol,
                                         "int64_t":$offset,
                                         CArg<"bool", "false">:$inbounds), [{
       return $_get(type.getContext(), type, symbol, offset, inbounds);
@@ -1416,14 +1415,14 @@ def CIR_VTableAttr : CIR_ValueLikeAttr<"VTable", "vtable"> {
   // vtable information.
   let parameters = (ins
     AttributeSelfTypeParameter<"">:$type,
-    "mlir::ArrayAttr":$data,
-    "mlir::ArrayAttr":$address_points
+    "cir::ArrayAttr":$data,
+    "cir::ArrayAttr":$address_points
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
-                                        "mlir::ArrayAttr":$data,
-                                        "mlir::ArrayAttr":$address_points), [{
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
+                                        "cir::ArrayAttr":$data,
+                                        "cir::ArrayAttr":$address_points), [{
       return $_get(type.getContext(), type, data, address_points);
     }]>
   ];
@@ -1458,8 +1457,8 @@ def CIR_DynamicCastInfoAttr : CIR_Attr<"DynamicCastInfo", "dyn_cast_info"> {
   let parameters = (ins
     CIR_GlobalViewAttr:$src_rtti,
     CIR_GlobalViewAttr:$dest_rtti,
-    "mlir::FlatSymbolRefAttr":$runtime_func,
-    "mlir::FlatSymbolRefAttr":$bad_cast_func,
+    "cir::SymbolRefAttr":$runtime_func,
+    "cir::SymbolRefAttr":$bad_cast_func,
     CIR_IntAttr:$offset_hint
   );
 
@@ -1467,8 +1466,8 @@ def CIR_DynamicCastInfoAttr : CIR_Attr<"DynamicCastInfo", "dyn_cast_info"> {
     AttrBuilderWithInferredContext<(ins
                                     "GlobalViewAttr":$src_rtti,
                                     "GlobalViewAttr":$dest_rtti,
-                                    "mlir::FlatSymbolRefAttr":$runtime_func,
-                                    "mlir::FlatSymbolRefAttr":$bad_cast_func,
+                                    "cir::SymbolRefAttr":$runtime_func,
+                                    "cir::SymbolRefAttr":$bad_cast_func,
                                     "IntAttr":$offset_hint), [{
       return $_get(src_rtti.getContext(), src_rtti, dest_rtti, runtime_func,
                    bad_cast_func, offset_hint);
@@ -1587,7 +1586,7 @@ def CIR_PtrSpecAttr : CIR_Attr<"PtrSpec", "ptr_spec"> {
 
     Used as the value of the `!cir.ptr<!cir.void>`-keyed data-layout entry:
 
-    ```mlir
+    ```
     #dlti.dl_spec<!cir.ptr<!cir.void> =
         #cir.ptr_spec<size = 64, abi = 64, preferred = 64>>
     ```
@@ -1632,7 +1631,7 @@ def CIR_BitIntSpecAttr : CIR_Attr<"BitIntSpec", "bitint_spec"> {
     entry. The key names the `_BitInt` class. Its width is not a layout
     input.
 
-    ```mlir
+    ```
     #dlti.dl_spec<!cir.int<u, 1, bitint> =
         #cir.bitint_spec<max_align = 64>>
     ```
@@ -1661,7 +1660,7 @@ def CIR_VTableKindAttr : CIR_Attr<"VTableKind", "vtable_kind"> {
 
     Used as the value of the `!cir.vtable_entry`-keyed data-layout entry.
 
-    ```mlir
+    ```
     #dlti.dl_spec<!cir.vtable_entry = #cir.vtable_kind<relative>>
     ```
   }];
@@ -1689,7 +1688,7 @@ def CIR_VectorSpecAttr : CIR_Attr<"VectorSpec", "vector_spec"> {
     data-layout entry. The key names the vector class. Its element type
     and element count are not layout inputs.
 
-    ```mlir
+    ```
     #dlti.dl_spec<!cir.vector<1 x !cir.int<u, 8>> =
         #cir.vector_spec<max_align = 128>>
     ```
@@ -1729,8 +1728,8 @@ def CIR_ConstComplexAttr : CIR_ValueLikeAttr<"ConstComplex", "const_complex"> {
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::TypedAttr":$real,
-                                        "mlir::TypedAttr":$imag), [{
+    AttrBuilderWithInferredContext<(ins "cir::TypedAttr":$real,
+                                        "cir::TypedAttr":$imag), [{
       auto type = cir::ComplexType::get(real.getType());
       return $_get(type.getContext(), type, real, imag);
     }]>,
@@ -1912,22 +1911,22 @@ def CIR_VScaleRangeAttr : CIR_Attr<"VScaleRange", "vscale_range"> {
 
 class CIR_GlobalCtorDtor<string name, string attrMnemonic>
     : CIR_Attr<"Global" #name, "global_" #attrMnemonic> {
-  let parameters = (ins "mlir::StringAttr":$name, "int":$priority,
-                        OptionalParameter<"mlir::FlatSymbolRefAttr">:$associated);
+  let parameters = (ins "cir::StringAttr":$name, "int":$priority,
+                        OptionalParameter<"cir::SymbolRefAttr">:$associated);
 
   let skipDefaultBuilders = 1;
   let builders = [
     AttrBuilder<(ins
         "llvm::StringRef":$name,
         CArg<"int", "65535">:$priority,
-        CArg<"mlir::FlatSymbolRefAttr", "{}">:$associated), [{
-      return $_get($_ctxt, mlir::StringAttr::get($_ctxt, name), priority,
+        CArg<"cir::SymbolRefAttr", "{}">:$associated), [{
+      return $_get($_ctxt, cir::StringAttr::get($_ctxt, name), priority,
                    associated);
     }]>,
     AttrBuilderWithInferredContext<(ins
-        "mlir::StringAttr":$name,
+        "cir::StringAttr":$name,
         CArg<"int", "65535">:$priority,
-        CArg<"mlir::FlatSymbolRefAttr", "{}">:$associated), [{
+        CArg<"cir::SymbolRefAttr", "{}">:$associated), [{
       return $_get(name.getContext(), name, priority, associated);
     }]>
   ];
@@ -1991,13 +1990,13 @@ def CIR_CXXCtorAttr : CIR_Attr<"CXXCtor", "cxx_ctor"> {
   }];
 
   let parameters = (ins
-    "mlir::Type":$type,
+    "cir::Type":$type,
     EnumParameter<CIR_CtorKind>:$ctor_kind,
     DefaultValuedParameter<"bool", "false">:$is_trivial
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
         CArg<"CtorKind", "cir::CtorKind::Custom">:$ctorKind,
         CArg<"bool", "false">:$isTrivial), [{
       return $_get(type.getContext(), type, ctorKind, isTrivial);
@@ -2016,12 +2015,12 @@ def CIR_CXXDtorAttr : CIR_Attr<"CXXDtor", "cxx_dtor"> {
   }];
 
   let parameters = (ins
-    "mlir::Type":$type,
+    "cir::Type":$type,
     DefaultValuedParameter<"bool", "false">:$is_trivial
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
         CArg<"bool", "false">:$isTrivial), [{
       return $_get(type.getContext(), type, isTrivial);
     }]>
@@ -2047,13 +2046,13 @@ def CIR_CXXAssignAttr : CIR_Attr<"CXXAssign", "cxx_assign"> {
   }];
 
   let parameters = (ins
-    "mlir::Type":$type,
+    "cir::Type":$type,
     EnumParameter<CIR_AssignKind>:$assign_kind,
     DefaultValuedParameter<"bool", "false">:$is_trivial
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
         CArg<"AssignKind">:$assignKind,
         CArg<"bool", "false">:$isTrivial), [{
       return $_get(type.getContext(), type, assignKind, isTrivial);
@@ -2138,7 +2137,7 @@ def CIR_CoroutineKindAttr : CIR_EnumAttr<CIR_CoroutineKind, "coroutine_kind"> {
 
     On `cir.func` it is printed as a bare keyword:
 
-    ```mlir
+    ```
     cir.func coroutine @f() { ... }
     cir.func flattened_coroutine @f() { ... }
     ```
@@ -2153,9 +2152,9 @@ def CIR_CoroutineKindAttr : CIR_EnumAttr<CIR_CoroutineKind, "coroutine_kind"> {
 // keyword out, so the parameter defaults to false and prints nothing.
 def CIR_UnnamedBitFieldParameter
     : AttrOrTypeParameter<"bool", "unnamed bit-field flag"> {
-  let parser = [{ [&]() -> ::mlir::FailureOr<bool> {
+  let parser = [{ [&]() -> ::cir::FailureOr<bool> {
     if ($_parser.parseKeyword("unnamed"))
-      return ::mlir::failure();
+      return ::cir::failure();
     return true;
   }() }];
   let printer = [{ $_printer << "unnamed" }];
@@ -2199,7 +2198,7 @@ def CIR_BitFieldDeclAttr : CIR_Attr<"BitFieldDecl", "bitfield_decl"> {
   }];
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$declaredType,
+    AttrBuilderWithInferredContext<(ins "cir::Type":$declaredType,
                                         "uint64_t":$width,
                                         CArg<"bool", "false">:$isUnnamed), [{
       return $_get(declaredType.getContext(), declaredType, width, isUnnamed);
@@ -2245,8 +2244,8 @@ def CIR_BitfieldInfoAttr : CIR_Attr<"BitfieldInfo", "bitfield_info"> {
       This metadata describes that field `a` is stored in a 64-bit integer,
       is 4 bits wide, starts at offset 0, and is signed.
   }];
-  let parameters = (ins "mlir::StringAttr":$name,
-                        "mlir::Type":$storage_type,
+  let parameters = (ins "cir::StringAttr":$name,
+                        "cir::Type":$storage_type,
                         "uint64_t":$size,
                         "uint64_t":$offset,
                         "bool":$is_signed);
@@ -2261,12 +2260,12 @@ def CIR_BitfieldInfoAttr : CIR_Attr<"BitfieldInfo", "bitfield_info"> {
 
   let builders = [
     AttrBuilder<(ins "llvm::StringRef":$name,
-                     "mlir::Type":$storage_type,
+                     "cir::Type":$storage_type,
                      "uint64_t":$size,
                      "uint64_t":$offset,
                      "bool":$is_signed
                      ), [{
-      return $_get($_ctxt, mlir::StringAttr::get($_ctxt, name), storage_type,
+      return $_get($_ctxt, cir::StringAttr::get($_ctxt, name), storage_type,
                    size, offset, is_signed);
     }]>
   ];
@@ -2375,8 +2374,8 @@ def CIR_TypeInfoAttr : CIR_ValueLikeAttr<"TypeInfo", "typeinfo"> {
   );
 
   let builders = [
-    AttrBuilderWithInferredContext<(ins "mlir::Type":$type,
-                                        "mlir::ArrayAttr":$data), [{
+    AttrBuilderWithInferredContext<(ins "cir::Type":$type,
+                                        "cir::ArrayAttr":$data), [{
       return $_get(type.getContext(), type, data);
     }]>
   ];
@@ -2459,7 +2458,7 @@ def CIR_EhFilterAttr : CIR_Attr<"EhFilter", "eh_filter"> {
     permits nothing.
   }];
 
-  let parameters = (ins "mlir::ArrayAttr":$permitted_types);
+  let parameters = (ins "cir::ArrayAttr":$permitted_types);
   let assemblyFormat = [{ `<` $permitted_types `>` }];
   let genVerifyDecl = 1;
   let canHaveIllegalCXXABIType = 0;
@@ -2495,12 +2494,12 @@ def CIR_LabelAttr : CIR_Attr<"Label", "label"> {
     as `#cir<label "end">`.
   }];
 
-  let parameters = (ins "mlir::StringAttr":$name);
+  let parameters = (ins "cir::StringAttr":$name);
   let assemblyFormat = "$name";
 
   let builders = [
     AttrBuilder<(ins "llvm::StringRef":$name), [{
-      return $_get($_ctxt, mlir::StringAttr::get($_ctxt, name));
+      return $_get($_ctxt, cir::StringAttr::get($_ctxt, name));
     }]>
   ];
 
@@ -2523,7 +2522,7 @@ def CIR_BlockAddrInfoAttr
       AttributeSelfTypeParameter<
           "", "cir::PointerType",
           "cir::PointerType::get(cir::VoidType::get($_ctxt))">:$type,
-      "mlir::FlatSymbolRefAttr":$func,
+      "cir::SymbolRefAttr":$func,
       "cir::LabelAttr":$label);
 
   let assemblyFormat = "`<` $func `,` $label `>`";
@@ -2532,7 +2531,7 @@ def CIR_BlockAddrInfoAttr
                      "cir::LabelAttr":$label), [{
       return $_get($_ctxt,
                    cir::PointerType::get(cir::VoidType::get($_ctxt)),
-                   mlir::FlatSymbolRefAttr::get($_ctxt, func_name), label);
+                   cir::SymbolRefAttr::get($_ctxt, func_name), label);
     }]>
   ];
 
@@ -2565,7 +2564,7 @@ def CIR_BlockAddrDiffAttr
 
   let parameters = (ins
       AttributeSelfTypeParameter<"", "cir::IntType">:$type,
-      "mlir::FlatSymbolRefAttr":$func,
+      "cir::SymbolRefAttr":$func,
       "cir::LabelAttr":$lhs_label,
       "cir::LabelAttr":$rhs_label);
 
@@ -2577,7 +2576,7 @@ def CIR_BlockAddrDiffAttr
                      "cir::LabelAttr":$lhs_label,
                      "cir::LabelAttr":$rhs_label), [{
       return $_get($_ctxt, type,
-                   mlir::FlatSymbolRefAttr::get($_ctxt, func_name), lhs_label,
+                   cir::SymbolRefAttr::get($_ctxt, func_name), lhs_label,
                    rhs_label);
     }]>
   ];
@@ -2662,54 +2661,54 @@ def CIR_MemoryEffectsAttr : CIR_Attr<"MemoryEffects", "memory_effects"> {
     // These mirror the like-named factories on `llvm::MemoryEffects`.
 
     /// Create MemoryEffectsAttr that cannot read or write any memory.
-    static MemoryEffectsAttr none(::mlir::MLIRContext *ctx);
+    static MemoryEffectsAttr none(::cir::Context *ctx);
 
     /// Create MemoryEffectsAttr that can read any memory.
-    static MemoryEffectsAttr readOnly(::mlir::MLIRContext *ctx);
+    static MemoryEffectsAttr readOnly(::cir::Context *ctx);
 
     /// Create MemoryEffectsAttr that can write any memory.
-    static MemoryEffectsAttr writeOnly(::mlir::MLIRContext *ctx);
+    static MemoryEffectsAttr writeOnly(::cir::Context *ctx);
 
     /// Create MemoryEffectsAttr that can only access argument memory.
-    static MemoryEffectsAttr argMemOnly(::mlir::MLIRContext *ctx,
+    static MemoryEffectsAttr argMemOnly(::cir::Context *ctx,
                                         ModRefInfo mr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access inaccessible memory.
     static MemoryEffectsAttr
-    inaccessibleMemOnly(::mlir::MLIRContext *ctx,
+    inaccessibleMemOnly(::cir::Context *ctx,
                         ModRefInfo mr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access errno memory.
-    static MemoryEffectsAttr errnoMemOnly(::mlir::MLIRContext *ctx,
+    static MemoryEffectsAttr errnoMemOnly(::cir::Context *ctx,
                                           ModRefInfo mr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access other memory.
-    static MemoryEffectsAttr otherMemOnly(::mlir::MLIRContext *ctx,
+    static MemoryEffectsAttr otherMemOnly(::cir::Context *ctx,
                                           ModRefInfo mr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access inaccessible or argument
     /// memory.
     static MemoryEffectsAttr
-    inaccessibleOrArgMemOnly(::mlir::MLIRContext *ctx,
+    inaccessibleOrArgMemOnly(::cir::Context *ctx,
                              ModRefInfo mr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access inaccessible or errno
     /// memory.
     static MemoryEffectsAttr inaccessibleOrErrnoMemOnly(
-        ::mlir::MLIRContext *ctx,
+        ::cir::Context *ctx,
         ModRefInfo inaccessibleMr = ModRefInfo::ModRef,
         ModRefInfo errnoMr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access inaccessible, argument or
     /// errno memory.
     static MemoryEffectsAttr inaccessibleOrArgOrErrnoMemOnly(
-        ::mlir::MLIRContext *ctx,
+        ::cir::Context *ctx,
         ModRefInfo inaccessibleOrArgMr = ModRefInfo::ModRef,
         ModRefInfo errnoMr = ModRefInfo::ModRef);
 
     /// Create MemoryEffectsAttr that can only access argument or errno memory.
     static MemoryEffectsAttr
-    argumentOrErrnoMemOnly(::mlir::MLIRContext *ctx,
+    argumentOrErrnoMemOnly(::cir::Context *ctx,
                            ModRefInfo argMr = ModRefInfo::ModRef,
                            ModRefInfo errnoMr = ModRefInfo::ModRef);
   }];
@@ -2737,7 +2736,7 @@ def CIR_DynamicInitGuardAttr : CIR_Attr<"DynamicInitGuard",
     cir.global internal dynamic_init_guard<"_ZGVZ3foovE1x"> @_ZZ3foovE1x = ...
     ```
   }];
-  let parameters = (ins "mlir::StringAttr":$name);
+  let parameters = (ins "cir::StringAttr":$name);
   let assemblyFormat = "`<` $name `>`";
   let canHaveIllegalCXXABIType = 0;
 }
@@ -2802,9 +2801,9 @@ def CIR_ThreadLocalGlobalWrapperInitAttr : CIR_Attr<
       ```
     }];
     let parameters = (ins
-        "mlir::StringAttr" : $wrapper_name,
-        "mlir::StringAttr" : $init_name,
-        OptionalParameter<"mlir::StringAttr">: $guard_name
+        "cir::StringAttr" : $wrapper_name,
+        "cir::StringAttr" : $init_name,
+        OptionalParameter<"cir::StringAttr">: $guard_name
         );
 
     let builders = [
@@ -2813,11 +2812,11 @@ def CIR_ThreadLocalGlobalWrapperInitAttr : CIR_Attr<
                    : $init, "llvm::StringRef"
                    : $guard),
                   [{
-                    mlir::StringAttr guardAttr;
+                    cir::StringAttr guardAttr;
                     if (!guard.empty())
-                      guardAttr = mlir::StringAttr::get($_ctxt, guard);
-                    return $_get($_ctxt, mlir::StringAttr::get($_ctxt, wrapper),
-                                 mlir::StringAttr::get($_ctxt, init),
+                      guardAttr = cir::StringAttr::get($_ctxt, guard);
+                    return $_get($_ctxt, cir::StringAttr::get($_ctxt, wrapper),
+                                 cir::StringAttr::get($_ctxt, init),
                                  guardAttr);
                   }]>,
     ];
@@ -2874,14 +2873,14 @@ class CIR_AST<string name, string prefix, list<Trait> traits = []>
   let hasCustomAssemblyFormat = 1;
 
   let extraClassDefinition = [{
-    ::mlir::Attribute $cppClass::parse(::mlir::AsmParser &parser,
-                                       ::mlir::Type type) {
+    ::cir::Attribute $cppClass::parse(::cir::AsmParser &parser,
+                                       ::cir::Type type) {
       // We cannot really parse anything AST related at this point
       // since we have no serialization/JSON story.
       return $cppClass::get(parser.getContext(), nullptr);
     }
 
-    void $cppClass::print(::mlir::AsmPrinter &printer) const {
+    void $cppClass::print(::cir::AsmPrinter &printer) const {
       // Nothing to print besides the mnemonics.
     }
   }];
@@ -3107,8 +3106,8 @@ def CIR_AnnotationAttr : CIR_Attr<"Annotation", "annotation"> {
     ```
   }];
 
-  let parameters = (ins "::mlir::StringAttr":$name,
-                        OptionalParameter<"mlir::ArrayAttr">:$args);
+  let parameters = (ins "::cir::StringAttr":$name,
+                        OptionalParameter<"cir::ArrayAttr">:$args);
 
   let assemblyFormat = "`<` $name (`,` $args^)? `>`";
 
@@ -3136,7 +3135,7 @@ def CIR_TypeMetadataAttr : CIR_Attr<"TypeMetadata", "type_metadata"> {
   }];
 
   let parameters = (ins "uint64_t":$offset,
-                        "mlir::StringAttr":$type_id,
+                        "cir::StringAttr":$type_id,
                         DefaultValuedParameter<"bool", "false">:$internal);
 
   let assemblyFormat = [{
@@ -3187,11 +3186,11 @@ def CIR_CXXModuleInitAttr : CIR_Attr<"CXXModuleInit", "cxx_module_init"> {
     initializers.
 
     Example:
-    ```mlir
+    ```
     cir.cxx_module_imported_inits = [#cir.cxx_module_init<"_ZGIW1a", loc("use.cpp":1:1)>]
     ```
   }];
-  let parameters = (ins "mlir::StringAttr":$name, "mlir::LocationAttr":$loc);
+  let parameters = (ins "cir::StringAttr":$name, "cir::LocationAttr":$loc);
   let assemblyFormat = [{ `<` $name `,` $loc `>` }];
   let canHaveIllegalCXXABIType = 0;
 }

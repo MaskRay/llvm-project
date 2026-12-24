@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // REQUIRES: amdgpu-registered-target
 
 // Host compilation (x86 host, AMDGPU offload target).

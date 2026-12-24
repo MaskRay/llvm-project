@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // Regression test: SCCP must treat a call to a declaration as producing an
 // unknown value. cir::FuncOp::getCallableRegion() must return null for
 // declarations; otherwise the call result is never initialized and joining it

@@ -22,16 +22,8 @@ include "clang/CIR/Dialect/IR/CIRAttrConstraints.td"
 include "clang/CIR/Interfaces/CIROpInterfaces.td"
 include "clang/CIR/Interfaces/CIRLoopOpInterface.td"
 
-include "mlir/IR/BuiltinAttributeInterfaces.td"
-include "mlir/IR/EnumAttr.td"
-include "mlir/IR/SymbolInterfaces.td"
-include "mlir/IR/CommonAttrConstraints.td"
-include "mlir/Interfaces/ControlFlowInterfaces.td"
-include "mlir/Interfaces/FunctionInterfaces.td"
-include "mlir/Interfaces/InferTypeOpInterface.td"
-include "mlir/Interfaces/LoopLikeInterface.td"
-include "mlir/Interfaces/MemorySlotInterfaces.td"
-include "mlir/Interfaces/SideEffectInterfaces.td"
+include "clang/CIR/IR/Interfaces.td"
+include "clang/CIR/IR/Base.td"
 
 //===----------------------------------------------------------------------===//
 // CIR Ops
@@ -57,17 +49,17 @@ include "mlir/Interfaces/SideEffectInterfaces.td"
 // following:
 //
 //   class CIRFooOpLowering
-//       : public mlir::OpConversionPattern<cir::FooOp> {
+//       : public cir::OpConversionPattern<cir::FooOp> {
 //   public:
 //     using OpConversionPattern<cir::FooOp>::OpConversionPattern;
 //
-//     mlir::LogicalResult matchAndRewrite(
+//     cir::LogicalResult matchAndRewrite(
 //         cir::FooOp op,
 //         OpAdaptor adaptor,
-//         mlir::ConversionPatternRewriter &rewriter) const override {
-//       rewriter.replaceOpWithNewOp<mlir::LLVM::BarOp>(
+//         cir::ConversionPatternRewriter &rewriter) const override {
+//       rewriter.replaceOpWithNewOp<cir::LLVM::BarOp>(
 //         op, adaptor.getOperands()[0], adaptor.getOperands()[1]);
-//       return mlir::success();
+//       return cir::success();
 //     }
 //   }
 //
@@ -120,7 +112,7 @@ class CIR_Op<string mnemonic, list<Trait> traits = []> :
   // Optional custom constructor for the generated LLVM lowering pattern.
   //
   // By default, CIR generates a standard lowering pattern constructor that
-  // receives the TypeConverter, MLIRContext, LowerModule, and DataLayout.
+  // receives the TypeConverter, Context, LowerModule, and DataLayout.
   // Some operations require additional state or external context to be passed
   // to the lowering pattern.
   //
@@ -146,9 +138,9 @@ class CIR_RegionBranchOpBase<string mnemonic, list<Trait> traits = [],
         traits)> {
   let extraClassDefinition = [{
     ValueRange $cppClass::getSuccessorInputs(
-        mlir::RegionSuccessor successor) {
+        cir::RegionSuccessor successor) {
       // Regions take no inputs; returning to the parent yields its results.
-      return successor.isOperation()
+      return successor.isParent()
                  ? ValueRange(getOperation()->getResults())
                  : ValueRange();
     }
@@ -164,14 +156,14 @@ class CIR_EnterAnyRegionBranchOpBase<string mnemonic, list<Trait> traits = [],
     : CIR_RegionBranchOpBase<mnemonic, traits, regionBranchMethods> {
   let append extraClassDefinition = [{
     void $cppClass::getSuccessorRegions(
-        mlir::RegionBranchPoint point,
-        llvm::SmallVectorImpl<mlir::RegionSuccessor> &regions) {
+        cir::RegionBranchPoint point,
+        llvm::SmallVectorImpl<cir::RegionSuccessor> &regions) {
       if (!point.isParent()) {
-        regions.emplace_back(getOperation());
+        regions.push_back(cir::RegionSuccessor::parent());
         return;
       }
 
-      for (mlir::Region &region : getOperation()->getRegions())
+      for (cir::Region &region : getOperation()->getRegions())
         regions.emplace_back(&region);
     }
   }];
@@ -211,8 +203,8 @@ def LoopHintsNotVectorized : PredOpTrait<
 def SameOperandsPointeeType : PredOpTrait<
   "all operands have the same pointee type (address spaces may differ)",
   CPred<[{
-    llvm::all_equal(llvm::map_range($_op.getOperands(), [](mlir::Value v) {
-      return mlir::cast<cir::PointerType>(v.getType()).getPointee();
+    llvm::all_equal(llvm::map_range($_op.getOperands(), [](cir::Value v) {
+      return cir::cast<cir::PointerType>(v.getType()).getPointee();
     }))
   }]>
 >;
@@ -334,9 +326,7 @@ def CIR_CastKind : CIR_I32Enum<"CastKind", "cast kind", [
 
 def CIR_CastKindAttr : CIR_EnumAttr<CIR_CastKind, "cast">;
 
-def CIR_CastOp : CIR_FenvOp<"cast", [
-  DeclareOpInterfaceMethods<PromotableOpInterface>
-]> {
+def CIR_CastOp : CIR_FenvOp<"cast", []> {
   let summary = "Conversion between values of different types";
   let description = [{
     Apply the usual C/C++ conversion rules between values. This operation models
@@ -417,20 +407,13 @@ def CIR_CastOp : CIR_FenvOp<"cast", [
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Type":$result, "cir::CastKind":$kind,
-                   "mlir::Value":$src), [{
-      build($_builder, $_state, result, kind, src, cir::FenvAttr{});
-    }]>
-  ];
-
   // The input and output types should match the cast kind.
   let hasVerifier = 1;
   let hasFolder = 1;
   let hasCXXABILowering = 1;
 
   let extraLLVMLoweringPatternDecl = [{
-    mlir::Type convertTy(mlir::Type ty) const;
+    cir::Type convertTy(cir::Type ty) const;
   }];
 
   let extraClassDeclaration = [{
@@ -442,7 +425,7 @@ def CIR_CastOp : CIR_FenvOp<"cast", [
     // Note: array_to_pointer decay preserves the pointer value, but it changes
     // the scope of the memory object, so we exclude it here.
     bool isAllocaPreservingCast() {
-      if (!mlir::isa<cir::PointerType>(getSrc().getType()))
+      if (!cir::isa<cir::PointerType>(getSrc().getType()))
         return false;
       switch (getKind()) {
       case cir::CastKind::bitcast:
@@ -465,7 +448,7 @@ def CIR_IntOrBuiltinIntType : AnyTypeOf<[CIR_IntType, AnyInteger, Index]>;
 def CIR_BuiltinIntCastOp : CIR_Op<"builtin_int_cast", [Pure]> {
   let summary = "Cast between a CIR integer and a builtin integer";
   let description = [{
-    Convert between a CIR integer type (`!cir.int`) and a builtin MLIR integer
+    Convert between a CIR integer type (`!cir.int`) and a builtin integer
     type (`AnyInteger`, e.g. `i32`, `si32`, `ui32`) or `index`, and vice versa.
 
     This allows using operations from e.g. OpenMP or OpenACC dialects
@@ -474,7 +457,7 @@ def CIR_BuiltinIntCastOp : CIR_Op<"builtin_int_cast", [Pure]> {
 
     Example:
 
-    ```mlir
+    ```
     // CIR integer cast to a builtin integer.
     %0 = cir.builtin_int_cast %ciri : !cir.int<s, 32> -> i32
 
@@ -640,7 +623,7 @@ def CIR_PtrStrideOp : CIR_Op<"ptr_stride", [
 
   let extraClassDeclaration = [{
     // Get type pointed by the base pointer.
-    mlir::Type getElementType() {
+    cir::Type getElementType() {
       return getBase().getType().getPointee();
     }
   }];
@@ -710,13 +693,13 @@ def CIR_ConstantOp : CIR_Op<"const", [
 
   let extraClassDeclaration = [{
     bool isNullPtr() {
-      if (const auto ptrAttr = mlir::dyn_cast<cir::ConstPtrAttr>(getValue()))
+      if (const auto ptrAttr = cir::dyn_cast<cir::ConstPtrAttr>(getValue()))
         return ptrAttr.isNullValue();
       return false;
     }
 
     template <typename T>
-    T getValueAttr() { return mlir::dyn_cast<T>(getValue()); }
+    T getValueAttr() { return cir::dyn_cast<T>(getValue()); }
 
     llvm::APInt getIntValue() {
       if (const auto intAttr = getValueAttr<cir::IntAttr>())
@@ -744,16 +727,6 @@ def CIR_ConstantOp : CIR_Op<"const", [
       // Check for FP which are bitcasted from -1 integers
       if (auto fpAttr = getValueAttr<cir::FPAttr>())
         return fpAttr.getValue().bitcastToAPInt().isAllOnes();
-
-      // Check for constant vectors with splat values
-      if (cir::VectorType v = mlir::dyn_cast<cir::VectorType>(getType()))
-        if (auto vecAttr = getValueAttr<mlir::DenseElementsAttr>())
-          if (vecAttr.isSplat()) {
-            auto splatAttr = vecAttr.getSplatValue<mlir::Attribute>();
-            if (auto splatInt = mlir::dyn_cast<cir::IntAttr>(splatAttr)) {
-              return splatInt.getValue().isAllOnes();
-          }
-      }
 
       return false;
     }
@@ -834,9 +807,7 @@ def CIR_SyncScopeKindAttr : CIR_EnumAttr<CIR_SyncScopeKind, "sync_scope">;
 // AllocaOp
 //===----------------------------------------------------------------------===//
 
-def CIR_AllocaOp : CIR_Op<"alloca", [
-  DeclareOpInterfaceMethods<PromotableAllocationOpInterface>
-]> {
+def CIR_AllocaOp : CIR_Op<"alloca", []> {
   let summary = "Defines a scope-local variable";
   let description = [{
     The `cir.alloca` operation defines a scope-local variable.
@@ -884,14 +855,14 @@ def CIR_AllocaOp : CIR_Op<"alloca", [
 
   let skipDefaultBuilders = 1;
   let builders = [
-    OpBuilder<(ins "mlir::Type":$addr,
+    OpBuilder<(ins "cir::Type":$addr,
                    "llvm::StringRef":$name,
-                   "mlir::IntegerAttr":$alignment)>,
+                   "uint64_t":$alignment)>,
 
-    OpBuilder<(ins "mlir::Type":$addr,
+    OpBuilder<(ins "cir::Type":$addr,
                    "llvm::StringRef":$name,
-                   "mlir::IntegerAttr":$alignment,
-                   "mlir::Value":$dynAllocSize),
+                   "uint64_t":$alignment,
+                   "cir::Value":$dynAllocSize),
     [{
       if (dynAllocSize)
         $_state.addOperands(dynAllocSize);
@@ -900,11 +871,11 @@ def CIR_AllocaOp : CIR_Op<"alloca", [
   ];
 
   let extraClassDeclaration = [{
-    mlir::Type getAllocaType() {
-      return mlir::cast<cir::PointerType>(getAddr().getType()).getPointee();
+    cir::Type getAllocaType() {
+      return cir::cast<cir::PointerType>(getAddr().getType()).getPointee();
     }
     // Whether the alloca input type is a pointer.
-    bool isPointerType() { return ::mlir::isa<::cir::PointerType>(getAllocaType()); }
+    bool isPointerType() { return ::cir::isa<::cir::PointerType>(getAllocaType()); }
     bool isDynamic() { return (bool)getDynAllocSize(); }
   }];
 
@@ -928,8 +899,7 @@ def CIR_AllocaOp : CIR_Op<"alloca", [
 
 def CIR_LoadOp : CIR_Op<"load", [
   TypesMatchWith<"type of 'result' matches pointee type of 'addr'",
-    "addr", "result", "mlir::cast<cir::PointerType>($_self).getPointee()">,
-  DeclareOpInterfaceMethods<PromotableMemOpInterface>,
+    "addr", "result", "cir::cast<cir::PointerType>($_self).getPointee()">,
   DeclareOpInterfaceMethods<MemoryEffectsOpInterface>
 ]> {
   let summary = "Load value from memory adddress";
@@ -994,21 +964,6 @@ def CIR_LoadOp : CIR_Op<"load", [
     (`tbaa` `(` $tbaa^ `)`)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$addr), [{
-      build($_builder, $_state, addr, /*isDeref=*/false,
-            /*is_volatile=*/false, /*is_nontemporal=*/false,
-            /*alignment=*/mlir::IntegerAttr{}, cir::SyncScopeKindAttr{},
-            cir::MemOrderAttr{}, /*invariant=*/false, /*tbaa=*/{});
-    }]>,
-    OpBuilder<(ins "mlir::Type":$result, "mlir::Value":$addr), [{
-      build($_builder, $_state, result, addr, /*isDeref=*/false,
-            /*is_volatile=*/false, /*is_nontemporal=*/false,
-            /*alignment=*/mlir::IntegerAttr{}, cir::SyncScopeKindAttr{},
-            cir::MemOrderAttr{}, /*invariant=*/false, /*tbaa=*/{});
-    }]>
-  ];
-
   let extraClassDeclaration = CIR_VolatileOrAtomicAccessDecl;
   let customLLVMLoweringConstructorDecl =
     LoweringBuilders<(ins "LLVMTBAALowering &":$tbaaLowering)>;
@@ -1066,8 +1021,7 @@ def CIR_VecMaskedLoadOp : CIR_Op<"vec.masked_load"> {
 
 def CIR_StoreOp : CIR_Op<"store", [
   TypesMatchWith<"type of 'value' matches pointee type of 'addr'",
-    "addr", "value", "mlir::cast<cir::PointerType>($_self).getPointee()">,
-  DeclareOpInterfaceMethods<PromotableMemOpInterface>
+    "addr", "value", "cir::cast<cir::PointerType>($_self).getPointee()">
 ]> {
   let summary = "Store value to memory address";
   let description = [{
@@ -1115,17 +1069,6 @@ def CIR_StoreOp : CIR_Op<"store", [
     $value `,` $addr attr-dict `:` type($value) `,` qualified(type($addr))
     (`tbaa` `(` $tbaa^ `)`)?
   }];
-
-  let builders = [
-    // Non-volatile, non-atomic store with default alignment.
-    OpBuilder<(ins "mlir::Value":$value, "mlir::Value":$addr), [{
-      build($_builder, $_state, value, addr, /*is_volatile=*/mlir::UnitAttr(),
-            /*is_nontemporal=*/mlir::UnitAttr(),
-            /*alignment=*/mlir::IntegerAttr(),
-            /*sync_scope=*/cir::SyncScopeKindAttr(),
-            /*mem_order=*/cir::MemOrderAttr(), /*tbaa=*/cir::TBAATagAttr());
-    }]>
-  ];
 
   let extraClassDeclaration = CIR_VolatileOrAtomicAccessDecl;
   let customLLVMLoweringConstructorDecl =
@@ -1193,7 +1136,6 @@ def CIR_ReturnOp : CIR_Op<"return", [
 //===----------------------------------------------------------------------===//
 
 def CIR_IfOp : CIR_RegionBranchOpBase<"if", [
-  DeclareOpInterfaceMethods<PromotableRegionOpInterface>,
   RecursivelySpeculatable, AutomaticAllocationScope, NoRegionArguments
 ], ["getEntrySuccessorRegions"]> {
   let summary = "the if-then-else operation";
@@ -1233,7 +1175,7 @@ def CIR_IfOp : CIR_RegionBranchOpBase<"if", [
   let hasCustomAssemblyFormat=1;
   let skipDefaultBuilders=1;
   let builders = [
-    OpBuilder<(ins "mlir::Value":$cond, "bool":$withElseRegion,
+    OpBuilder<(ins "cir::Value":$cond, "bool":$withElseRegion,
       CArg<"BuilderCallbackRef", "buildTerminatedBody">:$thenBuilder,
       CArg<"BuilderCallbackRef", "nullptr">:$elseBuilder)>
   ];
@@ -1485,7 +1427,6 @@ def CIR_ResumeFlatOp : CIR_Op<"resume.flat", [
 //===----------------------------------------------------------------------===//
 
 def CIR_ScopeOp : CIR_EnterAnyRegionBranchOpBase<"scope", [
-  DeclareOpInterfaceMethods<PromotableRegionOpInterface>,
   RecursivelySpeculatable, AutomaticAllocationScope, NoRegionArguments,
   RecursiveMemoryEffects
 ]> {
@@ -1534,9 +1475,9 @@ def CIR_ScopeOp : CIR_EnterAnyRegionBranchOpBase<"scope", [
   let builders = [
     // Scopes for yielding values.
     OpBuilder<(ins
-              "llvm::function_ref<void(mlir::OpBuilder &, mlir::Type &, mlir::Location)>":$scopeBuilder)>,
+              "llvm::function_ref<void(cir::OpBuilder &, cir::Type &, cir::Location)>":$scopeBuilder)>,
     // Scopes without yielding values.
-    OpBuilder<(ins "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$scopeBuilder)>
+    OpBuilder<(ins "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$scopeBuilder)>
   ];
 
   let hasLLVMLowering = false;
@@ -1618,11 +1559,10 @@ def CIR_CleanupScopeOp : CIR_RegionBranchOpBase<"cleanup.scope", [
 
   let builders = [
     OpBuilder<(ins "CleanupKind":$cleanupKind,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$bodyBuilder,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$cleanupBuilder)>
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$bodyBuilder,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$cleanupBuilder)>
   ];
 
-  let hasCanonicalizeMethod = 1;
   let hasVerifier = 1;
   let hasLLVMLowering = false;
 }
@@ -1688,7 +1628,7 @@ def CIR_CmpThreeWayOp : CIR_Op<"cmp3way", [Pure, SameTypeOperands]> {
 
     /// Determine whether this three-way comparison compares integral operands.
     bool isIntegralComparison() {
-      return mlir::isa<cir::IntType>(getLhs().getType());
+      return cir::isa<cir::IntType>(getLhs().getType());
     }
   }];
 
@@ -1737,9 +1677,9 @@ def CIR_CaseOp : CIR_EnterAnyRegionBranchOpBase<"case", [
 
   let skipDefaultBuilders = 1;
   let builders = [
-      OpBuilder<(ins "mlir::ArrayAttr":$value,
+      OpBuilder<(ins "cir::ArrayAttr":$value,
                    "CaseOpKind":$kind,
-                   "mlir::OpBuilder::InsertPoint &":$insertPoint)>
+                   "cir::OpBuilder::InsertPoint &":$insertPoint)>
   ];
 
   let hasLLVMLowering = false;
@@ -1897,7 +1837,7 @@ def CIR_SwitchOp : CIR_EnterAnyRegionBranchOpBase<"switch", [
 
   let skipDefaultBuilders = 1;
   let builders = [
-    OpBuilder<(ins "mlir::Value":$condition,
+    OpBuilder<(ins "cir::Value":$condition,
                "BuilderOpStateCallbackRef":$switchBuilder)>
   ];
 
@@ -1992,12 +1932,12 @@ def CIR_SwitchFlatOp : CIR_Op<"switch.flat", [
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Value":$condition,
-      "mlir::Block *":$defaultDestination,
-      "mlir::ValueRange":$defaultOperands,
+    OpBuilder<(ins "cir::Value":$condition,
+      "cir::Block *":$defaultDestination,
+      "cir::ValueRange":$defaultOperands,
       CArg<"llvm::ArrayRef<llvm::APInt>", "{}">:$caseValues,
-      CArg<"mlir::BlockRange", "{}">:$caseDestinations,
-      CArg<"llvm::ArrayRef<mlir::ValueRange>", "{}">:$caseOperands)>
+      CArg<"cir::BlockRange", "{}">:$caseDestinations,
+      CArg<"llvm::ArrayRef<cir::ValueRange>", "{}">:$caseOperands)>
   ];
 }
 
@@ -2032,8 +1972,8 @@ def CIR_BrOp : CIR_Op<"br",[
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Block *":$dest,
-              CArg<"mlir::ValueRange", "{}">:$destOperands), [{
+    OpBuilder<(ins "cir::Block *":$dest,
+              CArg<"cir::ValueRange", "{}">:$destOperands), [{
       $_state.addSuccessors(dest);
       $_state.addOperands(destOperands);
     }]>
@@ -2048,7 +1988,6 @@ def CIR_BrOp : CIR_Op<"br",[
     (`loop_id` $loop_id^)? (`loop_hints` $loop_hints^)? attr-dict
   }];
 
-  let hasCanonicalizeMethod = 1;
 }
 
 //===----------------------------------------------------------------------===//
@@ -2126,7 +2065,7 @@ def CIR_IndirectGotoOp : CIR_Op<"indirect_goto", [Terminator]> {
 
     Example:
 
-    ```mlir
+    ```
       %0 = cir.load %p : !cir.ptr<!cir.ptr<!void>>, !cir.ptr<!void>
       cir.indirect_goto %0 : !cir.ptr<!void>
     ```
@@ -2319,12 +2258,6 @@ def CIR_FNegOp : CIR_UnaryOp<"fneg", CIR_AnyFloatOrVecOfFloatType> {
     $input `:` type($input) prop-dict attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$input), [{
-      build($_builder, $_state, input, cir::FastMathFlagsAttr{});
-    }]>
-  ];
-
   let hasFolder = 1;
 
   let llvmOp = "FNegOp";
@@ -2344,7 +2277,7 @@ def CIR_FreezeOp : CIR_Op<"freeze", [Pure, SameOperandsAndResultType]> {
 
     Example:
 
-    ```mlir
+    ```
     %1 = cir.freeze %0 : !s32i
     ```
   }];
@@ -2394,10 +2327,10 @@ def CIR_BrCondOp : CIR_Op<"brcond", [
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Value":$cond, "mlir::Block *":$destTrue,
-               "mlir::Block *":$destFalse,
-               CArg<"mlir::ValueRange", "{}">:$destOperandsTrue,
-               CArg<"mlir::ValueRange", "{}">:$destOperandsFalse), [{
+    OpBuilder<(ins "cir::Value":$cond, "cir::Block *":$destTrue,
+               "cir::Block *":$destFalse,
+               CArg<"cir::ValueRange", "{}">:$destOperandsTrue,
+               CArg<"cir::ValueRange", "{}">:$destOperandsFalse), [{
       build($_builder, $_state, cond, destOperandsTrue,
             destOperandsFalse, /*loop_id=*/nullptr, /*loop_hints=*/nullptr,
             destTrue, destFalse);
@@ -2478,12 +2411,12 @@ class CIR_LoopOpBase<string mnemonic> : CIR_Op<mnemonic, [
 ]> {
   let extraClassDefinition = [{
     void $cppClass::getSuccessorRegions(
-        mlir::RegionBranchPoint point,
-        llvm::SmallVectorImpl<mlir::RegionSuccessor> &regions) {
+        cir::RegionBranchPoint point,
+        llvm::SmallVectorImpl<cir::RegionSuccessor> &regions) {
       LoopOpInterface::getLoopOpSuccessorRegions(*this, point, regions);
     }
     ValueRange $cppClass::getSuccessorInputs(
-        mlir::RegionSuccessor successor) {
+        cir::RegionSuccessor successor) {
       return LoopOpInterface::getLoopOpSuccessorInputs(*this, successor);
     }
     llvm::SmallVector<Region *> $cppClass::getLoopRegions() {
@@ -2502,7 +2435,7 @@ class CIR_WhileOpBase<string mnemonic> : CIR_LoopOpBase<mnemonic> {
   let builders = [
     OpBuilder<(ins "BuilderCallbackRef":$condBuilder,
                    "BuilderCallbackRef":$bodyBuilder), [{
-        mlir::OpBuilder::InsertionGuard guard($_builder);
+        cir::OpBuilder::InsertionGuard guard($_builder);
         $_builder.createBlock($_state.addRegion());
       }] # !if(isWhile, [{
         condBuilder($_builder, $_state.location);
@@ -2564,16 +2497,14 @@ def CIR_WhileOp : CIR_WhileOpBase<"while"> {
                    "BuilderCallbackRef":$bodyBuilder,
                    CArg<"BuilderCallbackRef", "nullptr">:$cleanupBuilder,
                    CArg<"cir::CleanupKind", "cir::CleanupKind::All">:$cleanupKind), [{
-        mlir::OpBuilder::InsertionGuard guard($_builder);
+        cir::OpBuilder::InsertionGuard guard($_builder);
         $_builder.createBlock($_state.addRegion());
         condBuilder($_builder, $_state.location);
         $_builder.createBlock($_state.addRegion());
         bodyBuilder($_builder, $_state.location);
-        mlir::Region *cleanupRegion = $_state.addRegion();
+        cir::Region *cleanupRegion = $_state.addRegion();
         if (cleanupBuilder) {
-          $_state.addAttribute(
-              getCleanupKindAttrName($_state.name),
-              cir::CleanupKindAttr::get($_builder.getContext(), cleanupKind));
+          $_state.setField(cleanupKindField, uint64_t(cleanupKind));
           $_builder.createBlock(cleanupRegion);
           cleanupBuilder($_builder, $_state.location);
         }
@@ -2581,15 +2512,15 @@ def CIR_WhileOp : CIR_WhileOpBase<"while"> {
   ];
 
   let extraClassDeclaration = [{
-    mlir::Region *maybeGetCleanup() {
+    cir::Region *maybeGetCleanup() {
       return getCleanup().empty() ? nullptr : &getCleanup();
     }
     cir::CleanupKindAttr maybeGetCleanupKind() {
       return getCleanupKindAttr();
     }
-    llvm::SmallVector<mlir::Region *> getRegionsInExecutionOrder() {
-      llvm::SmallVector<mlir::Region *> regions{&getCond(), &getBody()};
-      if (mlir::Region *cleanup = maybeGetCleanup())
+    llvm::SmallVector<cir::Region *> getRegionsInExecutionOrder() {
+      llvm::SmallVector<cir::Region *> regions{&getCond(), &getBody()};
+      if (cir::Region *cleanup = maybeGetCleanup())
         regions.push_back(cleanup);
       return regions;
     }
@@ -2609,7 +2540,7 @@ def CIR_DoWhileOp : CIR_WhileOpBase<"do"> {
   }];
 
   let extraClassDeclaration = [{
-    mlir::Region &getEntry() { return getBody(); }
+    cir::Region &getEntry() { return getBody(); }
   }];
 
   let description = [{
@@ -2698,12 +2629,12 @@ def CIR_ForOp : CIR_LoopOpBase<"for"> {
   }];
 
   let builders = [
-    OpBuilder<(ins "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$condBuilder,
-                   "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$bodyBuilder,
-                   "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$stepBuilder,
-                   CArg<"llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>", "nullptr">:$cleanupBuilder,
+    OpBuilder<(ins "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$condBuilder,
+                   "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$bodyBuilder,
+                   "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$stepBuilder,
+                   CArg<"llvm::function_ref<void(cir::OpBuilder &, cir::Location)>", "nullptr">:$cleanupBuilder,
                    CArg<"cir::CleanupKind", "cir::CleanupKind::All">:$cleanupKind), [{
-        mlir::OpBuilder::InsertionGuard guard($_builder);
+        cir::OpBuilder::InsertionGuard guard($_builder);
 
         // Build condition region.
         $_builder.createBlock($_state.addRegion());
@@ -2718,11 +2649,9 @@ def CIR_ForOp : CIR_LoopOpBase<"for"> {
         stepBuilder($_builder, $_state.location);
 
         // Build optional cleanup region.
-        mlir::Region *cleanupRegion = $_state.addRegion();
+        cir::Region *cleanupRegion = $_state.addRegion();
         if (cleanupBuilder) {
-          $_state.addAttribute(
-              getCleanupKindAttrName($_state.name),
-              cir::CleanupKindAttr::get($_builder.getContext(), cleanupKind));
+          $_state.setField(cleanupKindField, uint64_t(cleanupKind));
           $_builder.createBlock(cleanupRegion);
           cleanupBuilder($_builder, $_state.location);
         }
@@ -2730,17 +2659,17 @@ def CIR_ForOp : CIR_LoopOpBase<"for"> {
   ];
 
   let extraClassDeclaration = [{
-    mlir::Region *maybeGetStep() { return &getStep(); }
-    mlir::Region *maybeGetCleanup() {
+    cir::Region *maybeGetStep() { return &getStep(); }
+    cir::Region *maybeGetCleanup() {
       return getCleanup().empty() ? nullptr : &getCleanup();
     }
     cir::CleanupKindAttr maybeGetCleanupKind() {
       return getCleanupKindAttr();
     }
-    llvm::SmallVector<mlir::Region *> getRegionsInExecutionOrder() {
-      llvm::SmallVector<mlir::Region *> regions{&getCond(), &getBody(),
+    llvm::SmallVector<cir::Region *> getRegionsInExecutionOrder() {
+      llvm::SmallVector<cir::Region *> regions{&getCond(), &getBody(),
                                                 &getStep()};
-      if (mlir::Region *cleanup = maybeGetCleanup())
+      if (cir::Region *cleanup = maybeGetCleanup())
         regions.push_back(cleanup);
       return regions;
     }
@@ -2815,24 +2744,13 @@ def CIR_CmpOp : CIR_FenvOp<"cmp", [SameTypeOperands]> {
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "cir::CmpOpKind":$kind, "mlir::Value":$lhs,
-                   "mlir::Value":$rhs), [{
-      build($_builder, $_state, kind, lhs, rhs, cir::FenvAttr{});
-    }]>,
-    OpBuilder<(ins "mlir::Type":$result, "cir::CmpOpKind":$kind,
-                   "mlir::Value":$lhs, "mlir::Value":$rhs), [{
-      build($_builder, $_state, result, kind, lhs, rhs, cir::FenvAttr{});
-    }]>
-  ];
-
   let extraClassDeclaration = [{
     /// The comparison of `lhs` and `rhs` as a `#cir.bool`, when both are
     /// integer or boolean constants; null otherwise.
     // TODO: Make this the op's folder. That folds constant comparisons in
     // the default pipeline too.
-    mlir::Attribute foldConstantOperands(mlir::Attribute lhs,
-                                         mlir::Attribute rhs);
+    cir::Attribute foldConstantOperands(cir::Attribute lhs,
+                                         cir::Attribute rhs);
   }];
 
   let hasVerifier = 1;
@@ -2918,18 +2836,6 @@ def CIR_FCmpOp : CIR_FenvOp<"fcmp", [SameTypeOperands]> {
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "cir::FCmpOpKind":$kind, "mlir::Value":$lhs,
-                   "mlir::Value":$rhs), [{
-      build($_builder, $_state, kind, lhs, rhs, /*signaling=*/false,
-        cir::FenvAttr{});
-    }]>,
-    OpBuilder<(ins "mlir::Type":$result, "cir::FCmpOpKind":$kind,
-                   "mlir::Value":$lhs, "mlir::Value":$rhs), [{
-      build($_builder, $_state, result, kind, lhs, rhs, /*signaling=*/false,
-        cir::FenvAttr{});
-    }]>
-  ];
 }
 
 //===----------------------------------------------------------------------===//
@@ -2969,9 +2875,9 @@ class CIR_BinOpOverflow<string mnemonic, list<Trait> traits = []>
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Type":$resultTy,
-                   "mlir::Value":$lhs,
-                   "mlir::Value":$rhs), [{
+    OpBuilder<(ins "cir::Type":$resultTy,
+                   "cir::Value":$lhs,
+                   "cir::Value":$rhs), [{
       auto overflowTy = cir::BoolType::get($_builder.getContext());
       build($_builder, $_state, resultTy, overflowTy, lhs, rhs);
     }]>
@@ -3277,12 +3183,6 @@ class CIR_FPBinaryOp<string mnemonic, list<Trait> traits = [],
 
   let constrainedLLVMIntrinsic = mnemonic;
 
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$lhs, "mlir::Value":$rhs), [{
-      build($_builder, $_state, lhs, rhs, cir::FenvAttr{},
-            cir::FastMathFlagsAttr{});
-    }]>
-  ];
 }
 
 //===----------------------------------------------------------------------===//
@@ -3624,7 +3524,6 @@ def CIR_SelectOp : CIR_Op<"select", [
 //===----------------------------------------------------------------------===//
 
 def CIR_TernaryOp : CIR_EnterAnyRegionBranchOpBase<"ternary", [
-  DeclareOpInterfaceMethods<PromotableRegionOpInterface>,
   RecursivelySpeculatable, AutomaticAllocationScope, NoRegionArguments
 ], ["getEntrySuccessorRegions"]> {
   let summary = "The `cond ? a : b` C/C++ ternary operation";
@@ -3660,9 +3559,9 @@ def CIR_TernaryOp : CIR_EnterAnyRegionBranchOpBase<"ternary", [
 
   let skipDefaultBuilders = 1;
   let builders = [
-    OpBuilder<(ins "mlir::Value":$cond,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$trueBuilder,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$falseBuilder)
+    OpBuilder<(ins "cir::Value":$cond,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$trueBuilder,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$falseBuilder)
       >
   ];
 
@@ -3704,7 +3603,7 @@ def CIR_GlobalLinkageKind : CIR_I32Enum<
     // Rename collisions when linking (static functions).
     I32EnumCase<"InternalLinkage", 7, "internal">,
     // Like Internal, but omit from symbol table, prefix it with
-    // "cir_" to prevent clash with MLIR's symbol "private".
+    // "cir_" to prevent clash with the symbol "private".
     I32EnumCase<"PrivateLinkage", 8, "cir_private">,
     // ExternalWeak linkage description.
     I32EnumCase<"ExternalWeakLinkage", 9, "extern_weak">,
@@ -3747,7 +3646,7 @@ def CIR_GlobalOp : CIR_RegionBranchOpBase<"global", [
     described by the type of the variable.
 
     The `linkage` tracks C/C++ linkage types, currently very similar to LLVM's.
-    Symbol visibility in `sym_visibility` is defined in terms of MLIR's visibility
+    Symbol visibility in `sym_visibility` is defined in terms of the visibility of symbols
     and verified to be in accordance to `linkage`.
 
     The `unnamed_addr` attribute indicates that the address of the global is
@@ -3808,7 +3707,7 @@ def CIR_GlobalOp : CIR_RegionBranchOpBase<"global", [
                        OptionalAttr<StrAttr>:$section,
                        OptionalAttr<CIR_AnnotationArrayAttr>:$annotations,
                        OptionalAttr<CIR_TypeMetadataArrayAttr>:$type_metadata,
-                       OptionalAttr<FlatSymbolRefAttr>:$aliasee,
+                       OptionalAttr<SymbolRefAttr>:$aliasee,
                        UnitAttr:$strictfp,
                        OptionalAttr<I32Attr>:$init_priority,
                        OptionalAttr<CIR_SanitizerMetadataAttr>:$sanitizer_metadata,
@@ -3857,6 +3756,8 @@ def CIR_GlobalOp : CIR_RegionBranchOpBase<"global", [
       return !getInitialValue() && getCtorRegion().empty() && getDtorRegion().empty();
     }
     bool hasInitializer() { return !isDeclaration(); }
+
+    void setSection(cir::StringAttr val) { setSectionAttr(val); }
   }];
 
   let skipDefaultBuilders = 1;
@@ -3864,15 +3765,15 @@ def CIR_GlobalOp : CIR_RegionBranchOpBase<"global", [
   let builders = [
     OpBuilder<(ins
       "llvm::StringRef":$sym_name,
-      "mlir::Type":$sym_type,
+      "cir::Type":$sym_type,
       CArg<"bool", "false">:$isConstant,
-      CArg<"mlir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace,
+      CArg<"cir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace,
       // CIR defaults to external linkage.
       CArg<"cir::GlobalLinkageKind",
            "cir::GlobalLinkageKind::ExternalLinkage">:$linkage,
-      CArg<"llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>",
+      CArg<"llvm::function_ref<void(cir::OpBuilder &, cir::Location)>",
            "nullptr">:$ctorBuilder,
-      CArg<"llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>",
+      CArg<"llvm::function_ref<void(cir::OpBuilder &, cir::Location)>",
            "nullptr">:$dtorBuilder)
     >
   ];
@@ -3883,20 +3784,20 @@ def CIR_GlobalOp : CIR_RegionBranchOpBase<"global", [
 
   let isLLVMLoweringRecursive = true;
   let extraLLVMLoweringPatternDecl = [{
-    mlir::LogicalResult matchAndRewriteRegionInitializedGlobal(
-      cir::GlobalOp op, mlir::Attribute init,
-      mlir::ConversionPatternRewriter &rewriter) const;
+    cir::LogicalResult matchAndRewriteRegionInitializedGlobal(
+      cir::GlobalOp op, cir::Attribute init,
+      cir::ConversionPatternRewriter &rewriter) const;
 
-    mlir::LLVM::GlobalOp setupRegionInitializedLLVMGlobalOp(
-        cir::GlobalOp op, mlir::ConversionPatternRewriter &rewriter) const;
+    cir::LLVM::GlobalOp setupRegionInitializedLLVMGlobalOp(
+        cir::GlobalOp op, cir::ConversionPatternRewriter &rewriter) const;
 
-    llvm::SmallVector<mlir::NamedAttribute> lowerGlobalAttributes(
+    llvm::SmallVector<cir::NamedAttribute> lowerGlobalAttributes(
         cir::GlobalOp op,
-        mlir::ConversionPatternRewriter &rewriter) const;
+        cir::ConversionPatternRewriter &rewriter) const;
 
-    mutable mlir::LLVM::ComdatOp comdatOp = nullptr;
-    mlir::SymbolRefAttr getComdatAttr(cir::GlobalOp &op,
-                                      mlir::OpBuilder &builder) const;
+    mutable cir::LLVM::ComdatOp comdatOp = nullptr;
+    cir::SymbolRefAttr getComdatAttr(cir::GlobalOp &op,
+                                      cir::OpBuilder &builder) const;
   }];
 
   let customLLVMLoweringConstructorDecl = LoweringBuilders<(
@@ -3936,7 +3837,7 @@ def CIR_GetGlobalOp : CIR_Op<"get_global", [
     ```
   }];
 
-  let arguments = (ins FlatSymbolRefAttr:$name, UnitAttr:$tls,
+  let arguments = (ins SymbolRefAttr:$name, UnitAttr:$tls,
                        UnitAttr:$static_local);
   let results = (outs Res<CIR_PointerType, "", []>:$addr);
 
@@ -3976,7 +3877,7 @@ def CIR_VTableAddrPointOp : CIR_Op<"vtable.address_point", [
   }];
 
   let arguments = (ins
-    FlatSymbolRefAttr:$name,
+    SymbolRefAttr:$name,
     CIR_AddressPointAttr:$address_point
   );
 
@@ -4003,7 +3904,7 @@ def CIR_VTableGetVPtrOp : CIR_Op<"vtable.get_vptr", [
       "result is a vptr pointer in the address space of 'src'",
       "src", "result",
       "cir::PointerType::get(cir::VPtrType::get($_self.getContext()), "
-      "mlir::cast<cir::PointerType>($_self).getAddrSpace())">
+      "cir::cast<cir::PointerType>($_self).getAddrSpace())">
 ]> {
   let summary = "Get a the address of the vtable pointer for an object";
   let description = [{
@@ -4336,7 +4237,7 @@ def CIR_VTTAddrPointOp : CIR_Op<"vtt.address_point", [
     ```
   }];
 
-  let arguments = (ins OptionalAttr<FlatSymbolRefAttr>:$name,
+  let arguments = (ins OptionalAttr<SymbolRefAttr>:$name,
                        Optional<CIR_AnyType>:$sym_addr,
                        I32Attr:$offset);
   let results = (outs CIR_PointerType:$addr);
@@ -4428,10 +4329,10 @@ def CIR_SetBitfieldOp : CIR_Op<"set_bitfield"> {
     (`{` `is_volatile` $is_volatile^ `}`)? attr-dict `->` type($result) }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Type":$type,
-                   "mlir::Value":$addr,
-                   "mlir::Type":$storage_type,
-                   "mlir::Value":$src,
+    OpBuilder<(ins "cir::Type":$type,
+                   "cir::Value":$addr,
+                   "cir::Type":$storage_type,
+                   "cir::Value":$src,
                    "llvm::StringRef":$name,
                    "unsigned":$size,
                    "unsigned":$offset,
@@ -4444,10 +4345,9 @@ def CIR_SetBitfieldOp : CIR_Op<"set_bitfield"> {
         BitfieldInfoAttr::get($_builder.getContext(),
                               name, storage_type,
                               size, offset, is_signed);
-      mlir::IntegerAttr alignAttr =
-          alignment ? $_builder.getI64IntegerAttr(alignment)
-                    : mlir::IntegerAttr{};
-      build($_builder, $_state, type, addr, src, info, alignAttr, is_volatile);
+      build($_builder, $_state, type, addr, src, info,
+            alignment ? std::optional<uint64_t>(alignment) : std::nullopt,
+            is_volatile);
     }]>
   ];
 }
@@ -4522,9 +4422,9 @@ def CIR_GetBitfieldOp : CIR_Op<"get_bitfield", [
     qualified(type($addr)) `)` `->` type($result) }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Type":$type,
-                   "mlir::Value":$addr,
-                   "mlir::Type":$storage_type,
+    OpBuilder<(ins "cir::Type":$type,
+                   "cir::Value":$addr,
+                   "cir::Type":$storage_type,
                    "llvm::StringRef":$name,
                    "unsigned":$size,
                    "unsigned":$offset,
@@ -4537,10 +4437,9 @@ def CIR_GetBitfieldOp : CIR_Op<"get_bitfield", [
         BitfieldInfoAttr::get($_builder.getContext(),
                               name, storage_type,
                               size, offset, is_signed);
-      mlir::IntegerAttr alignAttr =
-          alignment ? $_builder.getI64IntegerAttr(alignment)
-                    : mlir::IntegerAttr{};
-      build($_builder, $_state, type, addr, info, alignAttr, is_volatile);
+      build($_builder, $_state, type, addr, info,
+            alignment ? std::optional<uint64_t>(alignment) : std::nullopt,
+            is_volatile);
     }]>
   ];
 }
@@ -4582,20 +4481,9 @@ def CIR_GetMemberOp : CIR_Op<"get_member", [Pure]> {
     `:` qualified(type($addr)) `->` qualified(type($result))
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Type":$type,
-                   "mlir::Value":$value,
-                   "llvm::StringRef":$name,
-                   "unsigned":$index),
-    [{
-      mlir::APInt fieldIdx(64, index);
-      build($_builder, $_state, type, value, name, fieldIdx);
-    }]>
-  ];
-
   let extraClassDeclaration = [{
     /// Return the index of the record member being accessed.
-    uint64_t getIndex() { return getIndexAttr().getZExtValue(); }
+    uint64_t getIndex() { return getIndexAttr(); }
 
     /// Return the record type pointed by the base pointer.
     cir::PointerType getAddrTy() { return getAddr().getType(); }
@@ -4644,9 +4532,9 @@ def CIR_ExtractMemberOp : CIR_Op<"extract_member", [Pure]> {
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::Value":$record, "uint64_t":$index), [{
-      auto recordTy = mlir::cast<cir::RecordType>(record.getType());
-      mlir::Type memberTy = recordTy.getMembers()[index];
+    OpBuilder<(ins "cir::Value":$record, "uint64_t":$index), [{
+      auto recordTy = cir::cast<cir::RecordType>(record.getType());
+      cir::Type memberTy = recordTy.getMembers()[index];
       build($_builder, $_state, memberTy, record, index);
     }]>
   ];
@@ -4711,7 +4599,7 @@ def CIR_TupleExtractOp : CIR_Op<"tuple.extract", [
   Pure,
   TypesMatchWith<"type of 'result' matches vector type of 'tuple'",
                  "tuple", "result",
-                 "mlir::cast<cir::SveTupleType>($_self).getVectorType()">
+                 "cir::cast<cir::SveTupleType>($_self).getVectorType()">
 ]> {
   let summary = "Extract a vector from an SVE tuple value";
   let description = [{
@@ -4746,7 +4634,7 @@ def CIR_TupleInsertOp : CIR_Op<"tuple.insert", [
   AllTypesMatch<["tuple", "result"]>,
   TypesMatchWith<"type of 'value' matches vector type of 'tuple'",
                  "tuple", "value",
-                 "mlir::cast<cir::SveTupleType>($_self).getVectorType()">
+                 "cir::cast<cir::SveTupleType>($_self).getVectorType()">
 ]> {
   let summary = "Replace a vector in an SVE tuple value";
   let description = [{
@@ -4781,8 +4669,8 @@ def CIR_GetElementOp : CIR_Op<"get_element", [
   TypesMatchWith<
       "type of 'result' matches element type of 'base'", "base", "result",
       "cir::PointerType::get("
-      "mlir::cast<cir::ArrayType>(mlir::cast<cir::PointerType>($_self).getPointee()).getElementType(), "
-      "mlir::cast<cir::PointerType>($_self).getAddrSpace())">
+      "cir::cast<cir::ArrayType>(cir::cast<cir::PointerType>($_self).getPointee()).getElementType(), "
+      "cir::cast<cir::PointerType>($_self).getAddrSpace())">
 ]> {
   let summary = "Get the address of an array element";
 
@@ -4855,12 +4743,12 @@ def CIR_GetElementOp : CIR_Op<"get_element", [
 
   let extraClassDeclaration = [{
     // Get the type of the element of the array.
-    mlir::Type getElementType() {
+    cir::Type getElementType() {
       return getType().getPointee();
 }
 
     cir::PointerType getBaseType() {
-      return mlir::cast<cir::PointerType>(getBase().getType());
+      return cir::cast<cir::PointerType>(getBase().getType());
     }
   }];
 }
@@ -4901,7 +4789,7 @@ def CIR_FuncOp : CIR_Op<"func", [
 ]> {
   let summary = "Declare or define a function";
   let description = [{
-    The `cir.func` operation defines a function, similar to the `mlir::FuncOp`
+    The `cir.func` operation defines a function, similar to the `cir::FuncOp`
     built-in.
 
     The function linkage information is specified by `linkage`, as defined by
@@ -5016,9 +4904,9 @@ def CIR_FuncOp : CIR_Op<"func", [
     OptionalAttr<CIR_AlignmentAttr>:$preferred_alignment,
     OptionalAttr<DictArrayAttr>:$arg_attrs,
     OptionalAttr<DictArrayAttr>:$res_attrs,
-    OptionalAttr<FlatSymbolRefAttr>:$aliasee,
+    OptionalAttr<SymbolRefAttr>:$aliasee,
     OptionalAttr<CIR_MemoryEffectsAttr>:$memory_effects,
-    OptionalAttr<FlatSymbolRefAttr>:$personality,
+    OptionalAttr<SymbolRefAttr>:$personality,
     CIR_OptionalPriorityAttr:$global_ctor_priority,
     CIR_OptionalPriorityAttr:$global_dtor_priority,
     OptionalAttr<CIR_FuncInfoAttr>:$func_info,
@@ -5043,22 +4931,22 @@ def CIR_FuncOp : CIR_Op<"func", [
     /// Returns the region on the current operation that is callable. This may
     /// return null in the case of an external callable object, e.g. an external
     /// function.
-    ::mlir::Region *getCallableRegion();
+    ::cir::Region *getCallableRegion();
 
     /// Returns the results types that the callable region produces when
     /// executed.
-    llvm::ArrayRef<mlir::Type> getCallableResults() {
+    llvm::ArrayRef<cir::Type> getCallableResults() {
       return getFunctionType().getReturnTypes();
     }
 
     /// Returns the argument types of this function.
-    llvm::ArrayRef<mlir::Type> getArgumentTypes() {
+    llvm::ArrayRef<cir::Type> getArgumentTypes() {
        return getFunctionType().getInputs();
     }
 
     /// Returns 0 or 1 result type of this function (0 in the case of a function
     /// returing void)
-    llvm::ArrayRef<mlir::Type> getResultTypes() {
+    llvm::ArrayRef<cir::Type> getResultTypes() {
        return getFunctionType().getReturnTypes();
     }
 
@@ -5100,20 +4988,20 @@ def CIR_FuncOp : CIR_Op<"func", [
   let hasCXXABILowering = true;
 
   let extraLLVMLoweringPatternDecl = [{
-    static mlir::StringRef getLinkageAttrNameString() { return "linkage"; }
+    static cir::StringRef getLinkageAttrNameString() { return "linkage"; }
 
-    mlir::LogicalResult lowerFuncAttributes(
+    cir::LogicalResult lowerFuncAttributes(
         cir::FuncOp func, bool includeFunctionOnlyAttrs,
-        mlir::SmallVectorImpl<mlir::NamedAttribute> &result) const;
+        cir::SmallVectorImpl<cir::NamedAttribute> &result) const;
 
-    mlir::LogicalResult
-    matchAndRewriteAlias(cir::FuncOp op, llvm::StringRef aliasee, mlir::Type ty,
+    cir::LogicalResult
+    matchAndRewriteAlias(cir::FuncOp op, llvm::StringRef aliasee, cir::Type ty,
                          OpAdaptor adaptor,
-                         mlir::ConversionPatternRewriter &rewriter) const;
+                         cir::ConversionPatternRewriter &rewriter) const;
 
-    mutable mlir::LLVM::ComdatOp comdatOp = nullptr;
-    mlir::SymbolRefAttr getComdatAttr(cir::FuncOp &op,
-                                      mlir::OpBuilder &builder) const;
+    mutable cir::LLVM::ComdatOp comdatOp = nullptr;
+    cir::SymbolRefAttr getComdatAttr(cir::FuncOp &op,
+                                      cir::OpBuilder &builder) const;
   }];
 }
 
@@ -5152,7 +5040,7 @@ def CIR_LocalInitOp : CIR_Op<"local_init", [
     }
   }];
   let arguments = (ins
-    FlatSymbolRefAttr : $globalName,
+    SymbolRefAttr : $globalName,
     UnitProp : $tls
   );
 
@@ -5172,9 +5060,8 @@ def CIR_LocalInitOp : CIR_Op<"local_init", [
     /// Look up the cir.global this op references. Returns null if the symbol
     /// is absent or is not a cir.global, callers that run after verification
     /// can assume non-null.
-    cir::GlobalOp getReferencedGlobal(mlir::SymbolTableCollection &tables) {
-      return llvm::dyn_cast_or_null<cir::GlobalOp>(
-          tables.lookupNearestSymbolFrom(*this, getGlobalNameAttr()));
+    cir::GlobalOp getReferencedGlobal(cir::SymbolTableCache &tables) {
+      return tables.lookup<cir::GlobalOp>(*this, getGlobalNameAttr());
 }
 }];
 
@@ -5218,7 +5105,7 @@ def CIR_RegisterExitDtorOp : CIR_Op<"register_exit_dtor", [
     ```
   }];
 
-  let arguments = (ins FlatSymbolRefAttr:$object);
+  let arguments = (ins SymbolRefAttr:$object);
   let regions = (region SizedRegion<1>:$body);
   let assemblyFormat = "$object $body attr-dict";
 
@@ -5252,12 +5139,12 @@ def CIR_LLVMIntrinsicCallOp : CIR_Op<"call_llvm_intrinsic"> {
   }];
 
   let builders = [
-    OpBuilder<(ins "mlir::StringAttr":$intrinsic_name, "mlir::Type":$resType,
-              CArg<"mlir::ValueRange", "{}">:$operands,
-              CArg<"cir::FastMathFlagsAttr", "{}">:$fastmath), [{
-      $_state.addAttribute("intrinsic_name", intrinsic_name);
+    OpBuilder<(ins "cir::StringAttr":$intrinsic_name, "cir::Type":$resType,
+              CArg<"cir::ValueRange", "{}">:$operands,
+              CArg<"std::optional<cir::FastMathFlags>", "{}">:$fastmath), [{
+      $_state.setNodeField(intrinsicNameField, intrinsic_name);
       if (fastmath)
-        $_state.addAttribute("fastmath_flags", fastmath);
+        $_state.setField(fastmathFlagsField, uint64_t(*fastmath));
       $_state.addOperands(operands);
       if (resType)
         $_state.addTypes(resType);
@@ -5293,7 +5180,7 @@ def CIR_NewArrayOp : CIR_Op<"new_array", [
   }];
 
   let arguments = (ins
-    FlatSymbolRefAttr:$callee,
+    SymbolRefAttr:$callee,
     Variadic<CIR_AnyType>:$args,
     UnitAttr:$nothrow,
     UnitAttr:$nounwind,
@@ -5345,9 +5232,9 @@ def CIR_DeleteArrayOp : CIR_Op<"delete_array"> {
 
   let arguments = (ins
     CIR_PointerType:$address,
-    FlatSymbolRefAttr:$delete_fn,
+    SymbolRefAttr:$delete_fn,
     OptionalAttr<CIR_UsualDeleteParamsAttr>:$delete_params,
-    OptionalAttr<FlatSymbolRefAttr>:$element_dtor,
+    OptionalAttr<SymbolRefAttr>:$element_dtor,
     UnitProp:$dtor_may_throw,
     OptionalAttr<CIR_AlignmentAttr>:$element_align
   );
@@ -5388,24 +5275,14 @@ class CIR_CallOpBase<string mnemonic, list<Trait> extra_traits = []>
       ])> {
   let extraClassDeclaration = [{
     /// Get the argument operands to the called function.
-    mlir::OperandRange getArgOperands();
-    mlir::MutableOperandRange getArgOperandsMutable();
-
-    /// Return the callee of this operation
-    mlir::CallInterfaceCallable getCallableForCallee() {
-      if (auto calling =
-              (*this)->getAttrOfType<mlir::SymbolRefAttr>(getCalleeAttrName()))
-        return calling;
-      return getOperand(0);
-    }
-
-    void setCalleeFromCallable(::mlir::CallInterfaceCallable callee);
+    cir::OperandRange getArgOperands();
+    cir::MutableOperandRange getArgOperandsMutable();
 
     /// Returns the `cir.func` being called or null if the call is indirect or
     /// cannot be resolved.
-    cir::FuncOp resolveCalleeInTable(mlir::SymbolTableCollection &symbolTable);
+    cir::FuncOp resolveCallee(cir::SymbolTableCache &symbolTables);
 
-    void setArg(unsigned index, mlir::Value value) {
+    void setArg(unsigned index, cir::Value value) {
       if (!isIndirect()) {
         setOperand(index, value);
         return;
@@ -5423,31 +5300,12 @@ class CIR_CallOpBase<string mnemonic, list<Trait> extra_traits = []>
       return cir::hasUnitAttr(getOperation(), cir::UnitAttrKind::NoReturn);
     }
 
-    void $cppClass::setCalleeFromCallable(
-        ::mlir::CallInterfaceCallable callee) {
-      bool wasIndirect = isIndirect();
-      if (auto symbol = llvm::dyn_cast<mlir::SymbolRefAttr>(callee)) {
-        if (wasIndirect)
-          (*this)->eraseOperand(0);
-        (*this)->setAttr(getCalleeAttrName(), symbol);
-        return;
-      }
-
-      auto calleeValue = llvm::cast<mlir::Value>(callee);
-      if (wasIndirect) {
-        setOperand(0, calleeValue);
-        return;
-      }
-      (*this)->removeAttr(getCalleeAttrName());
-      (*this)->insertOperands(0, calleeValue);
-    }
-
-    cir::FuncOp $cppClass::resolveCalleeInTable(
-        mlir::SymbolTableCollection &symbolTable) {
-      mlir::FlatSymbolRefAttr callee = getCalleeAttr();
+    cir::FuncOp $cppClass::resolveCallee(
+        cir::SymbolTableCache &symbolTables) {
+      cir::SymbolRefAttr callee = getCalleeAttr();
       if (!callee)
         return {};
-      return symbolTable.lookupNearestSymbolFrom<cir::FuncOp>(*this, callee);
+      return symbolTables.lookup<cir::FuncOp>(*this, callee);
     }
   }];
 
@@ -5459,7 +5317,7 @@ class CIR_CallOpBase<string mnemonic, list<Trait> extra_traits = []>
   // the upstreaming process moves on. The verifiers is also missing for now,
   // will add in the future.
 
-  dag commonArgs = (ins OptionalAttr<FlatSymbolRefAttr>:$callee,
+  dag commonArgs = (ins OptionalAttr<SymbolRefAttr>:$callee,
       Variadic<CIR_AnyType>:$args,
       UnitAttr:$nothrow,
       UnitAttr:$nounwind,
@@ -5518,11 +5376,11 @@ def CIR_CallOp : CIR_CallOpBase<"call", [NoRegionArguments]> {
   let skipDefaultBuilders = 1;
 
   let builders = [
-    OpBuilder<(ins "mlir::SymbolRefAttr":$callee, "mlir::Type":$resType,
-                   "mlir::ValueRange":$operands), [{
+    OpBuilder<(ins "cir::SymbolRefAttr":$callee, "cir::Type":$resType,
+                   "cir::ValueRange":$operands), [{
       $_state.addOperands(operands);
       if (callee)
-        $_state.addAttribute("callee", callee);
+        $_state.setNodeField(calleeField, callee);
       if (resType && !isa<VoidType>(resType))
         $_state.addTypes(resType);
     }]>
@@ -5575,33 +5433,33 @@ def CIR_TryCallOp : CIR_CallOpBase<"try_call",[
   let skipDefaultBuilders = 1;
 
   let builders = [
-    OpBuilder<(ins "mlir::SymbolRefAttr":$callee,
-                "mlir::Type":$resType,
-               "mlir::Block *":$normalDest,
-               "mlir::Block *":$unwindDest,
-               CArg<"mlir::ValueRange", "{}">:$callOperands,
+    OpBuilder<(ins "cir::SymbolRefAttr":$callee,
+                "cir::Type":$resType,
+               "cir::Block *":$normalDest,
+               "cir::Block *":$unwindDest,
+               CArg<"cir::ValueRange", "{}">:$callOperands,
                CArg<"cir::MemoryEffectsAttr", "{}">:$memoryEffects), [{
       $_state.addOperands(callOperands);
 
       if (callee)
-        $_state.addAttribute("callee", callee);
+        $_state.setNodeField(calleeField, callee);
       if (resType && !isa<VoidType>(resType))
         $_state.addTypes(resType);
 
       if (memoryEffects)
-        $_state.addAttribute("memory_effects", memoryEffects);
+        $_state.setNodeField(memoryEffectsField, memoryEffects);
 
       // Handle branches
       $_state.addSuccessors(normalDest);
       $_state.addSuccessors(unwindDest);
     }]>,
-    OpBuilder<(ins "mlir::Value":$ind_target,
+    OpBuilder<(ins "cir::Value":$ind_target,
                "FuncType":$fn_type,
-               "mlir::Block *":$normalDest,
-               "mlir::Block *":$unwindDest,
-               CArg<"mlir::ValueRange", "{}">:$callOperands,
+               "cir::Block *":$normalDest,
+               "cir::Block *":$unwindDest,
+               CArg<"cir::ValueRange", "{}">:$callOperands,
                CArg<"cir::MemoryEffectsAttr", "{}">:$memoryEffects), [{
-      ::llvm::SmallVector<mlir::Value, 4> finalCallOperands({ind_target});
+      ::llvm::SmallVector<cir::Value, 4> finalCallOperands({ind_target});
       finalCallOperands.append(callOperands.begin(), callOperands.end());
       $_state.addOperands(finalCallOperands);
 
@@ -5609,7 +5467,7 @@ def CIR_TryCallOp : CIR_CallOpBase<"try_call",[
         $_state.addTypes(fn_type.getReturnType());
 
       if (memoryEffects)
-        $_state.addAttribute("memory_effects", memoryEffects);
+        $_state.setNodeField(memoryEffectsField, memoryEffects);
 
       // Handle branches
       $_state.addSuccessors(normalDest);
@@ -6174,8 +6032,7 @@ def CIR_CoroNoopOp : CIR_CoroIntrinsicOp<"noop", (ins),
 //===----------------------------------------------------------------------===//
 
 def CIR_CopyOp : CIR_Op<"copy",[
-  SameOperandsPointeeType,
-  DeclareOpInterfaceMethods<PromotableMemOpInterface>
+  SameOperandsPointeeType
 ]> {
   let summary = "Copies contents from a CIR pointer to another";
   let description = [{
@@ -6231,16 +6088,6 @@ def CIR_CopyOp : CIR_Op<"copy",[
     attr-dict `:` custom<CopyTypes>(type($src), type($dst))
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$dst, "mlir::Value":$src,
-                   "mlir::IntegerAttr":$dst_alignment,
-                   "mlir::IntegerAttr":$src_alignment,
-                   CArg<"bool", "false">:$is_volatile,
-                   CArg<"bool", "false">:$skip_tail_padding), [{
-      build($_builder, $_state, dst, src, dst_alignment, src_alignment,
-            is_volatile, skip_tail_padding, /*tbaa_struct=*/mlir::ArrayAttr());
-    }]>
-  ];
   let customLLVMLoweringConstructorDecl =
     LoweringBuilders<(ins "LLVMTBAALowering &":$tbaaLowering)>;
   let hasVerifier = 1;
@@ -6252,9 +6099,9 @@ def CIR_CopyOp : CIR_Op<"copy",[
     /// Returns the number of bytes to be copied. When skip_tail_padding is
     /// set, returns the data size (excluding tail padding) of the pointee
     /// record type. Otherwise returns the full type size.
-    unsigned getCopySizeInBytes(const mlir::DataLayout &dl) {
+    unsigned getCopySizeInBytes(const cir::DataLayout &dl) {
       if (getSkipTailPadding())
-        return mlir::cast<cir::StructType>(getType().getPointee())
+        return cir::cast<cir::StructType>(getType().getPointee())
             .computeStructDataSize(dl);
       return dl.getTypeSize(getType().getPointee());
     }
@@ -6487,7 +6334,7 @@ def CIR_AMDGPUFeaturePredicateOp : CIR_Op<"amdgpu_feature_predicate"> {
 
     Example:
 
-    ```mlir
+    ```
     %0 = cir.amdgpu_feature_predicate "is.gfx900"
     ```
   }];
@@ -6547,9 +6394,7 @@ def CIR_StackRestoreOp : CIR_Op<"stackrestore"> {
 // LifetimeStartOp & LifetimeEndOp
 //===----------------------------------------------------------------------===//
 
-def CIR_LifetimeStartOp : CIR_Op<"lifetime.start", [
-  DeclareOpInterfaceMethods<PromotableOpInterface>
-]> {
+def CIR_LifetimeStartOp : CIR_Op<"lifetime.start", []> {
   let summary = "Marks the start of the lifetime of a variable produced by a cir.alloca operation";
   let description = [{
     The `cir.lifetime.start` operation marks the beginning of the lifetime
@@ -6589,9 +6434,7 @@ def CIR_LifetimeStartOp : CIR_Op<"lifetime.start", [
   let llvmOp = "LifetimeStartOp";
 }
 
-def CIR_LifetimeEndOp : CIR_Op<"lifetime.end", [
-  DeclareOpInterfaceMethods<PromotableOpInterface>
-]> {
+def CIR_LifetimeEndOp : CIR_Op<"lifetime.end", []> {
   let summary = "Marks the end of the lifetime of a variable produced by a cir.alloca operation";
   let description = [{
     The `cir.lifetime.end` operation marks the end of the lifetime of the
@@ -6638,8 +6481,8 @@ def CIR_AsmFlavor : CIR_I32Enum<"AsmFlavor", "ATT or Intel",
 def CIR_AsmFlavorAttr : CIR_EnumAttr<CIR_AsmFlavor, "asm_flavor">;
 
 def CIR_EmptyDictAttr : Attr<CPred<
-  "::llvm::isa<::mlir::DictionaryAttr>($_self) && "
-  "::llvm::cast<::mlir::DictionaryAttr>($_self).empty()">,
+  "::llvm::isa<::cir::DictionaryAttr>($_self) && "
+  "::llvm::cast<::cir::DictionaryAttr>($_self).empty()">,
   "empty dictionary">;
 
 def CIR_AsmOperandAttrArray : CIR_TypedArrayAttrBase<
@@ -6716,10 +6559,10 @@ def CIR_InlineAsmOp : CIR_Op<"asm",
           DenseI32ArrayAttr:$operands_segments);
 
   let builders = [OpBuilder<(ins
-      "llvm::ArrayRef<mlir::ValueRange>":$asmOperands,
+      "llvm::ArrayRef<cir::ValueRange>":$asmOperands,
       "llvm::StringRef":$asmString, "llvm::StringRef":$constraints,
       "bool":$sideEffects, "bool":$convergent, "AsmFlavor":$asmFlavor,
-      "llvm::ArrayRef<mlir::Attribute>":$operandAttrs)>];
+      "llvm::ArrayRef<cir::Attribute>":$operandAttrs)>];
 
   let extraClassDeclaration = [{
     /// Returns true if the asm operand at `index`, counted over all asm
@@ -6728,7 +6571,7 @@ def CIR_InlineAsmOp : CIR_Op<"asm",
     /// `maybe_memory`.
     bool isMemoryOperand(unsigned index) {
       assert(index < getOperandAttrs().size() && "operand index out of range");
-      return mlir::isa<mlir::UnitAttr>(getOperandAttrs()[index]);
+      return cir::isa<cir::UnitAttr>(getOperandAttrs()[index]);
     }
   }];
 
@@ -6851,32 +6694,32 @@ def CIR_ArrayCtor : CIR_Op<"array.ctor", [
 
   let builders = [
     // Static form: addr is ptr<array<T x N>>, no num_elements.
-    OpBuilder<(ins "mlir::Value":$addr,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$bodyBuilder,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$partialDtorBuilder), [{
+    OpBuilder<(ins "cir::Value":$addr,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$bodyBuilder,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$partialDtorBuilder), [{
         assert(bodyBuilder && "builder callback expected");
-        mlir::OpBuilder::InsertionGuard guard($_builder);
+        cir::OpBuilder::InsertionGuard guard($_builder);
         $_state.addOperands(ValueRange{addr});
-        mlir::Region *body = $_state.addRegion();
+        cir::Region *body = $_state.addRegion();
         $_builder.createBlock(body);
         bodyBuilder($_builder, $_state.location);
-        mlir::Region *partialDtor = $_state.addRegion();
+        cir::Region *partialDtor = $_state.addRegion();
         if (partialDtorBuilder) {
           $_builder.createBlock(partialDtor);
           partialDtorBuilder($_builder, $_state.location);
         }
     }]>,
     // Dynamic form: addr is ptr<T>, num_elements is the runtime count.
-    OpBuilder<(ins "mlir::Value":$addr, "mlir::Value":$num_elements,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$bodyBuilder,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$partialDtorBuilder), [{
+    OpBuilder<(ins "cir::Value":$addr, "cir::Value":$num_elements,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$bodyBuilder,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$partialDtorBuilder), [{
         assert(bodyBuilder && "builder callback expected");
-        mlir::OpBuilder::InsertionGuard guard($_builder);
+        cir::OpBuilder::InsertionGuard guard($_builder);
         $_state.addOperands({addr, num_elements});
-        mlir::Region *body = $_state.addRegion();
+        cir::Region *body = $_state.addRegion();
         $_builder.createBlock(body);
         bodyBuilder($_builder, $_state.location);
-        mlir::Region *partialDtor = $_state.addRegion();
+        cir::Region *partialDtor = $_state.addRegion();
         if (partialDtorBuilder) {
           $_builder.createBlock(partialDtor);
           partialDtorBuilder($_builder, $_state.location);
@@ -6948,21 +6791,21 @@ def CIR_ArrayDtor : CIR_Op<"array.dtor", [
 
   let builders = [
     // Static form: addr is ptr<array<T x N>>, no num_elements.
-    OpBuilder<(ins "mlir::Value":$addr,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$regionBuilder), [{
+    OpBuilder<(ins "cir::Value":$addr,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$regionBuilder), [{
         assert(regionBuilder && "builder callback expected");
-        mlir::OpBuilder::InsertionGuard guard($_builder);
-        mlir::Region *r = $_state.addRegion();
+        cir::OpBuilder::InsertionGuard guard($_builder);
+        cir::Region *r = $_state.addRegion();
         $_state.addOperands(ValueRange{addr});
         $_builder.createBlock(r);
         regionBuilder($_builder, $_state.location);
     }]>,
     // Dynamic form: addr is ptr<T>, num_elements is the runtime count.
-    OpBuilder<(ins "mlir::Value":$addr, "mlir::Value":$num_elements,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>":$regionBuilder), [{
+    OpBuilder<(ins "cir::Value":$addr, "cir::Value":$num_elements,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location)>":$regionBuilder), [{
         assert(regionBuilder && "builder callback expected");
-        mlir::OpBuilder::InsertionGuard guard($_builder);
-        mlir::Region *r = $_state.addRegion();
+        cir::OpBuilder::InsertionGuard guard($_builder);
+        cir::Region *r = $_state.addRegion();
         $_state.addOperands({addr, num_elements});
         $_builder.createBlock(r);
         regionBuilder($_builder, $_state.location);
@@ -7122,7 +6965,7 @@ def CIR_VecCreateOp : CIR_Op<"vec.create", [Pure]> {
 def CIR_VecInsertOp : CIR_Op<"vec.insert", [
   Pure,
   TypesMatchWith<"argument type matches vector element type",
-    "vec", "value", "mlir::cast<cir::VectorType>($_self).getElementType()">,
+    "vec", "value", "cir::cast<cir::VectorType>($_self).getElementType()">,
   AllTypesMatch<["result", "vec"]>
 ]> {
   let summary = "Insert one element into a vector object";
@@ -7159,7 +7002,7 @@ def CIR_VecInsertOp : CIR_Op<"vec.insert", [
 def CIR_VecExtractOp : CIR_Op<"vec.extract", [
   Pure,
   TypesMatchWith<"type of 'result' matches element type of 'vec'",
-    "vec", "result", "mlir::cast<cir::VectorType>($_self).getElementType()">
+    "vec", "result", "cir::cast<cir::VectorType>($_self).getElementType()">
 ]> {
   let summary = "Extract one element from a vector object";
   let description = [{
@@ -7192,7 +7035,7 @@ class CIR_VecReduceOp<string mnemonic, Type inputType, string llvmOpName>
   Pure,
   TypesMatchWith<"type of 'result' matches element type of 'input'",
     "input", "result",
-    "mlir::cast<cir::VectorType>($_self).getElementType()">
+    "cir::cast<cir::VectorType>($_self).getElementType()">
 ]> {
   let summary = "Reduce a vector using " # mnemonic;
   let description = [{
@@ -7246,7 +7089,7 @@ class CIR_VecReduceFPOp<string mnemonic, string llvmOpName>
   Pure,
   TypesMatchWith<"type of 'result' matches element type of 'input'",
     "input", "result",
-    "mlir::cast<cir::VectorType>($_self).getElementType()">
+    "cir::cast<cir::VectorType>($_self).getElementType()">
 ]> {
   let summary = "Reduce a floating-point vector using " # mnemonic;
   let arguments = (ins
@@ -7272,10 +7115,10 @@ class CIR_VecReduceAccFPOp<string mnemonic, string llvmOpName>
   Pure,
   TypesMatchWith<"type of 'accumulator' matches element type of 'input'",
     "input", "accumulator",
-    "mlir::cast<cir::VectorType>($_self).getElementType()">,
+    "cir::cast<cir::VectorType>($_self).getElementType()">,
   TypesMatchWith<"type of 'result' matches element type of 'input'",
     "input", "result",
-    "mlir::cast<cir::VectorType>($_self).getElementType()">
+    "cir::cast<cir::VectorType>($_self).getElementType()">
 ]> {
   let summary = "Reduce a floating-point vector using " # mnemonic;
   let arguments = (ins
@@ -7371,13 +7214,6 @@ def CIR_VecFCmpOp : CIR_FenvOp<"vec.fcmp", [SameTypeOperands]> {
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Type":$result, "cir::FCmpOpKind":$kind,
-                   "mlir::Value":$lhs, "mlir::Value":$rhs), [{
-      build($_builder, $_state, result, kind, lhs, rhs, /*signaling=*/false,
-            cir::FenvAttr{});
-    }]>
-  ];
   let hasFolder = 1;
 }
 
@@ -7513,9 +7349,9 @@ def CIR_VecSplatOp : CIR_Op<"vec.splat", [
   Pure,
   TypesMatchWith<"type of 'value' matches element type of 'result'",
     "result", "value",
-    "mlir::isa<cir::VectorType>($_self) "
-    "? mlir::cast<cir::VectorType>($_self).getElementType() "
-    ": mlir::cast<cir::MatrixType>($_self).getElementType()">
+    "cir::isa<cir::VectorType>($_self) "
+    "? cir::cast<cir::VectorType>($_self).getElementType() "
+    ": cir::cast<cir::MatrixType>($_self).getElementType()">
 ]> {
   let summary = "Convert a scalar into a vector or matrix";
   let description = [{
@@ -7550,7 +7386,7 @@ def CIR_VecSplatOp : CIR_Op<"vec.splat", [
 def CIR_MatrixExtractOp : CIR_Op<"matrix.extract", [
   Pure,
   TypesMatchWith<"type of 'result' matches element type of 'matrix'",
-    "matrix", "result", "mlir::cast<cir::MatrixType>($_self).getElementType()">,
+    "matrix", "result", "cir::cast<cir::MatrixType>($_self).getElementType()">,
   AllTypesMatch<["rowIdx", "columnIdx"]>
 ]> {
   let summary = "Extract one element from a matrix object";
@@ -7592,8 +7428,8 @@ def CIR_MatrixExtractRowOp : CIR_Op<"matrix.extract_row", [
     "and size equals to num columns",
     "matrix", "result",
     "cir::VectorType::getFixed("
-      "mlir::cast<cir::MatrixType>($_self).getElementType(),"
-      "mlir::cast<cir::MatrixType>($_self).getNumColumns()"
+      "cir::cast<cir::MatrixType>($_self).getElementType(),"
+      "cir::cast<cir::MatrixType>($_self).getNumColumns()"
     ")">
 ]> {
   let summary = "Extract a row from a matrix object";
@@ -7630,7 +7466,7 @@ def CIR_MatrixInsertOp : CIR_Op<"matrix.insert", [
   Pure,
   AllTypesMatch<["matrix", "result"]>,
   TypesMatchWith<"type of 'value' matches element type of 'matrix'",
-    "matrix", "value", "mlir::cast<cir::MatrixType>($_self).getElementType()">,
+    "matrix", "value", "cir::cast<cir::MatrixType>($_self).getElementType()">,
   AllTypesMatch<["rowIdx", "columnIdx"]>
 ]> {
   let summary = "Insert one element into a matrix object";
@@ -7667,7 +7503,6 @@ def CIR_MatrixInsertOp : CIR_Op<"matrix.insert", [
 //===----------------------------------------------------------------------===//
 
 def CIR_MatrixColumnMajorLoadOp : CIR_Op<"matrix.column_major_load", [
-  DeclareOpInterfaceMethods<PromotableMemOpInterface>,
   DeclareOpInterfaceMethods<MemoryEffectsOpInterface>
 ]> {
   let summary = "Matrix column major load";
@@ -7718,21 +7553,21 @@ def CIR_MatrixColumnMajorLoadOp : CIR_Op<"matrix.column_major_load", [
 def CIR_MatrixMultiplyOp : CIR_Op<"matrix.multiply", [
   Pure,
   AllMatchSameOperatorTrait<["lhs", "rhs", "result"],
-    "::mlir::cast<cir::MatrixType>($_self.getType()).getElementType()",
+    "::cir::cast<cir::MatrixType>($_self.getType()).getElementType()",
     "element type">,
   PredOpTrait<"left operand column count matches right operand row count",
-    CPred<"::mlir::cast<cir::MatrixType>($_op.getOperand(0).getType())"
+    CPred<"::cir::cast<cir::MatrixType>($_op.getOperand(0).getType())"
           ".getNumColumns() == "
-          "::mlir::cast<cir::MatrixType>($_op.getOperand(1).getType())"
+          "::cir::cast<cir::MatrixType>($_op.getOperand(1).getType())"
           ".getNumRows()">>,
   PredOpTrait<"result is left operand rows by right operand columns",
-    CPred<"::mlir::cast<cir::MatrixType>($_op.getResult(0).getType())"
+    CPred<"::cir::cast<cir::MatrixType>($_op.getResult(0).getType())"
           ".getNumRows() == "
-          "::mlir::cast<cir::MatrixType>($_op.getOperand(0).getType())"
+          "::cir::cast<cir::MatrixType>($_op.getOperand(0).getType())"
           ".getNumRows() && "
-          "::mlir::cast<cir::MatrixType>($_op.getResult(0).getType())"
+          "::cir::cast<cir::MatrixType>($_op.getResult(0).getType())"
           ".getNumColumns() == "
-          "::mlir::cast<cir::MatrixType>($_op.getOperand(1).getType())"
+          "::cir::cast<cir::MatrixType>($_op.getOperand(1).getType())"
           ".getNumColumns()">>
 ]> {
   let summary = "Matrix multiplication";
@@ -7766,8 +7601,7 @@ def CIR_MatrixMultiplyOp : CIR_Op<"matrix.multiply", [
 //===----------------------------------------------------------------------===//
 
 def CIR_MatrixColumnMajorStoreOp : CIR_Op<"matrix.column_major_store", [
-  DeclareOpInterfaceMethods<PromotableMemOpInterface>,
-]> {
+  ]> {
   let summary = "Matrix column major store";
   let description = [{
     The `cir.matrix.column_major_store` operation provides a representation for
@@ -7864,7 +7698,7 @@ def CIR_BaseClassAddrOp : CIR_ClassCastOp<"base_class_addr"> {
     The `cir.base_class_addr` operaration gets the address of a particular
     non-virtual base class given a derived class pointer. The offset in bytes
     of the base class must be passed in, since it is easier for the front end
-    to calculate that than the MLIR passes. The operation contains a flag for
+    to calculate that than the CIR passes. The operation contains a flag for
     whether or not the operand may be nullptr. That depends on the context and
     cannot be known by the operation, and that information affects how the
     operation is lowered.
@@ -8841,8 +8675,7 @@ def CIR_AssumeOp : CIR_Op<"assume"> {
     that the predicate is always true.
 
     An optional operand bundle carries additional assumption metadata,
-    mirroring MLIR LLVM dialect's `llvm.assume` operand bundles
-    (`mlir/include/mlir/Dialect/LLVMIR/LLVMIntrinsicOps.td`).  The bundle
+    like the operand bundles of the `llvm.assume` intrinsic. The bundle
     kind is a `AssumeBundleKind` enum; bundle operands follow the kind
     keyword in the assembly form.  For example,
     `__builtin_assume_dereferenceable(p, n)` lowers to
@@ -9164,12 +8997,6 @@ class CIR_UnaryFPToFPBuiltinOp<string mnemonic, string llvmOpName>
   let results = (outs CIR_AnyFloatOrVecOfFloatType:$result);
 
   let assemblyFormat = "$src `:` type($src) (`fenv` `` $fenv^)? attr-dict";
-
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$src), [{
-      build($_builder, $_state, src, cir::FenvAttr{});
-    }]>
-  ];
 
   let llvmOp = llvmOpName;
   let constrainedLLVMIntrinsic = mnemonic;
@@ -9501,12 +9328,6 @@ class CIR_UnaryFPToIntBuiltinOp<string mnemonic, string llvmOpName>
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Type":$result, "mlir::Value":$src), [{
-      build($_builder, $_state, result, src, cir::FenvAttr{});
-    }]>
-  ];
-
   let llvmOp = llvmOpName;
   let constrainedLLVMIntrinsic = mnemonic;
 }
@@ -9565,12 +9386,6 @@ class CIR_BinaryFPToFPBuiltinOp<string mnemonic, string llvmOpName>
     $lhs `,` $rhs `:` qualified(type($lhs))
     (`fenv` `` $fenv^)? attr-dict
   }];
-
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$lhs, "mlir::Value":$rhs), [{
-      build($_builder, $_state, lhs, rhs, cir::FenvAttr{});
-    }]>
-  ];
 
   let llvmOp = llvmOpName;
 }
@@ -9683,12 +9498,6 @@ def CIR_LdexpOp : CIR_FenvOp<"ldexp", [AllTypesMatch<["src", "result"]>]> {
     (`fenv` `` $fenv^)? attr-dict
   }];
 
-  let builders = [
-    OpBuilder<(ins "mlir::Value":$src, "mlir::Value":$exp), [{
-      build($_builder, $_state, src, exp, cir::FenvAttr{});
-    }]>
-  ];
-
   let hasVerifier = 1;
 
   let llvmOp = "LoadExpOp";
@@ -9754,14 +9563,6 @@ class CIR_TernaryFPToFPBuiltinOp<string mnemonic, string llvmOpName>
   let assemblyFormat = [{
     $a `,` $b `,` $c `:` type($a) (`fenv` `` $fenv^)? prop-dict attr-dict
   }];
-
-  let builders = [
-    OpBuilder<(ins "mlir::Type":$result, "mlir::Value":$a, "mlir::Value":$b,
-                   "mlir::Value":$c), [{
-      build($_builder, $_state, result, a, b, c, cir::FenvAttr{},
-            cir::FastMathFlagsAttr{});
-    }]>
-  ];
 
   let llvmOp = llvmOpName;
   let constrainedLLVMIntrinsic = mnemonic;
@@ -9975,8 +9776,8 @@ class CIR_ThrowOpBase<string mnemonic, list<Trait> traits = []>
     : CIR_Op<mnemonic, traits> {
   let arguments = (ins
     Optional<CIR_PointerType>:$exception_ptr,
-    OptionalAttr<FlatSymbolRefAttr>:$type_info,
-    OptionalAttr<FlatSymbolRefAttr>:$dtor
+    OptionalAttr<SymbolRefAttr>:$type_info,
+    OptionalAttr<SymbolRefAttr>:$dtor
   );
 
   let extraClassDeclaration = [{
@@ -10218,10 +10019,10 @@ def CIR_TryOp : CIR_RegionBranchOpBase<"try", [
 
   let builders = [
     OpBuilder<(ins
-      "llvm::function_ref<void(mlir::OpBuilder &, "
-        "mlir::Location)>":$tryBuilder,
-      "llvm::function_ref<void(mlir::OpBuilder &, mlir::Location, "
-        "mlir::OperationState &)>":$handlersBuilder),
+      "llvm::function_ref<void(cir::OpBuilder &, "
+        "cir::Location)>":$tryBuilder,
+      "llvm::function_ref<void(cir::OpBuilder &, cir::Location, "
+        "cir::OperationState &)>":$handlersBuilder),
     [{
       assert(tryBuilder && "expected builder callback for 'cir.try' body");
       assert(handlersBuilder
@@ -10230,7 +10031,7 @@ def CIR_TryOp : CIR_RegionBranchOpBase<"try", [
       OpBuilder::InsertionGuard guard($_builder);
 
       // Try body region
-      mlir::Region *tryBodyRegion = $_state.addRegion();
+      cir::Region *tryBodyRegion = $_state.addRegion();
 
       // Create try body region and set insertion point
       $_builder.createBlock(tryBodyRegion);
@@ -10348,7 +10149,7 @@ def CIR_EhTypeIdOp : CIR_Op<"eh.typeid",
     ```
   }];
 
-  let arguments = (ins FlatSymbolRefAttr:$type_sym);
+  let arguments = (ins SymbolRefAttr:$type_sym);
   let results = (outs CIR_UInt32:$type_id);
   let assemblyFormat = [{
     $type_sym attr-dict
@@ -10924,7 +10725,7 @@ def CIR_ConstructCatchParamOp : CIR_Op<"construct_catch_param", [
       CIR_EhTokenType:$eh_token,
       CIR_PointerType:$param_addr,
       CIR_InitCatchKindAttr:$kind,
-      OptionalAttr<FlatSymbolRefAttr>:$copy_fn
+      OptionalAttr<SymbolRefAttr>:$copy_fn
   );
 
   let assemblyFormat = [{
@@ -10984,7 +10785,7 @@ def CIR_AtomicFetchKindAttr
 def CIR_AtomicFetchOp : CIR_Op<"atomic.fetch", [
   AllTypesMatch<["result", "val"]>,
   TypesMatchWith<"type of 'val' must match the pointee type of 'ptr'",
-    "ptr", "val", "mlir::cast<cir::PointerType>($_self).getPointee()">
+    "ptr", "val", "cir::cast<cir::PointerType>($_self).getPointee()">
 ]> {
   let summary = "Atomic fetch-and-update operation";
   let description = [{
@@ -11052,13 +10853,13 @@ def CIR_AtomicFetchOp : CIR_Op<"atomic.fetch", [
   let hasVerifier = 1;
 
   let extraLLVMLoweringPatternDecl = [{
-    mlir::Value buildPostOp(cir::AtomicFetchOp op, OpAdaptor adaptor,
-                            mlir::ConversionPatternRewriter &rewriter,
-                            mlir::Value rmwVal, bool isInt) const;
+    cir::Value buildPostOp(cir::AtomicFetchOp op, OpAdaptor adaptor,
+                            cir::ConversionPatternRewriter &rewriter,
+                            cir::Value rmwVal, bool isInt) const;
 
-    mlir::Value buildMinMaxPostOp(cir::AtomicFetchOp op, OpAdaptor adaptor,
-                                  mlir::ConversionPatternRewriter &rewriter,
-                                  mlir::Value rmwVal, bool isInt,
+    cir::Value buildMinMaxPostOp(cir::AtomicFetchOp op, OpAdaptor adaptor,
+                                  cir::ConversionPatternRewriter &rewriter,
+                                  cir::Value rmwVal, bool isInt,
                                   bool isSigned) const;
   }];
 }
@@ -11066,7 +10867,7 @@ def CIR_AtomicFetchOp : CIR_Op<"atomic.fetch", [
 def CIR_AtomicXchgOp : CIR_Op<"atomic.xchg", [
   AllTypesMatch<["result", "val"]>,
   TypesMatchWith<"type of 'val' must match the pointee type of 'ptr'",
-    "ptr", "val", "mlir::cast<cir::PointerType>($_self).getPointee()">
+    "ptr", "val", "cir::cast<cir::PointerType>($_self).getPointee()">
 ]> {
   let summary = "Atomic exchange";
   let description = [{
@@ -11108,9 +10909,9 @@ def CIR_AtomicXchgOp : CIR_Op<"atomic.xchg", [
 def CIR_AtomicCmpXchgOp : CIR_Op<"atomic.cmpxchg", [
   AllTypesMatch<["old", "expected", "desired"]>,
   TypesMatchWith<"type of 'expected' must match the pointee type of 'ptr'",
-    "ptr", "expected", "mlir::cast<cir::PointerType>($_self).getPointee()">,
+    "ptr", "expected", "cir::cast<cir::PointerType>($_self).getPointee()">,
   TypesMatchWith<"type of 'desired' must match the pointee type of 'ptr'",
-    "ptr", "desired", "mlir::cast<cir::PointerType>($_self).getPointee()">
+    "ptr", "desired", "cir::cast<cir::PointerType>($_self).getPointee()">
 ]> {
   let summary = "Atomic compare and exchange";
   let description = [{
@@ -11255,15 +11056,19 @@ def CIR_AtomicFenceOp : CIR_Op<"atomic.fence"> {
       cir.atomic.fence syncscope(system) seq_cst
       cir.atomic.fence syncscope(single_thread) seq_cst
     ```
+
+    `synchronize_as` limits an AMDGPU fence to the named address spaces.
   }];
 
   let arguments = (ins
     Arg<CIR_MemOrderAttr, "memory order">:$ordering,
-    OptionalAttr<CIR_SyncScopeKindAttr>:$syncscope
+    OptionalAttr<CIR_SyncScopeKindAttr>:$syncscope,
+    OptionalAttr<TypedArrayAttrBase<StrAttr, "string array attribute">>:$synchronize_as
   );
 
   let assemblyFormat = [{
-    (`syncscope` `(` enum($syncscope)^ `)`)? enum($ordering) attr-dict
+    (`syncscope` `(` enum($syncscope)^ `)`)? enum($ordering)
+    (`synchronize_as` $synchronize_as^)? attr-dict
   }];
 }
 

@@ -1,3 +1,4 @@
+// REQUIRES: cir-gpu
 // RUN: cir-opt %s --cir-to-llvm | FileCheck %s
 
 // gpu.func kernels outlined from CIR carry CIR types in their signature. The

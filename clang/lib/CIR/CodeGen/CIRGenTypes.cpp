@@ -4,7 +4,7 @@
 #include "CIRGenCall.h"
 #include "CIRGenFunctionInfo.h"
 #include "CIRGenModule.h"
-#include "mlir/IR/BuiltinTypes.h"
+#include "clang/CIR/IR/Attrs.h"
 
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/GlobalDecl.h"
@@ -29,14 +29,14 @@ CIRGenTypes::~CIRGenTypes() {
     delete &*i++;
 }
 
-mlir::MLIRContext &CIRGenTypes::getMLIRContext() const {
+cir::Context &CIRGenTypes::getCIRContext() const {
   return *builder.getContext();
 }
 
-/// Return true if the specified type in a function parameter or result position
-/// can be converted to a CIR type at this point. This boils down to being
-/// whether it is complete, as well as whether we've temporarily deferred
-/// expanding the type because we're in a recursive context.
+// Return true if the specified type in a function parameter or result position
+// can be converted to a CIR type at this point. This boils down to being
+// whether it is complete, as well as whether we've temporarily deferred
+// expanding the type because we're in a recursive context.
 bool CIRGenTypes::isFuncParamTypeConvertible(clang::QualType type) {
   // Some ABIs cannot have their member pointers represented in LLVM IR unless
   // certain circumstances have been reached, but in CIR we represent member
@@ -49,15 +49,15 @@ bool CIRGenTypes::isFuncParamTypeConvertible(clang::QualType type) {
   if (!tagType)
     return true;
 
-  // Function types involving incomplete class types are problematic in MLIR.
+  // Function types involving incomplete class types are converted later.
   return !tagType->isIncompleteType();
 }
 
-/// Code to verify a given function type is complete, i.e. the return type and
-/// all of the parameter types are complete. Also check to see if we are in a
-/// RS_StructPointer context, and if so whether any struct types have been
-/// pended. If so, we don't want to ask the ABI lowering code to handle a type
-/// that cannot be converted to a CIR type.
+// Code to verify a given function type is complete, i.e. the return type and
+// all of the parameter types are complete. Also check to see if we are in a
+// RS_StructPointer context, and if so whether any struct types have been
+// pended. If so, we don't want to ask the ABI lowering code to handle a type
+// that cannot be converted to a CIR type.
 bool CIRGenTypes::isFuncTypeConvertible(const FunctionType *ft) {
   if (!isFuncParamTypeConvertible(ft->getReturnType()))
     return false;
@@ -70,7 +70,7 @@ bool CIRGenTypes::isFuncTypeConvertible(const FunctionType *ft) {
   return true;
 }
 
-mlir::Type CIRGenTypes::convertFunctionTypeInternal(QualType qft) {
+cir::Type CIRGenTypes::convertFunctionTypeInternal(QualType qft) {
   assert(qft.isCanonical());
   const FunctionType *ft = cast<FunctionType>(qft.getTypePtr());
 
@@ -92,7 +92,7 @@ mlir::Type CIRGenTypes::convertFunctionTypeInternal(QualType qft) {
         CanQual<FunctionNoProtoType>::CreateUnsafe(QualType(fnpt, 0)));
   }
 
-  mlir::Type resultType = getFunctionType(*fi);
+  cir::Type resultType = getFunctionType(*fi);
 
   return resultType;
 }
@@ -128,7 +128,7 @@ std::string CIRGenTypes::getRecordTypeName(const clang::RecordDecl *recordDecl,
   return builder.getUniqueRecordName(std::string(typeName));
 }
 
-/// Return true if the specified type is already completely laid out.
+// Return true if the specified type is already completely laid out.
 bool CIRGenTypes::isRecordLayoutComplete(const Type *ty) const {
   const auto it = recordDeclTypes.find(ty);
   return it != recordDeclTypes.end() && it->second.isComplete();
@@ -140,9 +140,9 @@ static bool
 isSafeToConvert(QualType qt, CIRGenTypes &cgt,
                 llvm::SmallPtrSetImpl<const RecordDecl *> &alreadyChecked);
 
-/// Return true if it is safe to convert the specified record decl to CIR and
-/// lay it out, false if doing so would cause us to get into a recursive
-/// compilation mess.
+// Return true if it is safe to convert the specified record decl to CIR and
+// lay it out, false if doing so would cause us to get into a recursive
+// compilation mess.
 static bool
 isSafeToConvert(const RecordDecl *rd, CIRGenTypes &cgt,
                 llvm::SmallPtrSetImpl<const RecordDecl *> &alreadyChecked) {
@@ -197,8 +197,8 @@ isSafeToConvert(const RecordDecl *rd, CIRGenTypes &cgt,
   return true;
 }
 
-/// Return true if it is safe to convert this field type, which requires the
-/// record elements contained by-value to all be recursively safe to convert.
+// Return true if it is safe to convert this field type, which requires the
+// record elements contained by-value to all be recursively safe to convert.
 static bool
 isSafeToConvert(QualType qt, CIRGenTypes &cgt,
                 llvm::SmallPtrSetImpl<const RecordDecl *> &alreadyChecked) {
@@ -241,8 +241,8 @@ bool CIRGenModule::isPaddedAtomicType(const AtomicType *type) {
          astContext.getTypeSize(type->getValueType());
 }
 
-/// Lay out a tagged decl type like struct or union.
-mlir::Type CIRGenTypes::convertRecordDeclType(const clang::RecordDecl *rd) {
+// Lay out a tagged decl type like struct or union.
+cir::Type CIRGenTypes::convertRecordDeclType(const clang::RecordDecl *rd) {
   // TagDecl's are not necessarily unique, instead use the (clang) type
   // connected to the decl.
   const Type *key = astContext.getCanonicalTagType(rd).getTypePtr();
@@ -320,17 +320,17 @@ static cir::VectorAbiKind getCIRVectorAbiKind(clang::VectorKind kind) {
   }
 }
 
-mlir::Type CIRGenTypes::convertType(QualType type) {
+cir::Type CIRGenTypes::convertType(QualType type) {
   type = astContext.getCanonicalType(type);
   const Type *ty = type.getTypePtr();
 
   if (astContext.getLangOpts().CUDAIsDevice) {
     if (type->isCUDADeviceBuiltinSurfaceType()) {
-      if (mlir::Type ty =
+      if (cir::Type ty =
               cgm.getTargetCIRGenInfo().getCUDADeviceBuiltinSurfaceDeviceType())
         return ty;
     } else if (type->isCUDADeviceBuiltinTextureType()) {
-      if (mlir::Type ty =
+      if (cir::Type ty =
               cgm.getTargetCIRGenInfo().getCUDADeviceBuiltinTextureDeviceType())
         return ty;
 
@@ -350,7 +350,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
   // For types that haven't been implemented yet or are otherwise unsupported,
   // report an error and return 'int'.
 
-  mlir::Type resultType = nullptr;
+  cir::Type resultType = nullptr;
   switch (ty->getTypeClass()) {
   case Type::Record:
     llvm_unreachable("Should have been handled above");
@@ -364,7 +364,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
 
     // bool
     case BuiltinType::Bool:
-      resultType = cir::BoolType::get(&getMLIRContext());
+      resultType = cir::BoolType::get(&getCIRContext());
       break;
 
     // Signed integral types.
@@ -390,7 +390,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
     case BuiltinType::SatShortAccum:
     case BuiltinType::SatShortFract:
       resultType =
-          cir::IntType::get(&getMLIRContext(), astContext.getTypeSize(ty),
+          cir::IntType::get(&getCIRContext(), astContext.getTypeSize(ty),
                             /*isSigned=*/true);
       break;
 
@@ -405,7 +405,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
             astContext.getBuiltinVectorTypeInfo(cast<BuiltinType>(ty));
         // A predicate holds one bit per lane.
         bool isPredicate = info.ElementType->isBooleanType();
-        mlir::Type eltTy =
+        cir::Type eltTy =
             isPredicate ? builder.getUIntNTy(1) : convertType(info.ElementType);
         auto vecTy =
             cir::VectorType::get(eltTy, info.EC,
@@ -419,7 +419,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
       }
 
     case BuiltinType::SveCount:
-      resultType = cir::SveCountType::get(&getMLIRContext());
+      resultType = cir::SveCountType::get(&getCIRContext());
       break;
 
     // Unsigned integral types.
@@ -448,7 +448,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
     case BuiltinType::SatUShortAccum:
     case BuiltinType::SatUShortFract:
       resultType =
-          cir::IntType::get(&getMLIRContext(), astContext.getTypeSize(ty),
+          cir::IntType::get(&getCIRContext(), astContext.getTypeSize(ty),
                             /*isSigned=*/false);
       break;
 
@@ -503,8 +503,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
       resultType = cir::VectorType::getFixed(builder.getSInt32Ty(), 8);        \
     } else {                                                                   \
       resultType = builder.getPointerTo(                                       \
-          cgm.voidTy,                                                          \
-          cir::TargetAddressSpaceAttr::get(&getMLIRContext(), AS));            \
+          cgm.voidTy, cir::TargetAddressSpaceAttr::get(&getCIRContext(), AS)); \
     }                                                                          \
     break;                                                                     \
   }
@@ -526,7 +525,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
 
   case Type::Complex: {
     const auto *ct = cast<clang::ComplexType>(ty);
-    mlir::Type elementTy = convertType(ct->getElementType());
+    cir::Type elementTy = convertType(ct->getElementType());
     resultType = cir::ComplexType::get(elementTy);
     break;
   }
@@ -545,7 +544,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
   case Type::Pointer: {
     const PointerType *ptrTy = cast<PointerType>(ty);
     QualType elemTy = ptrTy->getPointeeType();
-    mlir::Type pointeeType = convertType(elemTy);
+    cir::Type pointeeType = convertType(elemTy);
 
     resultType =
         builder.getPointerTo(pointeeType, getPointerAddressSpace(elemTy));
@@ -574,7 +573,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
     // we don't have to worry about these reaching here.
     assert(arrTy->getIndexTypeCVRQualifiers() == 0 &&
            "Parameter types cannot make it here");
-    mlir::Type elemTy = convertTypeForMem(arrTy->getElementType());
+    cir::Type elemTy = convertTypeForMem(arrTy->getElementType());
     // int X[] -> [0 x int], unless the element type is not sized.  If it is
     // unsized (e.g. an incomplete record) just use [0 x i8].
     if (!cir::isSized(elemTy)) {
@@ -587,7 +586,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
 
   case Type::ConstantArray: {
     const ConstantArrayType *arrTy = cast<ConstantArrayType>(ty);
-    mlir::Type elemTy = convertTypeForMem(arrTy->getElementType());
+    cir::Type elemTy = convertTypeForMem(arrTy->getElementType());
     // In classic codegen, arrays of unsized types which it assumes are "arrays
     // of undefined struct type" are lowered to arrays of i8 "just to have a
     // concrete type", but in CIR, we can get here with abstract types like
@@ -600,7 +599,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
   case Type::ExtVector:
   case Type::Vector: {
     const VectorType *vec = cast<VectorType>(ty);
-    const mlir::Type elemTy = convertType(vec->getElementType());
+    const cir::Type elemTy = convertType(vec->getElementType());
     resultType =
         cir::VectorType::getFixed(elemTy, vec->getNumElements(),
                                   getCIRVectorAbiKind(vec->getVectorKind()));
@@ -609,7 +608,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
 
   case Type::ConstantMatrix: {
     const ConstantMatrixType *mt = cast<ConstantMatrixType>(ty);
-    const mlir::Type elemTy = convertType(mt->getElementType());
+    const cir::Type elemTy = convertType(mt->getElementType());
     resultType =
         cir::MatrixType::get(elemTy, mt->getNumRows(), mt->getNumColumns());
     break;
@@ -630,10 +629,10 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
     const auto *mpt = cast<MemberPointerType>(ty);
 
     NestedNameSpecifier mptNNS = mpt->getQualifier();
-    auto clsTy = mlir::cast<cir::RecordType>(
+    auto clsTy = cir::cast<cir::RecordType>(
         convertType(QualType(mptNNS.getAsType(), 0)));
     if (mpt->isMemberDataPointer()) {
-      mlir::Type memberTy = convertType(mpt->getPointeeType());
+      cir::Type memberTy = convertType(mpt->getPointeeType());
       resultType = cir::DataMemberType::get(memberTy, clsTy);
     } else {
       auto memberFuncTy = getFunctionType(cgm.getTypes().arrangeCXXMethodType(
@@ -656,7 +655,7 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
     assert(numBits <= cir::IntType::maxBitwidth() &&
            "_BitInt width exceeds CIR IntType maximum");
     resultType =
-        cir::IntType::get(&getMLIRContext(), numBits, bitIntTy->isSigned(),
+        cir::IntType::get(&getCIRContext(), numBits, bitIntTy->isSigned(),
                           /*isBitInt=*/true);
     break;
   }
@@ -672,11 +671,11 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
       assert(valueSize < atomicSize);
       auto paddingArray =
           cir::ArrayType::get(cgm.sInt8Ty, (atomicSize - valueSize) / 8);
-      mlir::Type elements[] = {resultType, paddingArray};
+      cir::Type elements[] = {resultType, paddingArray};
       cir::RecordMemberKind kinds[] = {cir::RecordMemberKind::Data,
                                        cir::RecordMemberKind::Pad};
       resultType =
-          cir::StructType::get(&getMLIRContext(), /*members=*/elements,
+          cir::StructType::get(&getCIRContext(), /*members=*/elements,
                                /*packed=*/false, /*is_class=*/false, kinds);
     }
 
@@ -696,15 +695,15 @@ mlir::Type CIRGenTypes::convertType(QualType type) {
   return resultType;
 }
 
-mlir::Type CIRGenTypes::convertTypeForMem(clang::QualType qualType,
-                                          bool forBitField) {
+cir::Type CIRGenTypes::convertTypeForMem(clang::QualType qualType,
+                                         bool forBitField) {
   if (astContext.getLangOpts().HLSL && qualType->isConstantMatrixType()) {
     if (isMatrixRowMajor(astContext.getLangOpts(), qualType)) {
       cgm.errorNYI("convertTypeForMem: HLSL & Matrix row major");
     }
   }
 
-  mlir::Type convertedType = convertType(qualType);
+  cir::Type convertedType = convertType(qualType);
 
   assert(!forBitField && "Bit fields NYI");
 
@@ -716,7 +715,7 @@ mlir::Type CIRGenTypes::convertTypeForMem(clang::QualType qualType,
   return convertedType;
 }
 
-/// Return record layout info for the given record decl.
+// Return record layout info for the given record decl.
 const CIRGenRecordLayout &
 CIRGenTypes::getCIRGenRecordLayout(const RecordDecl *rd) {
   const auto *key = astContext.getCanonicalTagType(rd).getTypePtr();
@@ -798,8 +797,8 @@ CIRGenTypes::clangCallConvToCIRCallConv(clang::CallingConv cc) {
   }
 }
 
-/// Whether a by-value ABI type is `_Atomic` or contains an `_Atomic` member.
-/// Pointers and references are not walked: `_Atomic(T)*` is just a pointer.
+// Whether a by-value ABI type is `_Atomic` or contains an `_Atomic` member.
+// Pointers and references are not walked: `_Atomic(T)*` is just a pointer.
 static bool typeContainsAtomicForABI(QualType ty, ASTContext &ctx) {
   ty = ty.getCanonicalType().getUnqualifiedType();
   if (ty->isAtomicType())
@@ -927,11 +926,11 @@ void CIRGenTypes::updateCompletedType(const TagDecl *td) {
   assert(!cir::MissingFeatures::generateDebugInfo());
 }
 
-mlir::ptr::MemorySpaceAttrInterface
+cir::ptr::MemorySpaceAttrInterface
 CIRGenTypes::getPointerAddressSpace(clang::QualType pointeeTy) const {
   // An explicit source address space is carried directly.
   if (pointeeTy.getAddressSpace() != LangAS::Default)
-    return cir::toCIRAddressSpaceAttr(getMLIRContext(),
+    return cir::toCIRAddressSpaceAttr(getCIRContext(),
                                       pointeeTy.getAddressSpace());
 
   // Resolve a default-address-space pointee through getTargetAddressSpace, as
@@ -941,7 +940,7 @@ CIRGenTypes::getPointerAddressSpace(clang::QualType pointeeTy) const {
   unsigned targetAS = getTargetAddressSpace(pointeeTy);
   if (targetAS == 0)
     return {};
-  return cir::TargetAddressSpaceAttr::get(&getMLIRContext(), targetAS);
+  return cir::TargetAddressSpaceAttr::get(&getCIRContext(), targetAS);
 }
 
 unsigned CIRGenTypes::getTargetAddressSpace(QualType ty) const {

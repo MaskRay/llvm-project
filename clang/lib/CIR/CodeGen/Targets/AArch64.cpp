@@ -33,9 +33,9 @@ public:
   AArch64TargetCIRGenInfo(CIRGenTypes &cgt)
       : TargetCIRGenInfo(std::make_unique<AArch64ABIInfo>(cgt)) {}
 
-  void setTargetAttributes(const Decl *d, mlir::Operation *gv,
+  void setTargetAttributes(const Decl *d, cir::Operation *gv,
                            CIRGenModule &cgm) const override {
-    auto fn = mlir::dyn_cast<cir::FuncOp>(gv);
+    auto fn = cir::dyn_cast<cir::FuncOp>(gv);
     if (!fn)
       return;
     assert(!cir::MissingFeatures::branchProtection());
@@ -43,7 +43,7 @@ public:
   }
 
   bool isScalarizableAsmOperand(CIRGenFunction &cgf,
-                                mlir::Type ty) const override {
+                                cir::Type ty) const override {
     if (cgf.getTarget().hasFeature("ls64")) {
       cgf.cgm.errorNYI("AArch64 LS64 scalarizable asm operand");
       return true;

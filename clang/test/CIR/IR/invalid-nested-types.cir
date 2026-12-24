@@ -10,7 +10,7 @@ module {}
 // -----
 
 // expected-error @below {{failed to verify 'elementType': any CIR type except void}}
-!arr = !cir.array<f32 x 4>
+!arr = !cir.array<i32 x 4>
 
 module {}
 

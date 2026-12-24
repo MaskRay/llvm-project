@@ -87,9 +87,19 @@ cir.func @f13() {
 
 cir.func private @f14()
 cir.func @f15() {
-  %0 = cir.const #cir.int<1> : !s32i
+  // expected-error@+1 {{expected '->'}}
   cir.call @f14() : () { inline_kind = 1 } () -> ()
-  cir.call @f14() : () { inline_kind = 6 } () -> ()
+  cir.return
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+cir.func private @f14()
+cir.func @f15() {
+  // expected-error@+1 {{invalid value of attribute 'inline_kind': 6 : i64}}
+  cir.call @f14() {inline_kind = 6} : () -> ()
   cir.return
 }
 

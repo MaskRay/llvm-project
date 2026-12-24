@@ -35,10 +35,11 @@ struct MemberCallInfo {
 };
 } // namespace
 
-static MemberCallInfo commonBuildCXXMemberOrOperatorCall(
-    CIRGenFunction &cgf, const CXXMethodDecl *md, mlir::Value thisPtr,
-    mlir::Value implicitParam, QualType implicitParamTy, const CallExpr *ce,
-    CallArgList &args, CallArgList *rtlArgs) {
+static MemberCallInfo
+commonBuildCXXMemberOrOperatorCall(CIRGenFunction &cgf, const CXXMethodDecl *md,
+                                   cir::Value thisPtr, cir::Value implicitParam,
+                                   QualType implicitParamTy, const CallExpr *ce,
+                                   CallArgList &args, CallArgList *rtlArgs) {
   assert(ce == nullptr || isa<CXXMemberCallExpr>(ce) ||
          isa<CXXOperatorCallExpr>(ce));
   assert(md->isInstance() &&
@@ -101,12 +102,12 @@ CIRGenFunction::emitCXXMemberPointerCallExpr(const CXXMemberCallExpr *ce,
   assert(!cir::MissingFeatures::emitTypeCheck());
 
   // Get the member function pointer.
-  mlir::Value memFnPtr = emitScalarExpr(memFnExpr);
+  cir::Value memFnPtr = emitScalarExpr(memFnExpr);
 
   // Resolve the member function pointer to the actual callee and adjust the
   // "this" pointer for call.
-  mlir::Location loc = getLoc(ce->getExprLoc());
-  auto [/*mlir::Value*/ calleePtr, /*mlir::Value*/ adjustedThis] =
+  cir::Location loc = getLoc(ce->getExprLoc());
+  auto [/*cir::Value*/ calleePtr, /*cir::Value*/ adjustedThis] =
       builder.createGetMethod(loc, memFnPtr, thisAddr.getPointer());
   decorateOperationWithTBAA(calleePtr.getDefiningOp<cir::GetMethodOp>(),
                             cgm.getTBAAVTablePtrAccessInfo());
@@ -316,7 +317,7 @@ RValue CIRGenFunction::emitCUDAKernelCallExpr(const CUDAKernelCallExpr *expr,
 
 RValue CIRGenFunction::emitCXXMemberOrOperatorCall(
     const CXXMethodDecl *md, const CIRGenCallee &callee,
-    ReturnValueSlot returnValue, mlir::Value thisPtr, mlir::Value implicitParam,
+    ReturnValueSlot returnValue, cir::Value thisPtr, cir::Value implicitParam,
     QualType implicitParamTy, const CallExpr *ce, CallArgList *rtlArgs) {
   const auto *fpt = md->getType()->castAs<FunctionProtoType>();
   CallArgList args;
@@ -351,7 +352,7 @@ static void emitNullBaseClassInitialization(CIRGenFunction &cgf,
 
   // emitNullConstantForBase takes care of cases even when we have
   // member-pointers, so no special handling is required here.
-  mlir::TypedAttr nullConstantForBase = cgf.cgm.emitNullConstantForBase(base);
+  cir::TypedAttr nullConstantForBase = cgf.cgm.emitNullConstantForBase(base);
 
   // TODO(cir): When the MS CXXABI is supported, we will need to iterate over
   // `stores` and create a separate store for each one. For now, we know that
@@ -361,7 +362,7 @@ static void emitNullBaseClassInitialization(CIRGenFunction &cgf,
   assert(stores[0].first == CharUnits::Zero() &&
          "Expected store to begin at offset zero");
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(base->getBeginLoc());
+  cir::Location loc = cgf.getLoc(base->getBeginLoc());
   destPtr = destPtr.withElementType(builder, nullConstantForBase.getType());
   builder.createStore(loc, builder.getConstant(loc, nullConstantForBase),
                       destPtr);
@@ -453,12 +454,12 @@ static CharUnits calculateCookiePadding(CIRGenFunction &cgf,
   return cgf.cgm.getCXXABI().getArrayCookieSize(e);
 }
 
-static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
-                                       unsigned minElements,
-                                       mlir::Value &numElements,
-                                       mlir::Value &sizeWithoutCookie) {
+static cir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
+                                      unsigned minElements,
+                                      cir::Value &numElements,
+                                      cir::Value &sizeWithoutCookie) {
   QualType type = e->getAllocatedType();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   if (!e->isArray()) {
     CharUnits typeSize = cgf.getContext().getTypeSizeInChars(type);
@@ -497,18 +498,18 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
                          calculateCookiePadding(cgf, e).getQuantity());
 
   // This will be a size_t.
-  mlir::Value size;
+  cir::Value size;
 
   // Emit the array size expression.
   // We multiply the size of all dimensions for NumElements.
   // e.g for 'int[2][3]', ElemType is 'int' and NumElements is 6.
   const Expr *arraySize = *e->getArraySize();
-  mlir::Attribute constNumElements =
+  cir::Attribute constNumElements =
       ConstantEmitter(cgf.cgm, &cgf)
           .tryEmitAbstract(arraySize, arraySize->getType());
   if (constNumElements) {
     // Get an APInt from the constant
-    auto numEltsAttr = mlir::cast<cir::IntAttr>(constNumElements);
+    auto numEltsAttr = cir::cast<cir::IntAttr>(constNumElements);
     const llvm::APInt &count = numEltsAttr.getValue();
 
     [[maybe_unused]] unsigned numElementsWidth = count.getBitWidth();
@@ -565,7 +566,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
   } else {
     // Create a value for the variable number of elements
     numElements = cgf.emitScalarExpr(*e->getArraySize());
-    auto numElementsType = mlir::cast<cir::IntType>(numElements.getType());
+    auto numElementsType = cir::cast<cir::IntType>(numElements.getType());
     unsigned numElementsWidth = numElementsType.getWidth();
 
     // The number of elements can have an arbitrary integer type;
@@ -590,7 +591,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
     //      size := sizeWithoutCookie + cookieSize
     //    and check whether it overflows.
 
-    mlir::Value hasOverflow;
+    cir::Value hasOverflow;
 
     // If numElementsWidth > sizeWidth, then one way or another, we're
     // going to have to do a comparison for (2), and this happens to
@@ -600,17 +601,17 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
           llvm::APInt::getOneBitSet(numElementsWidth, sizeWidth);
 
       // Use an unsigned comparison regardless of the sign of numElements.
-      mlir::Value unsignedNumElements = numElements;
+      cir::Value unsignedNumElements = numElements;
       if (isSigned)
         unsignedNumElements = cgf.getBuilder().createIntCast(
             numElements, cgf.getBuilder().getUIntNTy(numElementsWidth));
 
-      mlir::Value thresholdV =
+      cir::Value thresholdV =
           cgf.getBuilder().getConstInt(loc, threshold, /*isUnsigned=*/true);
       hasOverflow = cgf.getBuilder().createCompare(
           loc, cir::CmpOpKind::ge, unsignedNumElements, thresholdV);
       numElements = cgf.getBuilder().createIntCast(
-          unsignedNumElements, mlir::cast<cir::IntType>(cgf.sizeTy));
+          unsignedNumElements, cir::cast<cir::IntType>(cgf.sizeTy));
 
       // Otherwise, if we're signed, we want to sext up to size_t.
     } else if (isSigned) {
@@ -630,12 +631,12 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
                                          minElements));
 
       numElements = cgf.getBuilder().createIntCast(
-          numElements, mlir::cast<cir::IntType>(cgf.sizeTy));
+          numElements, cir::cast<cir::IntType>(cgf.sizeTy));
 
       // Otherwise, zext up to size_t if necessary.
     } else if (numElementsWidth < sizeWidth) {
       numElements = cgf.getBuilder().createIntCast(
-          numElements, mlir::cast<cir::IntType>(cgf.sizeTy));
+          numElements, cir::cast<cir::IntType>(cgf.sizeTy));
     }
 
     assert(numElements.getType() == cgf.sizeTy);
@@ -643,7 +644,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
     if (minElements) {
       // Don't allow allocation of fewer elements than we have initializers.
       if (!hasOverflow) {
-        mlir::Value minElementsV = cgf.getBuilder().getConstInt(
+        cir::Value minElementsV = cgf.getBuilder().getConstInt(
             loc, llvm::APInt(sizeWidth, minElements));
         hasOverflow = cgf.getBuilder().createCompare(loc, cir::CmpOpKind::lt,
                                                      numElements, minElementsV);
@@ -651,7 +652,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
         // The other existing overflow subsumes this check.
         // We do an unsigned comparison, since any signed value < -1 is
         // taken care of either above or below.
-        mlir::Value minElementsV = cgf.getBuilder().getConstInt(
+        cir::Value minElementsV = cgf.getBuilder().getConstInt(
             loc, llvm::APInt(sizeWidth, minElements));
         hasOverflow = cgf.getBuilder().createOr(
             loc, hasOverflow,
@@ -670,9 +671,9 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
     // can be ignored because the result shouldn't be used if
     // allocation fails.
     if (typeSizeMultiplier != 1) {
-      mlir::Value tsmV = cgf.getBuilder().getConstInt(loc, typeSizeMultiplier);
+      cir::Value tsmV = cgf.getBuilder().getConstInt(loc, typeSizeMultiplier);
       auto mulOp = cir::MulOverflowOp::create(
-          cgf.getBuilder(), loc, mlir::cast<cir::IntType>(cgf.sizeTy), size,
+          cgf.getBuilder(), loc, cir::cast<cir::IntType>(cgf.sizeTy), size,
           tsmV);
 
       if (hasOverflow)
@@ -693,7 +694,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
 
           // Otherwise we need a separate multiply.
         } else {
-          mlir::Value asmV =
+          cir::Value asmV =
               cgf.getBuilder().getConstInt(loc, arraySizeMultiplier);
           numElements = cgf.getBuilder().createMul(loc, numElements, asmV);
         }
@@ -706,9 +707,9 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
     // Add in the cookie size if necessary.
     if (cookieSize != 0) {
       sizeWithoutCookie = size;
-      mlir::Value cookieSizeV = cgf.getBuilder().getConstInt(loc, cookieSize);
+      cir::Value cookieSizeV = cgf.getBuilder().getConstInt(loc, cookieSize);
       auto addOp = cir::AddOverflowOp::create(
-          cgf.getBuilder(), loc, mlir::cast<cir::IntType>(cgf.sizeTy), size,
+          cgf.getBuilder(), loc, cir::cast<cir::IntType>(cgf.sizeTy), size,
           cookieSizeV);
 
       if (hasOverflow)
@@ -724,7 +725,7 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
     // overwrite 'size' with an all-ones value, which should cause
     // operator new to throw.
     if (hasOverflow) {
-      mlir::Value allOnes =
+      cir::Value allOnes =
           cgf.getBuilder().getConstInt(loc, llvm::APInt::getAllOnes(sizeWidth));
       size = cgf.getBuilder().createSelect(loc, hasOverflow, allOnes, size);
     }
@@ -738,18 +739,18 @@ static mlir::Value emitCXXNewAllocSize(CIRGenFunction &cgf, const CXXNewExpr *e,
   return size;
 }
 
-/// Add to \p attrs the attributes of a call to \p calleeDecl, which \p
-/// calleePtr declares, that depend on it being a replaceable global allocation
-/// function.
+// Add to \p attrs the attributes of a call to \p calleeDecl, which \p
+// calleePtr declares, that depend on it being a replaceable global allocation
+// function.
 static void addReplaceableAllocationAttrs(CIRGenFunction &cgf,
                                           const FunctionDecl *calleeDecl,
                                           cir::FuncOp calleePtr,
-                                          mlir::NamedAttrList &attrs) {
-  /// C++1y [expr.new]p10:
-  ///   [In a new-expression,] an implementation is allowed to omit a call
-  ///   to a replaceable global allocation function.
-  ///
-  /// We model such elidable calls with the 'builtin' attribute.
+                                          cir::NamedAttrList &attrs) {
+  // C++1y [expr.new]p10:
+  //   [In a new-expression,] an implementation is allowed to omit a call
+  //   to a replaceable global allocation function.
+  //
+  // We model such elidable calls with the 'builtin' attribute.
   if (!calleeDecl->isReplaceableGlobalAllocationFunction() || !calleePtr)
     return;
 
@@ -761,15 +762,15 @@ static void addReplaceableAllocationAttrs(CIRGenFunction &cgf,
       calleeDecl->getDeclName().isAnyOperatorNew()) {
     // FIXME: inaccessiblemem could cause issues if LTO makes the
     // previously inaccessible memory accessible after linking.
-    attrs.set(cir::CIRDialect::getMemoryEffectsAttrName(),
+    attrs.set(cir::AttrName::MemoryEffects,
               cir::MemoryEffectsAttr::inaccessibleOrErrnoMemOnly(
-                  &cgf.getMLIRContext(), cir::ModRefInfo::ModRef,
+                  &cgf.getCIRContext(), cir::ModRefInfo::ModRef,
                   cir::ModRefInfo::Mod));
   }
 }
 
-/// Emit a call to an operator new or operator delete function, as implicitly
-/// created by new-expressions and delete-expressions.
+// Emit a call to an operator new or operator delete function, as implicitly
+// created by new-expressions and delete-expressions.
 static RValue emitNewDeleteCall(CIRGenFunction &cgf,
                                 const FunctionDecl *calleeDecl,
                                 const FunctionProtoType *calleeType,
@@ -782,23 +783,23 @@ static RValue emitNewDeleteCall(CIRGenFunction &cgf,
       cgf.cgm.getTypes().arrangeFreeFunctionCall(args, calleeType), callee,
       ReturnValueSlot(), args, /*isMustTail=*/false, &callOrTryCall);
 
-  mlir::NamedAttrList allocationAttrs;
+  cir::NamedAttrList allocationAttrs;
   addReplaceableAllocationAttrs(cgf, calleeDecl, calleePtr, allocationAttrs);
-  for (const mlir::NamedAttribute &attr : allocationAttrs)
+  for (const cir::NamedAttribute &attr : allocationAttrs)
     callOrTryCall->setAttr(attr.getName(), attr.getValue());
 
   return rv;
 }
 
-/// Emit the allocation of an array, which is a cir.new_array, as the call to
-/// the allocation function \p calleeDecl would be emitted by
-/// emitNewDeleteCall, with the same operands and attributes.
-static mlir::Value emitNewArrayAllocation(CIRGenFunction &cgf,
-                                          const FunctionDecl *calleeDecl,
-                                          const FunctionProtoType *calleeType,
-                                          const CallArgList &args) {
+// Emit the allocation of an array, which is a cir.new_array, as the call to
+// the allocation function \p calleeDecl would be emitted by
+// emitNewDeleteCall, with the same operands and attributes.
+static cir::Value emitNewArrayAllocation(CIRGenFunction &cgf,
+                                         const FunctionDecl *calleeDecl,
+                                         const FunctionProtoType *calleeType,
+                                         const CallArgList &args) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(*cgf.currSrcLoc);
+  cir::Location loc = cgf.getLoc(*cgf.currSrcLoc);
   cir::FuncOp calleePtr = cgf.cgm.getAddrOfFunction(calleeDecl);
   CIRGenCallee callee =
       CIRGenCallee::forDirect(calleePtr, GlobalDecl(calleeDecl));
@@ -855,9 +856,9 @@ template <typename Traits> struct PlacementArg {
   QualType argType;
 };
 
-/// A cleanup to call the given 'operator delete' function upon abnormal
-/// exit from a new expression. Templated on a traits type that deals with
-/// ensuring that the arguments dominate the cleanup if necessary.
+// A cleanup to call the given 'operator delete' function upon abnormal
+// exit from a new expression. Templated on a traits type that deals with
+// ensuring that the arguments dominate the cleanup if necessary.
 template <typename Traits>
 class CallDeleteDuringNew final
     : public EHScopeStack::Cleanup,
@@ -868,9 +869,9 @@ class CallDeleteDuringNew final
   friend TrailingObj;
   using TrailingObj::getTrailingObjects;
 
-  /// Type used to hold llvm::Value*s.
+  // Type used to hold llvm::Value*s.
   typedef typename Traits::ValueTy ValueTy;
-  /// Type used to hold RValues.
+  // Type used to hold RValues.
   typedef typename Traits::RValueTy RValueTy;
 
   unsigned numPlacementArgs : 30;
@@ -962,10 +963,10 @@ public:
 };
 } // namespace
 
-/// Enter a cleanup to call 'operator delete' if the initializer in a
-/// new-expression throws.
+// Enter a cleanup to call 'operator delete' if the initializer in a
+// new-expression throws.
 static void enterNewDeleteCleanup(CIRGenFunction &cgf, const CXXNewExpr *e,
-                                  Address newPtr, mlir::Value allocSize,
+                                  Address newPtr, cir::Value allocSize,
                                   CharUnits allocAlign,
                                   const CallArgList &newArgs) {
   unsigned numNonPlacementArgs = e->getNumImplicitArgs();
@@ -974,7 +975,7 @@ static void enterNewDeleteCleanup(CIRGenFunction &cgf, const CXXNewExpr *e,
   // dominate and we can do the easier (and more efficient) thing.
   if (!cgf.isInConditionalBranch()) {
     struct DirectCleanupTraits {
-      typedef mlir::Value ValueTy;
+      typedef cir::Value ValueTy;
       typedef RValue RValueTy;
       static RValue get(CIRGenFunction &, ValueTy v) { return RValue::get(v); }
       static RValue get(CIRGenFunction &, RValueTy v) { return v; }
@@ -997,7 +998,7 @@ static void enterNewDeleteCleanup(CIRGenFunction &cgf, const CXXNewExpr *e,
   }
 
   // Otherwise, we need to save all this stuff.
-  auto saveValue = [&](mlir::Value value) -> mlir::Value {
+  auto saveValue = [&](cir::Value value) -> cir::Value {
     CharUnits align = CharUnits::fromQuantity(
         cgf.cgm.getDataLayout().getABITypeAlign(value.getType()));
     Address alloca = cgf.createTempAlloca(value.getType(), align,
@@ -1006,12 +1007,12 @@ static void enterNewDeleteCleanup(CIRGenFunction &cgf, const CXXNewExpr *e,
     return alloca.emitRawPointer();
   };
 
-  mlir::Value savedNewPtr = saveValue(newPtr.getPointer());
-  mlir::Value savedAllocSize = saveValue(allocSize);
+  cir::Value savedNewPtr = saveValue(newPtr.getPointer());
+  cir::Value savedAllocSize = saveValue(allocSize);
 
   struct ConditionalCleanupTraits {
-    typedef mlir::Value ValueTy;
-    typedef mlir::Value RValueTy;
+    typedef cir::Value ValueTy;
+    typedef cir::Value RValueTy;
     static RValue get(CIRGenFunction &cgf, ValueTy v) {
       while (cir::CastOp castOp = v.getDefiningOp<cir::CastOp>()) {
         if (castOp.getKind() != cir::CastKind::address_space &&
@@ -1071,9 +1072,9 @@ static void storeAnyExprIntoOneUnit(CIRGenFunction &cgf, const Expr *init,
 }
 
 void CIRGenFunction::emitNewArrayInitializer(
-    const CXXNewExpr *e, QualType elementType, mlir::Type elementTy,
-    Address beginPtr, mlir::Value numElements,
-    mlir::Value allocSizeWithoutCookie) {
+    const CXXNewExpr *e, QualType elementType, cir::Type elementTy,
+    Address beginPtr, cir::Value numElements,
+    cir::Value allocSizeWithoutCookie) {
   // If we have a type with trivial initialization and no initializer,
   // there's nothing to do.
   if (!e->hasInitializer())
@@ -1090,7 +1091,7 @@ void CIRGenFunction::emitNewArrayInitializer(
 
   // Attempt to perform zero-initialization using memset.
   auto tryMemsetInitialization = [&]() -> bool {
-    mlir::Location loc = numElements.getLoc();
+    cir::Location loc = numElements.getLoc();
 
     // FIXME: If the type is a pointer-to-data-member under the Itanium ABI,
     // we can initialize with a memset to -1.
@@ -1146,7 +1147,7 @@ void CIRGenFunction::emitNewArrayInitializer(
       // the right thing.
 
       const Expr *initExpr = ile ? ile->getInit(0) : init;
-      mlir::Type initExprTy = convertType(initExpr->getType());
+      cir::Type initExprTy = convertType(initExpr->getType());
       Address coercedPtr = curPtr.withElementType(builder, initExprTy);
 
       AggValueSlot slot = AggValueSlot::forAddr(
@@ -1171,8 +1172,8 @@ void CIRGenFunction::emitNewArrayInitializer(
 
       // Init the rest with memset, unless we've already done everything.
       if (!alreadyInitedAll) {
-        mlir::Location initLoc = cgm.getLoc(init->getSourceRange());
-        mlir::Value initListElementsOp = builder.getUnsignedInt(
+        cir::Location initLoc = cgm.getLoc(init->getSourceRange());
+        cir::Value initListElementsOp = builder.getUnsignedInt(
             initLoc, initListElements,
             getContext().getTypeSize(getContext().getSizeType()));
         curPtr = curPtr.withPointer(builder.createPtrStride(
@@ -1207,7 +1208,7 @@ void CIRGenFunction::emitNewArrayInitializer(
     // Enter a partial-destruction Cleanup if necessary.
     CharUnits elementSize = getContext().getTypeSizeInChars(elementType);
     if (dtorKind) {
-      mlir::Location loc = cgm.getLoc(init->getSourceRange());
+      cir::Location loc = cgm.getLoc(init->getSourceRange());
       endOfInit = createTempAlloca(beginPtr.getType(), getPointerAlign(), loc,
                                    "arrayinit.endOfInit");
       pushIrregularPartialArrayCleanup(
@@ -1219,13 +1220,13 @@ void CIRGenFunction::emitNewArrayInitializer(
     CharUnits startAlign = curPtr.getAlignment();
     unsigned i = 0;
     for (const Expr *ie : initExprs) {
-      mlir::Location loc = getLoc(ie->getExprLoc());
+      cir::Location loc = getLoc(ie->getExprLoc());
 
       // Tell the cleanup that it needs to destroy up to this
       // element.  TODO: some of these stores can be trivially
       // observed to be unnecessary.
       if (endOfInit.isValid()) {
-        mlir::Value end =
+        cir::Value end =
             curPtr.withElementType(builder, beginPtr.getElementType())
                 .getPointer();
         builder.createStore(loc, end, endOfInit);
@@ -1236,10 +1237,10 @@ void CIRGenFunction::emitNewArrayInitializer(
       // initialization loops.
       storeAnyExprIntoOneUnit(*this, ie, ie->getType(), curPtr,
                               AggValueSlot::DoesNotOverlap);
-      mlir::Value castOp = builder.createPtrBitcast(
+      cir::Value castOp = builder.createPtrBitcast(
           curPtr.getPointer(), convertTypeForMem(allocType));
-      mlir::Value offsetOp = builder.getSignedInt(loc, 1, /*width=*/32);
-      mlir::Value dataPtr = builder.createPtrStride(
+      cir::Value offsetOp = builder.getSignedInt(loc, 1, /*width=*/32);
+      cir::Value dataPtr = builder.createPtrStride(
           loc, castOp, offsetOp, cir::PtrOffsetFlags::InBounds);
       curPtr = Address(dataPtr, curPtr.getElementType(),
                        startAlign.alignmentAtOffset((++i) * elementSize));
@@ -1265,9 +1266,9 @@ void CIRGenFunction::emitNewArrayInitializer(
 
   // If all elements have already been initialized, skip any further
   // initialization.
-  auto constOp = mlir::dyn_cast<cir::ConstantOp>(numElements.getDefiningOp());
+  auto constOp = cir::dyn_cast<cir::ConstantOp>(numElements.getDefiningOp());
   if (constOp) {
-    auto constIntAttr = mlir::dyn_cast<cir::IntAttr>(constOp.getValue());
+    auto constIntAttr = cir::dyn_cast<cir::IntAttr>(constOp.getValue());
     // Just skip out if the constant count is zero.
     if (constIntAttr && constIntAttr.getUInt() <= initListElements)
       return;
@@ -1297,13 +1298,13 @@ void CIRGenFunction::emitNewArrayInitializer(
       builder.createStore(getLoc(e->getSourceRange()), curPtr.emitRawPointer(),
                           endOfInit);
 
-    mlir::Type initType = convertType(cce->getType());
+    cir::Type initType = convertType(cce->getType());
     // Emit a constructor call loop to initialize the remaining elements.
     if (initListElements) {
       // The explicit initializers have already advanced curPtr. Construct
       // only the remaining elements, keeping constant bounds folded.
       if (constOp) {
-        auto constIntAttr = mlir::cast<cir::IntAttr>(constOp.getValue());
+        auto constIntAttr = cir::cast<cir::IntAttr>(constOp.getValue());
         uint64_t numRemainingElements =
             constIntAttr.getUInt() - initListElements;
         numElements =
@@ -1315,11 +1316,11 @@ void CIRGenFunction::emitNewArrayInitializer(
         // array type here. That will decay back to a pointer when we lower
         // the cir.array.ctor op, but we need an array type for the initial
         // representation.
-        if (!mlir::isa<cir::ArrayType>(initType))
+        if (!cir::isa<cir::ArrayType>(initType))
           initType = cir::ArrayType::get(initType, numRemainingElements);
       } else {
-        mlir::Location loc = getLoc(e->getSourceRange());
-        mlir::Value initialized =
+        cir::Location loc = getLoc(e->getSourceRange());
+        cir::Value initialized =
             builder.getConstInt(loc, numElements.getType(), initListElements);
         numElements = builder.createSub(loc, numElements, initialized);
       }
@@ -1391,9 +1392,9 @@ void CIRGenFunction::emitNewArrayInitializer(
 }
 
 static void emitNewInitializer(CIRGenFunction &cgf, const CXXNewExpr *e,
-                               QualType elementType, mlir::Type elementTy,
-                               Address newPtr, mlir::Value numElements,
-                               mlir::Value allocSizeWithoutCookie) {
+                               QualType elementType, cir::Type elementTy,
+                               Address newPtr, cir::Value numElements,
+                               cir::Value allocSizeWithoutCookie) {
   assert(!cir::MissingFeatures::generateDebugInfo());
   if (e->isArray()) {
     cgf.emitNewArrayInitializer(e, elementType, elementTy, newPtr, numElements,
@@ -1405,8 +1406,8 @@ static void emitNewInitializer(CIRGenFunction &cgf, const CXXNewExpr *e,
 }
 
 RValue CIRGenFunction::emitCXXDestructorCall(
-    GlobalDecl dtor, const CIRGenCallee &callee, mlir::Value thisVal,
-    QualType thisTy, mlir::Value implicitParam, QualType implicitParamTy,
+    GlobalDecl dtor, const CIRGenCallee &callee, cir::Value thisVal,
+    QualType thisTy, cir::Value implicitParam, QualType implicitParamTy,
     const CallExpr *ce) {
   const CXXMethodDecl *dtorDecl = cast<CXXMethodDecl>(dtor.getDecl());
 
@@ -1445,13 +1446,13 @@ RValue CIRGenFunction::emitCXXPseudoDestructorExpr(
 }
 
 namespace {
-/// Calls the given 'operator delete' on a single object.
+// Calls the given 'operator delete' on a single object.
 struct CallObjectDelete final : EHScopeStack::Cleanup {
-  mlir::Value ptr;
+  cir::Value ptr;
   const FunctionDecl *operatorDelete;
   QualType elementType;
 
-  CallObjectDelete(mlir::Value ptr, const FunctionDecl *operatorDelete,
+  CallObjectDelete(cir::Value ptr, const FunctionDecl *operatorDelete,
                    QualType elementType)
       : ptr(ptr), operatorDelete(operatorDelete), elementType(elementType) {}
 
@@ -1462,15 +1463,15 @@ struct CallObjectDelete final : EHScopeStack::Cleanup {
 } // namespace
 
 void CIRGenFunction::pushCallObjectDeleteCleanup(
-    const FunctionDecl *operatorDelete, mlir::Value ptr, QualType elementType) {
+    const FunctionDecl *operatorDelete, cir::Value ptr, QualType elementType) {
   ehStack.pushCleanup<CallObjectDelete>(NormalAndEHCleanup, ptr, operatorDelete,
                                         elementType);
 }
 
-/// Emit the code for deleting a single object via a destroying operator
-/// delete. If the element type has a non-virtual destructor, Ptr has already
-/// been converted to the type of the parameter of 'operator delete'. Otherwise
-/// Ptr points to an object of the static type.
+// Emit the code for deleting a single object via a destroying operator
+// delete. If the element type has a non-virtual destructor, Ptr has already
+// been converted to the type of the parameter of 'operator delete'. Otherwise
+// Ptr points to an object of the static type.
 static void emitDestroyingObjectDelete(CIRGenFunction &cgf,
                                        const CXXDeleteExpr *de, Address ptr,
                                        QualType elementType) {
@@ -1485,7 +1486,7 @@ static void emitDestroyingObjectDelete(CIRGenFunction &cgf,
   cgf.emitDeleteCall(de->getOperatorDelete(), ptr.getPointer(), elementType);
 }
 
-/// Emit the code for deleting a single object.
+// Emit the code for deleting a single object.
 static void emitObjectDelete(CIRGenFunction &cgf, const CXXDeleteExpr *de,
                              Address ptr, QualType elementType) {
   // C++11 [expr.delete]p3:
@@ -1545,17 +1546,17 @@ void CIRGenFunction::emitCXXDeleteExpr(const CXXDeleteExpr *e) {
   // keep the branch. This might be worth revisiting for a -O0 code size win.
   assert(!cir::MissingFeatures::emitNullCheckForDeleteCalls());
   cir::YieldOp thenYield;
-  mlir::Value notNull = builder.createPtrIsNotNull(ptr.getPointer());
+  cir::Value notNull = builder.createPtrIsNotNull(ptr.getPointer());
   cir::IfOp::create(builder, getLoc(e->getExprLoc()), notNull,
                     /*withElseRegion=*/false,
                     /*thenBuilder=*/
-                    [&](mlir::OpBuilder &b, mlir::Location loc) {
+                    [&](cir::OpBuilder &b, cir::Location loc) {
                       thenYield = builder.createYield(loc);
                     });
 
   // Emit the rest of the CIR inside the if-op's then region, but restore the
   // insertion point to the point after the if when this function returns.
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   builder.setInsertionPoint(thenYield);
 
   QualType deleteTy = e->getDestroyedType();
@@ -1581,8 +1582,7 @@ void CIRGenFunction::emitCXXDeleteExpr(const CXXDeleteExpr *e) {
   if (e->isArrayForm()) {
     const FunctionDecl *operatorDelete = e->getOperatorDelete();
     cir::FuncOp operatorDeleteFn = cgm.getAddrOfFunction(operatorDelete);
-    auto deleteFn =
-        mlir::FlatSymbolRefAttr::get(operatorDeleteFn.getSymNameAttr());
+    auto deleteFn = cir::SymbolRefAttr::get(operatorDeleteFn.getSymNameAttr());
     UsualDeleteParams udp = operatorDelete->getUsualDeleteParams();
     std::optional<uint64_t> align;
 
@@ -1599,7 +1599,7 @@ void CIRGenFunction::emitCXXDeleteExpr(const CXXDeleteExpr *e) {
           builder.getContext(), udp.Size, align,
           isTypeAwareAllocation(udp.TypeAwareDelete), udp.DestroyingDelete);
 
-    mlir::FlatSymbolRefAttr elementDtor;
+    cir::SymbolRefAttr elementDtor;
     bool hasThrowingDtor = false;
     if (const auto *rd = deleteTy->getAsCXXRecordDecl()) {
       if (rd->hasDefinition() && !rd->hasTrivialDestructor()) {
@@ -1608,18 +1608,18 @@ void CIRGenFunction::emitCXXDeleteExpr(const CXXDeleteExpr *e) {
           hasThrowingDtor = true;
         cir::FuncOp dtorFn =
             cgm.getAddrOfCXXStructor(GlobalDecl(dtor, Dtor_Complete));
-        elementDtor = mlir::FlatSymbolRefAttr::get(builder.getContext(),
-                                                   dtorFn.getSymNameAttr());
+        elementDtor = cir::SymbolRefAttr::get(builder.getContext(),
+                                              dtorFn.getSymNameAttr());
       }
     }
 
     // The element alignment is used to read the array cookie, which is needed
     // if the element has a destructor or the deallocation function takes the
     // size.
-    mlir::IntegerAttr elementAlign;
+    std::optional<uint64_t> elementAlign;
     if (udp.Size || elementDtor)
-      elementAlign = builder.getI64IntegerAttr(
-          cgm.getCXXABI().getArrayCookieElementAlign(deleteTy).getQuantity());
+      elementAlign =
+          cgm.getCXXABI().getArrayCookieElementAlign(deleteTy).getQuantity();
 
     cir::DeleteArrayOp::create(builder, ptr.getPointer().getLoc(),
                                ptr.getPointer(), deleteFn, deleteParams,
@@ -1629,7 +1629,7 @@ void CIRGenFunction::emitCXXDeleteExpr(const CXXDeleteExpr *e) {
   }
 }
 
-mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
+cir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
   // The element type being allocated.
   QualType allocType = getContext().getBaseElementType(e->getAllocatedType());
 
@@ -1654,10 +1654,10 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
     }
   }
 
-  mlir::Value numElements = nullptr;
-  mlir::Value allocSizeWithoutCookie = nullptr;
-  mlir::Value allocSize = emitCXXNewAllocSize(
-      *this, e, minElements, numElements, allocSizeWithoutCookie);
+  cir::Value numElements = nullptr;
+  cir::Value allocSizeWithoutCookie = nullptr;
+  cir::Value allocSize = emitCXXNewAllocSize(*this, e, minElements, numElements,
+                                             allocSizeWithoutCookie);
   CharUnits allocAlign = getContext().getTypeAlignInChars(allocType);
 
   // Emit the allocation call.
@@ -1744,9 +1744,9 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
           allocationAlign, getContext().toCharUnitsFromBits(allocatorAlign));
     }
 
-    mlir::Value allocPtr = rv.getValue();
+    cir::Value allocPtr = rv.getValue();
     allocation = Address(
-        allocPtr, mlir::cast<cir::PointerType>(allocPtr.getType()).getPointee(),
+        allocPtr, cir::cast<cir::PointerType>(allocPtr.getType()).getPointee(),
         allocationAlign);
   }
 
@@ -1766,7 +1766,7 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
       e->getOperatorDelete() &&
       !e->getOperatorDelete()->isReservedGlobalPlacementOperator();
 
-  mlir::Type elementTy;
+  cir::Type elementTy;
   // For array new, use the allocated type to handle multidimensional arrays
   // correctly.
   if (e->isArray())
@@ -1786,7 +1786,7 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
   Address resultPtr = Address::invalid();
   auto emitInit = [&](ConditionalEvaluation *conditional) {
     EHScopeStack::stable_iterator operatorDeleteCleanup;
-    mlir::Operation *cleanupDominator = nullptr;
+    cir::Operation *cleanupDominator = nullptr;
     if (useNewDeleteCleanup) {
       assert(!cir::MissingFeatures::typeAwareAllocation());
       enterNewDeleteCleanup(*this, e, allocation, allocSize, allocAlign,
@@ -1821,7 +1821,7 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
     // optimization level.
     if (cgm.getCodeGenOpts().StrictVTablePointers &&
         allocator->isReservedGlobalPlacementOperator()) {
-      mlir::Value laundered =
+      cir::Value laundered =
           cir::LaunderOp::create(builder, getLoc(e->getSourceRange()),
                                  result.getPointer())
               .getResult();
@@ -1855,14 +1855,14 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
     // conditionally (with an active flag) after the branch. The enclosing
     // FullExprCleanupScope detects this via ConditionalEvaluationFinder and
     // provides the cleanup region for the deferred destructors.
-    mlir::Value isNotNull = builder.createPtrIsNotNull(allocation.getPointer());
+    cir::Value isNotNull = builder.createPtrIsNotNull(allocation.getPointer());
 
     ConditionalEvaluation eval(*this, getLoc(e->getSourceRange()));
     nullCheckOp =
         cir::IfOp::create(builder, getLoc(e->getSourceRange()), isNotNull,
                           /*withElseRegion=*/false,
                           /*thenBuilder=*/
-                          [&](mlir::OpBuilder &, mlir::Location loc) {
+                          [&](cir::OpBuilder &, cir::Location loc) {
                             emitInit(&eval);
                             builder.createYield(loc);
                           });
@@ -1870,15 +1870,15 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
     emitInit(/*conditional=*/nullptr);
   }
 
-  mlir::Value resultValue = result.getPointer();
+  cir::Value resultValue = result.getPointer();
 
   if (nullCheck) {
-    mlir::Type resultTy = resultValue.getType();
+    cir::Type resultTy = resultValue.getType();
 
     // If we needed a NewDeleteCleanup, allocation may have been modified
     // inside the cir.if (e.g. by cookie adjustment). Use the result stored
     // in the alloca instead, since the alloca dominates this point.
-    mlir::Value trueVal;
+    cir::Value trueVal;
     if (useNewDeleteCleanup) {
       trueVal = builder.createLoad(getLoc(e->getSourceRange()), resultPtr)
                     .getResult();
@@ -1887,7 +1887,7 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
     }
     if (trueVal.getType() != resultTy)
       trueVal = builder.createBitcast(trueVal, resultTy);
-    mlir::Value nullPtr =
+    cir::Value nullPtr =
         builder.getNullPtr(resultTy, getLoc(e->getSourceRange())).getResult();
     resultValue =
         builder.createSelect(getLoc(e->getSourceRange()),
@@ -1898,7 +1898,7 @@ mlir::Value CIRGenFunction::emitCXXNewExpr(const CXXNewExpr *e) {
 }
 
 void CIRGenFunction::emitDeleteCall(const FunctionDecl *deleteFD,
-                                    mlir::Value ptr, QualType deleteTy) {
+                                    cir::Value ptr, QualType deleteTy) {
   assert(!cir::MissingFeatures::deleteArray());
 
   const auto *deleteFTy = deleteFD->getType()->castAs<FunctionProtoType>();
@@ -1915,7 +1915,7 @@ void CIRGenFunction::emitDeleteCall(const FunctionDecl *deleteFD,
   // Pass the pointer itself.
   QualType argTy = *paramTypeIter;
   std::advance(paramTypeIter, 1);
-  mlir::Value deletePtr =
+  cir::Value deletePtr =
       builder.createBitcast(ptr.getLoc(), ptr, convertType(argTy));
   deleteArgs.add(RValue::get(deletePtr), argTy);
 
@@ -1933,7 +1933,7 @@ void CIRGenFunction::emitDeleteCall(const FunctionDecl *deleteFD,
     QualType sizeType = *paramTypeIter;
     std::advance(paramTypeIter, 1);
     CharUnits deleteTypeSize = getContext().getTypeSizeInChars(deleteTy);
-    assert(mlir::isa<cir::IntType>(convertType(sizeType)) &&
+    assert(cir::isa<cir::IntType>(convertType(sizeType)) &&
            "expected cir::IntType");
     cir::ConstantOp size =
         builder.getConstInt(getLoc(*currSrcLoc), convertType(sizeType),
@@ -1960,16 +1960,16 @@ void CIRGenFunction::emitDeleteCall(const FunctionDecl *deleteFD,
   emitNewDeleteCall(*this, deleteFD, deleteFTy, deleteArgs);
 }
 
-static mlir::Value emitDynamicCastToNull(CIRGenFunction &cgf,
-                                         mlir::Location loc, QualType destTy) {
-  mlir::Type destCIRTy = cgf.convertType(destTy);
-  assert(mlir::isa<cir::PointerType>(destCIRTy) &&
+static cir::Value emitDynamicCastToNull(CIRGenFunction &cgf, cir::Location loc,
+                                        QualType destTy) {
+  cir::Type destCIRTy = cgf.convertType(destTy);
+  assert(cir::isa<cir::PointerType>(destCIRTy) &&
          "result of dynamic_cast should be a ptr");
 
   if (!destTy->isPointerType()) {
-    mlir::Region *currentRegion = cgf.getBuilder().getBlock()->getParent();
-    /// C++ [expr.dynamic.cast]p9:
-    ///   A failed cast to reference type throws std::bad_cast
+    cir::Region *currentRegion = cgf.getBuilder().getBlock()->getParent();
+    // C++ [expr.dynamic.cast]p9:
+    //   A failed cast to reference type throws std::bad_cast
     cgf.cgm.getCXXABI().emitBadCastCall(cgf, loc);
 
     // The call to bad_cast will terminate the current block. Create a new block
@@ -1980,9 +1980,9 @@ static mlir::Value emitDynamicCastToNull(CIRGenFunction &cgf,
   return cgf.getBuilder().getNullPtr(destCIRTy, loc);
 }
 
-mlir::Value CIRGenFunction::emitDynamicCast(Address thisAddr,
-                                            const CXXDynamicCastExpr *dce) {
-  mlir::Location loc = getLoc(dce->getSourceRange());
+cir::Value CIRGenFunction::emitDynamicCast(Address thisAddr,
+                                           const CXXDynamicCastExpr *dce) {
+  cir::Location loc = getLoc(dce->getSourceRange());
 
   cgm.emitExplicitCastExprType(dce, this);
   QualType destTy = dce->getTypeAsWritten();
@@ -2013,7 +2013,7 @@ mlir::Value CIRGenFunction::emitDynamicCast(Address thisAddr,
   if (dce->isAlwaysNull())
     return emitDynamicCastToNull(*this, loc, destTy);
 
-  auto destCirTy = mlir::cast<cir::PointerType>(convertType(destTy));
+  auto destCirTy = cir::cast<cir::PointerType>(convertType(destTy));
   return cgm.getCXXABI().emitDynamicCast(*this, loc, srcRecordTy, destRecordTy,
                                          destCirTy, isRefCast, thisAddr);
 }
@@ -2030,13 +2030,13 @@ static Address emitCXXTypeidOperand(CIRGenFunction &cgf, const Expr *e,
   assert(!cir::MissingFeatures::sanitizers());
 
   if (hasNullCheck && cgf.cgm.getCXXABI().shouldTypeidBeNullChecked(srcType)) {
-    mlir::Value isThisNull =
+    cir::Value isThisNull =
         cgf.getBuilder().createPtrIsNull(thisPtr.getPointer());
     // We don't really care about the value, we just want to make sure the
     // 'true' side calls bad-type-id.
     cir::IfOp::create(
         cgf.getBuilder(), cgf.getLoc(e->getSourceRange()), isThisNull,
-        /*withElseRegion=*/false, [&](mlir::OpBuilder &, mlir::Location loc) {
+        /*withElseRegion=*/false, [&](cir::OpBuilder &, cir::Location loc) {
           cgf.cgm.getCXXABI().emitBadTypeidCall(cgf, loc);
         });
   }
@@ -2044,9 +2044,9 @@ static Address emitCXXTypeidOperand(CIRGenFunction &cgf, const Expr *e,
   return thisPtr;
 }
 
-mlir::Value CIRGenFunction::emitCXXTypeidExpr(const CXXTypeidExpr *e) {
-  mlir::Location loc = getLoc(e->getSourceRange());
-  mlir::Type resultType = cir::PointerType::get(convertType(e->getType()));
+cir::Value CIRGenFunction::emitCXXTypeidExpr(const CXXTypeidExpr *e) {
+  cir::Location loc = getLoc(e->getSourceRange());
+  cir::Type resultType = cir::PointerType::get(convertType(e->getType()));
   QualType ty = e->isTypeOperand() ? e->getTypeOperand(getContext())
                                    : e->getExprOperand()->getType();
 

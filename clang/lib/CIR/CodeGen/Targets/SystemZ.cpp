@@ -48,7 +48,7 @@ public:
   SystemZTargetCIRGenInfo(CIRGenTypes &cgt)
       : TargetCIRGenInfo(std::make_unique<SystemZABIInfo>(cgt)) {}
 
-  void setTargetAttributes(const Decl *d, mlir::Operation *gv,
+  void setTargetAttributes(const Decl *d, cir::Operation *gv,
                            CIRGenModule &cgm) const override;
 };
 
@@ -99,14 +99,14 @@ void SystemZTargetCIRGenInfo::handleExternallyVisibleObjABI(
   assert(!cir::MissingFeatures::s390xVectorABIVarArgs());
   assert(!cir::MissingFeatures::s390xVectorABIVaArg());
 
-  mlir::ModuleOp module = cgm.getModule();
+  cir::Module module = cgm.getModule();
   if (!cir::hasUnitAttr(module, cir::UnitAttrKind::S390xVisibleVectorABI) &&
       isVectorTypeBased(ty, isParam))
     cir::setUnitAttr(module, cir::UnitAttrKind::S390xVisibleVectorABI);
 }
 
 void SystemZTargetCIRGenInfo::setTargetAttributes(const Decl *d,
-                                                  mlir::Operation *gv,
+                                                  cir::Operation *gv,
                                                   CIRGenModule &cgm) const {
   if (!d)
     return;

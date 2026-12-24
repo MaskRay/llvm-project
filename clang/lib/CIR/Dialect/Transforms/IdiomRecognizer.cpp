@@ -1,4 +1,4 @@
-//===- IdiomRecognizer.cpp - recognizing and raising idioms to CIR --------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -12,151 +12,116 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "PassDetail.h"
-#include "clang/CIR/Dialect/Builder/CIRBaseBuilder.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
-#include "llvm/ADT/StringRef.h"
 
 #include <utility>
 
-using namespace mlir;
 using namespace cir;
-
-#define GEN_PASS_DEF_IDIOMRECOGNIZER
-#include "clang/CIR/Dialect/Passes.h.inc"
-
-namespace {
 
 // True when the call's no builtin state forbids treating it as `name`. A
 // builtin mark wins over a nobuiltin mark or a nobuiltins list.
-bool isNoBuiltin(CallOp call, llvm::StringRef name) {
-  if (cir::hasUnitAttr(call, cir::UnitAttrKind::Builtin))
+static bool isNoBuiltin(CallOp call, StringRef name) {
+  if (hasUnitAttr(call, UnitAttrKind::Builtin))
     return false;
-  if (cir::hasUnitAttr(call, cir::UnitAttrKind::NoBuiltin))
+  if (hasUnitAttr(call, UnitAttrKind::NoBuiltin))
     return true;
-  auto noBuiltins = call->getAttrOfType<mlir::ArrayAttr>(
-      cir::CIRDialect::getNoBuiltinsAttrName());
+  auto noBuiltins = call->getAttrOfType<ArrayAttr>(AttrName::NoBuiltins);
   if (!noBuiltins)
     return false;
-  return noBuiltins.empty() ||
-         llvm::any_of(noBuiltins, [name](mlir::Attribute entry) {
-           auto builtinName = mlir::dyn_cast<mlir::StringAttr>(entry);
+  return noBuiltins.empty() || llvm::any_of(noBuiltins, [name](Attribute a) {
+           auto builtinName = dyn_cast<StringAttr>(a);
            return builtinName && builtinName.getValue() == name;
          });
 }
 
-// Raises a direct cir.call to the first candidate in `TargetOps` that matches.
-template <typename... TargetOps> class StdRecognizer {
-  template <typename TargetOp, size_t... Indices>
-  static TargetOp buildCall(cir::CIRBaseBuilderTy &builder, CallOp call,
-                            std::index_sequence<Indices...>) {
-    return TargetOp::create(builder, call.getLoc(),
-                            call->getResult(0).getType(),
-                            call.getOperand(Indices)..., call.getCalleeAttr());
-  }
+template <typename TargetOp>
+static bool matches(CallOp call, SymbolTableCache &symbolTables) {
+  // A musttail call must stay a call, so it is never raised.
+  if (call.getTailCallKind() == TailCallKind::MustTail ||
+      !TargetOp::signatureMatches(call.getOperandTypes(),
+                                  call.getResultTypes()))
+    return false;
 
-  template <typename TargetOp>
-  static bool raiseOne(CallOp call, mlir::MLIRContext &context,
-                       mlir::SymbolTableCollection &symbolTables) {
-    // A musttail call must stay a call, so it is never raised.
-    if (!call.getCallee() ||
-        call.getTailCallKind() == cir::TailCallKind::MustTail ||
-        !TargetOp::signatureMatches(call->getOperandTypes(),
-                                    call->getResultTypes()))
+  if constexpr (TargetOp::hasKnownFuncKind()) {
+    // Only a free std function with the right name carries the tag, so members,
+    // static members, and operators never match. The shape of the call is
+    // checked here, so a variadic callee never matches.
+    FuncOp callee = call.resolveCallee(symbolTables);
+    if (!callee || callee.getFunctionType().isVarArg())
       return false;
-
-    if constexpr (TargetOp::hasKnownFuncKind()) {
-      // Only a free std function with the right name carries the tag, so
-      // members, static members, and operators never match. The shape of the
-      // call is checked here, so a variadic callee never matches.
-      cir::FuncOp callee = call.resolveCalleeInTable(symbolTables);
-      if (!callee || callee.getFunctionType().isVarArg())
-        return false;
-      auto funcIdentity = mlir::dyn_cast_if_present<cir::FuncIdentityAttr>(
-          callee.getFuncInfoAttr());
-      if (!funcIdentity || funcIdentity.getKind() != TargetOp::getFuncKind())
-        return false;
-    } else {
-      // A C library function has no identity tag, so it is matched by callee
-      // symbol, which works because C names are unmangled. The symbol alone is
-      // not enough when builtins are disabled, so the recorded no builtin state
-      // gates the match.
-      if (*call.getCallee() != TargetOp::getFunctionName() ||
-          isNoBuiltin(call, TargetOp::getFunctionName()))
-        return false;
-      // The library function is not variadic, so a variadic callee that only
-      // shares the name is not that function. This lookup runs only after the
-      // name matches.
-      cir::FuncOp callee = call.resolveCalleeInTable(symbolTables);
-      if (callee && callee.getFunctionType().isVarArg())
-        return false;
-    }
-
-    cir::CIRBaseBuilderTy builder(context);
-    builder.setInsertionPointAfter(call.getOperation());
-    constexpr unsigned numArgs = TargetOp::getNumArgs();
-    TargetOp op =
-        buildCall<TargetOp>(builder, call, std::make_index_sequence<numArgs>());
-    // Preserve the call properties as auxiliary metadata so LoweringPrepare
-    // can reconstruct the original call. The raised operation does not need
-    // to declare the same set of inherent attributes.
-    // TODO: Model the call properties needed by raised operations as inherent
-    // attributes on CIR_StdOp instead of carrying them as discardable here.
-    call->getName().walkInherentAttrs(
-        call, [&](llvm::StringRef name, mlir::Attribute &attr) {
-          if (name != call.getCalleeAttrName().getValue())
-            op->setDiscardableAttr(name, attr);
-        });
-    for (mlir::NamedAttribute attr : call->getDiscardableAttrs())
-      op->setDiscardableAttr(attr.getName(), attr.getValue());
-    call.replaceAllUsesWith(op);
-    call.erase();
-    return true;
+    auto funcIdentity =
+        dyn_cast_if_present<FuncIdentityAttr>(callee.getFuncInfoAttr());
+    return funcIdentity && funcIdentity.getKind() == TargetOp::getFuncKind();
+  } else {
+    // A C library function has no identity tag, so it is matched by callee
+    // symbol, which works because C names are unmangled. The symbol alone is
+    // not enough when builtins are disabled, so the recorded no builtin state
+    // gates the match.
+    if (*call.getCallee() != TargetOp::getFunctionName() ||
+        isNoBuiltin(call, TargetOp::getFunctionName()))
+      return false;
+    // The library function is not variadic, so a variadic callee that only
+    // shares the name is not that function. This lookup runs only after the
+    // name matches.
+    FuncOp callee = call.resolveCallee(symbolTables);
+    return !callee || !callee.getFunctionType().isVarArg();
   }
+}
 
-public:
-  // Tries each candidate in order and stops at the first that raises.
-  static bool raise(CallOp call, mlir::MLIRContext &context,
-                    mlir::SymbolTableCollection &symbolTables) {
-    return (raiseOne<TargetOps>(call, context, symbolTables) || ...);
+template <typename TargetOp, size_t... Indices>
+static TargetOp buildRaised(OpBuilder &builder, CallOp call,
+                            std::index_sequence<Indices...>) {
+  return TargetOp::create(builder, call.getLoc(), call->getResult(0).getType(),
+                          call.getOperand(Indices)..., call.getCalleeAttr());
+}
+
+// Replaces a direct call with a TargetOp if it matches.
+template <typename TargetOp>
+static bool raise(CallOp call, SymbolTableCache &symbolTables) {
+  if (!matches<TargetOp>(call, symbolTables))
+    return false;
+
+  OpBuilder builder(call.getContext());
+  builder.setInsertionPointAfter(call);
+  auto op = buildRaised<TargetOp>(
+      builder, call, std::make_index_sequence<TargetOp::getNumArgs()>());
+
+  // Keep the fields of the call, except the callee, as named attributes from
+  // which LoweringPrepare reconstructs the call.
+  // TODO: Give CIR_StdOp the call fields that raised operations need.
+  NamedAttrList attrs(call->getAttrs());
+  const OpInfo &info = call->getInfo();
+  for (auto [i, field] : llvm::enumerate(info.fields))
+    if (i != CallOp::calleeField)
+      if (Attribute attr =
+              getFieldAsAttr(info, i, call->getSlots(), call.getContext()))
+        attrs.append(field.name, attr);
+  op->setAttrs(attrs.getDictionary(call.getContext()));
+
+  call->replaceAllUsesWith(op.getOperation());
+  call.erase();
+  return true;
+}
+
+namespace {
+struct IdiomRecognizerPass : Pass {
+  IdiomRecognizerPass() : Pass("IdiomRecognizer", "cir-idiom-recognizer") {}
+
+  void runOnModule() override {
+    // The facts this pass reads live on the operations, so it needs no AST
+    // and also works on parsed CIR assembly.
+    SymbolTableCache symbolTables;
+    getModule().walk([&](CallOp call) {
+      // Skip indirect calls. The candidates are tried in order.
+      if (call.getCallee())
+        (void)(raise<StdFindOp>(call, symbolTables) ||
+               raise<StrLenOp>(call, symbolTables));
+    });
   }
-};
-
-// The library calls the recognizer knows how to raise, tried in order.
-using RecognizedStdOps = StdRecognizer<StdFindOp, StrLenOp>;
-
-struct IdiomRecognizerPass
-    : public impl::IdiomRecognizerBase<IdiomRecognizerPass> {
-  IdiomRecognizerPass() = default;
-
-  void runOnOperation() override;
-
-  void recognizeStandardLibraryCall(CallOp call,
-                                    mlir::SymbolTableCollection &symbolTables);
 };
 } // namespace
 
-void IdiomRecognizerPass::recognizeStandardLibraryCall(
-    CallOp call, mlir::SymbolTableCollection &symbolTables) {
-  RecognizedStdOps::raise(call, getContext(), symbolTables);
-}
-
-void IdiomRecognizerPass::runOnOperation() {
-  // The facts this pass reads live on the operations, so it needs no AST
-  // and also works on parsed CIR assembly.
-  mlir::SymbolTableCollection symbolTables;
-
-  getOperation()->walk([&](CallOp callOp) {
-    // Skip indirect calls.
-    std::optional<llvm::StringRef> callee = callOp.getCallee();
-    if (!callee)
-      return;
-
-    recognizeStandardLibraryCall(callOp, symbolTables);
-  });
-}
-
-std::unique_ptr<Pass> mlir::createIdiomRecognizerPass() {
+std::unique_ptr<Pass> cir::createIdiomRecognizerPass() {
   return std::make_unique<IdiomRecognizerPass>();
 }

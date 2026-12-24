@@ -265,21 +265,10 @@ Makes programs 10x faster by doing Special New Thing.
   enabling Clang or MLIR retains the project's complete build, test, and
   install behavior.
 
-* With `CLANG_ENABLE_CIR=ON` and `mlir` in `LLVM_ENABLE_PROJECTS`,
-  `find_package(Clang)` now looks for the associated MLIR CMake package
-  before importing Clang's targets, so consumers no longer need to call
-  `find_package(MLIR)` themselves and can do so in either order.
-  As a consequence the consumer's project also sees the `MLIR_*` variables and
-  targets, as it already does for Flang. When MLIR is only an implicit ClangIR
-  dependency, its build-tree `MLIRConfig.cmake` now reports the package as not
-  found with an explanatory message instead of succeeding with no targets;
-  such a build never provided a usable MLIR SDK.
-
 * When Clang is in the `LLVM_ENABLE_PROJECTS` list, it now compiles the
-  experimental MLIR-Generator ClangIR by default. This functionality can
-  increase the compile time and binary size of Clang significantly.  This can be
-  disabled with `CLANG_ENABLE_CIR=OFF`, which wil disable the `-fclangir` flag
-  in Clang.
+  experimental ClangIR code generator by default. It does not need MLIR. It can
+  be disabled with `CLANG_ENABLE_CIR=OFF`, which will disable the `-fclangir`
+  flag in Clang.
 
 * LLVM's documentation has largely been rewritten from [reStructuredText] to
   Markdown, and our Sphinx documentation build now has a hard dependency on the

@@ -1,15 +1,20 @@
-// RUN: cir-opt %s --cir-to-llvm | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --target x86_64-unknown-linux-gnu --disable-cc-lowering | FileCheck %s
 
-// switch.flat successor operands must be type-converted: the destination
-// block arguments are converted, so raw CIR operands would mismatch them.
+// The successor operands of switch.flat become phi nodes of the destinations.
 
 !s32i = !cir.int<s, 32>
 !ptr = !cir.ptr<!s32i>
 
 module {
-  // CHECK-LABEL: llvm.func @switch_flat_ptr_operand
-  // CHECK:         llvm.switch {{.*}}, ^bb{{.*}}(%{{.*}} : !llvm.ptr) [
-  // CHECK-NEXT:    0: ^bb{{.*}}(%{{.*}} : !llvm.ptr)
+  // CHECK-LABEL: define i32 @switch_flat_ptr_operand(
+  // CHECK-SAME:    i32 %[[COND:.*]], ptr %[[P:.*]])
+  // CHECK:         switch i32 %[[COND]], label %[[DEFAULT:.*]] [
+  // CHECK-NEXT:      i32 0, label %[[CASE0:.*]]
+  // CHECK-NEXT:    ]
+  // CHECK:       [[CASE0]]:
+  // CHECK-NEXT:    phi ptr [ %[[P]], %{{.*}} ]
+  // CHECK:       [[DEFAULT]]:
+  // CHECK-NEXT:    phi ptr [ %[[P]], %{{.*}} ]
   cir.func @switch_flat_ptr_operand(%cond: !s32i, %p: !ptr) -> !s32i {
     cir.switch.flat %cond : !s32i, ^default(%p : !ptr) [
       0: ^case0(%p : !ptr)
@@ -24,13 +29,22 @@ module {
 
   // Mixed segments: one case with a ptr, one with nothing, one with two
   // operands, and no default operands.
-  // CHECK-LABEL: llvm.func @switch_flat_mixed_segments
-  // CHECK:         llvm.switch {{.*}}, ^bb{{.*}} [
-  // CHECK-NEXT:    0: ^bb{{.*}}(%{{.*}} : !llvm.ptr),
-  // CHECK-NEXT:    1: ^bb{{.*}},
-  // CHECK-NEXT:    2: ^bb{{.*}}(%{{.*}}, %{{.*}} : i32, !llvm.ptr)
-  // CHECK:         ^bb{{.*}}(%{{.*}}: !llvm.ptr):
-  // CHECK:         ^bb{{.*}}(%{{.*}}: i32, %{{.*}}: !llvm.ptr):
+  // CHECK-LABEL: define i32 @switch_flat_mixed_segments(
+  // CHECK-SAME:    i32 %[[COND:.*]], ptr %[[P:.*]], i32 %[[X:.*]])
+  // CHECK:         switch i32 %[[COND]], label %[[DEFAULT:.*]] [
+  // CHECK-NEXT:      i32 0, label %[[CASE0:.*]]
+  // CHECK-NEXT:      i32 1, label %[[CASE1:.*]]
+  // CHECK-NEXT:      i32 2, label %[[CASE2:.*]]
+  // CHECK-NEXT:    ]
+  // CHECK:       [[CASE0]]:
+  // CHECK-NEXT:    phi ptr [ %[[P]], %{{.*}} ]
+  // CHECK:       [[CASE1]]:
+  // CHECK-NEXT:    ret i32 %[[X]]
+  // CHECK:       [[CASE2]]:
+  // CHECK-NEXT:    phi i32 [ %[[X]], %{{.*}} ]
+  // CHECK-NEXT:    phi ptr [ %[[P]], %{{.*}} ]
+  // CHECK:       [[DEFAULT]]:
+  // CHECK-NEXT:    ret i32 %[[X]]
   cir.func @switch_flat_mixed_segments(%cond: !s32i, %p: !ptr, %x: !s32i) -> !s32i {
     cir.switch.flat %cond : !s32i, ^default [
       0: ^case0(%p : !ptr),

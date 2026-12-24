@@ -246,9 +246,7 @@ add_lit_testsuite(check-clang "Running the Clang regression and unit tests"
   )
 
 # Skip CIR and Unit/CIR so that check-clang-cir and check-clang-cir-unit can
-# be independently added as build targets with a subset of dependencies. This
-# allows CIR testing to be run, for example, as part of MLIR CI testing without
-# building the complete set of dependencies needed by check-clang.
+# be independently added as build targets with a subset of dependencies.
 #
 # check-clang still discovers the CIR regression tests, and the Clang-Unit suite
 # runs CIRUnitTests with the other unit tests. check-clang-cir runs both, and

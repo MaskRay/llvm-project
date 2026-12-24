@@ -1,4 +1,4 @@
-// RUN: cir-opt %s -cir-to-llvm -o - | FileCheck %s --check-prefix=MLIR
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 module attributes {cir.triple = "spirv64-amd-amdhsa"} {
   cir.func @kernel() attributes {cir.max_work_group_size = #cir.max_work_group_size<256, 1, 1>} {
@@ -7,7 +7,6 @@ module attributes {cir.triple = "spirv64-amd-amdhsa"} {
   cir.func @kernel_alias() alias(@kernel) attributes {cir.max_work_group_size = #cir.max_work_group_size<256, 1, 1>}
 }
 
-// MLIR-LABEL: llvm.func @kernel()
-// MLIR-SAME: function_metadata = [#llvm.func_metadata<"max_work_group_size", <#llvm.md_const<256 : i32>, #llvm.md_const<1 : i32>, #llvm.md_const<1 : i32>>>]
-// MLIR-LABEL: llvm.mlir.alias external @kernel_alias
-// MLIR-NOT: function_metadata
+// CHECK: @kernel_alias = alias void (), ptr addrspace(4) @kernel{{$}}
+// CHECK: define void @kernel() addrspace(4) !max_work_group_size ![[SIZE:[0-9]+]] {
+// CHECK: ![[SIZE]] = !{i32 256, i32 1, i32 1}

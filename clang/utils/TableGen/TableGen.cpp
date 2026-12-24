@@ -25,7 +25,12 @@ using namespace clang;
 enum ActionType {
   PrintRecords,
   DumpJSON,
-  GenCIRLowering,
+  GenCIREnums,
+  GenCIRTypes,
+  GenCIRAttrs,
+  GenCIROps,
+  GenCIROpInterfaces,
+  GenCIRTypeInterfaces,
   GenClangAttrClasses,
   GenClangAttrParserStringSwitches,
   GenClangAttrSubjectMatchRulesParserStringSwitches,
@@ -138,8 +143,14 @@ cl::opt<ActionType> Action(
                    "Print all records to stdout (default)"),
         clEnumValN(DumpJSON, "dump-json",
                    "Dump all records as machine-readable JSON"),
-        clEnumValN(GenCIRLowering, "gen-cir-lowering",
-                   "Generate CIR operation lowering patterns"),
+        clEnumValN(GenCIREnums, "gen-cir-enums", "Generate CIR enums"),
+        clEnumValN(GenCIRTypes, "gen-cir-types", "Generate CIR types"),
+        clEnumValN(GenCIRAttrs, "gen-cir-attrs", "Generate CIR attributes"),
+        clEnumValN(GenCIROps, "gen-cir-ops", "Generate CIR operations"),
+        clEnumValN(GenCIROpInterfaces, "gen-cir-op-interfaces",
+                   "Generate CIR operation interfaces"),
+        clEnumValN(GenCIRTypeInterfaces, "gen-cir-type-interfaces",
+                   "Generate CIR type and attribute interfaces"),
         clEnumValN(GenClangAttrClasses, "gen-clang-attr-classes",
                    "Generate clang attribute clases"),
         clEnumValN(GenClangAttrParserStringSwitches,
@@ -388,8 +399,23 @@ bool ClangTableGenMain(raw_ostream &OS, const RecordKeeper &Records) {
   case DumpJSON:
     EmitJSON(Records, OS);
     break;
-  case GenCIRLowering:
-    EmitCIRLowering(Records, OS);
+  case GenCIREnums:
+    EmitCIREnums(Records, OS);
+    break;
+  case GenCIRTypes:
+    EmitCIRTypes(Records, OS);
+    break;
+  case GenCIRAttrs:
+    EmitCIRAttrs(Records, OS);
+    break;
+  case GenCIROps:
+    EmitCIROps(Records, OS);
+    break;
+  case GenCIROpInterfaces:
+    EmitCIROpInterfaces(Records, OS);
+    break;
+  case GenCIRTypeInterfaces:
+    EmitCIRTypeInterfaces(Records, OS);
     break;
   case GenClangAttrClasses:
     EmitClangAttrClass(Records, OS);

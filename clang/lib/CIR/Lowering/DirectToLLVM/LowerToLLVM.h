@@ -1,4 +1,4 @@
-//====- LowerToLLVM.h- Lowering from CIR to LLVM --------------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,85 +6,234 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This file declares an interface for converting CIR modules to LLVM IR.
+// Translation of a flat CIR module to LLVM IR in one walk. The CIR is read and
+// never changed, so an operation can always look at the CIR types and
+// definitions of its operands.
 //
 //===----------------------------------------------------------------------===//
+
 #ifndef CLANG_LIB_CIR_LOWERING_DIRECTTOLLVM_LOWERTOLLVM_H
 #define CLANG_LIB_CIR_LOWERING_DIRECTTOLLVM_LOWERTOLLVM_H
 
-#include "mlir/Dialect/LLVMIR/LLVMAttrs.h"
-#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
-#include "mlir/Transforms/DialectConversion.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
-#include "clang/CIR/Interfaces/CIROpInterfaces.h"
-#include "clang/CIR/LowerToLLVM.h"
-#include "clang/CIR/LoweringHelpers.h"
+#include "clang/CIR/IR/DataLayout.h"
+#include "clang/CIR/IR/ParamAttrs.h"
+#include "llvm/ADT/SmallVectorExtras.h"
+#include "llvm/Analysis/TargetFolder.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Module.h"
+#include <array>
 
-namespace cir {
+namespace cir::direct {
 
-namespace direct {
+class ModuleLowering {
+public:
+  ModuleLowering(Module module, llvm::Module &llvmModule);
+  LogicalResult run();
 
-/// Convert a CIR attribute to an LLVM value, or return null on failure.
-/// May use the datalayout for lowering attributes to-be-stored in memory. When
-/// the attribute may contain block address attributes, `blockInfoAddr` is used
-/// to resolve them. Symbol references are resolved in the nearest symbol table
-/// of `symbolScope`.
-mlir::Value
-lowerCirAttrAsValue(mlir::Location parentLoc, mlir::ModuleOp parentModule,
-                    mlir::Operation *symbolScope, mlir::Attribute attr,
-                    mlir::ConversionPatternRewriter &rewriter,
-                    mlir::SymbolTableCollection &symbolTables,
-                    const mlir::TypeConverter *converter,
-                    const CIRPreConversionTypeMap &preConversionTypes,
-                    LLVMBlockAddressInfo *blockInfoAddr = nullptr);
+  Module module;
+  llvm::Module &llvmModule;
+  llvm::LLVMContext &ctx;
+  DataLayout dl;
+  SymbolTable symbols;
+  // Null if the module has none.
+  LoweringOptionsAttr options;
 
-mlir::LLVM::Linkage convertLinkage(cir::GlobalLinkageKind linkage);
+  //===--------------------------------------------------------------------===//
+  // Types, LowerTypes.cpp. Null if the type is not supported.
+  //===--------------------------------------------------------------------===//
 
-/// Declare `fnName` with type `fnTy` before the function enclosing `srcOp`,
-/// unless the module already has a symbol of that name.
-void createLLVMFuncOpIfNotExist(mlir::ConversionPatternRewriter &rewriter,
-                                mlir::SymbolTableCollection &symbolTables,
-                                mlir::Operation *srcOp, llvm::StringRef fnName,
-                                mlir::Type fnTy,
-                                mlir::ArrayAttr argAttrs = nullptr,
-                                mlir::ArrayAttr resAttrs = nullptr);
+  // The type of a value.
+  llvm::Type *convertType(Type type);
+  // The type in memory, which differs for bool, _BitInt and matrices.
+  llvm::Type *convertTypeForMemory(Type type);
+  // The type that a load or store of a value uses.
+  llvm::Type *convertTypeForLoadStore(Type type);
+  llvm::FunctionType *convertFunctionType(FuncType type) {
+    return llvm::cast_or_null<llvm::FunctionType>(convertType(type));
+  }
+  llvm::PointerType *getPtrTy(unsigned addrSpace = 0) {
+    return llvm::PointerType::get(ctx, addrSpace);
+  }
+  // Whether iM, M being the width in memory, is larger than M/8 bytes, so that
+  // the memory type is an array of bytes.
+  bool isSplitStorageBitInt(IntType type);
+  // Reports that `type` is not supported.
+  LogicalResult typeError(Location loc, Type type);
 
-mlir::LogicalResult lowerToConstrainedFPIntrinsic(
-    mlir::Operation *op, mlir::ValueRange operands, cir::FenvAttr fenv,
-    mlir::Type llvmResTy, mlir::ConversionPatternRewriter &rewriter,
-    llvm::StringRef constrainedMnemonic, bool hasRoundingMode,
-    mlir::LLVM::FastmathFlags fastmathFlags = {});
+  //===--------------------------------------------------------------------===//
+  // Constants, LowerConstants.cpp. Null after an error, which is reported at
+  // `loc`.
+  //===--------------------------------------------------------------------===//
 
-template <typename LLVMOp>
-mlir::LogicalResult lowerFPOp(mlir::Operation *op, mlir::ValueRange operands,
-                              cir::FastMathFlagsAttr fastmath,
-                              const mlir::TypeConverter &typeConverter,
-                              mlir::ConversionPatternRewriter &rewriter);
+  llvm::Constant *lowerConstant(Attribute attr, Location loc);
+  llvm::Constant *lowerConstantForMemory(Attribute attr, Location loc);
+  LogicalResult lowerGlobalInitializer(GlobalOp global);
 
-template <typename LLVMOp>
-mlir::LogicalResult lowerConstrainableFPOp(
-    mlir::Operation *op, mlir::ValueRange operands, cir::FenvAttr fenv,
-    cir::FastMathFlagsAttr fastmath, const mlir::TypeConverter &typeConverter,
-    mlir::ConversionPatternRewriter &rewriter,
-    llvm::StringRef constrainedMnemonic, bool hasRoundingMode);
+  //===--------------------------------------------------------------------===//
+  // Symbols
+  //===--------------------------------------------------------------------===//
 
-// Convert the value of a CIR attribute or property to the LLVM property that
-// a generated lowering forwards it to (`llvmOpProps`). The overload is picked
-// by the C++ type of the CIR value.
-mlir::LLVM::IntegerOverflowFlags
-convertToLLVMProperty(mlir::MLIRContext *ctx, cir::OverflowFlags flags);
-mlir::LLVM::FastmathFlagsAttr
-convertToLLVMProperty(mlir::MLIRContext *ctx,
-                      std::optional<cir::FastMathFlags> flags);
-mlir::IntegerAttr convertToLLVMProperty(mlir::MLIRContext *ctx,
-                                        cir::FPClassTest flags);
-mlir::IntegerAttr convertToLLVMProperty(mlir::MLIRContext *ctx, bool flag);
+  // Null after an error if `name` is not a symbol of the module.
+  llvm::GlobalValue *getGlobalValue(SymbolRefAttr name, Location loc);
+  // As above, but a relative layout vtable that is defined under a local name
+  // gives that definition instead of the alias.
+  llvm::GlobalValue *getVTable(SymbolRefAttr name, Location loc);
+  // The address of slot `slot` of the vtable `vtable` in `group`, a variable of
+  // type `groupTy`. Null after an error.
+  llvm::Constant *getVTableAddressPoint(llvm::Type *groupTy,
+                                        llvm::GlobalValue *group,
+                                        uint64_t vtable, int64_t slot,
+                                        Location loc);
 
-#define GET_LLVM_LOWERING_PATTERNS
-#include "clang/CIR/Dialect/IR/CIRLowering.inc"
-#undef GET_LLVM_LOWERING_PATTERNS
+  // The runtime function `name`, declared before its user if it is new.
+  llvm::FunctionCallee getRuntimeFunction(llvm::Function &user, StringRef name,
+                                          llvm::FunctionType *type);
 
-} // namespace direct
-} // namespace cir
+  //===--------------------------------------------------------------------===//
+  // Attributes and metadata
+  //===--------------------------------------------------------------------===//
+
+  // Adds what an extra attribute of a cir.func or cir.call says about the
+  // function. Ignores the ones named `cir.*`.
+  void addFnAttr(llvm::AttrBuilder &attrs, NamedAttribute attr);
+  // `argAttrs` and `resAttrs` as they are in cir.func and cir.call. Fails after
+  // an error.
+  FailureOr<llvm::AttributeList>
+  lowerParamAttrs(ArrayAttr argAttrs, ArrayAttr resAttrs, Location loc);
+  llvm::MDNode *lowerTBAATag(TBAATagAttr tag);
+  llvm::MDNode *lowerTBAAStruct(ArrayAttr fields);
+  // The !llvm.loop node of a branch, null if there are no hints.
+  llvm::MDNode *lowerLoopHints(LoopHintAttr hints, Attribute loopId);
+  // The type identifier of `internal` types is a distinct node.
+  llvm::Metadata *getTypeId(StringAttr id, bool internal);
+  // The name, file, line and arguments operands of the annotation intrinsics
+  // and of llvm.global.annotations.
+  std::array<llvm::Constant *, 4> getAnnotationOperands(AnnotationAttr attr,
+                                                        Location loc);
+
+  //===--------------------------------------------------------------------===//
+  // Blocks
+  //===--------------------------------------------------------------------===//
+
+  // Creates the LLVM blocks of `func` if there are none yet.
+  void createBlocks(FuncOp func);
+  // The address of the block with the label. Null after an error.
+  llvm::BlockAddress *getBlockAddress(BlockAddrInfoAttr label, Location loc);
+
+  DenseMap<Block *, llvm::BasicBlock *> blocks;
+
+private:
+  LogicalResult declareGlobal(GlobalOp global);
+  LogicalResult declareFunction(FuncOp func);
+  LogicalResult lowerAliases();
+  LogicalResult lowerModuleAttrs();
+  LogicalResult lowerCtorDtorList(StringRef attrName, StringRef globalName);
+  void lowerGlobalAnnotations();
+  LogicalResult lowerOffloadEntries();
+  llvm::MDNode *lowerTBAAType(TBAATypeDescriptorAttr type);
+  llvm::GlobalVariable *createAnnotationGlobal(llvm::Constant *init,
+                                               const Twine &name);
+  llvm::Constant *getAnnotationString(StringRef str, bool isArg);
+  llvm::Constant *getAnnotationArgs(ArrayAttr args);
+
+  DenseMap<Type, llvm::Type *> types;
+  DenseMap<Attribute, llvm::MDNode *> tbaaTypes;
+  DenseMap<Attribute, llvm::MDNode *> loopIds;
+  DenseMap<Attribute, llvm::MDNode *> internalTypeIds;
+  // The blocks of the labels of the functions in `labeledFuncs`.
+  DenseMap<Attribute, Block *> labels;
+  llvm::DenseSet<Operation *> labeledFuncs;
+  llvm::StringMap<llvm::Constant *> annotationStrings, annotationArgStrings;
+  DenseMap<Attribute, llvm::Constant *> annotationArgs;
+};
+
+class FunctionLowering {
+public:
+  using Builder =
+      llvm::IRBuilder<llvm::TargetFolder, llvm::IRBuilderCallbackInserter>;
+
+  FunctionLowering(ModuleLowering &module, FuncOp func, llvm::Function &fn);
+  LogicalResult run();
+
+private:
+  // Lowers `op` to instructions at the insertion point, or reports an error.
+  LogicalResult lowerOp(Operation *op);
+#define LOWER_OP(Op) LogicalResult lower(Op op);
+#include "LoweredOps.def"
+
+  llvm::Value *get(Value value) {
+    if (llvm::Value *v = values.lookup(value))
+      return v;
+    // Only unreachable code can precede the definition.
+    assert(isUnreachable && "use before definition");
+    return llvm::PoisonValue::get(m.convertType(value.getType()));
+  }
+  SmallVector<llvm::Value *> get(ValueRange range) {
+    return llvm::map_to_vector(range, [&](Value v) { return get(v); });
+  }
+  // Sets what the only result of `op` lowers to.
+  LogicalResult set(Operation *op, llvm::Value *v) {
+    assert(op->getNumResults() == 1 && "expected one result");
+    values[op->getResult(0)] = v;
+    return success();
+  }
+  llvm::BasicBlock *get(Block *block) { return m.blocks.lookup(block); }
+  // Makes the current block a predecessor of `dest` that passes `args`, and
+  // returns the block to branch to. `seen` has the earlier successors of the
+  // same terminator: a second edge with arguments needs a block of its own.
+  llvm::BasicBlock *getTarget(Block *dest, ValueRange args,
+                              llvm::SmallPtrSetImpl<Block *> &seen);
+
+  // Between the value type and the type in memory.
+  llvm::Value *emitFromMemory(llvm::Value *v, Type type);
+  llvm::Value *emitToMemory(llvm::Value *v, Type type);
+  // The alignment of an access that has none of its own.
+  llvm::Align getMemoryAlign(Type type);
+  llvm::Value *createIntCast(llvm::Value *v, unsigned width, bool isSigned) {
+    return b.CreateIntCast(v, b.getIntNTy(width), isSigned);
+  }
+  // Lowers `op` to a call of the intrinsic with the same operands.
+  LogicalResult lowerToIntrinsic(Operation *op, llvm::Intrinsic::ID id,
+                                 ArrayRef<llvm::Type *> overloads = {});
+  // Calls the constrained intrinsic if `fenv` is set and `Opcode` otherwise.
+  llvm::Value *createFPBinOp(llvm::Instruction::BinaryOps opcode,
+                             llvm::Intrinsic::ID constrained, llvm::Value *lhs,
+                             llvm::Value *rhs, FenvAttr fenv,
+                             llvm::FastMathFlags fmf);
+  // As above, for intrinsics with a constrained form. `constrained` is
+  // not_intrinsic if there is none.
+  llvm::Value *createFPIntrinsic(llvm::Intrinsic::ID id,
+                                 llvm::Intrinsic::ID constrained,
+                                 ArrayRef<llvm::Type *> overloads,
+                                 ArrayRef<llvm::Value *> args, FenvAttr fenv,
+                                 bool hasRounding, llvm::FastMathFlags fmf);
+  LogicalResult lowerCallLike(Operation *op, Block *normalDest,
+                              Block *unwindDest);
+  // Attaches the metadata that extra attributes such as `cir.nosanitize` ask
+  // for.
+  LogicalResult attachMetadata(Operation *op,
+                               ArrayRef<llvm::Instruction *> instructions);
+
+  ModuleLowering &m;
+  FuncOp func;
+  llvm::Function &fn;
+  // Whether the current block is unreachable from the entry.
+  bool isUnreachable = false;
+  // The instructions of the current operation.
+  SmallVector<llvm::Instruction *> inserted;
+  Builder b;
+  DenseMap<Value, llvm::Value *> values;
+  // The blocks that getTarget creates.
+  llvm::SmallPtrSet<llvm::BasicBlock *, 4> extraBlocks;
+};
+
+llvm::GlobalValue::LinkageTypes convertLinkage(GlobalLinkageKind linkage);
+llvm::GlobalValue::VisibilityTypes convertVisibility(VisibilityKind visibility);
+llvm::CallingConv::ID convertCallingConv(CallingConv cc);
+llvm::MemoryEffects convertMemoryEffects(MemoryEffectsAttr effects);
+llvm::FastMathFlags convertFastMathFlags(FastMathFlags flags);
+
+} // namespace cir::direct
 
 #endif // CLANG_LIB_CIR_LOWERING_DIRECTTOLLVM_LOWERTOLLVM_H

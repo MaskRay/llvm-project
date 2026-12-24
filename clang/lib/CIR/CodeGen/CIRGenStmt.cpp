@@ -13,14 +13,14 @@
 #include "CIRGenBuilder.h"
 #include "CIRGenFunction.h"
 
-#include "mlir/IR/Builders.h"
-#include "mlir/IR/Location.h"
-#include "mlir/Support/LLVM.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/StmtOpenACC.h"
 #include "clang/AST/StmtOpenMP.h"
 #include "clang/AST/StmtSYCL.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Builder.h"
+#include "clang/CIR/IR/Support.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/LoopAttributes.h"
 #include "clang/CodeGenUtils/StmtUtils.h"
@@ -30,9 +30,9 @@ using namespace clang;
 using namespace clang::CIRGen;
 using namespace cir;
 
-/// Compute the atomic options that apply for the extent of a clang::atomic
-/// attributed statement, starting from the enclosing options adjustments on top
-/// of them.
+// Compute the atomic options that apply for the extent of a clang::atomic
+// attributed statement, starting from the enclosing options adjustments on top
+// of them.
 static clang::AtomicOptions getAdjustedAtomicOptions(clang::AtomicOptions ao,
                                                      const AtomicAttr *aa) {
   if (!aa)
@@ -62,10 +62,10 @@ static clang::AtomicOptions getAdjustedAtomicOptions(clang::AtomicOptions ao,
   return ao;
 }
 
-static mlir::LogicalResult emitStmtWithResult(CIRGenFunction &cgf,
-                                              const Stmt *exprResult,
-                                              AggValueSlot slot,
-                                              Address *lastValue) {
+static cir::LogicalResult emitStmtWithResult(CIRGenFunction &cgf,
+                                             const Stmt *exprResult,
+                                             AggValueSlot slot,
+                                             Address *lastValue) {
   // We have to special case labels here. They are statements, but when put
   // at the end of a statement expression, they yield the value of their
   // subexpression. Handle this by walking through all labels we encounter,
@@ -74,7 +74,7 @@ static mlir::LogicalResult emitStmtWithResult(CIRGenFunction &cgf,
   while (!isa<Expr>(exprResult)) {
     if (const auto *ls = dyn_cast<LabelStmt>(exprResult)) {
       if (cgf.emitLabel(*ls->getDecl()).failed())
-        return mlir::failure();
+        return cir::failure();
       exprResult = ls->getSubStmt();
     } else if (const auto *as = dyn_cast<AttributedStmt>(exprResult)) {
       // FIXME: Update this if we ever have attributes that affect the
@@ -97,12 +97,12 @@ static mlir::LogicalResult emitStmtWithResult(CIRGenFunction &cgf,
                          /*IsInit*/ false);
   }
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitCompoundStmtWithoutScope(
+cir::LogicalResult CIRGenFunction::emitCompoundStmtWithoutScope(
     const CompoundStmt &s, Address *lastValue, AggValueSlot slot) {
-  mlir::LogicalResult result = mlir::success();
+  cir::LogicalResult result = cir::success();
   const Stmt *exprResult = s.body_back();
   assert((!lastValue || (lastValue && exprResult)) &&
          "If lastValue is not null then the CompoundStmt must have a "
@@ -112,17 +112,16 @@ mlir::LogicalResult CIRGenFunction::emitCompoundStmtWithoutScope(
     const bool saveResult = lastValue && exprResult == curStmt;
     if (saveResult) {
       if (emitStmtWithResult(*this, exprResult, slot, lastValue).failed())
-        result = mlir::failure();
+        result = cir::failure();
     } else {
       if (emitStmt(curStmt, /*useCurrentScope=*/false).failed())
-        result = mlir::failure();
+        result = cir::failure();
     }
   }
   return result;
 }
 
-mlir::LogicalResult
-CIRGenFunction::emitAttributedStmt(const AttributedStmt &s) {
+cir::LogicalResult CIRGenFunction::emitAttributedStmt(const AttributedStmt &s) {
 
   bool noinline = inNoInlineAttributedStmt;
   bool alwaysinline = inAlwaysInlineAttributedStmt;
@@ -161,10 +160,10 @@ CIRGenFunction::emitAttributedStmt(const AttributedStmt &s) {
       const Expr *assumptionExpr = cast<CXXAssumeAttr>(attr)->getAssumption();
       if (getLangOpts().CXXAssumptions && builder.getInsertionBlock() &&
           !assumptionExpr->HasSideEffects(getContext())) {
-        mlir::Value assumptionValue = emitCheckedArgForAssume(assumptionExpr);
+        cir::Value assumptionValue = emitCheckedArgForAssume(assumptionExpr);
         cir::AssumeOp::create(builder, getLoc(s.getSourceRange()),
                               assumptionValue, cir::AssumeBundleKind::None,
-                              mlir::ValueRange{});
+                              cir::ValueRange{});
       }
     } break;
     }
@@ -183,26 +182,26 @@ CIRGenFunction::emitAttributedStmt(const AttributedStmt &s) {
   clang::AtomicOptions savedAtomicOpts = cgm.getAtomicOpts();
   cgm.setAtomicOpts(getAdjustedAtomicOptions(savedAtomicOpts, atomicAttr));
 
-  mlir::LogicalResult result =
+  cir::LogicalResult result =
       emitStmt(s.getSubStmt(), /*useCurrentScope=*/false, s.getAttrs());
 
   cgm.setAtomicOpts(savedAtomicOpts);
   return result;
 }
 
-mlir::LogicalResult CIRGenFunction::emitCompoundStmt(const CompoundStmt &s,
-                                                     Address *lastValue,
-                                                     AggValueSlot slot) {
+cir::LogicalResult CIRGenFunction::emitCompoundStmt(const CompoundStmt &s,
+                                                    Address *lastValue,
+                                                    AggValueSlot slot) {
   // Add local scope to track new declared variables.
   SymTableScopeTy varScope(symbolTable);
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
-  mlir::OpBuilder::InsertPoint scopeInsPt;
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::OpBuilder::InsertPoint scopeInsPt;
   cir::ScopeOp::create(
       builder, scopeLoc,
-      [&](mlir::OpBuilder &b, mlir::Type &type, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Type &type, cir::Location loc) {
         scopeInsPt = b.saveInsertionPoint();
       });
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   builder.restoreInsertionPoint(scopeInsPt);
   LexicalScope lexScope(*this, scopeLoc, builder.getInsertionBlock());
   return emitCompoundStmtWithoutScope(s, lastValue, slot);
@@ -214,11 +213,10 @@ void CIRGenFunction::emitStopPoint(const Stmt *s) {
 
 // Build CIR for a statement. useCurrentScope should be true if no new scopes
 // need to be created when finding a compound statement.
-mlir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s,
-                                             bool useCurrentScope,
-                                             ArrayRef<const Attr *> attr) {
-  if (mlir::succeeded(emitSimpleStmt(s, useCurrentScope)))
-    return mlir::success();
+cir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s, bool useCurrentScope,
+                                            ArrayRef<const Attr *> attr) {
+  if (cir::succeeded(emitSimpleStmt(s, useCurrentScope)))
+    return cir::success();
 
   switch (s->getStmtClass()) {
   case Stmt::NoStmtClass:
@@ -250,7 +248,7 @@ mlir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s,
       // block that isn't used (comparing the incoming and outgoing insertion
       // points) and deletes the outgoing block if it's not used. In CIR, we
       // will handle that during the cir.canonicalize pass.
-      return mlir::success();
+      return cir::success();
     }
   case Stmt::IfStmtClass:
     return emitIfStmt(cast<IfStmt>(*s));
@@ -274,232 +272,9 @@ mlir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s,
     return emitCoreturnStmt(cast<CoreturnStmt>(*s));
   case Stmt::SYCLKernelCallStmtClass:
     return emitSYCLKernelCallStmt(cast<SYCLKernelCallStmt>(*s));
-  case Stmt::OpenACCComputeConstructClass:
-    return emitOpenACCComputeConstruct(cast<OpenACCComputeConstruct>(*s));
-  case Stmt::OpenACCLoopConstructClass:
-    return emitOpenACCLoopConstruct(cast<OpenACCLoopConstruct>(*s));
-  case Stmt::OpenACCCombinedConstructClass:
-    return emitOpenACCCombinedConstruct(cast<OpenACCCombinedConstruct>(*s));
-  case Stmt::OpenACCDataConstructClass:
-    return emitOpenACCDataConstruct(cast<OpenACCDataConstruct>(*s));
-  case Stmt::OpenACCEnterDataConstructClass:
-    return emitOpenACCEnterDataConstruct(cast<OpenACCEnterDataConstruct>(*s));
-  case Stmt::OpenACCExitDataConstructClass:
-    return emitOpenACCExitDataConstruct(cast<OpenACCExitDataConstruct>(*s));
-  case Stmt::OpenACCHostDataConstructClass:
-    return emitOpenACCHostDataConstruct(cast<OpenACCHostDataConstruct>(*s));
-  case Stmt::OpenACCWaitConstructClass:
-    return emitOpenACCWaitConstruct(cast<OpenACCWaitConstruct>(*s));
-  case Stmt::OpenACCInitConstructClass:
-    return emitOpenACCInitConstruct(cast<OpenACCInitConstruct>(*s));
-  case Stmt::OpenACCShutdownConstructClass:
-    return emitOpenACCShutdownConstruct(cast<OpenACCShutdownConstruct>(*s));
-  case Stmt::OpenACCSetConstructClass:
-    return emitOpenACCSetConstruct(cast<OpenACCSetConstruct>(*s));
-  case Stmt::OpenACCUpdateConstructClass:
-    return emitOpenACCUpdateConstruct(cast<OpenACCUpdateConstruct>(*s));
-  case Stmt::OpenACCCacheConstructClass:
-    return emitOpenACCCacheConstruct(cast<OpenACCCacheConstruct>(*s));
-  case Stmt::OpenACCAtomicConstructClass:
-    return emitOpenACCAtomicConstruct(cast<OpenACCAtomicConstruct>(*s));
   case Stmt::GCCAsmStmtClass:
   case Stmt::MSAsmStmtClass:
     return emitAsmStmt(cast<AsmStmt>(*s));
-  case Stmt::OMPScopeDirectiveClass:
-    return emitOMPScopeDirective(cast<OMPScopeDirective>(*s));
-  case Stmt::OMPErrorDirectiveClass:
-    return emitOMPErrorDirective(cast<OMPErrorDirective>(*s));
-  case Stmt::OMPParallelDirectiveClass:
-    return emitOMPParallelDirective(cast<OMPParallelDirective>(*s));
-  case Stmt::OMPTaskwaitDirectiveClass:
-    return emitOMPTaskwaitDirective(cast<OMPTaskwaitDirective>(*s));
-  case Stmt::OMPTaskyieldDirectiveClass:
-    return emitOMPTaskyieldDirective(cast<OMPTaskyieldDirective>(*s));
-  case Stmt::OMPBarrierDirectiveClass:
-    return emitOMPBarrierDirective(cast<OMPBarrierDirective>(*s));
-  case Stmt::OMPMetaDirectiveClass:
-    return emitOMPMetaDirective(cast<OMPMetaDirective>(*s));
-  case Stmt::OMPCanonicalLoopClass:
-    return emitOMPCanonicalLoop(cast<OMPCanonicalLoop>(*s));
-  case Stmt::OMPSimdDirectiveClass:
-    return emitOMPSimdDirective(cast<OMPSimdDirective>(*s));
-  case Stmt::OMPTileDirectiveClass:
-    return emitOMPTileDirective(cast<OMPTileDirective>(*s));
-  case Stmt::OMPUnrollDirectiveClass:
-    return emitOMPUnrollDirective(cast<OMPUnrollDirective>(*s));
-  case Stmt::OMPFuseDirectiveClass:
-    return emitOMPFuseDirective(cast<OMPFuseDirective>(*s));
-  case Stmt::OMPForDirectiveClass:
-    return emitOMPForDirective(cast<OMPForDirective>(*s));
-  case Stmt::OMPForSimdDirectiveClass:
-    return emitOMPForSimdDirective(cast<OMPForSimdDirective>(*s));
-  case Stmt::OMPSectionsDirectiveClass:
-    return emitOMPSectionsDirective(cast<OMPSectionsDirective>(*s));
-  case Stmt::OMPSectionDirectiveClass:
-    return emitOMPSectionDirective(cast<OMPSectionDirective>(*s));
-  case Stmt::OMPSingleDirectiveClass:
-    return emitOMPSingleDirective(cast<OMPSingleDirective>(*s));
-  case Stmt::OMPMasterDirectiveClass:
-    return emitOMPMasterDirective(cast<OMPMasterDirective>(*s));
-  case Stmt::OMPCriticalDirectiveClass:
-    return emitOMPCriticalDirective(cast<OMPCriticalDirective>(*s));
-  case Stmt::OMPParallelForDirectiveClass:
-    return emitOMPParallelForDirective(cast<OMPParallelForDirective>(*s));
-  case Stmt::OMPParallelForSimdDirectiveClass:
-    return emitOMPParallelForSimdDirective(
-        cast<OMPParallelForSimdDirective>(*s));
-  case Stmt::OMPParallelMasterDirectiveClass:
-    return emitOMPParallelMasterDirective(cast<OMPParallelMasterDirective>(*s));
-  case Stmt::OMPParallelSectionsDirectiveClass:
-    return emitOMPParallelSectionsDirective(
-        cast<OMPParallelSectionsDirective>(*s));
-  case Stmt::OMPTaskDirectiveClass:
-    return emitOMPTaskDirective(cast<OMPTaskDirective>(*s));
-  case Stmt::OMPTaskgroupDirectiveClass:
-    return emitOMPTaskgroupDirective(cast<OMPTaskgroupDirective>(*s));
-  case Stmt::OMPTaskgraphDirectiveClass:
-    return emitOMPTaskgraphDirective(cast<OMPTaskgraphDirective>(*s));
-  case Stmt::OMPFlushDirectiveClass:
-    return emitOMPFlushDirective(cast<OMPFlushDirective>(*s));
-  case Stmt::OMPDepobjDirectiveClass:
-    return emitOMPDepobjDirective(cast<OMPDepobjDirective>(*s));
-  case Stmt::OMPScanDirectiveClass:
-    return emitOMPScanDirective(cast<OMPScanDirective>(*s));
-  case Stmt::OMPOrderedStandaloneDirectiveClass:
-    return emitOMPOrderedStandaloneDirective(
-        cast<OMPOrderedStandaloneDirective>(*s));
-  case Stmt::OMPOrderedBlockAssocDirectiveClass:
-    return emitOMPOrderedBlockAssocDirective(
-        cast<OMPOrderedBlockAssocDirective>(*s));
-  case Stmt::OMPAtomicDirectiveClass:
-    return emitOMPAtomicDirective(cast<OMPAtomicDirective>(*s));
-  case Stmt::OMPTargetDirectiveClass:
-    return emitOMPTargetDirective(cast<OMPTargetDirective>(*s));
-  case Stmt::OMPTeamsDirectiveClass:
-    return emitOMPTeamsDirective(cast<OMPTeamsDirective>(*s));
-  case Stmt::OMPCancellationPointDirectiveClass:
-    return emitOMPCancellationPointDirective(
-        cast<OMPCancellationPointDirective>(*s));
-  case Stmt::OMPCancelDirectiveClass:
-    return emitOMPCancelDirective(cast<OMPCancelDirective>(*s));
-  case Stmt::OMPTargetDataDirectiveClass:
-    return emitOMPTargetDataDirective(cast<OMPTargetDataDirective>(*s));
-  case Stmt::OMPTargetEnterDataDirectiveClass:
-    return emitOMPTargetEnterDataDirective(
-        cast<OMPTargetEnterDataDirective>(*s));
-  case Stmt::OMPTargetExitDataDirectiveClass:
-    return emitOMPTargetExitDataDirective(cast<OMPTargetExitDataDirective>(*s));
-  case Stmt::OMPTargetParallelDirectiveClass:
-    return emitOMPTargetParallelDirective(cast<OMPTargetParallelDirective>(*s));
-  case Stmt::OMPTargetParallelForDirectiveClass:
-    return emitOMPTargetParallelForDirective(
-        cast<OMPTargetParallelForDirective>(*s));
-  case Stmt::OMPTaskLoopDirectiveClass:
-    return emitOMPTaskLoopDirective(cast<OMPTaskLoopDirective>(*s));
-  case Stmt::OMPTaskLoopSimdDirectiveClass:
-    return emitOMPTaskLoopSimdDirective(cast<OMPTaskLoopSimdDirective>(*s));
-  case Stmt::OMPMaskedTaskLoopDirectiveClass:
-    return emitOMPMaskedTaskLoopDirective(cast<OMPMaskedTaskLoopDirective>(*s));
-  case Stmt::OMPMaskedTaskLoopSimdDirectiveClass:
-    return emitOMPMaskedTaskLoopSimdDirective(
-        cast<OMPMaskedTaskLoopSimdDirective>(*s));
-  case Stmt::OMPMasterTaskLoopDirectiveClass:
-    return emitOMPMasterTaskLoopDirective(cast<OMPMasterTaskLoopDirective>(*s));
-  case Stmt::OMPMasterTaskLoopSimdDirectiveClass:
-    return emitOMPMasterTaskLoopSimdDirective(
-        cast<OMPMasterTaskLoopSimdDirective>(*s));
-  case Stmt::OMPParallelGenericLoopDirectiveClass:
-    return emitOMPParallelGenericLoopDirective(
-        cast<OMPParallelGenericLoopDirective>(*s));
-  case Stmt::OMPParallelMaskedDirectiveClass:
-    return emitOMPParallelMaskedDirective(cast<OMPParallelMaskedDirective>(*s));
-  case Stmt::OMPParallelMaskedTaskLoopDirectiveClass:
-    return emitOMPParallelMaskedTaskLoopDirective(
-        cast<OMPParallelMaskedTaskLoopDirective>(*s));
-  case Stmt::OMPParallelMaskedTaskLoopSimdDirectiveClass:
-    return emitOMPParallelMaskedTaskLoopSimdDirective(
-        cast<OMPParallelMaskedTaskLoopSimdDirective>(*s));
-  case Stmt::OMPParallelMasterTaskLoopDirectiveClass:
-    return emitOMPParallelMasterTaskLoopDirective(
-        cast<OMPParallelMasterTaskLoopDirective>(*s));
-  case Stmt::OMPParallelMasterTaskLoopSimdDirectiveClass:
-    return emitOMPParallelMasterTaskLoopSimdDirective(
-        cast<OMPParallelMasterTaskLoopSimdDirective>(*s));
-  case Stmt::OMPDistributeDirectiveClass:
-    return emitOMPDistributeDirective(cast<OMPDistributeDirective>(*s));
-  case Stmt::OMPDistributeParallelForDirectiveClass:
-    return emitOMPDistributeParallelForDirective(
-        cast<OMPDistributeParallelForDirective>(*s));
-  case Stmt::OMPDistributeParallelForSimdDirectiveClass:
-    return emitOMPDistributeParallelForSimdDirective(
-        cast<OMPDistributeParallelForSimdDirective>(*s));
-  case Stmt::OMPDistributeSimdDirectiveClass:
-    return emitOMPDistributeSimdDirective(cast<OMPDistributeSimdDirective>(*s));
-  case Stmt::OMPTargetParallelGenericLoopDirectiveClass:
-    return emitOMPTargetParallelGenericLoopDirective(
-        cast<OMPTargetParallelGenericLoopDirective>(*s));
-  case Stmt::OMPTargetGenericLoopDirectiveClass:
-    return emitOMPTargetGenericLoopDirective(
-        cast<OMPTargetGenericLoopDirective>(*s));
-  case Stmt::OMPTargetParallelForSimdDirectiveClass:
-    return emitOMPTargetParallelForSimdDirective(
-        cast<OMPTargetParallelForSimdDirective>(*s));
-  case Stmt::OMPTargetSimdDirectiveClass:
-    return emitOMPTargetSimdDirective(cast<OMPTargetSimdDirective>(*s));
-  case Stmt::OMPTargetTeamsGenericLoopDirectiveClass:
-    return emitOMPTargetTeamsGenericLoopDirective(
-        cast<OMPTargetTeamsGenericLoopDirective>(*s));
-  case Stmt::OMPTargetUpdateDirectiveClass:
-    return emitOMPTargetUpdateDirective(cast<OMPTargetUpdateDirective>(*s));
-  case Stmt::OMPTeamsDistributeDirectiveClass:
-    return emitOMPTeamsDistributeDirective(
-        cast<OMPTeamsDistributeDirective>(*s));
-  case Stmt::OMPTeamsDistributeSimdDirectiveClass:
-    return emitOMPTeamsDistributeSimdDirective(
-        cast<OMPTeamsDistributeSimdDirective>(*s));
-  case Stmt::OMPTeamsDistributeParallelForSimdDirectiveClass:
-    return emitOMPTeamsDistributeParallelForSimdDirective(
-        cast<OMPTeamsDistributeParallelForSimdDirective>(*s));
-  case Stmt::OMPTeamsDistributeParallelForDirectiveClass:
-    return emitOMPTeamsDistributeParallelForDirective(
-        cast<OMPTeamsDistributeParallelForDirective>(*s));
-  case Stmt::OMPTeamsGenericLoopDirectiveClass:
-    return emitOMPTeamsGenericLoopDirective(
-        cast<OMPTeamsGenericLoopDirective>(*s));
-  case Stmt::OMPTargetTeamsDirectiveClass:
-    return emitOMPTargetTeamsDirective(cast<OMPTargetTeamsDirective>(*s));
-  case Stmt::OMPTargetTeamsDistributeDirectiveClass:
-    return emitOMPTargetTeamsDistributeDirective(
-        cast<OMPTargetTeamsDistributeDirective>(*s));
-  case Stmt::OMPTargetTeamsDistributeParallelForDirectiveClass:
-    return emitOMPTargetTeamsDistributeParallelForDirective(
-        cast<OMPTargetTeamsDistributeParallelForDirective>(*s));
-  case Stmt::OMPTargetTeamsDistributeParallelForSimdDirectiveClass:
-    return emitOMPTargetTeamsDistributeParallelForSimdDirective(
-        cast<OMPTargetTeamsDistributeParallelForSimdDirective>(*s));
-  case Stmt::OMPTargetTeamsDistributeSimdDirectiveClass:
-    return emitOMPTargetTeamsDistributeSimdDirective(
-        cast<OMPTargetTeamsDistributeSimdDirective>(*s));
-  case Stmt::OMPInteropDirectiveClass:
-    return emitOMPInteropDirective(cast<OMPInteropDirective>(*s));
-  case Stmt::OMPDispatchDirectiveClass:
-    return emitOMPDispatchDirective(cast<OMPDispatchDirective>(*s));
-  case Stmt::OMPGenericLoopDirectiveClass:
-    return emitOMPGenericLoopDirective(cast<OMPGenericLoopDirective>(*s));
-  case Stmt::OMPReverseDirectiveClass:
-    return emitOMPReverseDirective(cast<OMPReverseDirective>(*s));
-  case Stmt::OMPSplitDirectiveClass:
-    return emitOMPSplitDirective(cast<OMPSplitDirective>(*s));
-  case Stmt::OMPInterchangeDirectiveClass:
-    return emitOMPInterchangeDirective(cast<OMPInterchangeDirective>(*s));
-  case Stmt::OMPFlattenDirectiveClass:
-    return emitOMPFlattenDirective(cast<OMPFlattenDirective>(*s));
-  case Stmt::OMPAssumeDirectiveClass:
-    return emitOMPAssumeDirective(cast<OMPAssumeDirective>(*s));
-  case Stmt::OMPMaskedDirectiveClass:
-    return emitOMPMaskedDirective(cast<OMPMaskedDirective>(*s));
-  case Stmt::OMPStripeDirectiveClass:
-    return emitOMPStripeDirective(cast<OMPStripeDirective>(*s));
   case Stmt::LabelStmtClass:
   case Stmt::AttributedStmtClass:
   case Stmt::GotoStmtClass:
@@ -517,9 +292,106 @@ mlir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s,
   case Stmt::DeferStmtClass:
   case Stmt::CXXExpansionStmtPatternClass:
   case Stmt::CXXExpansionStmtInstantiationClass:
+  case Stmt::OpenACCComputeConstructClass:
+  case Stmt::OpenACCLoopConstructClass:
+  case Stmt::OpenACCCombinedConstructClass:
+  case Stmt::OpenACCDataConstructClass:
+  case Stmt::OpenACCEnterDataConstructClass:
+  case Stmt::OpenACCExitDataConstructClass:
+  case Stmt::OpenACCHostDataConstructClass:
+  case Stmt::OpenACCWaitConstructClass:
+  case Stmt::OpenACCInitConstructClass:
+  case Stmt::OpenACCShutdownConstructClass:
+  case Stmt::OpenACCSetConstructClass:
+  case Stmt::OpenACCUpdateConstructClass:
+  case Stmt::OpenACCCacheConstructClass:
+  case Stmt::OpenACCAtomicConstructClass:
+  case Stmt::OMPScopeDirectiveClass:
+  case Stmt::OMPErrorDirectiveClass:
+  case Stmt::OMPParallelDirectiveClass:
+  case Stmt::OMPTaskwaitDirectiveClass:
+  case Stmt::OMPTaskyieldDirectiveClass:
+  case Stmt::OMPBarrierDirectiveClass:
+  case Stmt::OMPMetaDirectiveClass:
+  case Stmt::OMPCanonicalLoopClass:
+  case Stmt::OMPSimdDirectiveClass:
+  case Stmt::OMPTileDirectiveClass:
+  case Stmt::OMPUnrollDirectiveClass:
+  case Stmt::OMPFuseDirectiveClass:
+  case Stmt::OMPForDirectiveClass:
+  case Stmt::OMPForSimdDirectiveClass:
+  case Stmt::OMPSectionsDirectiveClass:
+  case Stmt::OMPSectionDirectiveClass:
+  case Stmt::OMPSingleDirectiveClass:
+  case Stmt::OMPMasterDirectiveClass:
+  case Stmt::OMPCriticalDirectiveClass:
+  case Stmt::OMPParallelForDirectiveClass:
+  case Stmt::OMPParallelForSimdDirectiveClass:
+  case Stmt::OMPParallelMasterDirectiveClass:
+  case Stmt::OMPParallelSectionsDirectiveClass:
+  case Stmt::OMPTaskDirectiveClass:
+  case Stmt::OMPTaskgroupDirectiveClass:
+  case Stmt::OMPTaskgraphDirectiveClass:
+  case Stmt::OMPFlushDirectiveClass:
+  case Stmt::OMPDepobjDirectiveClass:
+  case Stmt::OMPScanDirectiveClass:
+  case Stmt::OMPOrderedStandaloneDirectiveClass:
+  case Stmt::OMPOrderedBlockAssocDirectiveClass:
+  case Stmt::OMPAtomicDirectiveClass:
+  case Stmt::OMPTargetDirectiveClass:
+  case Stmt::OMPTeamsDirectiveClass:
+  case Stmt::OMPCancellationPointDirectiveClass:
+  case Stmt::OMPCancelDirectiveClass:
+  case Stmt::OMPTargetDataDirectiveClass:
+  case Stmt::OMPTargetEnterDataDirectiveClass:
+  case Stmt::OMPTargetExitDataDirectiveClass:
+  case Stmt::OMPTargetParallelDirectiveClass:
+  case Stmt::OMPTargetParallelForDirectiveClass:
+  case Stmt::OMPTaskLoopDirectiveClass:
+  case Stmt::OMPTaskLoopSimdDirectiveClass:
+  case Stmt::OMPMaskedTaskLoopDirectiveClass:
+  case Stmt::OMPMaskedTaskLoopSimdDirectiveClass:
+  case Stmt::OMPMasterTaskLoopDirectiveClass:
+  case Stmt::OMPMasterTaskLoopSimdDirectiveClass:
+  case Stmt::OMPParallelGenericLoopDirectiveClass:
+  case Stmt::OMPParallelMaskedDirectiveClass:
+  case Stmt::OMPParallelMaskedTaskLoopDirectiveClass:
+  case Stmt::OMPParallelMaskedTaskLoopSimdDirectiveClass:
+  case Stmt::OMPParallelMasterTaskLoopDirectiveClass:
+  case Stmt::OMPParallelMasterTaskLoopSimdDirectiveClass:
+  case Stmt::OMPDistributeDirectiveClass:
+  case Stmt::OMPDistributeParallelForDirectiveClass:
+  case Stmt::OMPDistributeParallelForSimdDirectiveClass:
+  case Stmt::OMPDistributeSimdDirectiveClass:
+  case Stmt::OMPTargetParallelGenericLoopDirectiveClass:
+  case Stmt::OMPTargetGenericLoopDirectiveClass:
+  case Stmt::OMPTargetParallelForSimdDirectiveClass:
+  case Stmt::OMPTargetSimdDirectiveClass:
+  case Stmt::OMPTargetTeamsGenericLoopDirectiveClass:
+  case Stmt::OMPTargetUpdateDirectiveClass:
+  case Stmt::OMPTeamsDistributeDirectiveClass:
+  case Stmt::OMPTeamsDistributeSimdDirectiveClass:
+  case Stmt::OMPTeamsDistributeParallelForSimdDirectiveClass:
+  case Stmt::OMPTeamsDistributeParallelForDirectiveClass:
+  case Stmt::OMPTeamsGenericLoopDirectiveClass:
+  case Stmt::OMPTargetTeamsDirectiveClass:
+  case Stmt::OMPTargetTeamsDistributeDirectiveClass:
+  case Stmt::OMPTargetTeamsDistributeParallelForDirectiveClass:
+  case Stmt::OMPTargetTeamsDistributeParallelForSimdDirectiveClass:
+  case Stmt::OMPTargetTeamsDistributeSimdDirectiveClass:
+  case Stmt::OMPInteropDirectiveClass:
+  case Stmt::OMPDispatchDirectiveClass:
+  case Stmt::OMPGenericLoopDirectiveClass:
+  case Stmt::OMPReverseDirectiveClass:
+  case Stmt::OMPSplitDirectiveClass:
+  case Stmt::OMPInterchangeDirectiveClass:
+  case Stmt::OMPFlattenDirectiveClass:
+  case Stmt::OMPAssumeDirectiveClass:
+  case Stmt::OMPMaskedDirectiveClass:
+  case Stmt::OMPStripeDirectiveClass:
     cgm.errorNYI(s->getSourceRange(),
                  std::string("emitStmt: ") + s->getStmtClassName());
-    return mlir::failure();
+    return cir::failure();
   case Stmt::CapturedStmtClass:
     llvm_unreachable("CapturedStmt must be handled by the parent directive");
   }
@@ -527,11 +399,11 @@ mlir::LogicalResult CIRGenFunction::emitStmt(const Stmt *s,
   llvm_unreachable("Unexpected statement class");
 }
 
-mlir::LogicalResult CIRGenFunction::emitSimpleStmt(const Stmt *s,
-                                                   bool useCurrentScope) {
+cir::LogicalResult CIRGenFunction::emitSimpleStmt(const Stmt *s,
+                                                  bool useCurrentScope) {
   switch (s->getStmtClass()) {
   default:
-    return mlir::failure();
+    return cir::failure();
   case Stmt::DeclStmtClass:
     return emitDeclStmt(cast<DeclStmt>(*s));
   case Stmt::CompoundStmtClass:
@@ -564,13 +436,13 @@ mlir::LogicalResult CIRGenFunction::emitSimpleStmt(const Stmt *s,
     return emitAttributedStmt(cast<AttributedStmt>(*s));
   }
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitLabelStmt(const clang::LabelStmt &s) {
+cir::LogicalResult CIRGenFunction::emitLabelStmt(const clang::LabelStmt &s) {
 
   if (emitLabel(*s.getDecl()).failed())
-    return mlir::failure();
+    return cir::failure();
 
   if (getContext().getLangOpts().EHAsynch && s.isSideEntry())
     getCIRGenModule().errorNYI(s.getSourceRange(), "IsEHa: not implemented.");
@@ -579,12 +451,12 @@ mlir::LogicalResult CIRGenFunction::emitLabelStmt(const clang::LabelStmt &s) {
 }
 
 // Add a terminating yield on a body region if no other terminators are used.
-void CIRGenFunction::terminateStructuredRegionBody(mlir::Region &r,
-                                                   mlir::Location loc) {
+void CIRGenFunction::terminateStructuredRegionBody(cir::Region &r,
+                                                   cir::Location loc) {
   if (r.empty())
     return;
 
-  SmallVector<mlir::Block *, 4> eraseBlocks;
+  SmallVector<cir::Block *, 4> eraseBlocks;
   unsigned numBlocks = r.getBlocks().size();
   for (auto &block : r.getBlocks()) {
     // Already cleanup after return operations, which might create
@@ -593,9 +465,8 @@ void CIRGenFunction::terminateStructuredRegionBody(mlir::Region &r,
         block.hasNoSuccessors())
       eraseBlocks.push_back(&block);
 
-    if (block.empty() ||
-        !block.back().hasTrait<mlir::OpTrait::IsTerminator>()) {
-      mlir::OpBuilder::InsertionGuard guardCase(builder);
+    if (block.empty() || !block.back().hasTrait(cir::OpTrait::IsTerminator)) {
+      cir::OpBuilder::InsertionGuard guardCase(builder);
       builder.setInsertionPointToEnd(&block);
       builder.createYield(loc);
     }
@@ -605,8 +476,8 @@ void CIRGenFunction::terminateStructuredRegionBody(mlir::Region &r,
     b->erase();
 }
 
-mlir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
-  mlir::LogicalResult res = mlir::success();
+cir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
+  cir::LogicalResult res = cir::success();
   // The else branch of a consteval if statement is always the only branch
   // that can be runtime evaluated.
   const Stmt *constevalExecuted;
@@ -620,13 +491,13 @@ mlir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
 
   // C99 6.8.4.1: The first substatement is executed if the expression
   // compares unequal to 0.  The condition must be a scalar type.
-  auto ifStmtBuilder = [&]() -> mlir::LogicalResult {
+  auto ifStmtBuilder = [&]() -> cir::LogicalResult {
     if (s.isConsteval())
       return emitStmt(constevalExecuted, /*useCurrentScope=*/true);
 
     if (s.getInit())
       if (emitStmt(s.getInit(), /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
 
     if (s.getConditionVariable())
       emitDecl(*s.getConditionVariable());
@@ -648,7 +519,7 @@ mlir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
           return emitStmt(executed, /*useCurrentScope=*/true);
         // There is nothing to execute at runtime.
         // TODO(cir): there is still an empty cir.scope generated by the caller.
-        return mlir::success();
+        return cir::success();
       }
     }
 
@@ -660,9 +531,9 @@ mlir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
   // TODO: Add a new scoped symbol table.
   // LexicalScope ConditionScope(*this, S.getCond()->getSourceRange());
   // The if scope contains the full source range for IfStmt.
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          LexicalScope lexScope{*this, scopeLoc,
                                                builder.getInsertionBlock()};
                          res = ifStmtBuilder();
@@ -671,17 +542,17 @@ mlir::LogicalResult CIRGenFunction::emitIfStmt(const IfStmt &s) {
   return res;
 }
 
-mlir::LogicalResult CIRGenFunction::emitDeclStmt(const DeclStmt &s) {
+cir::LogicalResult CIRGenFunction::emitDeclStmt(const DeclStmt &s) {
   assert(builder.getInsertionBlock() && "expected valid insertion point");
 
   for (const Decl *i : s.decls())
     emitDecl(*i, /*evaluateConditionDecl=*/true);
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitReturnStmt(const ReturnStmt &s) {
-  mlir::Location loc = getLoc(s.getSourceRange());
+cir::LogicalResult CIRGenFunction::emitReturnStmt(const ReturnStmt &s) {
+  cir::Location loc = getLoc(s.getSourceRange());
   const Expr *rv = s.getRetValue();
 
   RunCleanupsScope cleanupScope(*this);
@@ -720,7 +591,7 @@ mlir::LogicalResult CIRGenFunction::emitReturnStmt(const ReturnStmt &s) {
       builder.CIRBaseBuilderTy::createStore(loc, result.getValue(),
                                             *fnRetAlloca);
     } else {
-      mlir::Value value = nullptr;
+      cir::Value value = nullptr;
       switch (CIRGenFunction::getEvaluationKind(rv->getType())) {
       case cir::TEK_Scalar:
         value = emitScalarExpr(rv);
@@ -762,9 +633,9 @@ mlir::LogicalResult CIRGenFunction::emitReturnStmt(const ReturnStmt &s) {
     // codegen's EmitFunctionEpilog, the cir-forward-return-slot pass later
     // returns the stored value directly and drops the slot.
     cir::AllocaOp retAlloca =
-        mlir::cast<cir::AllocaOp>(fnRetAlloca->getDefiningOp());
+        cir::cast<cir::AllocaOp>(fnRetAlloca->getDefiningOp());
     auto value =
-        mlir::isa<cir::CUDADeviceSurfaceType>(retAlloca.getAllocaType())
+        cir::isa<cir::CUDADeviceSurfaceType>(retAlloca.getAllocaType())
             ? builder.createLoad(
                   loc, Address(*fnRetAlloca, returnValue.getAlignment()))
             : cir::LoadOp::create(builder, loc, retAlloca.getAllocaType(),
@@ -779,10 +650,10 @@ mlir::LogicalResult CIRGenFunction::emitReturnStmt(const ReturnStmt &s) {
   // This will get deleted if we don't populate it. This handles the case of
   // unreachable statements below a return.
   builder.createBlock(builder.getBlock()->getParent());
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
+cir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
   // FIXME: LLVM codegen inserts emit a stop point here for debug info
   // sake when the insertion point is available, but doesn't do
   // anything special when there isn't. We haven't implemented debug
@@ -797,19 +668,19 @@ mlir::LogicalResult CIRGenFunction::emitGotoStmt(const clang::GotoStmt &s) {
   // Insert the new block to continue codegen after goto.
   builder.createBlock(builder.getBlock()->getParent());
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult
+cir::LogicalResult
 CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
   // An indirect goto with an active cleanup may leave its scope.  Determining
   // whether its dynamic destination requires cleanup is not implemented.
   if (ehStack.hasNormalCleanups()) {
     cgm.errorNYI(s.getSourceRange(), "indirect goto with active cleanup");
-    return mlir::success();
+    return cir::success();
   }
 
-  mlir::Value val = emitScalarExpr(s.getTarget());
+  cir::Value val = emitScalarExpr(s.getTarget());
   // Emit a symbolic indirect goto.  GotoSolver resolves it into the shared
   // indirect-branch block after FlattenCFG merges regions, so this stays valid
   // even when the goto sits inside a nested scope.
@@ -817,17 +688,17 @@ CIRGenFunction::emitIndirectGotoStmt(const IndirectGotoStmt &s) {
 
   // The indirect goto ends the block; open a fresh one so codegen can resume.
   builder.createBlock(builder.getBlock()->getParent());
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult
+cir::LogicalResult
 CIRGenFunction::emitContinueStmt(const clang::ContinueStmt &s) {
   builder.createContinue(getLoc(s.getKwLoc()));
 
   // Insert the new block to continue codegen after the continue statement.
   builder.createBlock(builder.getBlock()->getParent());
 
-  return mlir::success();
+  return cir::success();
 }
 
 cir::LabelAttr
@@ -836,26 +707,26 @@ CIRGenFunction::getLabelAttr(const clang::LabelDecl *label) const {
   if (!inserted)
     return it->second;
 
-  mlir::MLIRContext *ctx = &cgm.getMLIRContext();
-  auto name = mlir::StringAttr::get(ctx, label->getName());
+  cir::Context *ctx = &cgm.getCIRContext();
+  auto name = cir::StringAttr::get(ctx, label->getName());
   // No identifier contains a '.', so a suffixed name never collides.
   if (unsigned count = labelNameCounts[name]++)
     name =
-        mlir::StringAttr::get(ctx, name.getValue() + "." + llvm::Twine(count));
+        cir::StringAttr::get(ctx, name.getValue() + "." + llvm::Twine(count));
   it->second = cir::LabelAttr::get(ctx, name);
   return it->second;
 }
 
-mlir::LogicalResult CIRGenFunction::emitLabel(const clang::LabelDecl &d) {
+cir::LogicalResult CIRGenFunction::emitLabel(const clang::LabelDecl &d) {
   // Create a new block to tag with a label and add a branch from
   // the current one to it. If the block is empty just call attach it
   // to this label.
-  mlir::Block *currBlock = builder.getBlock();
-  mlir::Block *labelBlock = currBlock;
+  cir::Block *currBlock = builder.getBlock();
+  cir::Block *labelBlock = currBlock;
 
   if (!currBlock->empty() || currBlock->isEntryBlock()) {
     {
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       labelBlock = builder.createBlock(builder.getBlock()->getParent());
     }
     cir::BrOp::create(builder, getLoc(d.getSourceRange()), labelBlock);
@@ -870,40 +741,40 @@ mlir::LogicalResult CIRGenFunction::emitLabel(const clang::LabelDecl &d) {
   //  FIXME: emit debug info for labels, incrementProfileCounter
   assert(!cir::MissingFeatures::incrementProfileCounter());
   assert(!cir::MissingFeatures::generateDebugInfo());
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitBreakStmt(const clang::BreakStmt &s) {
+cir::LogicalResult CIRGenFunction::emitBreakStmt(const clang::BreakStmt &s) {
   builder.createBreak(getLoc(s.getKwLoc()));
 
   // Insert the new block to continue codegen after the break statement.
   builder.createBlock(builder.getBlock()->getParent());
 
-  return mlir::success();
+  return cir::success();
 }
 
 template <typename T>
-mlir::LogicalResult
-CIRGenFunction::emitCaseDefaultCascade(const T *stmt, mlir::Type condType,
-                                       mlir::ArrayAttr value, CaseOpKind kind,
+cir::LogicalResult
+CIRGenFunction::emitCaseDefaultCascade(const T *stmt, cir::Type condType,
+                                       cir::ArrayAttr value, CaseOpKind kind,
                                        bool buildingTopLevelCase) {
 
   assert((isa<CaseStmt, DefaultStmt>(stmt)) &&
          "only case or default stmt go here");
 
-  mlir::LogicalResult result = mlir::success();
+  cir::LogicalResult result = cir::success();
 
-  mlir::Location loc = getLoc(stmt->getBeginLoc());
+  cir::Location loc = getLoc(stmt->getBeginLoc());
 
   enum class SubStmtKind { Case, Default, Other };
   SubStmtKind subStmtKind = SubStmtKind::Other;
   const Stmt *sub = stmt->getSubStmt();
 
-  mlir::OpBuilder::InsertPoint insertPoint;
+  cir::OpBuilder::InsertPoint insertPoint;
   CaseOp::create(builder, loc, value, kind, insertPoint);
 
   {
-    mlir::OpBuilder::InsertionGuard guardSwitch(builder);
+    cir::OpBuilder::InsertionGuard guardSwitch(builder);
     builder.restoreInsertionPoint(insertPoint);
 
     if (isa<DefaultStmt>(sub) && isa<CaseStmt>(stmt)) {
@@ -966,11 +837,11 @@ CIRGenFunction::emitCaseDefaultCascade(const T *stmt, mlir::Type condType,
   return result;
 }
 
-mlir::LogicalResult CIRGenFunction::emitCaseStmt(const CaseStmt &s,
-                                                 mlir::Type condType,
-                                                 bool buildingTopLevelCase) {
+cir::LogicalResult CIRGenFunction::emitCaseStmt(const CaseStmt &s,
+                                                cir::Type condType,
+                                                bool buildingTopLevelCase) {
   cir::CaseOpKind kind;
-  mlir::ArrayAttr value;
+  cir::ArrayAttr value;
   llvm::APSInt intVal = s.getLHS()->EvaluateKnownConstInt(getContext());
 
   // Coerce a bool to an i1 for a switch, so we can just treat all its elements
@@ -995,15 +866,15 @@ mlir::LogicalResult CIRGenFunction::emitCaseStmt(const CaseStmt &s,
                                 buildingTopLevelCase);
 }
 
-mlir::LogicalResult CIRGenFunction::emitDefaultStmt(const clang::DefaultStmt &s,
-                                                    mlir::Type condType,
-                                                    bool buildingTopLevelCase) {
+cir::LogicalResult CIRGenFunction::emitDefaultStmt(const clang::DefaultStmt &s,
+                                                   cir::Type condType,
+                                                   bool buildingTopLevelCase) {
   return emitCaseDefaultCascade(&s, condType, builder.getArrayAttr({}),
                                 cir::CaseOpKind::Default, buildingTopLevelCase);
 }
 
-mlir::LogicalResult CIRGenFunction::emitSwitchCase(const SwitchCase &s,
-                                                   bool buildingTopLevelCase) {
+cir::LogicalResult CIRGenFunction::emitSwitchCase(const SwitchCase &s,
+                                                  bool buildingTopLevelCase) {
   assert(!condTypeStack.empty() &&
          "build switch case without specifying the type of the condition");
 
@@ -1028,25 +899,23 @@ cir::LoopHintAttr CIRGenFunction::getLoopHints(ArrayRef<const Attr *> attrs,
   // Memory accesses in a `parallel` loop are tagged as parallel accesses when
   // CIR is lowered.
   assert(!cir::MissingFeatures::loopInfoStack());
-  mlir::MLIRContext *ctx = &getMLIRContext();
+  cir::Context *ctx = &getCIRContext();
 
-  auto convertFlag = [&](bool set) {
-    return set ? mlir::UnitAttr::get(ctx) : mlir::UnitAttr();
-  };
   auto convertStateToBool =
-      [&](CodeGenUtils::LoopAttributes::LVEnableState state) {
-        switch (state) {
-        case CodeGenUtils::LoopAttributes::LVEnableState::Unspecified:
-          return mlir::BoolAttr();
-        case CodeGenUtils::LoopAttributes::LVEnableState::Enable:
-          return mlir::BoolAttr::get(ctx, true);
-        case CodeGenUtils::LoopAttributes::LVEnableState::Disable:
-          return mlir::BoolAttr::get(ctx, false);
-        case CodeGenUtils::LoopAttributes::LVEnableState::Full:
-          llvm_unreachable("'full' only applies to unrolling");
-        }
-        llvm_unreachable("unknown bool state");
-      };
+      [](CodeGenUtils::LoopAttributes::LVEnableState state)
+      -> std::optional<bool> {
+    switch (state) {
+    case CodeGenUtils::LoopAttributes::LVEnableState::Unspecified:
+      return std::nullopt;
+    case CodeGenUtils::LoopAttributes::LVEnableState::Enable:
+      return true;
+    case CodeGenUtils::LoopAttributes::LVEnableState::Disable:
+      return false;
+    case CodeGenUtils::LoopAttributes::LVEnableState::Full:
+      llvm_unreachable("'full' only applies to unrolling");
+    }
+    llvm_unreachable("unknown bool state");
+  };
 
   auto convertUnrollMode = [](CodeGenUtils::LoopAttributes::LVEnableState state)
       -> std::optional<cir::LoopUnrollMode> {
@@ -1074,7 +943,7 @@ cir::LoopHintAttr CIRGenFunction::getLoopHints(ArrayRef<const Attr *> attrs,
     cgm.errorNYI(SourceLocation{}, "unsupported vector-enable loop state");
 
   auto hints = cir::LoopHintAttr::get(
-      ctx, convertFlag(loopAttrs.MustProgress),
+      ctx, loopAttrs.MustProgress,
       convertStateToBool(loopAttrs.VectorizeEnable), loopAttrs.VectorizeWidth,
       convertStateToBool(loopAttrs.VectorizeScalable),
       convertStateToBool(loopAttrs.VectorizePredicateEnable),
@@ -1082,10 +951,9 @@ cir::LoopHintAttr CIRGenFunction::getLoopHints(ArrayRef<const Attr *> attrs,
       loopAttrs.UnrollCount, convertUnrollMode(loopAttrs.UnrollAndJamEnable),
       loopAttrs.UnrollAndJamCount,
       convertStateToBool(loopAttrs.DistributeEnable),
-      convertFlag(loopAttrs.PipelineDisabled),
-      loopAttrs.PipelineInitiationInterval, convertFlag(loopAttrs.LICMDisabled),
-      convertFlag(loopAttrs.IsParallel), loopAttrs.CodeAlign,
-      /*vectorized=*/mlir::UnitAttr(), /*unroll_and_jam_inner=*/nullptr);
+      loopAttrs.PipelineDisabled, loopAttrs.PipelineInitiationInterval,
+      loopAttrs.LICMDisabled, loopAttrs.IsParallel, loopAttrs.CodeAlign,
+      /*vectorized=*/false, /*unroll_and_jam_inner=*/nullptr);
 
   if (hints.isEmpty())
     return {};
@@ -1102,14 +970,13 @@ static cir::LoopHintAttr getHintsBeforeJam(cir::LoopHintAttr hints) {
     unroll = std::nullopt;
 
   return cir::LoopHintAttr::get(
-      hints.getContext(), /*must_progress=*/mlir::UnitAttr(),
-      hints.getVectorizeEnable(), hints.getVectorizeWidth(),
-      hints.getVectorizeScalable(), hints.getVectorizePredicate(),
-      hints.getInterleaveCount(), unroll, /*unroll_count=*/0,
-      hints.getUnrollAndJam(), hints.getUnrollAndJamCount(),
-      hints.getDistribute(), /*pipeline_disabled=*/mlir::UnitAttr(),
+      hints.getContext(), /*must_progress=*/false, hints.getVectorizeEnable(),
+      hints.getVectorizeWidth(), hints.getVectorizeScalable(),
+      hints.getVectorizePredicate(), hints.getInterleaveCount(), unroll,
+      /*unroll_count=*/0, hints.getUnrollAndJam(), hints.getUnrollAndJamCount(),
+      hints.getDistribute(), /*pipeline_disabled=*/false,
       /*pipeline_initiation_interval=*/0, hints.getLicmDisabled(),
-      hints.getParallel(), /*code_align=*/0, /*vectorized=*/mlir::UnitAttr(),
+      hints.getParallel(), /*code_align=*/0, /*vectorized=*/false,
       /*unroll_and_jam_inner=*/nullptr);
 }
 
@@ -1120,29 +987,28 @@ static cir::LoopHintAttr getHintsAfterJam(cir::LoopHintAttr hints,
   if (unroll == cir::LoopUnrollMode::Full)
     unroll = std::nullopt;
 
-  mlir::MLIRContext *ctx = hints.getContext();
+  cir::Context *ctx = hints.getContext();
   return cir::LoopHintAttr::get(
-      ctx, /*must_progress=*/mlir::UnitAttr(),
-      /*vectorize_enable=*/mlir::BoolAttr(), /*vectorize_width=*/0,
-      /*vectorize_scalable=*/mlir::BoolAttr(), hints.getVectorizePredicate(),
+      ctx, /*must_progress=*/false,
+      /*vectorize_enable=*/std::nullopt, /*vectorize_width=*/0,
+      /*vectorize_scalable=*/std::nullopt, hints.getVectorizePredicate(),
       /*interleave_count=*/0, unroll, hints.getUnrollCount(),
       /*unroll_and_jam=*/std::nullopt, /*unroll_and_jam_count=*/0,
-      /*distribute=*/mlir::BoolAttr(), hints.getPipelineDisabled(),
-      hints.getPipelineInitiationInterval(), /*licm_disabled=*/mlir::UnitAttr(),
+      /*distribute=*/std::nullopt, hints.getPipelineDisabled(),
+      hints.getPipelineInitiationInterval(), /*licm_disabled=*/false,
       hints.getParallel(), /*code_align=*/0,
       // Splitting the hints stops the vectorization that happens before the
       // jam from being known after it, so it has to be recorded.
       /*vectorized=*/
-      vectorizedBeforeJam ? mlir::UnitAttr::get(ctx) : mlir::UnitAttr(),
+      vectorizedBeforeJam,
       /*unroll_and_jam_inner=*/nullptr);
 }
 
 // Whether the loop is vectorized by the hints.
 static bool vectorizes(cir::LoopHintAttr hints) {
-  mlir::BoolAttr scalable = hints.getVectorizeScalable();
   return hints.getVectorizeEnable() || hints.getVectorizePredicate() ||
          hints.getInterleaveCount() || hints.getVectorizeWidth() ||
-         (scalable && scalable.getValue());
+         hints.getVectorizeScalable().value_or(false);
 }
 
 // Whether there is something to do to a loop with the hints (which would be
@@ -1166,8 +1032,7 @@ CIRGenFunction::LoopHintsScope::LoopHintsScope(CIRGenFunction &cgf,
   if (!hints)
     return;
 
-  loopId =
-      mlir::DistinctAttr::create(mlir::UnitAttr::get(&cgf.getMLIRContext()));
+  loopId = cir::DistinctAttr::create(cir::UnitAttr::get(&cgf.getCIRContext()));
 
   // The parent being unrolled and jammed applies to the hints as they were
   // before they were split.
@@ -1209,23 +1074,23 @@ void CIRGenFunction::LoopHintsScope::setLoopHints(
       hints.getVectorized(), unrollAndJamInnerHints));
 }
 
-mlir::LogicalResult
+cir::LogicalResult
 CIRGenFunction::emitCXXForRangeStmt(const CXXForRangeStmt &s,
                                     ArrayRef<const Attr *> forAttrs) {
   cir::ForOp forOp;
 
-  auto forStmtBuilder = [&]() -> mlir::LogicalResult {
-    mlir::LogicalResult loopRes = mlir::success();
+  auto forStmtBuilder = [&]() -> cir::LogicalResult {
+    cir::LogicalResult loopRes = cir::success();
     // Evaluate the first pieces before the loop.
     if (s.getInit())
       if (emitStmt(s.getInit(), /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
     if (emitStmt(s.getRangeStmt(), /*useCurrentScope=*/true).failed())
-      return mlir::failure();
+      return cir::failure();
     if (emitStmt(s.getBeginStmt(), /*useCurrentScope=*/true).failed())
-      return mlir::failure();
+      return cir::failure();
     if (emitStmt(s.getEndStmt(), /*useCurrentScope=*/true).failed())
-      return mlir::failure();
+      return cir::failure();
 
     // FIXME: Classic codegen never sets 'must progress' on these loops, but
     // probably could?
@@ -1234,40 +1099,40 @@ CIRGenFunction::emitCXXForRangeStmt(const CXXForRangeStmt &s,
     forOp = builder.createFor(
         getLoc(s.getSourceRange()),
         /*condBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           assert(!cir::MissingFeatures::createProfileWeightsForLoop());
           assert(!cir::MissingFeatures::emitCondLikelihoodViaExpectIntrinsic());
-          mlir::Value condVal = evaluateExprAsBool(s.getCond());
+          cir::Value condVal = evaluateExprAsBool(s.getCond());
           builder.createCondition(condVal);
         },
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           // https://en.cppreference.com/w/cpp/language/for
           // In C++ the scope of the init-statement and the scope of
           // statement are one and the same.
           RunCleanupsScope bodyScope(*this);
           bool useCurrentScope = true;
           if (emitStmt(s.getLoopVarStmt(), useCurrentScope).failed())
-            loopRes = mlir::failure();
+            loopRes = cir::failure();
           if (emitStmt(s.getBody(), useCurrentScope).failed())
-            loopRes = mlir::failure();
+            loopRes = cir::failure();
           emitStopPoint(&s);
         },
         /*stepBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (s.getInc())
             if (emitStmt(s.getInc(), /*useCurrentScope=*/true).failed())
-              loopRes = mlir::failure();
+              loopRes = cir::failure();
           builder.createYield(loc);
         });
     loopHintsScope.setLoopHints(forOp);
     return loopRes;
   };
 
-  mlir::LogicalResult res = mlir::success();
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::LogicalResult res = cir::success();
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          // Create a cleanup scope for the condition
                          // variable cleanups. Logical equivalent from
                          // LLVM codegn for LexicalScope
@@ -1281,19 +1146,19 @@ CIRGenFunction::emitCXXForRangeStmt(const CXXForRangeStmt &s,
     return res;
 
   terminateStructuredRegionBody(forOp.getBody(), getLoc(s.getEndLoc()));
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
-                                                ArrayRef<const Attr *> attrs) {
+cir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
+                                               ArrayRef<const Attr *> attrs) {
   cir::ForOp forOp;
 
-  auto forStmtBuilder = [&]() -> mlir::LogicalResult {
-    mlir::LogicalResult loopRes = mlir::success();
+  auto forStmtBuilder = [&]() -> cir::LogicalResult {
+    cir::LogicalResult loopRes = cir::success();
     // Evaluate the first part before the loop.
     if (s.getInit())
       if (emitStmt(s.getInit(), /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
     bool mustProgress =
         checkIfLoopMustProgress(s.getCond(), CodeGenUtils::hasEmptyLoopBody(s));
     LoopHintsScope loopHintsScope(*this, attrs, mustProgress);
@@ -1315,10 +1180,10 @@ mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
          !condVarExtendedTemporaries.empty());
     CapturedCleanups loopCondScope(*this, needsCondCleanup);
 
-    auto condBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
+    auto condBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
       assert(!cir::MissingFeatures::createProfileWeightsForLoop());
       assert(!cir::MissingFeatures::emitCondLikelihoodViaExpectIntrinsic());
-      mlir::Value condVal;
+      cir::Value condVal;
       if (s.getCond()) {
         // If the for statement declares a condition variable, emit that here.
         if (condVar)
@@ -1333,18 +1198,18 @@ mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
       }
       builder.createCondition(condVal);
     };
-    auto bodyBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
+    auto bodyBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
       // The scope of the for loop body is nested within the scope of the
       // for loop's init-statement and condition.
       RunCleanupsScope bodyScope(*this);
       if (emitStmt(s.getBody(), /*useCurrentScope=*/false).failed())
-        loopRes = mlir::failure();
+        loopRes = cir::failure();
       emitStopPoint(&s);
     };
-    auto stepBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
+    auto stepBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
       if (s.getInc())
         if (emitStmt(s.getInc(), /*useCurrentScope=*/true).failed())
-          loopRes = mlir::failure();
+          loopRes = cir::failure();
       builder.createYield(loc);
     };
 
@@ -1352,7 +1217,7 @@ mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
       forOp = builder.createFor(
           getLoc(s.getSourceRange()), condBuilder, bodyBuilder, stepBuilder,
           /*cleanupBuilder=*/
-          [&](mlir::OpBuilder &b, mlir::Location loc) {
+          [&](cir::OpBuilder &b, cir::Location loc) {
             loopCondScope.emitIntoCleanupRegion(loc);
             builder.createYield(loc);
           },
@@ -1366,10 +1231,10 @@ mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
     return loopRes;
   };
 
-  auto res = mlir::success();
+  auto res = cir::success();
   auto scopeLoc = getLoc(s.getSourceRange());
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          LexicalScope lexScope{*this, loc,
                                                builder.getInsertionBlock()};
                          res = forStmtBuilder();
@@ -1379,15 +1244,15 @@ mlir::LogicalResult CIRGenFunction::emitForStmt(const ForStmt &s,
     return res;
 
   terminateStructuredRegionBody(forOp.getBody(), getLoc(s.getEndLoc()));
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitDoStmt(const DoStmt &s,
-                                               ArrayRef<const Attr *> attrs) {
+cir::LogicalResult CIRGenFunction::emitDoStmt(const DoStmt &s,
+                                              ArrayRef<const Attr *> attrs) {
   cir::DoWhileOp doWhileOp;
 
-  auto doStmtBuilder = [&]() -> mlir::LogicalResult {
-    mlir::LogicalResult loopRes = mlir::success();
+  auto doStmtBuilder = [&]() -> cir::LogicalResult {
+    cir::LogicalResult loopRes = cir::success();
     bool mustProgress =
         checkIfLoopMustProgress(s.getCond(), CodeGenUtils::hasEmptyLoopBody(s));
     LoopHintsScope loopHintsScope(*this, attrs, mustProgress);
@@ -1395,31 +1260,31 @@ mlir::LogicalResult CIRGenFunction::emitDoStmt(const DoStmt &s,
     doWhileOp = builder.createDoWhile(
         getLoc(s.getSourceRange()),
         /*condBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           assert(!cir::MissingFeatures::createProfileWeightsForLoop());
           assert(!cir::MissingFeatures::emitCondLikelihoodViaExpectIntrinsic());
           // C99 6.8.5p2/p4: The first substatement is executed if the
           // expression compares unequal to 0. The condition must be a
           // scalar type.
-          mlir::Value condVal = evaluateExprAsBool(s.getCond());
+          cir::Value condVal = evaluateExprAsBool(s.getCond());
           builder.createCondition(condVal);
         },
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           // The scope of the do-while loop body is a nested scope.
           RunCleanupsScope bodyScope(*this);
           if (emitStmt(s.getBody(), /*useCurrentScope=*/false).failed())
-            loopRes = mlir::failure();
+            loopRes = cir::failure();
           emitStopPoint(&s);
         });
     loopHintsScope.setLoopHints(doWhileOp);
     return loopRes;
   };
 
-  mlir::LogicalResult res = mlir::success();
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::LogicalResult res = cir::success();
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          LexicalScope lexScope{*this, loc,
                                                builder.getInsertionBlock()};
                          res = doStmtBuilder();
@@ -1429,16 +1294,15 @@ mlir::LogicalResult CIRGenFunction::emitDoStmt(const DoStmt &s,
     return res;
 
   terminateStructuredRegionBody(doWhileOp.getBody(), getLoc(s.getEndLoc()));
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult
-CIRGenFunction::emitWhileStmt(const WhileStmt &s,
-                              ArrayRef<const Attr *> attrs) {
+cir::LogicalResult CIRGenFunction::emitWhileStmt(const WhileStmt &s,
+                                                 ArrayRef<const Attr *> attrs) {
   cir::WhileOp whileOp;
 
-  auto whileStmtBuilder = [&]() -> mlir::LogicalResult {
-    mlir::LogicalResult loopRes = mlir::success();
+  auto whileStmtBuilder = [&]() -> cir::LogicalResult {
+    cir::LogicalResult loopRes = cir::success();
     bool mustProgress =
         checkIfLoopMustProgress(s.getCond(), CodeGenUtils::hasEmptyLoopBody(s));
     LoopHintsScope loopHintsScope(*this, attrs, mustProgress);
@@ -1459,7 +1323,7 @@ CIRGenFunction::emitWhileStmt(const WhileStmt &s,
          !condVarExtendedTemporaries.empty());
     CapturedCleanups loopCondScope(*this, needsCondCleanup);
 
-    auto condBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
+    auto condBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
       assert(!cir::MissingFeatures::createProfileWeightsForLoop());
       assert(!cir::MissingFeatures::emitCondLikelihoodViaExpectIntrinsic());
       // If the while statement declares a condition variable, emit that here.
@@ -1469,14 +1333,14 @@ CIRGenFunction::emitWhileStmt(const WhileStmt &s,
       // C99 6.8.5p2/p4: The first substatement is executed if the
       // expression compares unequal to 0. The condition must be a
       // scalar type.
-      mlir::Value condVal = evaluateExprAsBool(s.getCond());
+      cir::Value condVal = evaluateExprAsBool(s.getCond());
       builder.createCondition(condVal);
     };
-    auto bodyBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
+    auto bodyBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
       // The scope of the while loop body is a nested scope.
       RunCleanupsScope bodyScope(*this);
       if (emitStmt(s.getBody(), /*useCurrentScope=*/false).failed())
-        loopRes = mlir::failure();
+        loopRes = cir::failure();
       emitStopPoint(&s);
     };
 
@@ -1484,7 +1348,7 @@ CIRGenFunction::emitWhileStmt(const WhileStmt &s,
       whileOp = builder.createWhile(
           getLoc(s.getSourceRange()), condBuilder, bodyBuilder,
           /*cleanupBuilder=*/
-          [&](mlir::OpBuilder &b, mlir::Location loc) {
+          [&](cir::OpBuilder &b, cir::Location loc) {
             loopCondScope.emitIntoCleanupRegion(loc);
             builder.createYield(loc);
           },
@@ -1497,10 +1361,10 @@ CIRGenFunction::emitWhileStmt(const WhileStmt &s,
     return loopRes;
   };
 
-  mlir::LogicalResult res = mlir::success();
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::LogicalResult res = cir::success();
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          LexicalScope lexScope{*this, loc,
                                                builder.getInsertionBlock()};
                          res = whileStmtBuilder();
@@ -1510,10 +1374,10 @@ CIRGenFunction::emitWhileStmt(const WhileStmt &s,
     return res;
 
   terminateStructuredRegionBody(whileOp.getBody(), getLoc(s.getEndLoc()));
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
+cir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
   // It is rare but legal if the switch body is not a compound stmt. e.g.,
   //
   //  switch(a)
@@ -1530,7 +1394,7 @@ mlir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
 
   ArrayRef<Stmt *> body{compoundStmt->body_begin(), compoundStmt->body_end()};
 
-  mlir::Block *switchBlock = builder.getBlock();
+  cir::Block *switchBlock = builder.getBlock();
 
   // Any statements appearing before the first case statement are 'unassociated'
   // with anything. So we have to create them FIRST in their own block. After
@@ -1544,9 +1408,8 @@ mlir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
       while (!body.empty() && !isa<SwitchCase>(body.front())) {
 
         auto *c = body.front();
-        if (mlir::failed(
-                emitStmt(c, /*useCurrentScope=*/!isa<CompoundStmt>(c))))
-          return mlir::failure();
+        if (cir::failed(emitStmt(c, /*useCurrentScope=*/!isa<CompoundStmt>(c))))
+          return cir::failure();
 
         body = body.drop_front();
       }
@@ -1554,7 +1417,7 @@ mlir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
 
     // Now that we've emitted ALL of the statements, we can create a new block
     // for the actual case statements/etc to appear.
-    mlir::Block *lastBlock = builder.getBlock();
+    cir::Block *lastBlock = builder.getBlock();
     switchBlock = builder.createBlock(switchBlock->getParent());
     builder.setInsertionPointToEnd(lastBlock);
     cir::BrOp::create(builder, getLoc(s->getSourceRange()), switchBlock);
@@ -1566,38 +1429,37 @@ mlir::LogicalResult CIRGenFunction::emitSwitchBody(const Stmt *s) {
       // Reset insert point automatically, so that we can attach following
       // random stmt to the region of previous built case op to try to make
       // the being generated `cir.switch` to be in simple form.
-      if (mlir::failed(
+      if (cir::failed(
               emitSwitchCase(*switchCase, /*buildingTopLevelCase=*/true)))
-        return mlir::failure();
+        return cir::failure();
 
       continue;
     }
 
     // Otherwise, just build the statements in the nearest case region.
-    if (mlir::failed(emitStmt(c, /*useCurrentScope=*/!isa<CompoundStmt>(c))))
-      return mlir::failure();
+    if (cir::failed(emitStmt(c, /*useCurrentScope=*/!isa<CompoundStmt>(c))))
+      return cir::failure();
   }
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitSwitchStmt(const clang::SwitchStmt &s) {
+cir::LogicalResult CIRGenFunction::emitSwitchStmt(const clang::SwitchStmt &s) {
   // TODO: LLVM codegen does some early optimization to fold the condition and
-  // only emit live cases. CIR should use MLIR to achieve similar things,
-  // nothing to be done here.
+  // only emit live cases. CIR leaves that to its passes.
   // if (ConstantFoldsToSimpleInteger(S.getCond(), ConstantCondValue))...
   assert(!cir::MissingFeatures::constantFoldSwitchStatement());
 
   SwitchOp swop;
-  auto switchStmtBuilder = [&]() -> mlir::LogicalResult {
+  auto switchStmtBuilder = [&]() -> cir::LogicalResult {
     if (s.getInit())
       if (emitStmt(s.getInit(), /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
 
     if (s.getConditionVariable())
       emitDecl(*s.getConditionVariable(), /*evaluateConditionDecl=*/true);
 
-    mlir::Value condV = emitScalarExpr(s.getCond());
+    cir::Value condV = emitScalarExpr(s.getCond());
 
     // Coerce bool values to an i1. There is no real sensible reason we need to
     // represent a 'switch' of scoped-enum-with-bool-backing-type specially
@@ -1612,11 +1474,11 @@ mlir::LogicalResult CIRGenFunction::emitSwitchStmt(const clang::SwitchStmt &s) {
     // TODO: if the switch has a condition wrapped by __builtin_unpredictable?
     assert(!cir::MissingFeatures::insertBuiltinUnpredictable());
 
-    mlir::LogicalResult res = mlir::success();
+    cir::LogicalResult res = cir::success();
     swop = SwitchOp::create(
         builder, getLoc(s.getBeginLoc()), condV,
         /*switchBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc, mlir::OperationState &os) {
+        [&](cir::OpBuilder &b, cir::Location loc, cir::OperationState &os) {
           curLexScope->setAsSwitch();
 
           condTypeStack.push_back(condV.getType());
@@ -1630,10 +1492,10 @@ mlir::LogicalResult CIRGenFunction::emitSwitchStmt(const clang::SwitchStmt &s) {
   };
 
   // The switch scope contains the full source range for SwitchStmt.
-  mlir::Location scopeLoc = getLoc(s.getSourceRange());
-  mlir::LogicalResult res = mlir::success();
+  cir::Location scopeLoc = getLoc(s.getSourceRange());
+  cir::LogicalResult res = cir::success();
   cir::ScopeOp::create(builder, scopeLoc, /*scopeBuilder=*/
-                       [&](mlir::OpBuilder &b, mlir::Location loc) {
+                       [&](cir::OpBuilder &b, cir::Location loc) {
                          LexicalScope lexScope{*this, loc,
                                                builder.getInsertionBlock()};
                          res = switchStmtBuilder();
@@ -1650,7 +1512,7 @@ mlir::LogicalResult CIRGenFunction::emitSwitchStmt(const clang::SwitchStmt &s) {
   return res;
 }
 
-void CIRGenFunction::emitReturnOfRValue(mlir::Location loc, RValue rv,
+void CIRGenFunction::emitReturnOfRValue(cir::Location loc, RValue rv,
                                         QualType ty) {
   if (rv.isScalar()) {
     builder.createStore(loc, rv.getValue(), returnValue);
@@ -1678,8 +1540,8 @@ void CIRGenFunction::emitReturnOfRValue(mlir::Location loc, RValue rv,
   // codegen's EmitFunctionEpilog, the cir-forward-return-slot pass later
   // returns the stored value directly and drops the slot.
   cir::AllocaOp retAlloca =
-      mlir::cast<cir::AllocaOp>(fnRetAlloca->getDefiningOp());
-  auto value = mlir::isa<cir::CUDADeviceSurfaceType>(retAlloca.getAllocaType())
+      cir::cast<cir::AllocaOp>(fnRetAlloca->getDefiningOp());
+  auto value = cir::isa<cir::CUDADeviceSurfaceType>(retAlloca.getAllocaType())
                    ? builder.createLoad(
                          loc, Address(*fnRetAlloca, returnValue.getAlignment()))
                    : cir::LoadOp::create(

@@ -1,3 +1,4 @@
+// REQUIRES: cir-openmp
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp \
 // RUN:   -fopenmp-targets=amdgpu-amd-amdhsa -fclangir -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefix=LLVM

@@ -1,71 +1,51 @@
-//====- GotoSolver.cpp -----------------------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
+
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
-#include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/SetVector.h"
-#include "llvm/Support/TimeProfiler.h"
-#include <memory>
 
-using namespace mlir;
 using namespace cir;
 
-#define GEN_PASS_DEF_GOTOSOLVER
-#include "clang/CIR/Dialect/Passes.h.inc"
-
-namespace {
-
-struct GotoSolverPass : public impl::GotoSolverBase<GotoSolverPass> {
-  GotoSolverPass() = default;
-  void runOnOperation() override;
-};
-
-static void process(cir::FuncOp func,
-                    llvm::ArrayRef<cir::LabelAttr> globalBlockAddrLabels) {
-  mlir::OpBuilder rewriter(func.getContext());
-  llvm::DenseMap<cir::LabelAttr, Block *> labels;
-  llvm::SmallVector<cir::GotoOp, 4> gotos;
-  llvm::SmallVector<cir::IndirectGotoOp> indirectGotos;
+static void process(FuncOp func, ArrayRef<LabelAttr> globalBlockAddrLabels) {
+  OpBuilder builder(func.getContext());
+  DenseMap<LabelAttr, Block *> labels;
+  SmallVector<GotoOp, 4> gotos;
+  SmallVector<IndirectGotoOp> indirectGotos;
   // Address-taken labels in a deterministic order: those referenced from global
   // initializers first (in initializer order), then those taken by a
   // cir.block_address op (in IR order).  A label may be named more than once (a
   // dispatch table can list it twice); a block only needs to be a successor
   // once, so keep the first occurrence.
-  llvm::SmallSetVector<cir::LabelAttr, 4> addrTakenLabels(
-      llvm::from_range, globalBlockAddrLabels);
+  llvm::SmallSetVector<LabelAttr, 4> addrTakenLabels(llvm::from_range,
+                                                     globalBlockAddrLabels);
 
-  func.getBody().walk([&](mlir::Operation *op) {
-    if (auto lab = dyn_cast<cir::LabelOp>(op)) {
+  func.getBody().walk([&](Operation *op) {
+    if (auto lab = dyn_cast<LabelOp>(op))
       labels.try_emplace(lab.getLabel(), lab->getBlock());
-    } else if (auto goTo = dyn_cast<cir::GotoOp>(op)) {
+    else if (auto goTo = dyn_cast<GotoOp>(op))
       gotos.push_back(goTo);
-    } else if (auto indirect = dyn_cast<cir::IndirectGotoOp>(op)) {
+    else if (auto indirect = dyn_cast<IndirectGotoOp>(op))
       indirectGotos.push_back(indirect);
-    } else if (auto blockAddr = dyn_cast<cir::BlockAddressOp>(op)) {
+    else if (auto blockAddr = dyn_cast<BlockAddressOp>(op))
       addrTakenLabels.insert(blockAddr.getBlockAddrInfo().getLabel());
-    }
   });
 
   // Drop LabelOps whose address is never taken; the rest may be indirect-branch
   // successors and must survive.
-  for (auto [label, block] : labels) {
-    if (!addrTakenLabels.contains(label)) {
-      if (auto labelOp = dyn_cast<cir::LabelOp>(&block->front()))
+  for (auto [label, block] : labels)
+    if (!addrTakenLabels.contains(label))
+      if (auto labelOp = dyn_cast<LabelOp>(&block->front()))
         labelOp.erase();
-    }
-  }
 
   // Resolve regular symbolic gotos to direct branches.
-  for (auto goTo : gotos) {
-    mlir::OpBuilder::InsertionGuard guard(rewriter);
-    rewriter.setInsertionPoint(goTo);
-    Block *dest = labels[goTo.getLabel()];
-    cir::BrOp::create(rewriter, goTo.getLoc(), dest);
+  for (GotoOp goTo : gotos) {
+    builder.setInsertionPoint(goTo);
+    BrOp::create(builder, goTo.getLoc(), labels[goTo.getLabel()]);
     goTo.erase();
   }
 
@@ -77,73 +57,69 @@ static void process(cir::FuncOp func,
 
   // Resolve indirect gotos.  FlattenCFG has already merged the nested scopes
   // into one region, so the shared indirect-branch block and its successors all
-  // live in func's body now -- the cross-region branch that broke a nested
-  // `goto *` during CIRGen cannot arise here.
+  // live in func's body now.
   // The shared block represents every `goto *expr` that funnels into it, so
   // fuse their locations.
-  llvm::SmallVector<mlir::Location> gotoLocs;
-  for (cir::IndirectGotoOp indirect : indirectGotos)
+  SmallVector<Location> gotoLocs;
+  for (IndirectGotoOp indirect : indirectGotos)
     gotoLocs.push_back(indirect.getLoc());
-  mlir::Location loc = mlir::FusedLoc::get(func.getContext(), gotoLocs);
-  mlir::Type addrType = indirectGotos.front().getAddr().getType();
-  Block *indirectGotoBlock = rewriter.createBlock(
+  Location loc = builder.getFusedLoc(gotoLocs);
+  Type addrType = indirectGotos.front().getAddr().getType();
+  Block *indirectGotoBlock = builder.createBlock(
       &func.getBody(), func.getBody().end(), {addrType}, {loc});
 
-  llvm::SmallVector<Block *> successors;
-  llvm::SmallVector<mlir::ValueRange> succOperands;
-  for (cir::LabelAttr name : addrTakenLabels) {
+  SmallVector<Block *> successors;
+  SmallVector<ValueRange> succOperands;
+  for (LabelAttr name : addrTakenLabels) {
     Block *dest = labels[name];
     assert(dest && "address-taken label has no cir.label in this function");
     successors.push_back(dest);
     succOperands.push_back(dest->getArguments());
   }
-  cir::IndirectBrOp::create(rewriter, loc, indirectGotoBlock->getArgument(0),
-                            /*poison=*/false, succOperands, successors);
+  IndirectBrOp::create(builder, loc, indirectGotoBlock->getArgument(0),
+                       /*poison=*/false, succOperands, successors);
 
-  for (auto indirect : indirectGotos) {
-    mlir::OpBuilder::InsertionGuard guard(rewriter);
-    rewriter.setInsertionPoint(indirect);
-    cir::BrOp::create(rewriter, indirect.getLoc(), indirectGotoBlock,
-                      indirect.getAddr());
+  for (IndirectGotoOp indirect : indirectGotos) {
+    builder.setInsertionPoint(indirect);
+    BrOp::create(builder, indirect.getLoc(), indirectGotoBlock,
+                 indirect.getAddr());
     indirect.erase();
   }
 }
 
-void GotoSolverPass::runOnOperation() {
-  llvm::TimeTraceScope scope("Goto Solver");
+namespace {
+struct GotoSolverPass : Pass {
+  GotoSolverPass() : Pass("GotoSolver", "cir-goto-solver") {}
+  void runOnModule() override;
+};
+} // namespace
 
+void GotoSolverPass::runOnModule() {
   // Block addresses also appear in attributes: global initializers and
   // cir.const values. Collect, per target function and in walk order, the
   // labels referenced this way so their LabelOps survive and join the
-  // indirect branch's successors. A SetVector keeps the first occurrence
-  // in order: a label named more than once is a successor only once.
+  // indirect branch's successors.
   //
   // process() collects cir.block_address ops in IR order; this scan covers
-  // only attribute-carried addresses (globals, constants) that no
-  // function-body walk sees. BlockAddressOp stays out so op labels keep
-  // their IR-order phase instead of sorting with the attributes.
-  llvm::DenseMap<mlir::StringAttr, llvm::SmallSetVector<cir::LabelAttr, 4>>
+  // only attribute-carried addresses. BlockAddressOp stays out so op labels
+  // keep their IR-order phase instead of sorting with the attributes.
+  DenseMap<StringAttr, llvm::SmallSetVector<LabelAttr, 4>>
       globalBlockAddrLabels;
-  mlir::ModuleOp module = mlir::cast<mlir::ModuleOp>(getOperation());
-  module.walk([&](mlir::Operation *op) {
-    if (mlir::isa<cir::BlockAddressOp>(op))
+  getModule().walk([&](Operation *op) {
+    if (isa<BlockAddressOp>(op))
       return;
-    cir::walkBlockAddressLabels(
-        op, [&](mlir::StringAttr func, cir::LabelAttr label) {
-          globalBlockAddrLabels[func].insert(label);
-        });
+    walkBlockAddressLabels(op, [&](StringAttr func, LabelAttr label) {
+      globalBlockAddrLabels[func].insert(label);
+    });
   });
 
-  for (cir::FuncOp func : module.getOps<cir::FuncOp>()) {
+  for (FuncOp func : getModule().getOps<FuncOp>()) {
     auto it = globalBlockAddrLabels.find(func.getSymNameAttr());
-    process(func, it == globalBlockAddrLabels.end()
-                      ? llvm::ArrayRef<cir::LabelAttr>()
-                      : it->second.getArrayRef());
+    process(func, it == globalBlockAddrLabels.end() ? ArrayRef<LabelAttr>()
+                                                    : it->second.getArrayRef());
   }
 }
 
-} // namespace
-
-std::unique_ptr<Pass> mlir::createGotoSolverPass() {
+std::unique_ptr<Pass> cir::createGotoSolverPass() {
   return std::make_unique<GotoSolverPass>();
 }

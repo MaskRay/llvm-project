@@ -19,10 +19,10 @@
 // CIR-DAG: cir.global external @{{.*ns.*g.*}} = #cir.int<5> : !s32i [#cir.annotation<"ns_global_ann">]
 // LLVM-DAG: @{{.*ns.*g.*}} = global i32 5
 // OGCG-DAG: @{{.*ns.*g.*}} = {{.*}}global i32 5
-// OGCG-DAG: @llvm.global.annotations = appending global
+// OGCG-DAG: @llvm.global.annotations = appending global {{.*}} ptr @_ZThn8_N7Derived1gEv,
 
 // CIR-side LLVM lowering also emits @llvm.global.annotations.
-// LLVM-DAG: @llvm.global.annotations = appending global
+// LLVM-DAG: @llvm.global.annotations = appending global {{.*}} ptr @_ZThn8_N7Derived1gEv,
 
 struct __attribute__((annotate("type_ann"))) Tagged {
   int x;
@@ -58,3 +58,14 @@ namespace ns {
 __attribute__((annotate("ns_global_ann")))
 int g = 5;
 }
+
+// A thunk is annotated like the function.
+struct Base1 { virtual void f(); };
+struct Base2 { virtual void g(); };
+struct Derived : Base1, Base2 {
+  __attribute__((annotate("thunk_ann"))) void g() override;
+};
+void Derived::g() {}
+// CIR: cir.func {{.*}} @_ZThn8_N7Derived1gEv({{.*}}) {{.*}}[#cir.annotation<"thunk_ann">]
+// LLVM: define{{.*}} void @_ZThn8_N7Derived1gEv(
+// OGCG-DAG: define{{.*}} void @_ZThn8_N7Derived1gEv(
