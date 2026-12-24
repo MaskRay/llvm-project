@@ -400,7 +400,8 @@ bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
   if (getLoop(S.B)->Depth == 0)
     return false;
   Value *Occupant = registerOccupant(S, Reg);
-  if (!Occupant)
+  // Another result of Op is there to stay.
+  if (!Occupant || Occupant->getDefiningOperation() == &Op)
     return false;
   for (Operand &Use : Result->uses()) {
     BlockEdge *Edge = Use.getEdge();
@@ -576,6 +577,9 @@ void Allocator::allocateOperation(RegAllocState &S,
       continue;
     (Result->Type.Kind == Constraint::FixedReg ? Fixed : Others)
         .push_back(Result);
+    // One that took the register of an operand over keeps it.
+    if (Result->Type.Kind == Constraint::RegClass && Result->Type.TiedTo >= 0)
+      Pinned.insert(Result);
   }
   if (!Early.empty()) {
     // Written before the operands are read: placed while every operand still

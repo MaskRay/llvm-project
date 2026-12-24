@@ -300,16 +300,21 @@ static bool isRepeatableLink(const Operation &Op) {
 }
 
 // Whether the definition of Result can be repeated for its flags. Its other
-// results may be live on the original. Flag inputs would need a repair of the
-// copy in turn.
-static bool isClonableDefinition(const Value &Result, const RegisterSet &Set) {
+// results may be live on the original.
+static bool isRepeatable(const Value &Result, const RegisterSet &Set) {
   const Operation *Op = Result.getDefiningOperation();
   return Op && isRepeatableLink(*Op) &&
-         none_of(Op->Operands,
-                 [&](const Operand *O) { return Set.holds(O->get()->Type); }) &&
          all_of(Op->Results, [&](const Value *R) {
            return R == &Result || !Set.holds(R->Type);
          });
+}
+
+// Whether that takes no other operation: flag inputs would need a repair of the
+// copy in turn.
+static bool isClonableDefinition(const Value &Result, const RegisterSet &Set) {
+  return isRepeatable(Result, Set) &&
+         none_of(Result.getDefiningOperation()->Operands,
+                 [&](const Operand *O) { return Set.holds(O->get()->Type); });
 }
 
 static Operation &cloneBefore(const Operation &Op, Operation &Before) {
@@ -464,8 +469,8 @@ void FlagRepair::restore(ArrayRef<Operand *> Uses, Block &B, Operation *After) {
       if (Operation *Cheaper =
               Options.Recompute(Original, *B.Operations[Index])) {
         Value &Replacement = *Cheaper->Results[0];
-        if (IsRequired(Replacement) && isClonableDefinition(Replacement, Set) &&
-            inputsAvailable(*Cheaper, B, Index)) {
+        if (IsRequired(Replacement) && isRepeatable(Replacement, Set) &&
+            inputsAvailable(*Cheaper, B, indexOf(B, *Cheaper))) {
           Redirect(Replacement);
           Cleanup[&Original] = Result;
           Cleanup[Cheaper] = &Replacement;
@@ -570,9 +575,13 @@ std::string FlagRepair::run() {
         continue;
       }
       if (any_of(Op->Results, [](const Value *R) { return R->hasUses(); }) ||
-          !isClonableDefinition(*Result, Set))
+          !isRepeatable(*Result, Set))
         continue;
       Cleanup.erase(Op);
+      // What computed its flag inputs may have no other reader.
+      for (Operand *O : Op->Operands)
+        if (Set.holds(O->get()->Type) && O->get()->getDefiningOperation())
+          Cleanup.insert({O->get()->getDefiningOperation(), O->get()});
       removeOperation(*Op);
       Changed = true;
     }

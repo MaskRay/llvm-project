@@ -764,14 +764,17 @@ struct Checker {
           State.Values[Result] = only(Result);
           spreadNarrowMove(State, Result);
         }
-      // A move also leaves what its operand holds, as far as it moves it.
+      // A move also leaves what its operand holds, as far as it moves it, and
+      // so what other moves of the same leave: edge moves may merge them.
       ValueTransfer Transfer;
       if (!Target.classify(Op, Transfer) ||
           Transfer.Kind != ValueTransfer::Move)
         return;
       for (auto [Operand, Result] : Transfer.Moves) {
-        Contents Moved = truncate(get(State, Op.Operands[Operand]->get()),
-                                  Transfer.Bits);
+        Contents Moved =
+            narrowMoved(truncate(get(State, Op.Operands[Operand]->get()),
+                                 Transfer.Bits),
+                        Transfer.Bits, Op.Name);
         for (Held H : Moved) {
           add(State.Values[Op.Results[Result]], H);
           Present.insert(H.V);

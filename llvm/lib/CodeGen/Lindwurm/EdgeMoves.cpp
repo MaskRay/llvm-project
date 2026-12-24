@@ -425,6 +425,9 @@ Operation &EdgeMoveMotion::getInsertionPoint(Block &P, Operation &Branch,
   for (const Value *R : Producer->Results)
     if (units(R).intersects(Written))
       return Branch;
+  // The result of a call may be what the branch tests.
+  if (getClobberMask(*Producer).intersects(Written))
+    return Branch;
   // It could store what a move loads.
   if (Producer->hasTrait(Trait::MayStore) &&
       any_of(Reads, [](const Value *V) { return V->Type.isState(); }))

@@ -162,7 +162,7 @@ struct ScheduleOptions {
   ArrayRef<MCPhysReg> SingleRegisters;
   // Insert in front of Before a cheaper, repeatable computation of the
   // unspillable result of Original; null, with nothing changed, if there is
-  // none.
+  // none. What it reads of such a register is computed right in front of it.
   function_ref<Operation *(Operation &Original, Operation &Before)> Recompute;
   // Turn the producer of Result into one that can be repeated, in its place,
   // and redirect the uses of the old results; the new value of Result, or
