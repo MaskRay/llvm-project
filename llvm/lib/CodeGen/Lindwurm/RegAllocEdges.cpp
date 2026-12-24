@@ -561,12 +561,12 @@ SmallVector<Value *, 8> Allocator::blockArguments(Block &B) {
 // value that lives straight through transfers to itself; a block argument is
 // a rename from the operand that feeds it. An argument that went to memory
 // kept its transfer when its operand was removed.
-std::vector<Transfer> Allocator::edgeTransfers(BlockEdge &Edge) {
+SmallVector<Transfer, 16> Allocator::edgeTransfers(BlockEdge &Edge) {
   Block &B = *Edge.Dest;
-  std::vector<Transfer> Transfers;
+  SmallVector<Transfer, 16> Transfers;
   auto Pending = PendingTransfers.find(&Edge);
   if (Pending != PendingTransfers.end())
-    Transfers = Pending->second;
+    append_range(Transfers, Pending->second);
   auto &Parameters = BoundaryParameters[B.Number];
   for (Value *V : Live->getLiveIn(B)) {
     if (!tracked(V))

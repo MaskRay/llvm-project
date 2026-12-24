@@ -416,7 +416,7 @@ struct Allocator {
                      const RegUnits &Reserved = RegUnits());
   bool tracked(const Value *V);
   SmallVector<Value *, 8> blockArguments(Block &B);
-  std::vector<Transfer> edgeTransfers(BlockEdge &Edge);
+  SmallVector<Transfer, 16> edgeTransfers(BlockEdge &Edge);
   void reconcileFrom(BlockEdge &Edge);
   void demoteArgument(Block &B, Value *Argument);
   BlockEdge &joinModelEdge(Block &B, ArrayRef<Value *> LiveIns);

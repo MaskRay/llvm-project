@@ -10,7 +10,6 @@
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/CodeGen/Lindwurm/MIR.h"
 #include "llvm/CodeGen/Lindwurm/MIRText.h"
-#include "llvm/Support/Format.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace llvm;

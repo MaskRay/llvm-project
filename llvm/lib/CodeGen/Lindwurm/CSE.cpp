@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/TinyPtrVector.h"
 #include "llvm/CodeGen/Lindwurm/IdMap.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 
@@ -128,7 +129,7 @@ void lindwurm::replaceOperation(Operation &Op, Operation &Replacement) {
 
 void lindwurm::eliminateCommonSubexpressions(
     const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy) {
-  StringMap<std::vector<Operation *>> Table;
+  StringMap<TinyPtrVector<Operation *>> Table;
   CSEKey Key;
   IdSet Seen;
   for (Block *B : Preorder) {
@@ -141,17 +142,16 @@ void lindwurm::eliminateCommonSubexpressions(
       Key.clear();
       if (!Policy.getKey(*Op, Key))
         continue;
-      std::vector<Operation *> &Candidates = Table[Key.str()];
+      TinyPtrVector<Operation *> &Candidates = Table[Key.str()];
       bool Merged = false;
-      for (unsigned I = 0, E = Candidates.size(); I != E && !Merged; ++I) {
-        Operation *Existing = Candidates[I];
+      for (Operation *&Existing : Candidates) {
         if (Existing->Parent != B && !DT.dominates(Existing->Parent, B))
           continue;
-        Operation *Survivor = Policy.merge(*Existing, *Op);
-        if (!Survivor)
-          continue;
-        Candidates[I] = Survivor;
-        Merged = true;
+        if (Operation *Survivor = Policy.merge(*Existing, *Op)) {
+          Existing = Survivor;
+          Merged = true;
+          break;
+        }
       }
       if (!Merged)
         Candidates.push_back(Op);

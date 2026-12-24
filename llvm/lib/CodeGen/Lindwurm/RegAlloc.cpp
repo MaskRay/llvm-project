@@ -15,7 +15,6 @@
 //===----------------------------------------------------------------------===//
 
 #include "RegAllocImpl.h"
-#include "llvm/ADT/PostOrderIterator.h"
 
 using namespace llvm;
 using namespace llvm::lindwurm;
