@@ -680,8 +680,10 @@ bool MachineSchedulerLegacy::runOnMachineFunction(MachineFunction &MF) {
   if (!valueOr(getCodeGenOptions(MF).enable_misched,
                MF.getSubtarget().enableMachineScheduler()))
     return false;
-  // Registers are assigned: the order is the allocator's.
-  if (MF.getProperties().hasNoVRegs())
+  // Registers are assigned: the order is the allocator's. MIR that is written
+  // with physical registers alone lacks the second property.
+  if (MF.getProperties().hasNoVRegs() &&
+      MF.getProperties().hasTiedOpsRewritten())
     return false;
 
   LLVM_DEBUG(dbgs() << "Before MISched:\n"; MF.print(dbgs()));
