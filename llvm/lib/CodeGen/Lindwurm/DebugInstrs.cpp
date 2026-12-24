@@ -8,6 +8,7 @@
 
 #include "llvm/CodeGen/Lindwurm/DebugInstrs.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/CodeGen/Lindwurm/MIR.h"
 #include "llvm/CodeGen/MachineFunction.h"
 #include "llvm/CodeGen/MachineInstrBuilder.h"
@@ -85,6 +86,30 @@ void DebugInstrExporter::numberResults(const Operation &Op, MachineInstr &MI) {
     MI.setDebugInstrNum(Number);
   for (auto [Result, Index] : Defs)
     NumberedDefs[Result] = {MI.getDebugInstrNum(), Index};
+}
+
+MachineInstr &
+DebugInstrExporter::createInstr(const ImportedDebugInstrs::Entry &E) const {
+  const MachineInstr &Old = *E.Debug;
+  if (E.Undef || none_of(E.Locations, [](const MachineOperand &MO) {
+        return MO.isDbgInstrRef();
+      })) {
+    MachineInstr &Debug = *MF.CloneMachineInstr(&Old);
+    if (!E.Undef && !E.Locations.empty())
+      for (auto [MO, New] : zip(Debug.debug_operands(), E.Locations))
+        if (MO.isReg())
+          MO.ChangeToImmediate(New.getImm());
+    return Debug;
+  }
+  // As InstrEmitter does it.
+  const DIExpression *Expr = Old.getDebugExpression();
+  if (Old.isIndirectDebugValue())
+    Expr = DIExpression::append(Expr, dwarf::DW_OP_deref);
+  if (!Old.isDebugValueList())
+    Expr = DIExpression::convertToVariadicExpression(Expr);
+  return *BuildMI(MF, Old.getDebugLoc(), TII.get(TargetOpcode::DBG_INSTR_REF),
+                  /*IsIndirect=*/false, E.Locations, Old.getDebugVariable(),
+                  Expr);
 }
 
 // Each debug instruction goes behind the instruction of the last effect in
@@ -173,8 +198,9 @@ void DebugInstrExporter::placeInstrs(const MIFunction &F,
       ++NumLocationsDropped;
       continue;
     }
-    if (E.Debug->isDebugRef() &&
-        any_of(E.Debug->debug_operands(), [&](const MachineOperand &MO) {
+    MachineInstr &Debug = createInstr(E);
+    if (Debug.isDebugRef() &&
+        any_of(Debug.debug_operands(), [&](const MachineOperand &MO) {
           return MO.isDbgInstrRef() && !IsDefined({MO.getInstrRefInstrIndex(),
                                                    MO.getInstrRefOpIndex()});
         })) {
@@ -186,7 +212,6 @@ void DebugInstrExporter::placeInstrs(const MIFunction &F,
       ++NumDebugKept;
     }
     Last = std::min(std::max(Behind, Last), End);
-    MachineInstr &Debug = *MF.CloneMachineInstr(E.Debug);
     MBB->insert(Last < Instrs.size() ? Instrs[Last]->getIterator() : MBB->end(),
                 &Debug);
     if (!Undef)

@@ -17,6 +17,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/CodeGen/Lindwurm/DebugInstrs.h"
 #include "llvm/CodeGen/Lindwurm/RegAlloc.h"
 #include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/IR/DebugLoc.h"
@@ -147,6 +148,7 @@ struct AArch64ImportedFunction {
   DenseMap<const Block *, unsigned> LandingPads;
   // What the function returns in, in the order of the exit's arguments.
   SmallVector<MCRegister, 4> ReturnRegs;
+  ImportedDebugInstrs Debug;
 };
 
 // Make MF, in SSA form, an MIFunction. Returns what in MF has no MIR yet, in

@@ -60,6 +60,7 @@ class Importer {
   // Whether arithmetic stays in order with what sets or reads the rounding mode
   // and the exception flags.
   bool OrdersFPEnvironment;
+  const bool HasDebugInfo;
   // The virtual registers that are a copy of the zero register or the stack
   // pointer.
   DenseMap<Register, MCRegister> Constants;
@@ -89,6 +90,8 @@ class Importer {
   Block *Exit = nullptr;
   Value *FrameState = nullptr;
   Value *ArbitraryState = nullptr;
+  // Whether nothing but copies out of registers was read of the function yet.
+  bool AtEntry = true;
 
   // Of the block being read: the state after its last effect, the states of
   // the loads since, and what the physical registers hold.
@@ -168,6 +171,9 @@ class Importer {
                     const MachineBasicBlock &Other);
   bool importReturn(const MachineInstr &MI, Value &State);
   bool importTerminators(const MachineBasicBlock &MBB);
+  void importDebug(const MachineInstr &MI);
+  void noteNumbers(const MachineInstr &MI);
+  void locateDebugValues();
   BlockEdge &addEdge(const MachineBasicBlock &Source,
                      const MachineBasicBlock &Dest);
   bool fillEdges();
@@ -180,7 +186,8 @@ public:
         MFI(MF.getFrameInfo()),
         OrdersFPEnvironment(
             MF.getFunction().hasFnAttribute(Attribute::StrictFP) ||
-            !MRI.def_empty(AArch64::FPCR) || !MRI.reg_empty(AArch64::FPSR)) {}
+            !MRI.def_empty(AArch64::FPCR) || !MRI.reg_empty(AArch64::FPSR)),
+        HasDebugInfo(MF.getFunction().getSubprogram()) {}
   std::string run();
 };
 } // namespace
@@ -836,9 +843,83 @@ bool Importer::importInsertSubreg(const MachineInstr &MI) {
   return true;
 }
 
+// A location in a physical register is dropped unless it is the register's
+// entry value or at the entry in front of all but copies out of registers,
+// where each holds what the function was entered with; so is a DBG_PHI.
+void Importer::importDebug(const MachineInstr &MI) {
+  bool Undef = false;
+  if (MI.isDebugPHI() || MI.isDebugValueLike())
+    for (const MachineOperand &MO :
+         MI.isDebugPHI() ? MI.operands() : MI.debug_operands())
+      Undef |= MO.isReg() && MO.getReg().isPhysical() && !AtEntry &&
+               !MI.isDebugEntryValue();
+  R.Debug.Order.push_back({B, nullptr, &MI, Undef});
+}
+
+// The values that debug instructions refer to by MI's number.
+void Importer::noteNumbers(const MachineInstr &MI) {
+  if (unsigned Number = MI.peekDebugInstrNum())
+    for (const MachineOperand &MO : MI.all_defs())
+      if (MO.getReg().isVirtual())
+        if (const Value *V = VRegs.lookup(MO.getReg()))
+          R.Debug.NumberedValues[{Number, MO.getOperandNo()}] = V;
+}
+
+// The location of a debug value in a virtual register becomes a reference to
+// the instruction that defines it, or the constant that it is. The registers
+// change on the way to the export; LiveDebugValues finds them again.
+void Importer::locateDebugValues() {
+  DenseMap<const Value *, unsigned> Numbers;
+  for (ImportedDebugInstrs::Entry &E : R.Debug.Order) {
+    if (!E.Debug || !E.Debug->isDebugValue() || E.Undef)
+      continue;
+    const MachineInstr &MI = *E.Debug;
+    if (none_of(MI.debug_operands(), [](const MachineOperand &MO) {
+          return MO.isReg() && MO.getReg().isVirtual();
+        }))
+      continue;
+    for (const MachineOperand &MO : MI.debug_operands()) {
+      if (!MO.isReg() || !MO.getReg().isVirtual()) {
+        // What else a reference to an instruction can stand next to.
+        E.Undef |= !MO.isImm() && !MO.isCImm() && !MO.isFPImm();
+        E.Locations.push_back(MO);
+        continue;
+      }
+      const Value *V = VRegs.lookup(MO.getReg());
+      const Operation *Def = V ? V->getDefiningOperation() : nullptr;
+      if (getConstant(MO) == AArch64::XZR || getConstant(MO) == AArch64::WZR) {
+        E.Locations.push_back(MachineOperand::CreateImm(0));
+      } else if (Def && (Def->Name->MCOpcode == AArch64::MOVi32imm ||
+                         Def->Name->MCOpcode == AArch64::MOVi64imm)) {
+        E.Locations.push_back(MachineOperand::CreateImm(Def->Props[0].Int));
+      } else if (V && !isArbitrary(V) &&
+                 (!MO.getSubReg() || isLowPart(MO.getSubReg()))) {
+        unsigned &Number = Numbers[V];
+        if (!Number)
+          Number = MF.getNewDebugInstrNum();
+        R.Debug.NumberedValues[{Number, 0}] = V;
+        E.Locations.push_back(MachineOperand::CreateDbgInstrRef(Number, 0));
+      } else {
+        E.Undef = true;
+      }
+    }
+    // An address that is a constant.
+    E.Undef |= MI.isIndirectDebugValue() && E.Locations[0].isImm();
+    if (E.Undef)
+      E.Locations.clear();
+  }
+}
+
 bool Importer::importInstruction(const MachineInstr &MI) {
-  if (MI.isDebugInstr() || MI.isLifetimeMarker() || MI.isPseudoProbe() ||
-      MI.isKill() || MI.getOpcode() == TargetOpcode::JUMP_TABLE_DEBUG_INFO)
+  if (MI.isDebugInstr()) {
+    if (HasDebugInfo)
+      importDebug(MI);
+    return true;
+  }
+  AtEntry &= MI.isCopy() && MI.getOperand(0).getReg().isVirtual() &&
+             MI.getOperand(1).getReg().isPhysical();
+  if (MI.isLifetimeMarker() || MI.isPseudoProbe() || MI.isKill() ||
+      MI.getOpcode() == TargetOpcode::JUMP_TABLE_DEBUG_INFO)
     return true;
   unsigned Opcode = MI.getOpcode();
   if (MI.isEHLabel())
@@ -1475,10 +1556,19 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
       return refuse("flags that live into a block from several definitions");
     setPhys(AArch64::NZCV, *Flags);
   }
+  for (const MachineInstr &Phi : MBB.phis())
+    noteNumbers(Phi);
   for (auto I = MBB.getFirstNonPHI(), E = MBB.getFirstTerminator(); I != E;
        ++I) {
+    const Value *Before = Effect;
     if (!importInstruction(*I))
       return false;
+    noteNumbers(*I);
+    // Debug instructions keep their place among the effects, whose order the
+    // schedule keeps.
+    if (const Operation *Op = Effect->getDefiningOperation();
+        HasDebugInfo && Effect != Before && Op)
+      R.Debug.Order.push_back({Op->Parent, Op, nullptr, false});
     if (LostCopy)
       return refuse(*I, "copy into a register that nothing reads");
   }
@@ -1643,6 +1733,8 @@ std::string Importer::run() {
     return "unreachable block";
   if (!fillEdges() || !matchVectorWidths())
     return Refusal;
+  if (HasDebugInfo)
+    locateDebugValues();
   F.Blocks.push_back(Exit);
   sortIntoDefinitionOrder(F);
   return std::string();

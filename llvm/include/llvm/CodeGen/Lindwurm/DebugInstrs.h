@@ -17,7 +17,9 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/ADT/SmallVector.h"
 #include "llvm/CodeGen/Lindwurm/IR.h"
+#include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/MC/MCRegister.h"
 #include "llvm/Support/Compiler.h"
 #include <vector>
@@ -37,12 +39,14 @@ struct ImportedDebugInstrs {
   DenseMap<std::pair<unsigned, unsigned>, const Value *> NumberedValues;
   // The debug instructions and the effects among them, in order, with the
   // block each went to. Undef says that the location of a debug value is
-  // dropped.
+  // dropped. Locations, if there are any, take the place of its operands: they
+  // are immediates and references to instructions.
   struct Entry {
     const Block *B;
     const Operation *Op;
     const MachineInstr *Debug;
     bool Undef;
+    SmallVector<MachineOperand, 0> Locations = {};
   };
   std::vector<Entry> Order;
 };
@@ -64,6 +68,7 @@ class DebugInstrExporter {
   const unsigned NumberingCount;
 
   MCRegister getResultRegister(const Value &V) const;
+  MachineInstr &createInstr(const ImportedDebugInstrs::Entry &E) const;
   void placeInstrs(const MIFunction &F, const BlockMap &Blocks);
   void dropSupersededValues(const MIFunction &F, const BlockMap &Blocks,
                             const BlockSet &BarePads);

@@ -55,6 +55,7 @@ class Exporter {
   DenseMap<const Value *, unsigned> ReadWhole;
   SmallVector<std::pair<const MachineInstr *, MachineInstr *>, 8> Calls;
   MachineBasicBlock *MBB = nullptr;
+  DebugInstrExporter Debug;
 
   bool fail(const Operation &Op, const Twine &Why) {
     if (Problem.empty())
@@ -93,7 +94,7 @@ public:
            MachineFunction &MF)
       : R(R), Tgt(Tgt), F(*R.F), MF(MF), Regs(Tgt.getRegisters()),
         TII(*MF.getSubtarget().getInstrInfo()), MFI(MF.getFrameInfo()),
-        FrameIndices(R.FrameIndices) {}
+        FrameIndices(R.FrameIndices), Debug(R.Debug, MF, Regs) {}
   std::string run();
 };
 } // namespace
@@ -291,6 +292,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   }
   const MCInstrDesc &Desc = TII.get(Name.MCOpcode);
   MachineInstrBuilder MIB = BuildMI(MBB, DL, Desc);
+  Debug.setOrigin(*MIB, Op);
 
   // The explicit operands, in the order of the instruction's.
   unsigned NumOperands = Desc.getNumOperands();
@@ -380,6 +382,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   }
   if (MIB->mayLoadOrStore())
     addMemRefs(Op, *MIB);
+  Debug.numberResults(Op, *MIB);
 
   switch (Name.Shape) {
   case ControlFlow::Conditional:
@@ -551,6 +554,7 @@ std::string Exporter::run() {
       MF.erase(NewMBB);
     for (int FrameIndex : NewFrameIndices)
       MFI.RemoveStackObject(FrameIndex);
+    Debug.abandon();
     return Problem;
   }
   // The entry's are those that the function has, as wide as they are read.
@@ -565,6 +569,10 @@ std::string Exporter::run() {
   // The pass that pairs stores renames only what the first one kills.
   for (MachineBasicBlock *NewMBB : New)
     recomputeLivenessFlags(*NewMBB);
+  Debug.run(F, Blocks, BarePads);
+  // References to instructions are for the LiveDebugValues that knows them.
+  if (!R.Debug.Order.empty())
+    MF.setUseDebugInstrRef(true);
   for (auto [Original, Call] : Calls)
     if (Original->shouldUpdateAdditionalCallInfo())
       MF.copyAdditionalCallInfo(Original, Call);
