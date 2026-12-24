@@ -21,6 +21,7 @@
 
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/PostOrderIterator.h"
+#include "llvm/CodeGen/Lindwurm/IdMap.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 #include <cmath>
 #include <map>
@@ -29,7 +30,6 @@ using namespace llvm;
 using namespace llvm::lindwurm;
 
 namespace {
-using OperationSet = DenseSet<const Operation *>;
 using BlockUses = std::vector<Operand *>;
 
 // How much less often than the definitions below it a block has to run to
@@ -51,7 +51,7 @@ struct Placement {
   BlockFrequencies Frequencies;
   // Uncommitted arbitrary values, kept in the entry block while their readers
   // move.
-  OperationSet Parked;
+  IdSet Parked;
 
   Placement(MIFunction &F, const CFGInfo &CFG, const RegUnits &Unspillable)
       : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable),
@@ -92,7 +92,7 @@ struct Placement {
 // unspillable register stays because that value cannot follow it across a
 // block boundary; its definition is brought to it instead.
 bool Placement::isPinned(const Operation &Op) const {
-  if (Op.hasTrait(Trait::Terminator | Trait::Unscheduled) || Parked.count(&Op))
+  if (Op.hasTrait(Trait::Terminator | Trait::Unscheduled) || Parked.contains(&Op))
     return true;
   for (Operand *O : Op.Operands) {
     Value *V = O->get();
@@ -165,9 +165,9 @@ struct WalkFrame {
 // Visit Start and what Neighbours leads to from it, each operation once and
 // behind its neighbours.
 template <typename NeighboursT, typename VisitT>
-static void walkBehindNeighbours(Operation *Start, OperationSet &Visited,
+static void walkBehindNeighbours(Operation *Start, IdSet &Visited,
                                  NeighboursT Neighbours, VisitT Visit) {
-  if (!Visited.insert(Start).second)
+  if (!Visited.insert(Start))
     return;
   SmallVector<WalkFrame, 16> Stack;
   Stack.push_back({Start, Neighbours(*Start)});
@@ -175,7 +175,7 @@ static void walkBehindNeighbours(Operation *Start, OperationSet &Visited,
     WalkFrame &Top = Stack.back();
     if (Top.Next != Top.Neighbours.size()) {
       Operation *Next = Top.Neighbours[Top.Next++];
-      if (Visited.insert(Next).second)
+      if (Visited.insert(Next))
         Stack.push_back({Next, Neighbours(*Next)});
       continue;
     }
@@ -190,7 +190,7 @@ static void walkBehindNeighbours(Operation *Start, OperationSet &Visited,
 // operation without operands goes to the entry.
 void Placement::hoist() {
   Block *Entry = &F.getEntry();
-  OperationSet Visited;
+  IdSet Visited(F.getNumOperationIds());
   for (Block *StartBlock : Preorder) {
     SmallVector<Operation *, 32> Starts(StartBlock->Operations.begin(),
                                         StartBlock->Operations.end());
@@ -346,11 +346,17 @@ class PlacementCSE : public CSEPolicy {
   Placement &P;
   CSEPolicy &Policy;
   PathMinimum &Paths;
-  // Where each operation would sink to; null if nothing needs it.
-  DenseMap<const Operation *, Block *> Blocks;
-  // For each of those that sinks: the nearest common dominator of the blocks
-  // of its uses, and whether a use needs an unspillable register.
-  DenseMap<const Operation *, std::pair<Block *, bool>> Lates;
+  struct Preview {
+    bool Known = false;
+    // Whether a use needs an unspillable register.
+    bool Unspillable = false;
+    // Where the operation would sink to; null if nothing needs it.
+    Block *Target = nullptr;
+    // For one that sinks, the nearest common dominator of the blocks of its
+    // uses.
+    Block *Late = nullptr;
+  };
+  IdMap<Preview> Previews;
   int Budget = SearchBudget;
 
   Block *predict(Operation &Start);
@@ -359,7 +365,8 @@ class PlacementCSE : public CSEPolicy {
 
 public:
   PlacementCSE(Placement &P, CSEPolicy &Policy, PathMinimum &Paths)
-      : P(P), Policy(Policy), Paths(Paths) {}
+      : P(P), Policy(Policy), Paths(Paths),
+        Previews(P.F.getNumOperationIds()) {}
   bool getKey(const Operation &Op, CSEKey &Key) const override {
     return Policy.getKey(Op, Key);
   }
@@ -371,40 +378,39 @@ Block *PlacementCSE::predict(Operation &Start) {
   SmallVector<std::pair<Operation *, bool>, 16> Stack = {{&Start, false}};
   while (!Stack.empty()) {
     auto [Op, Ready] = Stack.pop_back_val();
-    if (Blocks.count(Op))
+    if (Previews.lookup(Op).Known)
       continue;
+    Preview New;
+    New.Known = true;
     if (!P.isReachable(Op->Parent)) {
-      Blocks[Op] = nullptr;
     } else if (P.isPinned(*Op)) {
-      Blocks[Op] = Op->Parent;
+      New.Target = Op->Parent;
     } else if (!Ready) {
       Stack.push_back({Op, true});
       for (Operation *Reader : readers(*Op))
         Stack.push_back({Reader, false});
+      continue;
     } else {
       SmallVector<Block *, 8> Uses;
-      bool Unspillable = false;
       for (Value *R : Op->Results)
         for (Operand &Use : R->uses()) {
           if (!P.isReachable(Use.getReaderBlock()))
             continue;
           Block *B = Use.getEdge() ? Use.getEdge()->Source
-                                   : Blocks.find(Use.getOperation())->second;
+                                   : Previews.lookup(Use.getOperation()).Target;
           if (!B)
             continue;
           Uses.push_back(B);
-          Unspillable |= P.isUnspillable(R->Type);
+          New.Unspillable |= P.isUnspillable(R->Type);
         }
-      Block *Result = nullptr;
       if (!Uses.empty()) {
-        Block *Late = P.commonDominator(Uses);
-        Lates[Op] = {Late, Unspillable};
-        Result = Paths.sinkBelow(Op->Parent, Late, Unspillable);
+        New.Late = P.commonDominator(Uses);
+        New.Target = Paths.sinkBelow(Op->Parent, New.Late, New.Unspillable);
       }
-      Blocks[Op] = Result;
     }
+    Previews[Op] = New;
   }
-  return Blocks.find(&Start)->second;
+  return Previews.lookup(&Start).Target;
 }
 
 void PlacementCSE::invalidate(SmallVectorImpl<Operation *> &Operations) {
@@ -412,9 +418,9 @@ void PlacementCSE::invalidate(SmallVectorImpl<Operation *> &Operations) {
     Operation *Op = Operations.pop_back_val();
     // A previewed operation has had its readers previewed too, so one that
     // was not ends this branch.
-    if (!Blocks.erase(Op))
+    if (!Previews.lookup(Op).Known)
       continue;
-    Lates.erase(Op);
+    Previews[Op] = Preview();
     append_range(Operations, definitions(*Op));
   }
 }
@@ -472,12 +478,11 @@ Operation *PlacementCSE::merge(Operation &Existing, Operation &New) {
     Block *Late = nullptr;
     bool Unspillable = false;
     for (Operation *Op : {&Existing, &New}) {
-      auto It = Lates.find(Op);
-      if (It == Lates.end())
+      const Preview &Its = Previews.lookup(Op);
+      if (!Its.Late)
         continue;
-      Late = Late ? P.DT.findNearestCommonDominator(Late, It->second.first)
-                  : It->second.first;
-      Unspillable |= It->second.second;
+      Late = Late ? P.DT.findNearestCommonDominator(Late, Its.Late) : Its.Late;
+      Unspillable |= Its.Unspillable;
     }
     if (Late)
       Merged = Paths.sinkBelow(Existing.Parent, Late, Unspillable);
@@ -511,7 +516,7 @@ namespace {
 class Sinker {
   Placement &P;
   PathMinimum &Paths;
-  OperationSet Visited;
+  IdSet Visited;
   int Budget = SearchBudget;
 
   using Site = std::pair<Block *, BlockUses>;
@@ -520,7 +525,8 @@ class Sinker {
   void sink(Operation &Op);
 
 public:
-  Sinker(Placement &P, PathMinimum &Paths) : P(P), Paths(Paths) {}
+  Sinker(Placement &P, PathMinimum &Paths)
+      : P(P), Paths(Paths), Visited(P.F.getNumOperationIds()) {}
   void run();
 };
 } // namespace
@@ -723,7 +729,7 @@ lindwurm::equalArguments(MIFunction &F,
     ++NumReachable;
   }
   std::vector<std::pair<Block *, std::vector<Value *>>> Joined;
-  DenseSet<const Value *> Tracked;
+  IdSet Tracked(F.getNumValueIds());
   for (Block *B : Order) {
     if (B->Ins.empty() || (Skip && Skip(*B)))
       continue;
@@ -734,7 +740,8 @@ lindwurm::equalArguments(MIFunction &F,
             return isArbitrary(Edge->Operands[Argument->Number]->get());
           }))
         Arguments.push_back(Argument);
-    Tracked.insert(Arguments.begin(), Arguments.end());
+    for (Value *Argument : Arguments)
+      Tracked.insert(Argument);
     if (!Arguments.empty())
       Joined.push_back({B, std::move(Arguments)});
   }
@@ -757,7 +764,7 @@ lindwurm::equalArguments(MIFunction &F,
           Value *V = Edge->Operands[Argument->Number]->get();
           while (Value *Moved = GetMoved(*V))
             V = Moved;
-          Value *Number = Tracked.count(V) ? Numbers.lookup(V) : V;
+          Value *Number = Tracked.contains(V) ? Numbers.lookup(V) : V;
           Incoming.push_back(Number);
           if (!Number)
             continue;
@@ -877,9 +884,11 @@ void lindwurm::placeOperations(MIFunction &F, const CFGInfo &CFG,
 
   Placement P(F, CFG, Unspillable);
   Block &Entry = F.getEntry();
-  std::vector<std::vector<Operation *>> Original;
+  // Where each operation is now: its block and the place there.
+  IdMap<std::pair<Block *, unsigned>> Original(F.getNumOperationIds());
   for (Block *B : F.Blocks)
-    Original.emplace_back(B->Operations.begin(), B->Operations.end());
+    for (unsigned I = 0, E = B->Operations.size(); I != E; ++I)
+      Original[B->Operations[I]] = {B, I};
 
   // An uncommitted arbitrary value is read once, in its block, and is never
   // live. Park each in the entry block, pinned, so that its reader moves as if
@@ -944,20 +953,15 @@ void lindwurm::placeOperations(MIFunction &F, const CFGInfo &CFG,
 
   // The scheduler keeps the order it finds where it has a choice, so what
   // stayed in its block gets its order back; what arrived follows.
-  for (unsigned I = 0, E = F.Blocks.size(); I != E; ++I) {
-    Block *B = F.Blocks[I];
-    OperationSet Before(Original[I].begin(), Original[I].end());
-    SmallVector<Operation *, 32> Order;
-    for (Operation *Op : Original[I])
-      if (Op->Parent == B && !Op->hasTrait(Trait::Terminator))
-        Order.push_back(Op);
-    for (Operation *Op : B->Operations)
-      if (!Before.count(Op))
-        Order.push_back(Op);
-    for (Operation *Op : B->Operations)
+  for (Block *B : F.Blocks) {
+    auto Rank = [&](const Operation *Op) -> std::pair<unsigned, unsigned> {
       if (Op->hasTrait(Trait::Terminator))
-        Order.push_back(Op);
-    assert(Order.size() == B->Operations.size());
-    std::copy(Order.begin(), Order.end(), B->Operations.begin());
+        return {2, 0};
+      auto [Home, Place] = Original.lookup(Op);
+      return Home == B ? std::pair(0u, Place) : std::pair(1u, 0u);
+    };
+    stable_sort(B->Operations, [&](const Operation *A, const Operation *C) {
+      return Rank(A) < Rank(C);
+    });
   }
 }

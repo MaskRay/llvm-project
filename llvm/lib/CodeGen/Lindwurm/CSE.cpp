@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/ADT/StringMap.h"
+#include "llvm/CodeGen/Lindwurm/IdMap.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 
 using namespace llvm;
@@ -21,7 +22,8 @@ CSEPolicy::~CSEPolicy() = default;
 
 // The operations of B, each in front of its readers in B: the reverse of a
 // depth-first postorder along them, in the order of the list.
-static std::vector<Operation *> blockReversePostOrder(const Block &B) {
+static std::vector<Operation *> blockReversePostOrder(const Block &B,
+                                                      IdSet &Seen) {
   auto Readers = [&B](Operation &Op) {
     SmallVector<Operation *, 8> Result;
     for (Value *R : Op.Results)
@@ -36,7 +38,6 @@ static std::vector<Operation *> blockReversePostOrder(const Block &B) {
     return Result;
   };
   std::vector<Operation *> Order;
-  DenseSet<Operation *> Seen;
   struct Frame {
     Operation *Op;
     SmallVector<Operation *, 8> Readers;
@@ -44,7 +45,7 @@ static std::vector<Operation *> blockReversePostOrder(const Block &B) {
   };
   SmallVector<Frame, 16> Stack;
   for (Operation *Root : B.Operations) {
-    if (!Seen.insert(Root).second)
+    if (!Seen.insert(Root))
       continue;
     Stack.push_back({Root, Readers(*Root)});
     while (!Stack.empty()) {
@@ -52,7 +53,7 @@ static std::vector<Operation *> blockReversePostOrder(const Block &B) {
       Operation *Found = nullptr;
       while (Top.Next != Top.Readers.size() && !Found) {
         Operation *Reader = Top.Readers[Top.Next++];
-        if (Seen.insert(Reader).second)
+        if (Seen.insert(Reader))
           Found = Reader;
       }
       if (Found) {
@@ -129,10 +130,11 @@ void lindwurm::eliminateCommonSubexpressions(
     const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy) {
   StringMap<std::vector<Operation *>> Table;
   CSEKey Key;
+  IdSet Seen;
   for (Block *B : Preorder) {
     // Definitions first, so that an operation is looked at once its operands
     // have been merged.
-    for (Operation *Op : blockReversePostOrder(*B)) {
+    for (Operation *Op : blockReversePostOrder(*B, Seen)) {
       // A merge may have removed it since the order was taken.
       if (!Op->Parent)
         continue;
