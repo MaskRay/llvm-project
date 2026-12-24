@@ -119,6 +119,7 @@ set(sources
   Lindwurm/X86Placement.cpp
   Lindwurm/X86RegAlloc.cpp
   Lindwurm/X86Schedule.cpp
+  Lindwurm/X86SpillSlots.cpp
   )
 
 # They name the Value of the SSA machine IR, which the precompiled header's

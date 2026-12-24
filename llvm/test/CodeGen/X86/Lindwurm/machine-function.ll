@@ -1558,7 +1558,7 @@ entry:
 ; EXPORT-NEXT: successors: %bb.6(0x7ffff800), %bb.7(0x00000800)
 ; EXPORT-NEXT: liveins: $eax
 ; EXPORT: $edi = MOV32rr $eax
-; EXPORT-NEXT: MOV32mr %stack.1, 1, $noreg, 0, $noreg, $eax
+; EXPORT-NEXT: MOV32mr %stack.0, 1, $noreg, 0, $noreg, $eax
 ; EXPORT-NEXT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
 ; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @may_throw, csr_64, implicit $rsp, implicit $ssp, implicit $edi, implicit-def $eax
@@ -1572,7 +1572,7 @@ entry:
 ; EXPORT-NEXT: successors:
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @g, $noreg
-; EXPORT-NEXT: $edx = MOV32rm %stack.2, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: $edx = MOV32rm %stack.0, 1, $noreg, 0, $noreg
 ; EXPORT-NEXT: MOV32mr $rcx, 1, $noreg, 0, $noreg, $edx
 ; EXPORT-NEXT: $rdi = MOV64rr $rax
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
@@ -1587,7 +1587,7 @@ entry:
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: $ecx = MOV32rm %stack.0, 1, $noreg, 0, $noreg
-; EXPORT-NEXT: MOV32mr %stack.2, 1, $noreg, 0, $noreg, $ecx
+; EXPORT-NEXT: MOV32mr %stack.0, 1, $noreg, 0, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.6.next:
 ; EXPORT-NEXT: successors: %bb.2(0x80000000)
@@ -1597,8 +1597,8 @@ entry:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: EH_LABEL <mcsymbol >
-; EXPORT-NEXT: $ecx = MOV32rm %stack.1, 1, $noreg, 0, $noreg
-; EXPORT-NEXT: MOV32mr %stack.2, 1, $noreg, 0, $noreg, $ecx
+; EXPORT-NEXT: $ecx = MOV32rm %stack.0, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: MOV32mr %stack.0, 1, $noreg, 0, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.3
 
 ; EXPORT-LABEL: name:            preserved
@@ -1665,7 +1665,7 @@ entry:
 ; EXPORT-NEXT: successors:
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: $rcx = MOV64rm $rip, 1, $noreg, target-flags(x86-gotpcrel) @g, $noreg
-; EXPORT-NEXT: $edx = MOV32rm %stack.2, 1, $noreg, 0, $noreg
+; EXPORT-NEXT: $edx = MOV32rm %stack.0, 1, $noreg, 0, $noreg
 ; EXPORT-NEXT: MOV32mr $rcx, 1, $noreg, 0, $noreg, $edx
 ; EXPORT-NEXT: $rdi = MOV64rr $rax
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
@@ -1680,7 +1680,7 @@ entry:
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: $ecx = MOV32rm %stack.0, 1, $noreg, 0, $noreg
-; EXPORT-NEXT: MOV32mr %stack.2, 1, $noreg, 0, $noreg, $ecx
+; EXPORT-NEXT: MOV32mr %stack.0, 1, $noreg, 0, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.6.next:
 ; EXPORT-NEXT: successors: %bb.2(0x80000000)
@@ -1691,7 +1691,7 @@ entry:
 ; EXPORT-NEXT: liveins: $rax
 ; EXPORT: EH_LABEL <mcsymbol >
 ; EXPORT-NEXT: $ecx = MOV32rm %stack.1, 1, $noreg, 0, $noreg
-; EXPORT-NEXT: MOV32mr %stack.2, 1, $noreg, 0, $noreg, $ecx
+; EXPORT-NEXT: MOV32mr %stack.0, 1, $noreg, 0, $noreg, $ecx
 ; EXPORT-NEXT: JMP_1 %bb.3
 
 ; EXPORT-LABEL: name:            varargs

@@ -234,6 +234,8 @@ struct StackObject {
   // The stack protector's copy of the guard.
   bool Protector = false;
   bool DoesNotEscape = false;
+  // Made by register allocation for a value.
+  bool IsSpillSlot = false;
   bool LifetimeScoped = false;
   // The callee-saved register the prologue pushes into this slot, 0 for none.
   uint16_t Pushed = 0;

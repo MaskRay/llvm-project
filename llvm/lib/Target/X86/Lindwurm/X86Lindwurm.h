@@ -218,6 +218,10 @@ void addX86CallerValues(MIFunction &F, const X86Target &Tgt,
 bool removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
                            unsigned NumArguments);
 
+// Let spill slots of the allocated F share memory where they are not live at
+// the same time.
+void shareX86SpillSlots(MIFunction &F);
+
 // The ValueFlowCheck of allocateX86Registers(): construct it before, and ask
 // after for the reads that no longer find their value.
 class X86ValueFlowCheck {

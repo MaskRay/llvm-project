@@ -113,6 +113,7 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   if (Wrong("allocation"))
     return false;
   hoistX86EdgeMoves(F, *Tgt);
+  shareX86SpillSlots(F);
   if (Wrong("hoisting edge moves", /*IsLast=*/true))
     return false;
   if (ValueFlow) {

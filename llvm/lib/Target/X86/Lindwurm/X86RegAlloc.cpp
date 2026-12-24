@@ -1072,6 +1072,7 @@ StackObject &X86RegAllocTarget::makeSpillSlot(const Value &V) {
     Size = 2;
   StackObject &Slot = F.createStackObject(Size, std::min<uint64_t>(Size, 16));
   Slot.DoesNotEscape = true;
+  Slot.IsSpillSlot = true;
   Slot.Model = StackModel::DirectAccesses;
   if (unsigned Class = Moves.getCopyClass(V); Class != NoClass)
     SlotClasses[&Slot] = Class;
