@@ -267,6 +267,8 @@ void EHStreamer::computeCallSiteTable(
       if (!MI.isEHLabel()) {
         if (MI.isCall())
           SawPotentiallyThrowing |= !callToNoUnwindFunction(&MI);
+        else if (MI.getOpcode() == TargetOpcode::ENCODED_CODE)
+          SawPotentiallyThrowing |= MI.getOperand(2).getImm() != 0;
         else if (MI.isInlineAsm()) {
           // An inline asm call may unwind iff it contains the `unwind` keyword.
           unsigned ExtraInfo =

@@ -248,6 +248,12 @@ HANDLE_TARGET_OPCODE(JUMP_TABLE_DEBUG_INFO)
 // Issue a no-op relocation against a given symbol at the current location.
 HANDLE_TARGET_OPCODE(RELOC_NONE)
 
+/// A range of the instructions in MachineFunction::getEncodedCode(), which an
+/// instruction selector has already encoded. Operands: the offsets where the
+/// range begins and ends, and whether a call in it may throw. isCall() is false
+/// even if it contains calls.
+HANDLE_TARGET_OPCODE(ENCODED_CODE)
+
 HANDLE_TARGET_OPCODE(CONVERGENCECTRL_ENTRY)
 HANDLE_TARGET_OPCODE(CONVERGENCECTRL_ANCHOR)
 HANDLE_TARGET_OPCODE(CONVERGENCECTRL_LOOP)

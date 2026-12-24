@@ -1341,6 +1341,21 @@ void FPPassManager::dumpPassStructure(unsigned Offset) {
   }
 }
 
+void FPPassManager::computeSkipPath() {
+  SkipPathTarget = SkipUntil;
+  SkipPath.clear();
+  SmallPtrSet<AnalysisID, 16> Needed = {SkipUntil};
+  for (unsigned Index = PassVector.size(); Index--;) {
+    Pass *P = PassVector[Index];
+    if (!Needed.erase(P->getPassID()))
+      continue;
+    SkipPath.push_back(Index);
+    Needed.insert_range(TPM->findAnalysisUsage(P)->getRequiredSet());
+  }
+  assert(!Needed.contains(SkipUntil) && "pass is not in this pass manager");
+  std::reverse(SkipPath.begin(), SkipPath.end());
+}
+
 /// Execute all of the passes scheduled for execution by invoking
 /// runOnFunction method.  Keep track of whether any of the passes modifies
 /// the function, and if so, return true.
@@ -1366,9 +1381,19 @@ bool FPPassManager::runOnFunction(Function &F) {
   const StringRef Name = F.getName();
   llvm::TimeTraceScope FunctionScope("OptFunction", Name);
   SmallString<0> BeforeStr, AfterStr;
+  SkipUntil = nullptr;
   for (unsigned Index = 0; Index < getNumContainedPasses(); ++Index) {
     FunctionPass *FP = getContainedPass(Index);
     bool LocalChanged = false;
+
+    if (SkipUntil) {
+      if (SkipUntil != SkipPathTarget)
+        computeSkipPath();
+      Index = *llvm::lower_bound(SkipPath, Index);
+      FP = getContainedPass(Index);
+      if (Index == SkipPath.back())
+        SkipUntil = nullptr;
+    }
 
     // Call getPassName only when required. The call itself is fairly cheap, but
     // still virtual and repeated calling adds unnecessary overhead.

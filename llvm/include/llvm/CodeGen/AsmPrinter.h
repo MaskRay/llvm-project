@@ -496,6 +496,8 @@ public:
 
   void emitFrameAlloc(const MachineInstr &MI);
 
+  void emitEncodedCode(const MachineInstr &MI);
+
   void emitStackSizeSection(const MachineFunction &MF);
 
   void emitStackUsage(const MachineFunction &MF);

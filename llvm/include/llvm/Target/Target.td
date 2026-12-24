@@ -1601,6 +1601,11 @@ def RELOC_NONE : StandardPseudoInstruction {
   let hasSideEffects = true;
   let isMeta = true;
 }
+def ENCODED_CODE : StandardPseudoInstruction {
+  let OutOperandList = (outs);
+  let InOperandList = (ins i64imm:$begin, i64imm:$end, i1imm:$maythrow);
+  let hasSideEffects = true;
+}
 
 let hasSideEffects = false, isMeta = true, isConvergent = true in {
 def CONVERGENCECTRL_ANCHOR : StandardPseudoInstruction {

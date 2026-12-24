@@ -922,6 +922,9 @@ void DwarfDebug::constructCallSiteEntryDIEs(const DISubprogram &SP,
   // the subprogram is required to have one.
   if (!SP.areAllCallsDescribed() || !SP.isDefinition())
     return;
+  // The calls in encoded code are not known.
+  if (MF.getEncodedCode())
+    return;
 
   // Use DW_AT_call_all_calls to express that call site entries are present
   // for both tail and non-tail calls. Don't use DW_AT_call_all_source_calls

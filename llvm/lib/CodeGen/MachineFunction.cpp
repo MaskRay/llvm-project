@@ -274,6 +274,7 @@ MachineFunction::~MachineFunction() {
 
 void MachineFunction::clear() {
   Properties.reset();
+  Encoded = nullptr;
 
   // Clear JumpTableInfo first. Otherwise, every MBB we delete would do a
   // linear search over the jump table entries to find and erase itself.

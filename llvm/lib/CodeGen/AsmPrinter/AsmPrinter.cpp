@@ -38,6 +38,7 @@
 #include "llvm/BinaryFormat/ELF.h"
 #include "llvm/CodeGen/AsmPrinterAnalysis.h"
 #include "llvm/CodeGen/BasicBlockSectionsProfileReader.h"
+#include "llvm/CodeGen/EncodedCode.h"
 #include "llvm/CodeGen/GCMetadata.h"
 #include "llvm/CodeGen/GCMetadataPrinter.h"
 #include "llvm/CodeGen/InsertCodePrefetch.h"
@@ -97,6 +98,7 @@
 #include "llvm/MC/MCDirectives.h"
 #include "llvm/MC/MCExpr.h"
 #include "llvm/MC/MCInst.h"
+#include "llvm/MC/MCObjectStreamer.h"
 #include "llvm/MC/MCSchedule.h"
 #include "llvm/MC/MCSection.h"
 #include "llvm/MC/MCSectionCOFF.h"
@@ -2103,6 +2105,38 @@ void AsmPrinter::emitDanglingPrefetchTargets() {
   }
 }
 
+void AsmPrinter::emitEncodedCode(const MachineInstr &MI) {
+  const EncodedCode &EC = *MF->getEncodedCode();
+  uint32_t Begin = MI.getOperand(0).getImm(), End = MI.getOperand(1).getImm();
+  assert(Begin <= End && End <= EC.Code.size() && "invalid range");
+  if (EC.Insts.empty()) {
+    auto Before = [](const MCFixup &F, uint32_t Off) {
+      return F.getOffset() < Off;
+    };
+    const MCFixup *First = lower_bound(EC.Fixups, Begin, Before);
+    const MCFixup *Last = std::lower_bound(First, EC.Fixups.end(), End, Before);
+    static_cast<MCObjectStreamer &>(*OutStreamer)
+        .emitEncodedInstructions(ArrayRef(EC.Code).slice(Begin, End - Begin),
+                                 ArrayRef(First, Last), Begin,
+                                 getSubtargetInfo());
+    return;
+  }
+  auto Before = [](const auto &P, uint32_t Off) { return P.first < Off; };
+  const auto *Label = lower_bound(EC.Labels, Begin, Before);
+  auto EmitLabelsUpTo = [&](uint32_t Off) {
+    for (; Label != EC.Labels.end() && Label->first <= Off; ++Label)
+      OutStreamer->emitLabel(Label->second);
+  };
+  const auto *I = lower_bound(EC.Insts, Begin, Before);
+  for (; I != EC.Insts.end() && I->first < End; ++I) {
+    EmitLabelsUpTo(I->first);
+    EmitToStreamer(*OutStreamer, I->second);
+  }
+  // The range that begins with the next instruction emits its labels.
+  if (I == EC.Insts.end() || I->first != End)
+    EmitLabelsUpTo(End);
+}
+
 /// EmitFunctionBody - This method emits the body and trailer for a
 /// function.
 void AsmPrinter::emitFunctionBody() {
@@ -2294,6 +2328,9 @@ void AsmPrinter::emitFunctionBody() {
         if (isVerbose())
           emitFreeze(&MI, *this);
         break;
+      case TargetOpcode::ENCODED_CODE:
+        emitEncodedCode(MI);
+        break;
       case TargetOpcode::RELOC_NONE: {
         // Generate a temporary label for the current PC.
         MCSymbol *Sym = OutContext.createTempSymbol("reloc_none");
@@ -2338,7 +2375,8 @@ void AsmPrinter::emitFunctionBody() {
       // when handling INLINEASM.
       if (OutStreamer->isObj() && !OutContext.hadError() &&
           (MI.getOpcode() != TargetOpcode::INLINEASM &&
-           MI.getOpcode() != TargetOpcode::INLINEASM_BR)) {
+           MI.getOpcode() != TargetOpcode::INLINEASM_BR &&
+           MI.getOpcode() != TargetOpcode::ENCODED_CODE)) {
         const TargetInstrInfo *TII = MF->getSubtarget().getInstrInfo();
         TargetInstrInfo::InstSizeVerifyMode Mode =
             TII->getInstSizeVerifyMode(MI);

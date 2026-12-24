@@ -949,6 +949,9 @@ bool TargetPassConfig::addISelPasses() {
   if (getOptLevel() != CodeGenOptLevel::None)
     addPass(createObjCARCContractPass());
   addPass(createPreISelIntrinsicLoweringPass());
+  if (getOptLevel() == CodeGenOptLevel::None && Opts.direct_codegen)
+    addDirectCodeGen({Opts.direct_codegen_report, Opts.direct_codegen_abort,
+                      Opts.direct_codegen_limit});
   addPass(createExpandIRInstsPass(getOptLevel()));
   addIRPasses();
 
