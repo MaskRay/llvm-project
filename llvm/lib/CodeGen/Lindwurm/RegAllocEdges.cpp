@@ -70,6 +70,10 @@ public:
         return &Entry.second;
     return nullptr;
   }
+  void add(unsigned Reg, const Transfer &T) {
+    assert(!find(Reg) && "two values into one register");
+    Entries.push_back({Reg, T});
+  }
   void set(unsigned Reg, const Transfer &T) {
     for (auto &Entry : Entries)
       if (Entry.first == Reg) {
@@ -395,17 +399,15 @@ struct EdgeReconciler {
         // Matching registers still need the incoming definition.
         if (T.EdgeOperand)
           T.EdgeOperand->set(Source.representative(T.Source));
-        InPlace.set(TargetReg, T);
+        InPlace.add(TargetReg, T);
         continue;
       }
       assert(!A.clobbered(ReservedUnits, TargetReg) &&
              "register is reserved at the terminator");
-      if (!SourceReg) {
+      if (!SourceReg)
         Loads.push_back({T, TargetReg});
-      } else {
-        assert(!Moves.find(TargetReg) && "two values into one register");
-        Moves.set(TargetReg, T);
-      }
+      else
+        Moves.add(TargetReg, T);
     }
 
     for (const Transfer &T : Stores)

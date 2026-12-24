@@ -79,13 +79,17 @@ class Exporter {
   bool MovingFrames;
   const Operation *FramedCall = nullptr;
   int64_t Unpushed = 0;
-  // The operation of each instruction, the number and operand of the
-  // definition of each value that debug instructions refer to, and the calls
-  // with what they carry over.
+  // The operation of each instruction, if debug instructions have to find
+  // their places among them; the number and operand of the definition of each
+  // value that they refer to; and the calls with what they carry over.
   DenseMap<const MachineInstr *, const Operation *> Origins;
   DenseMap<const Value *, std::pair<unsigned, unsigned>> Numbers, NumberedDefs;
   SmallVector<std::pair<const MachineInstr *, MachineInstr *>, 8> Calls;
 
+  void setOrigin(const MachineInstr *MI, const Operation &Op) {
+    if (!R.DebugOrder.empty())
+      Origins[MI] = &Op;
+  }
   bool fail(const Operation &Op, const Twine &Why) {
     if (Problem.empty())
       Problem = (Op.Name->Name + ": " + Why).str();
@@ -340,11 +344,12 @@ bool Exporter::exportPush(const Operation &Op) {
         Undef);
     if (!Reg)
       return false;
-    Origins[BuildMI(MBB, DL, TII.get(X86::PUSH64r))
-                .addReg(Reg, getUndefRegState(Undef))] = &Op;
+    setOrigin(BuildMI(MBB, DL, TII.get(X86::PUSH64r))
+                  .addReg(Reg, getUndefRegState(Undef)),
+              Op);
   } else {
     MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(X86::PUSH64i32));
-    Origins[MIB] = &Op;
+    setOrigin(MIB, Op);
     const Property &P =
         Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field];
     if (!P.IsAddress)
@@ -452,8 +457,9 @@ bool Exporter::exportOperation(const Operation &Op) {
         Regs.getValueRegister(Op.Results[0]->Type.Reg, X86::sub_8bit);
     if (!Reg || CC & X86Cond::FloatParity)
       return fail(Op, "condition that tests the parity flag besides");
-    Origins[BuildMI(MBB, R.Locations.lookup(&Op), TII.get(X86::SETCCr), Reg)
-                .addImm(CC & 0xF)] = &Op;
+    setOrigin(BuildMI(MBB, R.Locations.lookup(&Op), TII.get(X86::SETCCr), Reg)
+                  .addImm(CC & 0xF),
+              Op);
     return true;
   }
   // An access to the arguments of a call in memory is inside the call's
@@ -544,7 +550,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   if (IsCall && Unpushed)
     return fail(Op, "call in front of the pushes of its arguments");
   MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(Opcode));
-  Origins[MIB] = &Op;
+  setOrigin(MIB, Op);
 
   // The explicit operands, in the order of the instruction's.
   unsigned NumOperands = Desc.getNumOperands();
@@ -949,7 +955,7 @@ void Exporter::foldCopiesIntoLeas(ArrayRef<MachineBasicBlock *> New) {
       // The result is operand 0 of both.
       Lea->setDebugInstrNum(MI.peekDebugInstrNum());
       if (const Operation *Op = Origins.lookup(&MI))
-        Origins[Lea] = Op;
+        setOrigin(Lea, *Op);
       Origins.erase(&MI);
       Origins.erase(Copy);
       Copy->eraseFromParent();
