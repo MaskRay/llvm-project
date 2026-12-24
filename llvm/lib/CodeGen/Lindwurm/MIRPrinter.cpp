@@ -422,8 +422,6 @@ void Printer::printBlock(const Block &B, ArrayRef<Operation *> Operations) {
     OS << " abnormal_entry";
   if (Props.HasBlockAddress)
     OS << " block_address=" << quoteString(Props.BlockAddress);
-  if (Props.HasIrrLoopWeight)
-    OS << " irr_loop_weight=" << Props.IrrLoopWeight;
   OS << ":\n";
 
   for (Operation *Op : Operations) {

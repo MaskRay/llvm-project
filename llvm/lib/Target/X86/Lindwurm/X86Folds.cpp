@@ -610,7 +610,7 @@ static DenseSet<const Block *> clobberingLoopBlocks(const MIFunction &F,
       L = L->Parent;
   }
   if (LT)
-    for (Block *B : LT->Blocks)
+    for (Block *B : LT->getBlocks(LT->getRoot()))
       if (Affected.count(LT->getLoopFor(*B)))
         Result.insert(B);
   return Result;

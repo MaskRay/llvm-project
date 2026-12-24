@@ -109,7 +109,8 @@ struct Loop {
   unsigned Depth = 0;
   Loop *Parent = nullptr;
   // The blocks outside the child loops and the child loops: the header or
-  // entry first, then in the order of that walk.
+  // entry first, then each behind those with a way to it that avoids the
+  // header.
   std::vector<Member> Members;
   // Loops are numbered from 0, the root, each behind those around it.
   unsigned Number = 0;
@@ -130,9 +131,6 @@ class LoopTree {
   std::vector<unsigned> Positions;
 
 public:
-  // The reachable blocks in the order the tree was built in.
-  std::vector<Block *> Blocks;
-
   explicit LoopTree(const MIFunction &F);
   Loop &getRoot() { return Loops.front(); }
   const Loop &getRoot() const { return Loops.front(); }
@@ -140,6 +138,9 @@ public:
   Loop *getLoopFor(const Block &B) const { return BlockLoops[B.Number]; }
   bool isReachable(const Block &B) const { return BlockLoops[B.Number]; }
   unsigned getNumLoops() const { return Loops.size(); }
+  const Loop &getLoop(unsigned Number) const { return Loops[Number]; }
+  // The member of L that is or contains B, or null.
+  Loop::Member getMember(const Loop &L, Block &B) const;
   // The blocks of L and of the loops below it.
   ArrayRef<Block *> getBlocks(const Loop &L) const {
     return ArrayRef<Block *>(Nested).slice(L.Begin, L.End - L.Begin);
@@ -168,7 +169,7 @@ public:
 };
 
 // Expected visits of each block per call under BranchProbabilities: 0 for a
-// block the entry does not reach, infinity in a cycle without a way out.
+// block the entry does not reach.
 class BlockFrequencies {
   std::vector<double> Frequencies;
 

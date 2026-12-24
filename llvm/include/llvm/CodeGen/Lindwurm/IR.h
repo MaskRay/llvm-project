@@ -288,7 +288,6 @@ struct BlockProperties {
   // Entered with every register clobbered.
   bool AbnormalEntry = false;
   bool HasBlockAddress = false;
-  bool HasIrrLoopWeight = false;
   bool HasProbabilities = false;
   // The probabilities are the branch's own profile weights.
   bool ProfiledProbabilities = false;
@@ -297,7 +296,6 @@ struct BlockProperties {
   const LandingPadActions *Actions = nullptr;
   // The label of the blockaddress an indirect branch lands here for.
   StringRef BlockAddress;
-  uint64_t IrrLoopWeight = 0;
   // One numerator over 2^31 per outgoing edge.
   ArrayRef<uint32_t> Probabilities;
   // Outgoing edge indices, by table position.

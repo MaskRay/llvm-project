@@ -1031,13 +1031,6 @@ bool Parser::parseBlock() {
     Props.HasBlockAddress = true;
     Props.BlockAddress = save(Label);
   }
-  if (maybeKeyword("irr_loop_weight")) {
-    if (expect('=') ||
-        expectUnsigned(Props.IrrLoopWeight, "an irreducible loop header weight",
-                       UINT64_MAX))
-      return true;
-    Props.HasIrrLoopWeight = true;
-  }
   if (expect(':') || endOfLine())
     return true;
   skipNewlines();

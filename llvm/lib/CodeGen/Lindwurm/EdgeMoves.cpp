@@ -227,8 +227,6 @@ public:
 // MaxWeight, so that a profiled hot loop keeps its ratios.
 double EdgeMoveMotion::getWeight(const Block &B) const {
   double Frequency = Frequencies.get(B);
-  if (!std::isfinite(Frequency))
-    return MaxWeight;
   if (Largest > MaxWeight)
     return Frequency * (MaxWeight / Largest);
   return Frequency;
@@ -987,11 +985,8 @@ bool EdgeMoveMotion::sink(Block &Header, const Block &Latch,
 }
 
 void EdgeMoveMotion::run() {
-  for (Block *B : F.Blocks) {
-    double Frequency = Frequencies.get(*B);
-    if (std::isfinite(Frequency))
-      Largest = std::max(Largest, Frequency);
-  }
+  for (Block *B : F.Blocks)
+    Largest = std::max(Largest, Frequencies.get(*B));
   computeDominatorTree(DT, F);
   Transfers.resize(F.getNumBlockNumbers());
   LiveIn.resize(F.getNumBlockNumbers());

@@ -56,7 +56,7 @@ func @irreducible {
     > ^exit %8, %2
   ^exit(%9:state, %10:x.rsp):
 }
-// A cycle that nothing leaves runs forever once it is entered.
+// A cycle that nothing leaves runs 4096 times once it is entered.
 func @closed {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp):
     %3:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
@@ -82,14 +82,14 @@ func @closed {
 // CHECK-NEXT:  exit pre=4 idom=done depth=0 header=- frequency=1
 // CHECK-NEXT:func @irreducible
 // CHECK-NEXT:  entry pre=0 idom=- depth=0 header=- frequency=1
-// CHECK-NEXT:  left pre=1 idom=entry depth=1 header=left frequency=32.000000000000028
-// CHECK-NEXT:  right pre=4 idom=entry depth=1 header=left frequency=31.500000000000028
-// CHECK-NEXT:  spin pre=5 idom=right depth=2 header=spin frequency=504.00000000000045
+// CHECK-NEXT:  left pre=1 idom=entry depth=1 header=left frequency=32
+// CHECK-NEXT:  right pre=4 idom=entry depth=1 header=left frequency=31
+// CHECK-NEXT:  spin pre=5 idom=right depth=2 header=spin frequency=496
 // CHECK-NEXT:  orphan unreachable
-// CHECK-NEXT:  done pre=2 idom=left depth=0 header=- frequency=1.0000000000000009
-// CHECK-NEXT:  exit pre=3 idom=done depth=0 header=- frequency=1.0000000000000009
+// CHECK-NEXT:  done pre=2 idom=left depth=0 header=- frequency=1
+// CHECK-NEXT:  exit pre=3 idom=done depth=0 header=- frequency=1
 // CHECK-NEXT:func @closed
 // CHECK-NEXT:  entry pre=0 idom=- depth=0 header=- frequency=1
-// CHECK-NEXT:  forever pre=1 idom=entry depth=1 header=forever frequency=inf
+// CHECK-NEXT:  forever pre=1 idom=entry depth=1 header=forever frequency=2048
 // CHECK-NEXT:  done pre=2 idom=entry depth=0 header=- frequency=0.5
 // CHECK-NEXT:  exit pre=3 idom=done depth=0 header=- frequency=0.5

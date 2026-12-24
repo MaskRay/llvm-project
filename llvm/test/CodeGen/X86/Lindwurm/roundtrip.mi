@@ -51,7 +51,7 @@ func @frame scheduled registers_assigned {
     x.JMP64r %9:x.gr64
     > ^target %10
     > ^return %10
-  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target" irr_loop_weight=7:
+  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target":
     %16:x.gr64 = g.arbitrary [x.gr64]
     %12:state = x.TRAP_KEEP [1: "slot-dash"] %11:state, %16:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %5:contents("slot-dash"), %3:state
   ^return(%17:state):
@@ -127,7 +127,7 @@ func @asm scheduled {
 // CHECK-NEXT:    x.JMP64r %9:x.gr64
 // CHECK-NEXT:    > ^target %10
 // CHECK-NEXT:    > ^return %10
-// CHECK-NEXT:  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target" irr_loop_weight=7:
+// CHECK-NEXT:  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target":
 // CHECK-NEXT:    %12:x.gr64 = g.arbitrary [x.gr64]
 // CHECK-NEXT:    %13:state = x.TRAP_KEEP [1: "slot-dash"] %11:state, %12:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %5:contents("slot-dash"), %3:state
 // CHECK-NEXT:  ^return(%14:state):
