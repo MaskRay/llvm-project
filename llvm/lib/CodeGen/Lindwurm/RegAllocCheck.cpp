@@ -15,7 +15,9 @@
 //
 // * An original operation defines its results as themselves. One without
 //   register operands or ordering is invariant: it holds the results of every
-//   original operation that computes the same, which edge moves may merge.
+//   original operation that computes the same, which edge moves may merge. So
+//   does one without ordering that reads registers, until one of those is
+//   defined again.
 // * A copy or exchange passes on what its operands hold, a spill store passes
 //   it into the slot and a reload out of it. A transfer of only the low bits
 //   leaves a wider value truncated, which only a read of no more bits finds.
@@ -171,6 +173,9 @@ struct ValueFlowCheck::Snapshot {
       NarrowMoves;
   // What each of those results was moved from, and how many bits.
   DenseMap<const Value *, Held> NarrowSources;
+  // For the results of operations that compute the same from the same values,
+  // those of the others, and for what they read, all of their results.
+  DenseMap<const Value *, SmallVector<Value *, 2>> Twins, Derived;
   DenseMap<const Value *, std::string> Names;
   // The block arguments that always hold what another value holds.
   DenseMap<const Value *, Value *> Leaders;
@@ -184,6 +189,54 @@ static std::string printedName(const MIFunction &F, const Value &V) {
   raw_string_ostream OS(Name);
   F.printValueName(OS, V);
   return Name;
+}
+
+// Find the operations of S that compute the same from the same registers.
+static void findTwins(MIFunction &F, ValueFlowCheck::Snapshot &S) {
+  auto LeaderOf = [&](const Value *V) -> const Value * {
+    auto It = S.Leaders.find(V);
+    return It == S.Leaders.end() ? V : It->second;
+  };
+  using Input = std::pair<const Value *, unsigned>;
+  std::map<std::tuple<const OperationName *, std::string, std::vector<Input>>,
+           SmallVector<Operation *, 2>>
+      Groups;
+  for (Block *B : F.Blocks)
+    for (Operation *Op : B->Operations) {
+      if (Op->hasTrait(Trait::Distinct | Trait::Clobbers) || isInvariant(*Op) ||
+          none_of(Op->Results, isRegisterValue))
+        continue;
+      std::vector<Input> Inputs;
+      for (const Operand *O : Op->Operands)
+        if (isRegisterValue(O->get()))
+          Inputs.push_back({LeaderOf(O->get()), O->C.SubReg});
+        else if (!isArbitrary(O->get()) && !isFrameReady(O->get()))
+          break;
+        else
+          Inputs.push_back({nullptr, 0});
+      if (Inputs.size() != Op->Operands.size())
+        continue;
+      CSEKey Properties;
+      Properties.addProperties(*Op);
+      Groups[{Op->Name, Properties.str().str(), std::move(Inputs)}].push_back(
+          Op);
+    }
+  for (auto &[Key, Ops] : Groups) {
+    if (Ops.size() < 2)
+      continue;
+    for (Operation *Op : Ops)
+      for (Value *Result : Op->Results) {
+        if (!isRegisterValue(Result))
+          continue;
+        for (Operation *Other : Ops)
+          if (Other != Op && Other->Results[Result->Number]->Type.SubReg ==
+                                 Result->Type.SubReg)
+            S.Twins[Result].push_back(Other->Results[Result->Number]);
+        for (auto &[Read, SubReg] : std::get<2>(Key))
+          if (Read)
+            S.Derived[Read].push_back(Result);
+      }
+  }
 }
 
 ValueFlowCheck::ValueFlowCheck(MIFunction &F, RegAllocTarget &Target)
@@ -298,6 +351,7 @@ ValueFlowCheck::ValueFlowCheck(MIFunction &F, RegAllocTarget &Target)
   }
   for (auto [Argument, Leader] : Equal)
     S.LowLeaders[Argument] = Held(S.LowLeaders.lookup(Leader));
+  findTwins(F, S);
   if (S.Leaders.empty())
     return;
   // Locations hold leaders, and so the moves are looked up by them.
@@ -555,8 +609,29 @@ struct Checker {
     return "{" + llvm::join(Names, ", ") + "}";
   }
 
-  // A new instance of V makes every copy of the old one stale.
+  // Visit what is computed from V that a location may hold for a twin of it.
+  void forEachDerived(const Value *V, function_ref<void(Value *)> Visit) {
+    SmallVector<const Value *, 8> Pending = {V};
+    SmallPtrSet<const Value *, 8> Seen = {V};
+    while (!Pending.empty()) {
+      auto It = S.Derived.find(Pending.pop_back_val());
+      if (It == S.Derived.end())
+        continue;
+      for (Value *Result : It->second)
+        if (Seen.insert(Result).second) {
+          Visit(Result);
+          Pending.push_back(Result);
+        }
+    }
+  }
+
+  // A new instance of V makes every copy of the old one stale, and what was
+  // computed from it.
   void kill(FlowState &State, Value *V) {
+    remove(State, V);
+    forEachDerived(V, [&](Value *Result) { remove(State, Result); });
+  }
+  void remove(FlowState &State, Value *V) {
     if (S.InvariantValues.count(V) || !Present.count(V))
       return;
     auto Remove = [&](Contents &C) {
@@ -619,7 +694,10 @@ struct Checker {
                !holds(Incoming, It->second, H.Bits);
       });
     }
-    erase_if(Result, [&](Held H) { return is_contained(Own, H.V); });
+    SmallPtrSet<const Value *, 8> Stale(Own.begin(), Own.end());
+    for (Value *Argument : Own)
+      forEachDerived(Argument, [&](Value *V) { Stale.insert(V); });
+    erase_if(Result, [&](Held H) { return Stale.contains(H.V); });
     for (Held H : MatchedLow)
       add(Result, {leader(H.V), H.Bits});
     for (Value *Argument : Matched)
@@ -762,6 +840,11 @@ struct Checker {
         if (S.Definitions.count(Result)) {
           kill(State, Result);
           State.Values[Result] = only(Result);
+          if (auto It = S.Twins.find(Result); It != S.Twins.end())
+            for (Value *Twin : It->second) {
+              add(State.Values[Result], Held{Twin});
+              Present.insert(Twin);
+            }
           spreadNarrowMove(State, Result);
         }
       // A move also leaves what its operand holds, as far as it moves it, and
