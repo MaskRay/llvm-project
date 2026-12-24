@@ -374,6 +374,7 @@ LogicalResult completeRecord(RecordTy record,
     static_assert(!std::is_same_v<RecordTy, RecordTy>,
                   "completeRecord expects a StructType or a UnionType");
   }
+  ++record.getContext()->numChanges;
   if (failed(mutated))
     return emitError() << "record '" << name.getValue()
                        << "' redefined with a different body";
@@ -570,7 +571,34 @@ LogicalResult UnionType::completeChecked(
 
 cir::Type
 UnionType::getUnionStorageType(const cir::DataLayout &dataLayout) const {
-  return getUnionStorageType(dataLayout, getMembers());
+  return getLayout(dataLayout).storage;
+}
+
+cir::detail::UnionLayout
+UnionType::getLayout(const cir::DataLayout &dataLayout) const {
+  const detail::UnionLayout *&layout = getStorage()->layout;
+  if (layout && layout->target == &dataLayout.target)
+    return *layout;
+
+  // Sums the storage member's alloc size (if present) with the padding field's
+  // size (if present).
+  // A union whose member list came out empty has no storage type, so its whole
+  // size lives in the padding, which lowerUnion sizes from the ASTRecordLayout.
+  detail::UnionLayout result{&dataLayout.target,
+                             getUnionStorageType(dataLayout, getMembers()),
+                             /*size=*/0, /*align=*/1};
+  if (result.storage) {
+    result.size = dataLayout.getTypeAllocSize(result.storage) * 8;
+    result.align = dataLayout.getTypeABIAlignment(result.storage);
+  }
+  if (cir::Type pad = getPadding())
+    result.size += dataLayout.getTypeSizeInBits(pad);
+  if (isComplete()) {
+    StorageAllocator alloc = detail::getStorageAllocator(getContext());
+    layout =
+        new (alloc.allocate<detail::UnionLayout>()) detail::UnionLayout(result);
+  }
+  return result;
 }
 
 cir::Type UnionType::getUnionStorageType(const cir::DataLayout &dataLayout,
@@ -675,8 +703,7 @@ PointerType::getPreferredAlignment(const cir::DataLayout &dataLayout) const {
 
 llvm::TypeSize
 StructType::getTypeSizeInBits(const cir::DataLayout &dataLayout) const {
-  auto recordSize = static_cast<uint64_t>(computeStructSize(dataLayout));
-  return llvm::TypeSize::getFixed(recordSize * 8);
+  return llvm::TypeSize::getFixed(uint64_t(getLayout(dataLayout).size) * 8);
 }
 
 uint64_t
@@ -684,62 +711,50 @@ StructType::getABIAlignment(const ::cir::DataLayout &dataLayout) const {
   // Packed structures always have an ABI alignment of 1.
   if (getPacked())
     return 1;
-  return computeStructAlignment(dataLayout);
+  return getLayout(dataLayout).align;
 }
 
-// Sums the storage member's alloc size (if present) with the padding field's
-// size (if present).
-// A union whose member list came out empty has no storage type, so its whole
-// size lives in the padding, which lowerUnion sizes from the ASTRecordLayout.
 llvm::TypeSize
 UnionType::getTypeSizeInBits(const cir::DataLayout &dataLayout) const {
-  llvm::TypeSize size = llvm::TypeSize::getFixed(0);
-  if (cir::Type storage = getUnionStorageType(dataLayout))
-    size += dataLayout.getTypeAllocSize(storage) * 8;
-  if (cir::Type pad = getPadding())
-    size += dataLayout.getTypeSizeInBits(pad);
-  return size;
+  return llvm::TypeSize::getFixed(getLayout(dataLayout).size);
 }
 
 uint64_t UnionType::getABIAlignment(const ::cir::DataLayout &dataLayout) const {
-  if (getPacked())
-    return 1;
-  cir::Type storage = getUnionStorageType(dataLayout);
-  if (!storage)
-    return 1;
-  return dataLayout.getTypeABIAlignment(storage);
+  return getPacked() ? 1 : getLayout(dataLayout).align;
 }
 
-unsigned
-StructType::computeStructSize(const cir::DataLayout &dataLayout) const {
+const cir::detail::StructLayout &
+StructType::getLayout(const cir::DataLayout &dataLayout) const {
   assert(isComplete() && "Cannot get layout of incomplete records");
+  const detail::StructLayout *&layout = getStorage()->layout;
+  if (layout && layout->target == &dataLayout.target)
+    return *layout;
 
   // This is a similar algorithm to LLVM's StructLayout.  A member that owns no
   // bytes needs no special case: it reports size 0 and alignment 1, so the
   // running size passes over it unchanged.
-  unsigned recordSize = 0;
-  uint64_t recordAlignment = 1;
-
+  unsigned size = 0;
+  uint64_t align = 1;
+  llvm::SmallVector<unsigned, 16> offsets;
   for (cir::Type ty : getMembers()) {
     // This assumes that we're calculating size based on the ABI alignment, not
     // the preferred alignment for each type.
-    const uint64_t tyAlign =
-        (getPacked() ? 1 : dataLayout.getTypeABIAlignment(ty));
-
-    // Add padding to the struct size to align it to the abi alignment of the
-    // element type before adding the element's alloc size.
-    recordSize = llvm::alignTo(recordSize, tyAlign);
-    recordSize += dataLayout.getTypeAllocSize(ty);
-
+    const uint64_t tyAlign = dataLayout.getTypeABIAlignment(ty);
     // The alignment requirement of a struct is equal to the strictest
     // alignment requirement of its elements.
-    recordAlignment = std::max(tyAlign, recordAlignment);
+    align = std::max(tyAlign, align);
+    size = llvm::alignTo(size, getPacked() ? 1 : tyAlign);
+    offsets.push_back(size);
+    size += dataLayout.getTypeAllocSize(ty);
   }
-
   // At the end, add padding to the struct to satisfy its own alignment
   // requirement. Otherwise structs inside of arrays would be misaligned.
-  recordSize = llvm::alignTo(recordSize, recordAlignment);
-  return recordSize;
+  size = llvm::alignTo(size, getPacked() ? 1 : align);
+
+  StorageAllocator alloc = detail::getStorageAllocator(getContext());
+  layout = new (alloc.allocate<detail::StructLayout>()) detail::StructLayout{
+      &dataLayout.target, size, align, alloc.copyInto(llvm::ArrayRef(offsets))};
+  return *layout;
 }
 
 unsigned
@@ -769,21 +784,6 @@ StructType::computeStructDataSize(const cir::DataLayout &dataLayout) const {
   return recordSize;
 }
 
-// We also compute the alignment as part of computeStructSize, but this is more
-// efficient. Ideally, we'd like to compute both at once and cache the result,
-// but that's not implemented yet.
-// TODO(CIR): Implement a way to cache the result.
-uint64_t
-StructType::computeStructAlignment(const cir::DataLayout &dataLayout) const {
-  assert(isComplete() && "Cannot get layout of incomplete records");
-
-  uint64_t recordAlignment = 1;
-  for (cir::Type ty : getMembers())
-    recordAlignment =
-        std::max(dataLayout.getTypeABIAlignment(ty), recordAlignment);
-  return recordAlignment;
-}
-
 unsigned StructType::getLLVMFieldIndex(unsigned idx) const {
   llvm::ArrayRef<cir::Type> members = getMembers();
   assert(idx < members.size() && "access not valid");
@@ -800,26 +800,7 @@ unsigned StructType::getLLVMFieldIndex(unsigned idx) const {
 uint64_t StructType::getElementOffset(const ::cir::DataLayout &dataLayout,
                                       unsigned idx) const {
   assert(idx < getMembers().size() && "access not valid");
-  if (idx == 0)
-    return 0;
-
-  assert(isComplete() && "Cannot get layout of incomplete records");
-  llvm::ArrayRef<cir::Type> members = getMembers();
-
-  // A zero-width bit-field reports alignment 1 and size 0, so the running
-  // offset passes over it unchanged and lands on where the storage ahead of it
-  // ends, which is the offset it was declared at.
-  unsigned offset = 0;
-  for (unsigned i = 0; i != idx; ++i) {
-    const llvm::Align tyAlign = llvm::Align(
-        getPacked() ? 1 : dataLayout.getTypeABIAlignment(members[i]));
-    offset = llvm::alignTo(offset, tyAlign);
-    offset += dataLayout.getTypeAllocSize(members[i]);
-  }
-
-  const llvm::Align tyAlign = llvm::Align(
-      getPacked() ? 1 : dataLayout.getTypeABIAlignment(members[idx]));
-  return llvm::alignTo(offset, tyAlign);
+  return getLayout(dataLayout).offsets[idx];
 }
 
 //===----------------------------------------------------------------------===//

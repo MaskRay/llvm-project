@@ -1683,7 +1683,10 @@ public:
       if (parentScope)
         ++depth;
 
-      if (const auto fusedLoc = cir::dyn_cast<cir::FusedLoc>(loc)) {
+      if (auto range = cir::dyn_cast<cir::SourceLoc>(loc)) {
+        beginLoc = range.getBegin();
+        endLoc = range.getEnd();
+      } else if (const auto fusedLoc = cir::dyn_cast<cir::FusedLoc>(loc)) {
         assert(fusedLoc.getLocations().size() == 2 && "too many locations");
         beginLoc = fusedLoc.getLocations()[0];
         endLoc = fusedLoc.getLocations()[1];

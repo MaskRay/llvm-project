@@ -396,7 +396,7 @@ public:
   }
   // The location of an operation can be resolved after the operation.
   void collectDeferrable(Location loc) {
-    visit(static_cast<Attribute>(loc), /*canBeDeferred=*/true);
+    visit(static_cast<Attribute>(loc.resolve()), /*canBeDeferred=*/true);
   }
   void assignAliases(AliasMap &aliases, llvm::BumpPtrAllocator &allocator);
 
@@ -541,7 +541,7 @@ public:
     if (!flags.debugInfo)
       return;
     *os << ' ';
-    printLocation(loc, allowAlias);
+    printLocation(loc.resolve(), allowAlias);
   }
   void printNamedAttribute(NamedAttribute attr);
   bool printAlias(const void *node);
@@ -796,6 +796,7 @@ void PrinterImpl::printAttributeImpl(Attribute attr, TypeElision elision) {
   case BuiltinKind::NameLoc:
   case BuiltinKind::CallSiteLoc:
   case BuiltinKind::FusedLoc:
+  case BuiltinKind::SourceLoc:
     printLocation(llvm::cast<LocationAttr>(attr), /*allowAlias=*/false);
     return;
   default:
@@ -1378,7 +1379,7 @@ void OpAsmPrinter::printRegionArgument(BlockArgument arg,
   if (impl->collector) {
     printType(arg.getType());
     if (impl->flags.debugInfo)
-      printAttribute(arg.getLoc());
+      printAttribute(arg.getLoc().resolve());
     return;
   }
   printOperand(arg);
@@ -1401,7 +1402,7 @@ void OpAsmPrinter::printCustomOrGenericOp(Operation *op) {
 }
 void OpAsmPrinter::printOptionalLocationSpecifier(Location loc) {
   if (impl->collector)
-    printAttribute(loc);
+    printAttribute(loc.resolve());
   else
     impl->printTrailingLocation(loc, /*allowAlias=*/true);
 }

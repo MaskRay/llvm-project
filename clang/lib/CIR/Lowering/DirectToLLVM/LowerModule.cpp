@@ -555,7 +555,7 @@ llvm::Constant *ModuleLowering::getAnnotationArgs(ArrayAttr args) {
 
 std::array<llvm::Constant *, 4>
 ModuleLowering::getAnnotationOperands(AnnotationAttr attr, Location loc) {
-  LocationAttr first = loc;
+  LocationAttr first = loc.resolve();
   if (auto fused = llvm::dyn_cast<FusedLoc>(first);
       fused && !fused.getLocations().empty())
     first = fused.getLocations()[0];
@@ -669,6 +669,8 @@ void ModuleLowering::addFnAttr(llvm::AttrBuilder &attrs, NamedAttribute attr) {
 FailureOr<llvm::AttributeList>
 ModuleLowering::lowerParamAttrs(ArrayAttr argAttrs, ArrayAttr resAttrs,
                                 Location loc) {
+  if (auto it = paramAttrs.find({argAttrs, resAttrs}); it != paramAttrs.end())
+    return it->second;
   auto convert = [&](DictionaryAttr dict) -> FailureOr<llvm::AttributeSet> {
     llvm::AttrBuilder attrs(ctx);
     for (NamedAttribute attr : dict) {
@@ -726,7 +728,8 @@ ModuleLowering::lowerParamAttrs(ArrayAttr argAttrs, ArrayAttr resAttrs,
         return failure();
       params.push_back(*set);
     }
-  return llvm::AttributeList::get(ctx, llvm::AttributeSet(), result, params);
+  return paramAttrs[{argAttrs, resAttrs}] = llvm::AttributeList::get(
+             ctx, llvm::AttributeSet(), result, params);
 }
 
 static void addKernelArgMetadata(llvm::Function &fn,

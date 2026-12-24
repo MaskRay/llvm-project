@@ -18,6 +18,7 @@
 #ifndef CLANG_CIR_IR_OPERATION_H
 #define CLANG_CIR_IR_OPERATION_H
 
+#include "clang/CIR/IR/Context.h"
 #include "clang/CIR/IR/Diagnostics.h"
 #include "llvm/ADT/PointerIntPair.h"
 #include "llvm/ADT/ilist.h"
@@ -139,6 +140,23 @@ struct ValueInfo {
   bool (*checkRegion)(Region &) = nullptr;
 };
 
+// The groups of one kind, with the number of those that are not variable.
+struct ValueGroups : ArrayRef<ValueInfo> {
+  unsigned numSingle = 0;
+  constexpr ValueGroups() = default;
+  template <size_t N>
+  constexpr ValueGroups(const ValueInfo (&groups)[N])
+      : ArrayRef<ValueInfo>(groups) {
+    for (const ValueInfo &group : groups)
+      numSingle += group.kind == ValueInfo::Single;
+  }
+  // Whether the groups can have `n` elements in total.
+  bool accepts(size_t n) const {
+    return isVariable() ? n >= numSingle : n == numSingle;
+  }
+  bool isVariable() const { return numSingle != size(); }
+};
+
 // Per-class data of an operation class.
 struct OpInfo {
   // The full name, e.g. "cir.load".
@@ -149,10 +167,10 @@ struct OpInfo {
   uint64_t interfaces;
   unsigned numSlots;
   ArrayRef<FieldInfo> fields;
-  ArrayRef<ValueInfo> operands;
-  ArrayRef<ValueInfo> results;
-  ArrayRef<ValueInfo> regions;
-  ArrayRef<ValueInfo> successors;
+  ValueGroups operands;
+  ValueGroups results;
+  ValueGroups regions;
+  ValueGroups successors;
   // Null if the op has its own `print` and `parse`.
   const struct FormatInfo *format;
 
@@ -182,6 +200,10 @@ struct OpInfo {
     return std::nullopt;
   }
   bool hasTrait(OpTrait t) const { return traits >> unsigned(t) & 1; }
+  bool canFold() const {
+    return fold || hasTrait(OpTrait::Commutative) ||
+           hasTrait(OpTrait::IsIdempotent) || hasTrait(OpTrait::IsInvolution);
+  }
   bool hasInterface(unsigned bit) const { return interfaces >> bit & 1; }
   bool hasOperandSegments() const {
     return !fields.empty() && fields.back().kind == FieldInfo::Segments;
@@ -221,6 +243,8 @@ struct ValueImpl {
   // The defining Operation, or the Block of an argument if the bit is set.
   llvm::PointerIntPair<void *, 1, bool> owner;
   unsigned index = 0;
+  // For the user of a ValueMap.
+  unsigned number = 0;
 };
 struct BlockArgumentImpl : ValueImpl {
   Location loc;
@@ -260,7 +284,10 @@ public:
     assert(impl && "null value");
     return impl->type;
   }
-  void setType(Type t) { impl->type = t; }
+  void setType(Type t) {
+    ++t.getContext()->numChanges;
+    impl->type = t;
+  }
   Context *getContext() const { return getType().getContext(); }
   Operation *getDefiningOp() const {
     assert(impl && "null value");
@@ -340,11 +367,13 @@ public:
 
   Value get() const { return value; }
   void set(Value v) {
+    noteChange();
     removeFromList();
     insert(v);
   }
   void assign(Value v) { set(v); }
   void drop() {
+    noteChange();
     removeFromList();
     value = nullptr;
     back = nullptr;
@@ -356,6 +385,7 @@ public:
   OpOperand *getNextOperandUsingThisValue() const { return next; }
 
 private:
+  inline void noteChange();
   void insert(Value v) {
     value = v;
     if (!v) {
@@ -763,10 +793,12 @@ public:
   BlockOperand(const BlockOperand &) = delete;
   Block *get() const { return block; }
   void set(Block *b) {
+    noteChange();
     remove();
     insert(b);
   }
   void drop() {
+    noteChange();
     remove();
     block = nullptr;
     back = nullptr;
@@ -776,6 +808,7 @@ public:
   inline unsigned getOperandNumber();
 
 private:
+  inline void noteChange();
   inline void insert(Block *b);
   void remove() {
     if (!back)
@@ -1343,7 +1376,8 @@ public:
   static Operation *create(Location location, const OpInfo &info,
                            TypeRange resultTypes, ValueRange operands,
                            DictionaryAttr attributes, const uint64_t *slots,
-                           BlockRange successors, unsigned numRegions);
+                           BlockRange successors, unsigned numRegions,
+                           unsigned reservedOperands = 0);
   // Moves the regions out of the state.
   static Operation *create(OperationState &state);
 
@@ -1470,16 +1504,24 @@ public:
   // Named attributes that are not fields of the op. The accessors that take a
   // name also reach the fields.
   DictionaryAttr getAttrs() { return attrs; }
-  void setAttrs(DictionaryAttr newAttrs) { attrs = newAttrs; }
+  void setAttrs(DictionaryAttr newAttrs) {
+    noteChange();
+    attrs = newAttrs;
+  }
   Attribute getAttr(StringRef name);
   template <typename T> T getAttrOfType(StringRef name) {
     return llvm::dyn_cast_or_null<T>(getAttr(name));
   }
   bool hasAttr(StringRef name) { return bool(getAttr(name)); }
   void setAttr(StringRef name, Attribute value);
+  // Sets each of `newAttrs`, but uniques only the resulting dictionary.
+  void addAttrs(ArrayRef<NamedAttribute> newAttrs);
   Attribute removeAttr(StringRef name);
 
-  // The fields, one slot each.
+  // Needed after a change that is not made by a member function.
+  void noteChange() { ++getContext()->numChanges; }
+
+  // The fields, one slot each. Use the setters to change one.
   uint64_t *getSlots() {
     return reinterpret_cast<uint64_t *>(getResultImpls() + numResults);
   }
@@ -1487,10 +1529,12 @@ public:
     return T(reinterpret_cast<const typename T::ImplType *>(getSlots()[i]));
   }
   template <typename T> void setNodeField(unsigned i, T node) {
+    noteChange();
     getSlots()[i] = reinterpret_cast<uint64_t>(node.getAsOpaquePointer());
   }
   template <typename T> T getField(unsigned i) { return T(getSlots()[i]); }
   template <typename T> void setField(unsigned i, T value) {
+    noteChange();
     getSlots()[i] = uint64_t(value);
   }
   template <typename T> std::optional<T> getOptionalField(unsigned i) {
@@ -1498,6 +1542,7 @@ public:
     return v == FieldInfo::Absent ? std::nullopt : std::optional<T>(T(v));
   }
   template <typename T> void setOptionalField(unsigned i, std::optional<T> v) {
+    noteChange();
     getSlots()[i] = v ? uint64_t(*v) : FieldInfo::Absent;
   }
 
@@ -1561,6 +1606,10 @@ private:
   BlockOperand *successorsBegin() {
     return reinterpret_cast<BlockOperand *>(getSlots() + info->numSlots);
   }
+  // Operands that fit the initial capacity are after the regions.
+  OpOperand *inlineOperands() {
+    return reinterpret_cast<OpOperand *>(getRegions().end());
+  }
   void updateOrderIfNecessary();
   static constexpr unsigned kInvalidOrderIdx = -1;
   static constexpr unsigned kOrderStride = 5;
@@ -1572,10 +1621,18 @@ private:
   OpOperand *operands = nullptr;
   unsigned numOperands = 0;
   unsigned operandCapacity = 0;
-  unsigned numResults = 0;
   unsigned numSuccs = 0;
-  unsigned numRegions = 0;
   unsigned orderIndex = 0;
+
+public:
+  // For the user of a worklist of operations, which must reset it to 0.
+  unsigned worklistIndex = 0;
+
+private:
+  unsigned numResults : 8;
+  unsigned numRegions : 8;
+  // The size of the allocation in 8-byte units, 0 if it does not fit.
+  unsigned allocUnits : 16;
 };
 static_assert(sizeof(detail::ValueImpl) % 8 == 0 &&
               alignof(BlockOperand) <= 8 && alignof(Region) <= 8);
@@ -1585,6 +1642,8 @@ inline raw_ostream &operator<<(raw_ostream &os, const Operation &op) {
   return os << const_cast<Operation &>(op);
 }
 
+inline void OpOperand::noteChange() { owner->noteChange(); }
+inline void BlockOperand::noteChange() { owner->noteChange(); }
 inline unsigned OpOperand::getOperandNumber() {
   return this - owner->getOpOperands().data();
 }

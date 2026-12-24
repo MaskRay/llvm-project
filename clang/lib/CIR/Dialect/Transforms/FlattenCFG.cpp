@@ -1665,29 +1665,35 @@ struct CIRFlattenCFGPass : Pass {
 };
 } // namespace
 
+// Flattens the structured control flow in `top`. Returns whether anything
+// changed.
+static bool flattenRegions(Operation &top, Rewriter &rewriter) {
+  // Collect flatten candidates post-order so an inner op is handled before
+  // its parent; op pointers stay valid across the block splits / region
+  // inlines (flattening an op only erases that op and its descendants, which
+  // are visited first), so the list can be iterated directly.
+  SmallVector<Operation *, 16> ops;
+  top.walk<WalkOrder::PostOrder>([&](Operation *op) {
+    if (op->getNumRegions() > 0)
+      ops.push_back(op);
+  });
+
+  bool changed = false;
+  for (Operation *op : ops)
+    changed |= TypeSwitch<Operation *, bool>(op)
+                   .Case<IfOp, ScopeOp, SwitchOp, LoopOpInterface, TernaryOp,
+                         CleanupScopeOp, TryOp, AwaitOp, CoroutineOp>(
+                       [&](auto typedOp) { return flatten(typedOp, rewriter); })
+                   .Default(false);
+  return changed;
+}
+
 void CIRFlattenCFGPass::runOnModule() {
   Rewriter rewriter(&getContext());
-  bool changed;
-  do {
-    // Collect flatten candidates post-order so an inner op is handled before
-    // its parent; op pointers stay valid across the block splits / region
-    // inlines (flattening an op only erases that op and its descendants, which
-    // are visited first), so the list can be iterated directly.
-    SmallVector<Operation *, 16> ops;
-    getModule().walk<WalkOrder::PostOrder>([&](Operation *op) {
-      if (op->getNumRegions() > 0)
-        ops.push_back(op);
-    });
-
-    changed = false;
-    for (Operation *op : ops)
-      changed |=
-          TypeSwitch<Operation *, bool>(op)
-              .Case<IfOp, ScopeOp, SwitchOp, LoopOpInterface, TernaryOp,
-                    CleanupScopeOp, TryOp, AwaitOp, CoroutineOp>(
-                  [&](auto typedOp) { return flatten(typedOp, rewriter); })
-              .Default(false);
-  } while (changed);
+  // Most functions need no second look, so repeat for each on its own.
+  for (Operation &top : *getModule().getBody())
+    while (flattenRegions(top, rewriter))
+      ;
 }
 
 std::unique_ptr<Pass> cir::createCIRFlattenCFGPass() {

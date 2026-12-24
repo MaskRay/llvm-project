@@ -138,6 +138,8 @@ private:
   llvm::Constant *getAnnotationArgs(ArrayAttr args);
 
   DenseMap<Type, llvm::Type *> types;
+  // By the `argAttrs` and `resAttrs` of a cir.func or cir.call.
+  DenseMap<std::pair<Attribute, Attribute>, llvm::AttributeList> paramAttrs;
   DenseMap<Attribute, llvm::MDNode *> tbaaTypes;
   DenseMap<Attribute, llvm::MDNode *> loopIds;
   DenseMap<Attribute, llvm::MDNode *> internalTypeIds;
@@ -146,6 +148,27 @@ private:
   llvm::DenseSet<Operation *> labeledFuncs;
   llvm::StringMap<llvm::Constant *> annotationStrings, annotationArgStrings;
   DenseMap<Attribute, llvm::Constant *> annotationArgs;
+};
+
+// What the values of a function lower to, indexed by a number that is stored in
+// the value.
+class ValueMap {
+  SmallVector<std::pair<Value, llvm::Value *>> entries;
+
+public:
+  llvm::Value *lookup(Value value) const {
+    unsigned number = value.getImpl()->number;
+    return number < entries.size() && entries[number].first == value
+               ? entries[number].second
+               : nullptr;
+  }
+  llvm::Value *&operator[](Value value) {
+    if (!lookup(value)) {
+      value.getImpl()->number = entries.size();
+      entries.push_back({value, nullptr});
+    }
+    return entries[value.getImpl()->number].second;
+  }
 };
 
 class FunctionLowering {
@@ -223,7 +246,7 @@ private:
   // The instructions of the current operation.
   SmallVector<llvm::Instruction *> inserted;
   Builder b;
-  DenseMap<Value, llvm::Value *> values;
+  ValueMap values;
   // The blocks that getTarget creates.
   llvm::SmallPtrSet<llvm::BasicBlock *, 4> extraBlocks;
 };

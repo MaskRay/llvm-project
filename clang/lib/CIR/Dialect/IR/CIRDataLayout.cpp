@@ -23,9 +23,14 @@ DataLayout::DataLayout(Module module)
 // The entry of iN, `dense<[abi, preferred]>` or `dense<n>` in bits, also covers
 // narrower integers without an entry. The widest one covers wider integers.
 uint64_t DataLayout::getIntegerAlignment(unsigned width, bool abi) const {
-  if (DataLayoutSpecAttr spec = Module(module).getDataLayoutSpec())
-    if (uint64_t align = spec.getIntegerAlignment(width, abi))
-      return align;
+  const TargetLayout::IntegerAlign *best = nullptr;
+  for (const TargetLayout::IntegerAlign &entry : target.integers)
+    if (!best || (best->width < width
+                      ? entry.width > best->width
+                      : entry.width >= width && entry.width < best->width))
+      best = &entry;
+  if (uint64_t align = best ? (abi ? best->abi : best->preferred) : 0)
+    return align;
   if (abi && width >= 64)
     return 4;
   return llvm::PowerOf2Ceil(llvm::divideCeil(width, 8));

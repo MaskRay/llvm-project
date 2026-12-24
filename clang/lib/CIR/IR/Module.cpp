@@ -371,6 +371,8 @@ public:
   // Appends the distinct references in the fields and attributes of `op`.
   void find(Operation *op, SmallVectorImpl<SymbolRefAttr> &result) {
     auto add = [&](Attribute attr) {
+      if (!attr.getImpl()->hasSymbolRef)
+        return;
       for (SymbolRefAttr ref : getRefs(attr))
         if (!llvm::is_contained(result, ref))
           result.push_back(ref);
@@ -432,9 +434,10 @@ void SymbolTable::replaceAllSymbolUses(StringAttr oldName, StringAttr newName,
   walkScope(from, oldName, [&](Operation *op) {
     for (auto [i, field] : llvm::enumerate(op->getInfo().fields))
       if (field.kind == FieldInfo::Node)
-        if (auto attr = op->getNodeField<Attribute>(i))
+        if (auto attr = op->getNodeField<Attribute>(i);
+            attr && attr.getImpl()->hasSymbolRef)
           op->setNodeField(i, replacer.replace(attr));
-    if (!op->getAttrs().empty())
+    if (op->getAttrs().getImpl()->hasSymbolRef)
       op->setAttrs(
           llvm::cast<DictionaryAttr>(replacer.replace(op->getAttrs())));
     return WalkResult::advance();

@@ -39,6 +39,7 @@ const NodeInfo F64Attr::info = leaf(BuiltinKind::F64);
 const NodeInfo DistinctAttr::info = leaf(BuiltinKind::Distinct);
 const NodeInfo UnknownLoc::info = leaf(BuiltinKind::UnknownLoc);
 const NodeInfo FileLineColLoc::info = leaf(BuiltinKind::FileLineColLoc);
+const NodeInfo SourceLoc::info = leaf(BuiltinKind::SourceLoc);
 const NodeInfo IntegerType::info = leaf(BuiltinKind::IntegerType);
 const NodeInfo TokenType::info = leaf(BuiltinKind::TokenType);
 
@@ -177,6 +178,11 @@ NamedAttribute::NamedAttribute(StringRef name, Attribute value)
 
 DictionaryAttr DictionaryAttr::get(Context *ctx,
                                    ArrayRef<NamedAttribute> value) {
+  if (value.empty()) {
+    if (!ctx->emptyDictionary)
+      ctx->emptyDictionary = getWithSorted(ctx, value);
+    return llvm::cast<DictionaryAttr>(ctx->emptyDictionary);
+  }
   if (llvm::is_sorted(value))
     return getWithSorted(ctx, value);
   SmallVector<NamedAttribute> sorted(value);
@@ -201,6 +207,7 @@ DistinctAttr DistinctAttr::create(Attribute referenced) {
   s->referenced = referenced;
   s->info = &info;
   s->context = ctx;
+  s->hasSymbolRef = referenced.getImpl()->hasSymbolRef;
   return DistinctAttr(s);
 }
 
@@ -221,8 +228,28 @@ APSInt IntegerAttr::getAPSInt() const {
 }
 
 bool LocationAttr::classof(Attribute attr) {
-  return llvm::isa<UnknownLoc, FileLineColLoc, NameLoc, CallSiteLoc, FusedLoc>(
-      attr);
+  return llvm::isa<UnknownLoc, FileLineColLoc, NameLoc, CallSiteLoc, FusedLoc,
+                   SourceLoc>(attr);
+}
+Location SourceLoc::resolve() const {
+  Context *ctx = getContext();
+  auto [begin, end] = getStorage()->value;
+  Location beginLoc = ctx->sourceLocResolver(begin);
+  if (begin == end)
+    return beginLoc;
+  return FusedLoc::get(ctx, {beginLoc, ctx->sourceLocResolver(end)});
+}
+Location Location::resolve() const {
+  Attribute attr = *this;
+  if (auto source = llvm::dyn_cast<SourceLoc>(attr))
+    return source.resolve();
+  auto fused = llvm::dyn_cast<FusedLoc>(attr);
+  if (!fused)
+    return *this;
+  SmallVector<Location> locs;
+  for (Location loc : fused.getLocations())
+    locs.push_back(loc.resolve());
+  return FusedLoc::get(getContext(), locs, fused.getMetadata());
 }
 WalkResult LocationAttr::walk(function_ref<WalkResult(Location)> walkFn) {
   AttrTypeWalker walker;
@@ -242,6 +269,11 @@ Location FusedLoc::get(Context *ctx, ArrayRef<Location> locs,
     if (auto fused = llvm::dyn_cast<FusedLoc>(static_cast<Attribute>(loc));
         fused && fused.getMetadata() == metadata)
       unique.insert_range(fused.getLocations());
+    else if (auto source =
+                 llvm::dyn_cast<SourceLoc>(static_cast<Attribute>(loc));
+             source && source.isRange())
+      unique.insert_range(
+          ArrayRef<Location>({source.getBegin(), source.getEnd()}));
     else if (!llvm::isa<UnknownLoc>(static_cast<Attribute>(loc)))
       unique.insert(loc);
   }
@@ -280,6 +312,9 @@ Attribute NamedAttrList::set(StringAttr name, Attribute value) {
 }
 Attribute NamedAttrList::set(StringRef name, Attribute value) {
   return set(StringAttr::get(value.getContext(), name), value);
+}
+Attribute NamedAttrList::set(StringLiteral name, Attribute value) {
+  return set(value.getContext()->getLiteral(name), value);
 }
 Attribute NamedAttrList::erase(StringRef name) {
   for (auto it = attrs.begin(); it != attrs.end(); ++it)

@@ -165,18 +165,27 @@ SuccessorRange::SuccessorRange(Operation *term)
 Operation *Operation::create(Location location, const OpInfo &info,
                              TypeRange resultTypes, ValueRange operands,
                              DictionaryAttr attributes, const uint64_t *slots,
-                             BlockRange successors, unsigned numRegions) {
-  size_t bytes =
-      sizeof(Operation) + resultTypes.size() * sizeof(detail::ValueImpl) +
-      info.numSlots * sizeof(uint64_t) +
-      successors.size() * sizeof(BlockOperand) + numRegions * sizeof(Region);
+                             BlockRange successors, unsigned numRegions,
+                             unsigned reservedOperands) {
+  size_t capacity = std::max<size_t>(operands.size(), reservedOperands);
+  size_t bytes = sizeof(Operation) +
+                 resultTypes.size() * sizeof(detail::ValueImpl) +
+                 info.numSlots * sizeof(uint64_t) +
+                 successors.size() * sizeof(BlockOperand) +
+                 numRegions * sizeof(Region) + capacity * sizeof(OpOperand);
+  Context *ctx = location.getContext();
+  ctx->noteCreated(info);
+  ++ctx->numChanges;
   if (!attributes)
-    attributes = DictionaryAttr::get(location.getContext(), {});
+    attributes = DictionaryAttr::get(ctx);
   auto *op =
-      new (llvm::safe_malloc(bytes)) Operation(location, &info, attributes);
+      new (ctx->allocateOp(bytes)) Operation(location, &info, attributes);
   op->numResults = resultTypes.size();
-  op->numSuccs = successors.size();
   op->numRegions = numRegions;
+  if (op->numResults != resultTypes.size() || op->numRegions != numRegions)
+    llvm::report_fatal_error("too many results or regions");
+  op->allocUnits = llvm::isUInt<16>(bytes / 8) ? bytes / 8 : 0;
+  op->numSuccs = successors.size();
   for (auto [i, type] : llvm::enumerate(resultTypes)) {
     assert(type && "unexpected null result type");
     auto *r = new (op->getResultImpls() + i) detail::ValueImpl;
@@ -192,7 +201,11 @@ Operation *Operation::create(Location location, const OpInfo &info,
     new (op->successorsBegin() + i) BlockOperand(op, block);
   for (Region &region : op->getRegions())
     new (&region) Region(op);
-  op->setOperands(operands);
+  op->operands = op->inlineOperands();
+  op->numOperands = operands.size();
+  op->operandCapacity = capacity;
+  for (auto [i, value] : llvm::enumerate(operands))
+    new (op->operands + i) OpOperand(op, value);
   return op;
 }
 
@@ -215,7 +228,8 @@ Operation::~Operation() {
     successor.~BlockOperand();
   for (OpOperand &operand : getOpOperands())
     operand.~OpOperand();
-  free(operands);
+  if (operands != inlineOperands())
+    free(operands);
 #ifndef NDEBUG
   for (OpResult r : getResults())
     assert(r.use_empty() && "operation destroyed but still has uses");
@@ -223,8 +237,10 @@ Operation::~Operation() {
 }
 
 void Operation::destroy() {
+  Context *ctx = getContext();
+  size_t bytes = allocUnits ? allocUnits * 8 : SIZE_MAX;
   this->~Operation();
-  free(this);
+  ctx->deallocateOp(this, bytes);
 }
 void Operation::erase() {
   if (block)
@@ -244,6 +260,7 @@ void Operation::setOperands(ValueRange newOperands) {
 void Operation::setOperands(unsigned start, unsigned length,
                             ValueRange newOperands) {
   assert(start + length <= numOperands && "invalid operand range");
+  noteChange();
   // `newOperands` may refer to the operands being replaced.
   SmallVector<Value, 8> values(newOperands.begin(), newOperands.end());
   unsigned newLength = values.size(),
@@ -257,7 +274,8 @@ void Operation::setOperands(unsigned start, unsigned length,
       new (storage + i) OpOperand(std::move(operands[i]));
       operands[i].~OpOperand();
     }
-    free(operands);
+    if (operands != inlineOperands())
+      free(operands);
     operands = storage;
     operandCapacity = capacity;
   }
@@ -352,6 +370,7 @@ Attribute Operation::getAttr(StringRef name) {
   return attrs ? attrs.get(name) : Attribute();
 }
 void Operation::setAttr(StringRef name, Attribute value) {
+  noteChange();
   if (std::optional<unsigned> field = info->findField(name)) {
     if (failed(setFieldFromAttr(*info, *field, getSlots(), value)))
       llvm::report_fatal_error("invalid attribute for a field");
@@ -361,7 +380,22 @@ void Operation::setAttr(StringRef name, Attribute value) {
   if (list.set(name, value) != value)
     attrs = list.getDictionary(getContext());
 }
+void Operation::addAttrs(ArrayRef<NamedAttribute> newAttrs) {
+  NamedAttrList list;
+  for (NamedAttribute attr : newAttrs)
+    if (info->findField(attr.getName()))
+      setAttr(attr.getName(), attr.getValue());
+    else
+      list.set(attr.getName(), attr.getValue());
+  if (list.empty())
+    return;
+  for (NamedAttribute attr : attrs)
+    if (!list.get(attr.getName()))
+      list.append(attr);
+  setAttrs(list.getDictionary(getContext()));
+}
 Attribute Operation::removeAttr(StringRef name) {
+  noteChange();
   if (std::optional<unsigned> field = info->findField(name)) {
     Attribute old = getAttr(name);
     const FieldInfo &f = info->fields[*field];
@@ -385,7 +419,8 @@ Operation *Operation::clone(IRMapping &mapper, CloneOptions options) {
   for (Block *b : getSuccessors())
     successors.push_back(mapper.lookupOrDefault(b));
   Operation *op = create(location, *info, getResultTypes(), operandValues,
-                         attrs, getSlots(), successors, numRegions);
+                         attrs, getSlots(), successors, numRegions,
+                         /*reservedOperands=*/numOperands);
   mapper.map(this, op);
   for (auto [from, to] : llvm::zip_equal(getResults(), op->getResults()))
     mapper.map(from, to);
@@ -496,16 +531,20 @@ Block *llvm::ilist_traits<Operation>::getContainingBlock() {
 void llvm::ilist_traits<Operation>::deleteNode(Operation *op) { op->destroy(); }
 void llvm::ilist_traits<Operation>::addNodeToList(Operation *op) {
   assert(!op->getBlock() && "already in an operation block");
+  op->noteChange();
   op->block = getContainingBlock();
   op->orderIndex = Operation::kInvalidOrderIdx;
 }
 void llvm::ilist_traits<Operation>::removeNodeFromList(Operation *op) {
+  op->noteChange();
   op->block = nullptr;
 }
 void llvm::ilist_traits<Operation>::transferNodesFromList(
     ilist_traits<Operation> &other, op_iterator first, op_iterator last) {
   Block *parent = getContainingBlock();
   parent->invalidateOpOrder();
+  if (first != last)
+    first->noteChange();
   if (parent == other.getContainingBlock())
     return;
   for (; first != last; ++first)
@@ -518,19 +557,28 @@ Region *llvm::ilist_traits<Block>::getParentRegion() {
   iplist<Block> *anchor(static_cast<iplist<Block> *>(this));
   return reinterpret_cast<Region *>(reinterpret_cast<char *>(anchor) - offset);
 }
+// A region without a parent is not in verified IR.
+static void noteChange(Region *region) {
+  if (Operation *op = region->getParentOp())
+    op->noteChange();
+}
 void llvm::ilist_traits<Block>::addNodeToList(Block *block) {
   assert(!block->getParent() && "already in a region");
   block->parent = getParentRegion();
   block->number = block->parent->nextBlockNumber++;
+  noteChange(block->parent);
 }
 void llvm::ilist_traits<Block>::removeNodeFromList(Block *block) {
+  noteChange(block->parent);
   block->parent = nullptr;
 }
 void llvm::ilist_traits<Block>::transferNodesFromList(
     ilist_traits<Block> &other, block_iterator first, block_iterator last) {
+  Region *parent = getParentRegion();
+  noteChange(parent);
   if (this == &other)
     return;
-  Region *parent = getParentRegion();
+  noteChange(other.getParentRegion());
   for (; first != last; ++first) {
     first->parent = parent;
     first->number = parent->nextBlockNumber++;
@@ -566,6 +614,7 @@ void Block::moveBefore(Region *region,
 void Block::erase() { parent->getBlocks().erase(this); }
 
 BlockArgument Block::insertArgument(unsigned index, Type type, Location loc) {
+  ++type.getContext()->numChanges;
   auto *impl = new detail::BlockArgumentImpl(loc);
   impl->type = type;
   impl->owner.setPointerAndInt(this, true);
@@ -592,6 +641,7 @@ void Block::eraseArguments(function_ref<bool(BlockArgument)> shouldEraseFn) {
     if (!shouldEraseFn(arg))
       return false;
     assert(arg.use_empty() && "erasing a block argument that has uses");
+    ++arg.getContext()->numChanges;
     delete static_cast<detail::BlockArgumentImpl *>(arg.getImpl());
     return true;
   });
@@ -746,9 +796,11 @@ void Region::cloneInto(Region *dest, iterator destPos, IRMapping &mapper) {
 WalkResult detail::walkOps(Block &block,
                            function_ref<WalkResult(Operation *)> fn,
                            WalkOrder order) {
-  for (Operation &op : llvm::make_early_inc_range(block))
-    if (walkOps(&op, fn, order).wasInterrupted())
-      return WalkResult::interrupt();
+  for (Operation &op : llvm::make_early_inc_range(block)) {
+    WalkResult r = op.getNumRegions() ? walkOps(&op, fn, order) : fn(&op);
+    if (r.wasInterrupted())
+      return r;
+  }
   return WalkResult::advance();
 }
 WalkResult detail::walkOps(Region &region,

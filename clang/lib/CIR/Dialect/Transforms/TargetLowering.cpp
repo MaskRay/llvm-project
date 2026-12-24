@@ -88,8 +88,10 @@ void TargetLoweringPass::runOnModule() {
 
   const TargetLoweringInfo &targetInfo = lowerModule->getTargetLoweringInfo();
   TargetLoweringTypeConverter typeConverter(targetInfo);
-  typeConverter.foldChangingOps(mod);
-  typeConverter.convertModuleTypes(mod);
+  if (getContext().hasNested<LangAddressSpaceAttr>()) {
+    typeConverter.foldChangingOps(mod);
+    typeConverter.convertModuleTypes(mod);
+  }
 
   mod->walk([&](Operation *op) {
     convertSyncScope(op, targetInfo);

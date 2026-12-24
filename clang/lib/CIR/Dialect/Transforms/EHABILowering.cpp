@@ -365,12 +365,13 @@ LogicalResult ItaniumEHLowering::lowerFunc(FuncOp funcOp) {
   // token graph. A single walk to collect initiates is therefore sufficient.
   SmallVector<EhInitiateOp> initiateOps;
   bool hasLandingPad = false;
-  funcOp.walk([&](Operation *op) {
-    if (auto initiateOp = dyn_cast<EhInitiateOp>(op))
-      initiateOps.push_back(initiateOp);
-    else if (isa<EhInflightOp>(op))
-      hasLandingPad = true;
-  });
+  if (ctx->hasCreated<EhInitiateOp, EhInflightOp>())
+    funcOp.walk([&](Operation *op) {
+      if (auto initiateOp = dyn_cast<EhInitiateOp>(op))
+        initiateOps.push_back(initiateOp);
+      else if (isa<EhInflightOp>(op))
+        hasLandingPad = true;
+    });
   if (initiateOps.empty()) {
     // Without a landing pad the personality is dead, as in classic codegen.
     SymbolRefAttr personality = funcOp.getPersonalityAttr();

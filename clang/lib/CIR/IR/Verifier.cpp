@@ -17,56 +17,47 @@ using namespace cir;
 // Counts
 //===----------------------------------------------------------------------===//
 
-// The number of values, or the least number if some groups are variable.
-struct Arity {
-  size_t min;
-  bool variable;
-  explicit Arity(ArrayRef<ValueInfo> groups)
-      : min(llvm::count_if(
-            groups,
-            [](const ValueInfo &g) { return g.kind == ValueInfo::Single; })),
-        variable(min != groups.size()) {}
-  bool accepts(size_t n) const { return variable ? n >= min : n == min; }
-};
-
 static LogicalResult verifyRegionCount(Operation *op) {
-  Arity arity(op->getInfo().regions);
-  if (arity.accepts(op->getNumRegions()))
+  const ValueGroups &groups = op->getInfo().regions;
+  if (groups.accepts(op->getNumRegions()))
     return success();
-  if (arity.variable)
-    return op->emitOpError() << "expected " << arity.min << " or more regions";
-  if (arity.min == 0)
+  if (groups.isVariable())
+    return op->emitOpError()
+           << "expected " << groups.numSingle << " or more regions";
+  if (groups.numSingle == 0)
     return op->emitOpError("requires zero regions");
-  if (arity.min == 1)
+  if (groups.numSingle == 1)
     return op->emitOpError("requires one region");
-  return op->emitOpError() << "expected " << arity.min << " regions";
+  return op->emitOpError() << "expected " << groups.numSingle << " regions";
 }
 
 static LogicalResult verifyResultCount(Operation *op) {
-  Arity arity(op->getInfo().results);
-  if (arity.accepts(op->getNumResults()))
+  const ValueGroups &groups = op->getInfo().results;
+  if (groups.accepts(op->getNumResults()))
     return success();
-  if (arity.variable)
-    return op->emitOpError() << "expected " << arity.min << " or more results";
-  if (arity.min == 0)
+  if (groups.isVariable())
+    return op->emitOpError()
+           << "expected " << groups.numSingle << " or more results";
+  if (groups.numSingle == 0)
     return op->emitOpError("requires zero results");
-  if (arity.min == 1)
+  if (groups.numSingle == 1)
     return op->emitOpError("requires one result");
-  return op->emitOpError() << "expected " << arity.min << " results";
+  return op->emitOpError() << "expected " << groups.numSingle << " results";
 }
 
 static LogicalResult verifySuccessors(Operation *op) {
-  Arity arity(op->getInfo().successors);
+  const ValueGroups &groups = op->getInfo().successors;
   size_t found = op->getNumSuccessors();
-  if (!arity.accepts(found)) {
-    if (arity.variable)
-      return op->emitOpError() << "requires at least " << arity.min
+  if (!groups.accepts(found)) {
+    if (groups.isVariable())
+      return op->emitOpError() << "requires at least " << groups.numSingle
                                << " successors but found " << found;
-    return op->emitOpError() << "requires " << arity.min
-                             << (arity.min == 1 ? " successor" : " successors")
-                             << " but found " << found;
+    return op->emitOpError()
+           << "requires " << groups.numSingle
+           << (groups.numSingle == 1 ? " successor" : " successors")
+           << " but found " << found;
   }
-  if (arity.min == 0)
+  if (groups.numSingle == 0)
     return success();
   for (Block *successor : op->getSuccessors())
     if (successor->getParent() != op->getParentRegion())
@@ -75,19 +66,18 @@ static LogicalResult verifySuccessors(Operation *op) {
 }
 
 static LogicalResult verifyOperandCount(Operation *op) {
-  const OpInfo &info = op->getInfo();
-  Arity arity(info.operands);
+  const ValueGroups &groups = op->getInfo().operands;
   size_t found = op->getNumOperands();
-  if (!arity.accepts(found)) {
-    if (arity.variable)
-      return op->emitOpError() << "expected " << arity.min
+  if (!groups.accepts(found)) {
+    if (groups.isVariable())
+      return op->emitOpError() << "expected " << groups.numSingle
                                << " or more operands, but found " << found;
-    if (arity.min == 0)
+    if (groups.numSingle == 0)
       return op->emitOpError("requires zero operands");
-    if (arity.min == 1)
+    if (groups.numSingle == 1)
       return op->emitOpError("requires a single operand");
-    return op->emitOpError()
-           << "expected " << arity.min << " operands, but found " << found;
+    return op->emitOpError() << "expected " << groups.numSingle
+                             << " operands, but found " << found;
   }
   return success();
 }
@@ -120,6 +110,15 @@ static LogicalResult verifyOperandSegments(Operation *op) {
 static LogicalResult verifyFields(Operation *op) {
   const OpInfo &info = op->getInfo();
   const uint64_t *slots = op->getSlots();
+  bool ok = true;
+  for (auto [i, field] : llvm::enumerate(info.fields)) {
+    if (slots[i] == (field.kind == FieldInfo::Node ? 0 : FieldInfo::Absent))
+      ok &= field.optional;
+    else if (field.check)
+      ok &= field.check(slots[i]);
+  }
+  if (ok)
+    return success();
   const FieldInfo *missing = nullptr;
   for (auto [i, field] : llvm::enumerate(info.fields)) {
     bool absent =
@@ -424,12 +423,14 @@ static LogicalResult verifyBeforeRegions(Operation *op) {
   if (failed(verifyRegionCount(op)) || failed(verifyResultCount(op)) ||
       failed(verifySuccessors(op)) || failed(verifyOperandCount(op)))
     return failure();
-  if (op->hasTrait(OpTrait::NoRegionArguments) &&
+  bool hasRegions = op->getNumRegions();
+  if (hasRegions && op->hasTrait(OpTrait::NoRegionArguments) &&
       failed(verifyNoRegionArguments(op)))
     return failure();
   if (failed(verifyParents(op)) || failed(verifyOperandSegments(op)))
     return failure();
-  if (op->hasTrait(OpTrait::SingleBlock) && failed(verifySingleBlock(op)))
+  if (hasRegions && op->hasTrait(OpTrait::SingleBlock) &&
+      failed(verifySingleBlock(op)))
     return failure();
 
   const int32_t *segments = info.hasOperandSegments()
@@ -441,7 +442,7 @@ static LogicalResult verifyBeforeRegions(Operation *op) {
       failed(verifyValues(op, "result", info.results, op->getResultTypes(),
                           nullptr)) ||
       (info.verifyInvariants && failed(info.verifyInvariants(op))) ||
-      failed(verifyRegionConstraints(op)))
+      (hasRegions && failed(verifyRegionConstraints(op))))
     return failure();
 
   if (op->hasTrait(OpTrait::IsTerminator) &&
@@ -506,6 +507,9 @@ static bool isIsolated(Operation &op) {
 static LogicalResult verifyStructure(Operation *op) {
   if (failed(verifyBeforeRegions(op)))
     return failure();
+  if (!op->getNumRegions())
+    return success(!op->getInfo().verifyRegions ||
+                   succeeded(op->getInfo().verifyRegions(op)));
   SmallVector<Operation *> isolated;
   for (Region &region : op->getRegions())
     for (Block &block : region) {
@@ -593,8 +597,14 @@ static LogicalResult verifyDominance(Operation *op) {
 }
 
 LogicalResult cir::verify(Operation *op) {
+  Context *ctx = op->getContext();
+  if (ctx->verifiedOp == op && ctx->numChangesAtVerify == ctx->numChanges)
+    return success();
   // A malformed control flow graph would break the dominator trees.
-  if (failed(verifyStructure(op)))
+  if (failed(verifyStructure(op)) ||
+      (op->getNumRegions() && failed(verifyDominance(op))))
     return failure();
-  return op->getNumRegions() ? verifyDominance(op) : success();
+  ctx->verifiedOp = op;
+  ctx->numChangesAtVerify = ctx->numChanges;
+  return success();
 }

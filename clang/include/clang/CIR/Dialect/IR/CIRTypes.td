@@ -1309,8 +1309,8 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
     unsigned computeStructDataSize(const cir::DataLayout &dataLayout) const;
 
   private:
-    unsigned computeStructSize(const cir::DataLayout &dataLayout) const;
-    uint64_t computeStructAlignment(const cir::DataLayout &dataLayout) const;
+    // The struct must be complete. Cached in the storage.
+    const detail::StructLayout &getLayout(const cir::DataLayout &dataLayout) const;
   public:
   }];
 
@@ -1411,6 +1411,8 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
     /// the storage type when lowering to LLVM IR).  Returns a null type for
     /// empty unions.
     cir::Type getUnionStorageType(const cir::DataLayout &dataLayout) const;
+    // Cached in the storage once the union is complete.
+    detail::UnionLayout getLayout(const cir::DataLayout &dataLayout) const;
     static cir::Type getUnionStorageType(const cir::DataLayout &dataLayout,
                                           llvm::ArrayRef<cir::Type> members);
 
@@ -1499,6 +1501,9 @@ def CIR_AnyType : AnyTypeOf<[
   CIR_VTableEntryType, CIR_CUDADeviceSurfaceType, CIR_CUDADeviceTextureType,
   CIR_DataMemberType, CIR_MethodType,
   CIR_EhTokenType, CIR_CleanupTokenType, CIR_CatchTokenType
-]>;
+]> {
+  // The list has every type that is not builtin.
+  let predicate = CPred<"$_self.getKind() >= unsigned(::cir::BuiltinKind::NumKinds)">;
+}
 
 #endif // CLANG_CIR_DIALECT_IR_CIRTYPES_TD

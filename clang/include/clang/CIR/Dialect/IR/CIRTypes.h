@@ -32,7 +32,9 @@ struct fltSemantics;
 namespace cir {
 
 namespace detail {
+struct StructLayout;
 struct StructTypeStorage;
+struct UnionLayout;
 struct UnionTypeStorage;
 } // namespace detail
 

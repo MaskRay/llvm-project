@@ -255,7 +255,7 @@ static FuncOp lookupCallee(Operation *callOp, SymbolTable &symbolTable) {
     return nullptr;
   if (!callee)
     return nullptr;
-  return symbolTable.lookup<FuncOp>(callee.getValue());
+  return symbolTable.lookup<FuncOp>(callee.getAttr());
 }
 
 // Rewrite every function of \p moduleOp that needs it, and all its uses.
@@ -264,17 +264,38 @@ static LogicalResult lowerCallConvs(Module moduleOp,
                                     CIRABIRewriteContext &rewriteCtx) {
   SymbolTable symbolTable(moduleOp);
 
+  // Collect everything that a later step looks at in one walk.
+  SmallVector<FuncOp> funcs;
+  SmallVector<CIRCallOpInterface> directCalls;
+  SmallVector<GetGlobalOp> functionAddresses;
+  // The functions that have indirect calls.
+  llvm::SetVector<FuncOp> indirectCallers;
+  moduleOp.walk([&](Operation *op) {
+    if (auto f = dyn_cast<FuncOp>(op)) {
+      funcs.push_back(f);
+    } else if (auto call = dyn_cast<CIRCallOpInterface>(op)) {
+      if (!call.isIndirect())
+        directCalls.push_back(call);
+      else if (auto func = op->getParentOfType<FuncOp>())
+        indirectCallers.insert(func);
+    } else if (auto getGlobal = dyn_cast<GetGlobalOp>(op)) {
+      auto ptrTy = cast<PointerType>(getGlobal.getAddr().getType());
+      if (isa<FuncType>(ptrTy.getPointee()))
+        functionAddresses.push_back(getGlobal);
+    }
+  });
+
   // Classify every cir.func up front.  No IR mutation happens here, so
   // later walks can consult any function's classification regardless of
   // visitation order.
   llvm::MapVector<FuncOp, FunctionClassification> classifications;
   bool anyFailed = false;
-  moduleOp.walk([&](FuncOp f) {
+  for (FuncOp f : funcs) {
     // A lowered signature uses ordinary CIR types and cannot be told apart
     // from one that still needs lowering, so only a function that says it
     // needs lowering is lowered.
     if (!f.getRequiresCallConvLowering())
-      return;
+      continue;
     // A complete type is required at any call or definition, so only a
     // declaration can carry an incomplete-by-value parameter or return type,
     // and no translation unit can ever call or define it with real argument
@@ -283,21 +304,21 @@ static LogicalResult lowerCallConvs(Module moduleOp,
     if (f.isDeclaration() &&
         (hasIncompleteRecordByValue(fnTy.getReturnType()) ||
          llvm::any_of(fnTy.getInputs(), hasIncompleteRecordByValue)))
-      return;
+      continue;
     FailureOr<FunctionClassification> fc = classifier.classifyFunction(f);
     if (failed(fc)) {
       anyFailed = true;
-      return;
+      continue;
     }
     classifications.insert({f, std::move(*fc)});
-  });
+  }
   if (anyFailed)
     return failure();
 
-  // Build a callee-to-callers index.  One module walk collects every direct
-  // cir.call / cir.try_call to each cir.func; the loop below rewrites a
-  // function and all of its call sites together.  Indirect or unresolved
-  // callees are skipped here; rewriteCallSite errors on those at the end.
+  // Build a callee-to-callers index of every direct cir.call / cir.try_call to
+  // each cir.func; the loop below rewrites a function and all of its call sites
+  // together.  Unresolved callees are skipped here; rewriteCallSite errors on
+  // those at the end.
   //
   // A call that passes arguments through an ellipsis gets its own
   // classification, recorded here while every signature is still in its
@@ -308,18 +329,16 @@ static LogicalResult lowerCallConvs(Module moduleOp,
   // rewritten.  A key must never come from an op created during the rewrite:
   // a recycled address could match an unrelated entry.
   llvm::DenseMap<Operation *, FunctionClassification> variadicCallSites;
-  moduleOp.walk([&](Operation *op) {
-    auto call = dyn_cast<CIRCallOpInterface>(op);
-    if (!call)
-      return;
+  for (CIRCallOpInterface call : directCalls) {
+    Operation *op = call;
     FuncOp callee = lookupCallee(op, symbolTable);
     if (!callee || !callee.getRequiresCallConvLowering())
-      return;
+      continue;
     callers[callee].push_back(call);
 
     FuncType calleeTy = callee.getFunctionType();
     if (call.getNumArgOperands() <= calleeTy.getNumInputs())
-      return;
+      continue;
     // A callee declared without a prototype also takes more operands than it
     // declares, and the verifier allows it.  Those extra arguments are named
     // rather than passed through an ellipsis, so the accounting below does not
@@ -328,16 +347,16 @@ static LogicalResult lowerCallConvs(Module moduleOp,
       op->emitOpError() << "extra arguments to a callee without a prototype "
                            "not yet implemented in CallConvLowering";
       anyFailed = true;
-      return;
+      continue;
     }
     FailureOr<FunctionClassification> fc =
         classifier.classifyVariadicCall(call, callee);
     if (failed(fc)) {
       anyFailed = true;
-      return;
+      continue;
     }
     variadicCallSites.insert({op, std::move(*fc)});
-  });
+  }
   if (anyFailed)
     return failure();
 
@@ -348,16 +367,14 @@ static LogicalResult lowerCallConvs(Module moduleOp,
   // the callee and which is dropped at opaque-pointer lowering, so it needs no
   // counterpart.
   llvm::DenseMap<FuncOp, SmallVector<GetGlobalOp>> addressTakers;
-  moduleOp.walk([&](GetGlobalOp getGlobal) {
-    auto ptrTy = cast<PointerType>(getGlobal.getAddr().getType());
-    if (!isa<FuncType>(ptrTy.getPointee()))
-      return;
+  for (GetGlobalOp getGlobal : functionAddresses) {
     // A get_global's pointee must equal the named symbol's type, and the
     // GlobalOp verifier rejects a function type there, so this names a
     // cir.func.
-    auto callee = cast<FuncOp>(symbolTable.lookup(getGlobal.getName()));
+    auto callee =
+        cast<FuncOp>(symbolTable.lookup(getGlobal.getNameAttr().getAttr()));
     addressTakers[callee].push_back(getGlobal);
-  });
+  }
 
   // Restate every non-byval indirect parameter's slot alignment and route any
   // use of such a parameter as a call argument through a load of that slot,
@@ -427,10 +444,11 @@ static LogicalResult lowerCallConvs(Module moduleOp,
     auto func = op->getParentOfType<FuncOp>();
     return func && func.getRequiresCallConvLowering();
   };
-  moduleOp.walk([&](CIRCallOpInterface c) {
-    if (c.isIndirect() && inFunctionToLower(c))
-      indirectCalls.push_back(c);
-  });
+  for (FuncOp func : indirectCallers)
+    func.walk([&](CIRCallOpInterface c) {
+      if (c.isIndirect() && inFunctionToLower(c))
+        indirectCalls.push_back(c);
+    });
   for (CIRCallOpInterface c : indirectCalls) {
     FailureOr<FunctionClassification> fc = classifier.classifyIndirectCall(c);
     if (failed(fc))
@@ -444,10 +462,11 @@ static LogicalResult lowerCallConvs(Module moduleOp,
   // Collect the fetches before rewriting any, because rewriting one erases
   // it, and a live walk holds the op it is about to visit next.
   SmallVector<VAArgOp> vaArgs;
-  moduleOp.walk([&](VAArgOp v) {
-    if (inFunctionToLower(v))
-      vaArgs.push_back(v);
-  });
+  if (moduleOp.getContext()->hasCreated<VAArgOp>())
+    moduleOp.walk([&](VAArgOp v) {
+      if (inFunctionToLower(v))
+        vaArgs.push_back(v);
+    });
   for (VAArgOp v : vaArgs) {
     FailureOr<ArgClassification> ac = classifier.classifyVAArg(v);
     if (failed(ac))

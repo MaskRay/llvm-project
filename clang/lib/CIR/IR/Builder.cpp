@@ -65,6 +65,8 @@ LogicalResult Operation::fold(ArrayRef<Attribute> constants,
 }
 
 LogicalResult Operation::fold(SmallVectorImpl<OpFoldResult> &results) {
+  if (!info->canFold())
+    return failure();
   SmallVector<Attribute, 4> constants;
   for (Value operand : getOperands()) {
     Operation *def = operand.getDefiningOp();

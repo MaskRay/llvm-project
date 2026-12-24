@@ -149,13 +149,8 @@ cir::Type CIRGenFunction::convertType(QualType t) {
 cir::Location CIRGenFunction::getLoc(SourceLocation srcLoc) {
   // Some AST nodes might contain invalid source locations (e.g.
   // CXXDefaultArgExpr), workaround that to still get something out.
-  if (srcLoc.isValid()) {
-    const SourceManager &sm = getContext().getSourceManager();
-    PresumedLoc pLoc = sm.getPresumedLoc(srcLoc);
-    StringRef filename = pLoc.getFilename();
-    return cir::FileLineColLoc::get(builder.getStringAttr(filename),
-                                    pLoc.getLine(), pLoc.getColumn());
-  }
+  if (srcLoc.isValid())
+    return cgm.getLoc(srcLoc);
   // We expect to have a currSrcLoc set, but it isn't critical for the
   // correctness of compilation, so in non-assert builds we fallback on using an
   // unknown location.
@@ -169,10 +164,9 @@ cir::Location CIRGenFunction::getLoc(SourceRange srcLoc) {
   // Some AST nodes might contain invalid source locations (e.g.
   // CXXDefaultArgExpr), workaround that to still get something out.
 
-  // SourceRange is only valid if BOTH are valid, so get the fused location from
-  // the 2-cir::Location version of this.
+  // SourceRange is only valid if BOTH are valid.
   if (srcLoc.isValid())
-    return getLoc(getLoc(srcLoc.getBegin()), getLoc(srcLoc.getEnd()));
+    return cgm.getLoc(srcLoc);
 
   // If only ONE of the two is valid, try our hardest to get this right.
   if (srcLoc.getBegin().isValid())

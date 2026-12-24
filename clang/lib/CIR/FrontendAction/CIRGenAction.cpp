@@ -36,6 +36,7 @@
 #include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/BuryPointer.h"
 #include "llvm/Support/LibraryOptionsContext.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -358,6 +359,11 @@ public:
         FEOptions(CI.getFrontendOpts()), CGO(CGO), LLVMCtx(LLVMCtx),
         LinkModules(LinkModules),
         DiagConsumer(CI.getDiagnostics(), CI.getCodeGenOpts()) {}
+
+  ~CIRGenConsumer() override {
+    if (FEOptions.DisableFree)
+      llvm::BuryPointer(std::move(Gen));
+  }
 
   void Initialize(ASTContext &Ctx) override {
     assert(!Context && "initialized multiple times");

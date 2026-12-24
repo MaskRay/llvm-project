@@ -38,14 +38,20 @@ struct TargetLayout {
   // Pointers of every address space, from the default one's #cir.ptr_spec.
   uint64_t pointerSize = 64, pointerABIAlign = 64, pointerPreferredAlign = 64,
            pointerIndexSize = 64;
+  // The entries of iN, with alignments in bytes.
+  struct IntegerAlign {
+    unsigned width;
+    uint64_t abi, preferred;
+  };
+  SmallVector<IntegerAlign, 8> integers;
 
   // The inverse of what CIRGen attaches to a module. Null gives the defaults.
-  static TargetLayout get(DataLayoutSpecAttr spec);
+  static const TargetLayout &get(DataLayoutSpecAttr spec);
 };
 
 class DataLayout {
 public:
-  TargetLayout target;
+  const TargetLayout &target;
 
   explicit DataLayout(Module module);
 

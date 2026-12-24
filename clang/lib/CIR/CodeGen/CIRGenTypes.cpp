@@ -797,30 +797,29 @@ CIRGenTypes::clangCallConvToCIRCallConv(clang::CallingConv cc) {
   }
 }
 
-// Whether a by-value ABI type is `_Atomic` or contains an `_Atomic` member.
-// Pointers and references are not walked: `_Atomic(T)*` is just a pointer.
-static bool typeContainsAtomicForABI(QualType ty, ASTContext &ctx) {
+bool CIRGenTypes::containsAtomicForABI(QualType ty) {
   ty = ty.getCanonicalType().getUnqualifiedType();
   if (ty->isAtomicType())
     return true;
 
-  if (const ArrayType *arrayTy = ctx.getAsArrayType(ty))
-    return typeContainsAtomicForABI(arrayTy->getElementType(), ctx);
+  if (const ArrayType *arrayTy = astContext.getAsArrayType(ty))
+    return containsAtomicForABI(arrayTy->getElementType());
 
   const RecordDecl *rd = ty->getAsRecordDecl();
   if (!rd || !rd->getDefinition())
     return false;
+  if (auto it = recordsWithAtomic.find(rd); it != recordsWithAtomic.end())
+    return it->second;
 
-  if (const CXXRecordDecl *cxxRD = dyn_cast<CXXRecordDecl>(rd)) {
-    for (const CXXBaseSpecifier &base : cxxRD->bases())
-      if (typeContainsAtomicForABI(base.getType(), ctx))
-        return true;
-  }
-
-  for (const FieldDecl *field : rd->fields())
-    if (typeContainsAtomicForABI(field->getType(), ctx))
-      return true;
-  return false;
+  bool found = false;
+  if (const CXXRecordDecl *cxxRD = dyn_cast<CXXRecordDecl>(rd))
+    found = llvm::any_of(cxxRD->bases(), [&](const CXXBaseSpecifier &base) {
+      return containsAtomicForABI(base.getType());
+    });
+  found = found || llvm::any_of(rd->fields(), [&](const FieldDecl *field) {
+            return containsAtomicForABI(field->getType());
+          });
+  return recordsWithAtomic[rd] = found;
 }
 
 const CIRGenFunctionInfo &CIRGenTypes::arrangeCIRFunctionInfo(
@@ -829,9 +828,7 @@ const CIRGenFunctionInfo &CIRGenTypes::arrangeCIRFunctionInfo(
     RequiredArgs required) {
   assert(llvm::all_of(argTypes,
                       [](CanQualType t) { return t.isCanonicalAsParam(); }));
-  auto containsAtomic = [&](CanQualType t) {
-    return typeContainsAtomicForABI(t, astContext);
-  };
+  auto containsAtomic = [&](CanQualType t) { return containsAtomicForABI(t); };
   if (containsAtomic(returnType) || llvm::any_of(argTypes, containsAtomic))
     cgm.errorNYI("passing or returning atomic types");
   // Lookup or create unique function info.

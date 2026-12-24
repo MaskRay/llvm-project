@@ -258,6 +258,15 @@ CIRGenModule::CIRGenModule(cir::Context &cirContext,
     tbaa = std::make_unique<CIRGenTBAA>(cirContext, astContext, getCXXABI(),
                                         genTypes, codeGenOpts, langOpts);
 
+  cirContext.sourceLocResolver =
+      [&ctx = cirContext,
+       &sm = astContext.getSourceManager()](unsigned raw) -> cir::Location {
+    PresumedLoc pLoc =
+        sm.getPresumedLoc(SourceLocation::getFromRawEncoding(raw));
+    return cir::FileLineColLoc::get(&ctx, pLoc.getFilename(), pLoc.getLine(),
+                                    pLoc.getColumn());
+  };
+
   // Set the module name to be the name of the main file. TranslationUnitDecl
   // often contains invalid source locations and isn't a reliable source for the
   // module location.
@@ -490,19 +499,15 @@ const TargetCIRGenInfo &CIRGenModule::getTargetCIRGenInfo() {
 
 cir::Location CIRGenModule::getLoc(SourceLocation cLoc) {
   assert(cLoc.isValid() && "expected valid source location");
-  const SourceManager &sm = astContext.getSourceManager();
-  PresumedLoc pLoc = sm.getPresumedLoc(cLoc);
-  StringRef filename = pLoc.getFilename();
-  return cir::FileLineColLoc::get(builder.getStringAttr(filename),
-                                  pLoc.getLine(), pLoc.getColumn());
+  return cir::SourceLoc::get(builder.getContext(), cLoc.getRawEncoding(),
+                             cLoc.getRawEncoding());
 }
 
 cir::Location CIRGenModule::getLoc(SourceRange cRange) {
   assert(cRange.isValid() && "expected a valid source range");
-  cir::Location begin = getLoc(cRange.getBegin());
-  cir::Location end = getLoc(cRange.getEnd());
-  cir::Attribute metadata;
-  return cir::FusedLoc::get({begin, end}, metadata, builder.getContext());
+  return cir::SourceLoc::get(builder.getContext(),
+                             cRange.getBegin().getRawEncoding(),
+                             cRange.getEnd().getRawEncoding());
 }
 
 cir::Operation *CIRGenModule::getAddrOfGlobal(GlobalDecl gd,
@@ -3406,8 +3411,7 @@ void CIRGenModule::setCIRFunctionAttributes(GlobalDecl globalDecl,
                          retAttrs, callingConv,
                          /*attrOnCallSite=*/false, isThunk);
 
-  for (cir::NamedAttribute attr : pal)
-    func->setAttr(attr.getName(), attr.getValue());
+  func->addAttrs(pal);
 
   func.setAllArgAttrs(
       llvm::map_to_vector(argAttrs, [&](const cir::NamedAttrList &attrs) {
@@ -4261,7 +4265,7 @@ void CIRGenModule::release() {
                                                      : primary->DefinitionLoc);
       importedInits.push_back(cir::CXXModuleInitAttr::get(
           &getCIRContext(),
-          builder.getStringAttr(getModuleInitializerName(mod)), loc));
+          builder.getStringAttr(getModuleInitializerName(mod)), loc.resolve()));
     }
     if (!importedInits.empty())
       getModule()->setAttr(cir::AttrName::CXXModuleImportedInits,

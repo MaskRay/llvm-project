@@ -103,7 +103,8 @@ void cir::setUnitAttr(Operation *op, UnitAttrKind kind) {
 
 void cir::setUnitAttr(cir::NamedAttrList &attrs, cir::Context *ctx,
                       UnitAttrKind kind) {
-  attrs.set(stringifyUnitAttrKind(kind), cir::UnitAttr::get(ctx));
+  attrs.set(ctx->getLiteral(stringifyUnitAttrKind(kind)),
+            cir::UnitAttr::get(ctx));
 }
 
 bool cir::hasUnitAttr(Operation *op, UnitAttrKind kind) {
@@ -2259,7 +2260,8 @@ void cir::walkBlockAddressLabels(
     callback(info.getFunc().getAttr(), info.getLabel());
     return;
   }
-  if (!cir::isa<GlobalOp, ConstantOp>(op))
+  if (!cir::isa<GlobalOp, ConstantOp>(op) ||
+      !op->getContext()->hasCreated<BlockAddrInfoAttr, BlockAddrDiffAttr>())
     return;
   AttrTypeWalker walker;
   walker.addWalk([&](Attribute attr) {

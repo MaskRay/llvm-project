@@ -195,25 +195,6 @@ StringRef DataLayoutSpecAttr::lookup(StringRef key) const {
   return result;
 }
 
-uint64_t DataLayoutSpecAttr::getIntegerAlignment(unsigned width,
-                                                 bool abi) const {
-  unsigned best = 0;
-  StringRef entry;
-  forEachEntry(getValue(), [&](StringRef key, StringRef value) {
-    unsigned n = getIntegerKeyWidth(key);
-    if (n && (best < width ? n > best : n >= width && n < best)) {
-      best = n;
-      entry = value;
-    }
-    return true;
-  });
-  uint64_t bits = 0;
-  if (best)
-    (abi ? getDense(entry).front() : getDense(entry).back())
-        .getAsInteger(10, bits);
-  return bits / 8;
-}
-
 LogicalResult
 DataLayoutSpecAttr::verify(function_ref<InFlightDiagnostic()> emitError) const {
   struct Rule {
@@ -519,10 +500,8 @@ DataLayoutSpecAttr cir::getDataLayoutSpec(Context *ctx,
   return DataLayoutSpecAttr::get(ctx, text);
 }
 
-TargetLayout TargetLayout::get(DataLayoutSpecAttr spec) {
+static TargetLayout parseTargetLayout(DataLayoutSpecAttr spec) {
   TargetLayout layout;
-  if (!spec)
-    return layout;
   forEachEntry(spec.getValue(), [&](StringRef key, StringRef value) {
     auto addrSpace = [&] {
       unsigned n = 0;
@@ -553,10 +532,27 @@ TargetLayout TargetLayout::get(DataLayoutSpecAttr spec) {
           getParam(value, "max_align").value_or(layout.vectorMaxAlign);
     } else if (key == vtableKey) {
       layout.relativeVTables = value == "#cir.vtable_kind<relative>";
+    } else if (unsigned width = getIntegerKeyWidth(key)) {
+      SmallVector<StringRef, 4> aligns = getDense(value);
+      uint64_t abi = 0, preferred = 0;
+      aligns.front().getAsInteger(10, abi);
+      aligns.back().getAsInteger(10, preferred);
+      layout.integers.push_back({width, abi / 8, preferred / 8});
     }
     return true;
   });
   return layout;
+}
+
+const TargetLayout &TargetLayout::get(DataLayoutSpecAttr spec) {
+  static const TargetLayout defaults;
+  if (!spec)
+    return defaults;
+  std::unique_ptr<const TargetLayout> &target =
+      static_cast<const DataLayoutSpecStorage *>(spec.getImpl())->target;
+  if (!target)
+    target = std::make_unique<TargetLayout>(parseTargetLayout(spec));
+  return *target;
 }
 
 std::string cir::getLLVMDataLayout(DataLayoutSpecAttr spec) {

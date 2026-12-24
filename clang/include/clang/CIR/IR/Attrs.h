@@ -38,6 +38,7 @@ enum class BuiltinKind : unsigned {
   NameLoc,
   CallSiteLoc,
   FusedLoc,
+  SourceLoc,
   IntegerType,
   TokenType,
   NumKinds
@@ -100,7 +101,16 @@ template <typename T> struct ArrayAttrStorage : AttributeStorage {
   ArrayRef<T> value;
   explicit ArrayAttrStorage(ArrayRef<T> value) : value(value) {}
   bool operator==(const KeyTy &k) const { return value == k; }
-  static llvm::hash_code hashKey(const KeyTy &k) { return llvm::hash_value(k); }
+  static llvm::hash_code hashKey(const KeyTy &k) {
+    if constexpr (std::is_convertible_v<T, Attribute>) {
+      uint64_t hash = k.size();
+      for (Attribute a : k)
+        hash = detail::hashWord(hash, uintptr_t(a.getAsOpaquePointer()));
+      return hash;
+    } else {
+      return llvm::hash_value(k);
+    }
+  }
   static ArrayAttrStorage *construct(StorageAllocator &alloc, KeyTy &&k) {
     return new (alloc.allocate<ArrayAttrStorage>())
         ArrayAttrStorage(alloc.copyInto(k));
@@ -110,7 +120,14 @@ template <typename T> struct ArrayAttrStorage : AttributeStorage {
 struct StringAttrStorage : AttributeStorage {
   using KeyTy = std::pair<StringRef, Type>;
   KeyTy value;
-  explicit StringAttrStorage(KeyTy value) : value(value) {}
+  // The first eight bytes as a big-endian number, which decides most
+  // comparisons.
+  uint64_t prefix = 0;
+  explicit StringAttrStorage(KeyTy value) : value(value) {
+    for (unsigned i = 0; i != 8; ++i)
+      prefix =
+          prefix << 8 | (i < value.first.size() ? uint8_t(value.first[i]) : 0);
+  }
   bool operator==(const KeyTy &k) const { return value == k; }
   static llvm::hash_code hashKey(const KeyTy &k) {
     return llvm::hash_value(k.first);
@@ -133,6 +150,10 @@ public:
   // The type of `"..." : type`, null if there is none.
   Type getType() const { return getStorage()->value.second; }
   StringRef strref() const { return getValue(); }
+  bool isLess(StringAttr other) const {
+    uint64_t prefix = getStorage()->prefix, rhs = other.getStorage()->prefix;
+    return prefix != rhs ? prefix < rhs : getValue() < other.getValue();
+  }
   std::string str() const { return getValue().str(); }
   const char *data() const { return getValue().data(); }
   size_t size() const { return getValue().size(); }
@@ -174,7 +195,7 @@ public:
   void setName(StringAttr n) { name = n; }
   void setValue(Attribute v) { value = v; }
   bool operator<(const NamedAttribute &rhs) const {
-    return name.getValue() < rhs.name.getValue();
+    return name.isLess(rhs.name);
   }
   bool operator<(StringRef rhs) const { return name.getValue() < rhs; }
   bool operator==(const NamedAttribute &rhs) const {
@@ -438,6 +459,8 @@ public:
   const LocationAttr *operator->() const { return this; }
   LocationAttr *operator->() { return this; }
   static bool classof(Attribute attr) { return LocationAttr::classof(attr); }
+  // Replaces each SourceLoc by the file locations it stands for.
+  Location resolve() const;
 };
 
 template <typename T> T LocationAttr::findInstanceOf() {
@@ -471,6 +494,33 @@ struct FileLineColLocStorage : AttributeStorage {
         FileLineColLocStorage(k);
   }
 };
+// The raw encodings of the ends of a clang::SourceRange. The context has the
+// function that maps them to file locations, which only text output and
+// diagnostics need. Only operations and block arguments have such a location;
+// an attribute that has a location as a parameter needs a resolved one.
+class SourceLoc : public detail::StorageUser<
+                      SourceLoc, LocationAttr,
+                      SimpleAttrStorage<std::pair<unsigned, unsigned>>> {
+public:
+  using Base::Base;
+  static const NodeInfo info;
+  static SourceLoc get(Context *ctx, unsigned begin, unsigned end) {
+    return getUniqued(ctx, begin, end);
+  }
+  SourceLoc getBegin() const {
+    return get(getContext(), getStorage()->value.first,
+               getStorage()->value.first);
+  }
+  SourceLoc getEnd() const {
+    return get(getContext(), getStorage()->value.second,
+               getStorage()->value.second);
+  }
+  bool isRange() const {
+    return getStorage()->value.first != getStorage()->value.second;
+  }
+  Location resolve() const;
+};
+
 class FileLineColLoc : public detail::StorageUser<FileLineColLoc, LocationAttr,
                                                   FileLineColLocStorage> {
 public:
@@ -622,6 +672,7 @@ public:
   // Returns the previous value.
   Attribute set(StringAttr name, Attribute value);
   Attribute set(StringRef name, Attribute value);
+  Attribute set(StringLiteral name, Attribute value);
   Attribute erase(StringRef name);
   Attribute erase(StringAttr name) { return erase(name.getValue()); }
 

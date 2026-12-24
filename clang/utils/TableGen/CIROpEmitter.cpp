@@ -474,8 +474,10 @@ public:
                     ArrayRef<std::string> Elements) {
     if (Elements.empty())
       return "{}";
-    return add(Prefix, ("const " + Type + " ").str(),
-               "[] = {\n    " + join(Elements, ",\n    ") + "};");
+    return add(
+        Prefix,
+        ((Type == "ValueInfo" ? "constexpr " : "const ") + Type + " ").str(),
+        "[] = {\n    " + join(Elements, ",\n    ") + "};");
   }
   std::string object(StringRef Type, StringRef Prefix, StringRef Value) {
     return add(Prefix, ("const " + Type + " ").str(),
@@ -1338,8 +1340,8 @@ void OpEmitter::emitField(const Op &O, unsigned Index, raw_ostream &OS) {
     OS << "  " << Type << " " << Get
        << "() { return detail::getSlotDouble(state->getSlots()[" << I
        << "]); }\n"
-       << "  void " << Set << "(" << Type << " v) { state->getSlots()[" << I
-       << "] = detail::getDoubleSlot(v); }\n";
+       << "  void " << Set << "(" << Type << " v) { state->setField(" << I
+       << ", detail::getDoubleSlot(v)); }\n";
     return;
   }
   if (F.K != Field::Node) {
@@ -1919,8 +1921,8 @@ void OpEmitter::emitDef(const Op &O, raw_ostream &OS) {
   static const char *const Defaults[] = {"{}", "false", "nullptr"};
   while (Parts.size() > 19 && Parts.back() == Defaults[Parts.size() - 20])
     Parts.pop_back();
-  OS << "const OpInfo " << O.Class << "::info = {" << join(Parts, ", ")
-     << "};\n";
+  OS << "LLVM_REQUIRE_CONSTANT_INITIALIZATION const OpInfo " << O.Class
+     << "::info = {" << join(Parts, ", ") << "};\n";
   if (StringRef Extra = getString(O.R, "extraClassDefinition"); !Extra.empty())
     OS << replaceAll(Extra.str(), "$cppClass", O.Class) << "\n";
 }

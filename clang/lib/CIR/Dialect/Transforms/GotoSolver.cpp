@@ -95,6 +95,9 @@ struct GotoSolverPass : Pass {
 } // namespace
 
 void GotoSolverPass::runOnModule() {
+  if (!getContext()
+           .hasCreated<LabelOp, GotoOp, IndirectGotoOp, BlockAddressOp>())
+    return;
   // Block addresses also appear in attributes: global initializers and
   // cir.const values. Collect, per target function and in walk order, the
   // labels referenced this way so their LabelOps survive and join the
@@ -105,13 +108,14 @@ void GotoSolverPass::runOnModule() {
   // keep their IR-order phase instead of sorting with the attributes.
   DenseMap<StringAttr, llvm::SmallSetVector<LabelAttr, 4>>
       globalBlockAddrLabels;
-  getModule().walk([&](Operation *op) {
-    if (isa<BlockAddressOp>(op))
-      return;
-    walkBlockAddressLabels(op, [&](StringAttr func, LabelAttr label) {
-      globalBlockAddrLabels[func].insert(label);
+  if (getContext().hasCreated<BlockAddrInfoAttr, BlockAddrDiffAttr>())
+    getModule().walk([&](Operation *op) {
+      if (isa<BlockAddressOp>(op))
+        return;
+      walkBlockAddressLabels(op, [&](StringAttr func, LabelAttr label) {
+        globalBlockAddrLabels[func].insert(label);
+      });
     });
-  });
 
   for (FuncOp func : getModule().getOps<FuncOp>()) {
     auto it = globalBlockAddrLabels.find(func.getSymNameAttr());

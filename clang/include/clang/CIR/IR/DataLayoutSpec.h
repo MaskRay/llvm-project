@@ -21,11 +21,26 @@ class DataLayout;
 
 namespace cir {
 
+struct DataLayoutSpecStorage : AttributeStorage {
+  using KeyTy = StringRef;
+  StringRef value;
+  // Parsed on first use.
+  mutable std::unique_ptr<const TargetLayout> target;
+  explicit DataLayoutSpecStorage(StringRef value) : value(value) {}
+  bool operator==(StringRef key) const { return value == key; }
+  static llvm::hash_code hashKey(StringRef key) { return hash_value(key); }
+  static DataLayoutSpecStorage *construct(StorageAllocator &alloc,
+                                          StringRef key) {
+    return new (alloc.allocate<DataLayoutSpecStorage>())
+        DataLayoutSpecStorage(alloc.copyInto(key));
+  }
+};
+
 // The text between the angle brackets, a list of `key = value`. Most of it only
 // describes the target to other tools. TargetLayout has what CIR needs.
 class DataLayoutSpecAttr
     : public detail::StorageUser<DataLayoutSpecAttr, Attribute,
-                                 SimpleAttrStorage<StringRef>> {
+                                 DataLayoutSpecStorage> {
 public:
   using Base::Base;
   using ValueType = StringRef;
@@ -43,9 +58,6 @@ public:
   // The text of the value of a key, e.g. `"dlti.endianness"` with the quotes.
   // Empty if there is no such key.
   StringRef lookup(StringRef key) const;
-  // The alignment in bytes of the smallest integer type with an entry that is
-  // at least `width` bits wide, else of the largest one. 0 if there is none.
-  uint64_t getIntegerAlignment(unsigned width, bool abi) const;
   // Checks the values of the entries that CIR uses.
   LogicalResult verify(function_ref<InFlightDiagnostic()> emitError) const;
   // Whether a module with this layout may be nested in one with `outer`.

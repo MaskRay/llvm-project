@@ -15,6 +15,8 @@
 #define CLANG_CIR_IR_NODE_H
 
 #include "clang/CIR/IR/Support.h"
+#include "llvm/ADT/DenseMapInfo.h"
+#include "llvm/ADT/bit.h"
 #include "llvm/Support/Allocator.h"
 #include "llvm/Support/PointerLikeTypeTraits.h"
 #include <functional>
@@ -35,7 +37,13 @@ namespace detail {
 struct StorageBase {
   const NodeInfo *info = nullptr;
   Context *context = nullptr;
+  // Whether this is or contains a SymbolRefAttr.
+  bool hasSymbolRef = false;
 };
+// Folds the words of a key into a hash.
+inline uint64_t hashWord(uint64_t hash, uint64_t word) {
+  return llvm::densemap::detail::mix(llvm::rotl(hash, 23) ^ word);
+}
 } // namespace detail
 
 struct AttributeStorage : detail::StorageBase {};
@@ -104,7 +112,8 @@ void registerStorageDtor(Context *ctx, StorageBase *storage,
 template <typename Storage, typename... Args>
 Storage *getUniqued(Context *ctx, const NodeInfo *info, Args &&...args) {
   typename Storage::KeyTy key(std::forward<Args>(args)...);
-  unsigned hash = llvm::hash_combine(info, Storage::hashKey(key));
+  unsigned hash =
+      hashWord(reinterpret_cast<uintptr_t>(info), Storage::hashKey(key));
   return static_cast<Storage *>(getOrCreateStorage(
       ctx, info, hash,
       [&](const StorageBase *s) {

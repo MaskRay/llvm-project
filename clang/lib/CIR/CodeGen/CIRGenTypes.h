@@ -66,6 +66,11 @@ class CIRGenTypes {
   // Hold memoized CIRGenFunctionInfo results
   llvm::FoldingSet<CIRGenFunctionInfo> functionInfos;
 
+  // Whether a by-value ABI type is `_Atomic` or contains an `_Atomic` member.
+  // Pointers and references are not walked: `_Atomic(T)*` is just a pointer.
+  bool containsAtomicForABI(clang::QualType ty);
+  llvm::DenseMap<const clang::RecordDecl *, bool> recordsWithAtomic;
+
   // This set keeps track of records that we're currently converting to a CIR
   // type. For example, when converting:
   // struct A { struct B { int x; } } when processing 'x', the 'A' and 'B'

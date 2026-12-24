@@ -66,6 +66,19 @@ template <typename T> bool isEqualParam(const T &a, const T &b) {
   else
     return a == b;
 }
+template <typename T> uint64_t hashParam(const T &param) {
+  if constexpr (std::is_convertible_v<T, Attribute> ||
+                std::is_convertible_v<T, Type>)
+    return uintptr_t(param.getAsOpaquePointer());
+  else if constexpr (std::is_enum_v<T> || std::is_integral_v<T>)
+    return uint64_t(param);
+  else if constexpr (std::is_same_v<T, llvm::APInt>)
+    return param.isSingleWord()
+               ? hashWord(param.getBitWidth(), param.getZExtValue())
+               : uint64_t(hash_value(param));
+  else
+    return size_t(llvm::hash_combine(param));
+}
 template <typename T> T copyParam(StorageAllocator &, const T &param) {
   return param;
 }
@@ -96,7 +109,11 @@ struct ParamStorage : BaseT {
   }
   static llvm::hash_code hashKey(const KeyTy &key) {
     return std::apply(
-        [](const Params &...params) { return llvm::hash_combine(params...); },
+        [](const Params &...params) {
+          uint64_t hash = 0;
+          ((hash = hashWord(hash, hashParam(params))), ...);
+          return llvm::hash_code(hash);
+        },
         key);
   }
   static DerivedT *construct(StorageAllocator &alloc, KeyTy &&key) {
@@ -252,6 +269,14 @@ FailureOr<std::optional<EnumT>> parseOptionalEnum(AsmParser &parser,
 // CIR StructTypeStorage
 //===----------------------------------------------------------------------===//
 
+// The layout of a complete struct for `target`.
+struct StructLayout {
+  const TargetLayout *target;
+  unsigned size;
+  uint64_t align;
+  llvm::ArrayRef<unsigned> offsets;
+};
+
 // Type storage for CIR struct/class types.
 struct StructTypeStorage : public cir::TypeStorage {
   static constexpr bool hasNodes = true;
@@ -277,6 +302,7 @@ struct StructTypeStorage : public cir::TypeStorage {
   bool packed;
   llvm::ArrayRef<RecordMemberKind> member_kinds;
   bool is_class;
+  mutable const StructLayout *layout = nullptr;
 
   StructTypeStorage(llvm::ArrayRef<cir::Type> members, cir::StringAttr name,
                     bool incomplete, bool packed,
@@ -300,7 +326,7 @@ struct StructTypeStorage : public cir::TypeStorage {
 
   static llvm::hash_code hashKey(const KeyTy &key) {
     if (key.name)
-      return llvm::hash_combine(key.name, key.is_class);
+      return hashWord(hashParam(key.name), key.is_class);
     return llvm::hash_combine(key.members, key.incomplete, key.packed,
                               key.member_kinds, key.is_class);
   }
@@ -358,6 +384,13 @@ struct StructTypeStorage : public cir::TypeStorage {
 // CIR UnionTypeStorage
 //===----------------------------------------------------------------------===//
 
+// The layout of a complete union for `target`.
+struct UnionLayout {
+  const TargetLayout *target;
+  cir::Type storage;
+  uint64_t size, align;
+};
+
 // Type storage for CIR union types.
 struct UnionTypeStorage : public cir::TypeStorage {
   static constexpr bool hasNodes = true;
@@ -383,6 +416,7 @@ struct UnionTypeStorage : public cir::TypeStorage {
   bool packed;
   cir::Type padding;
   llvm::ArrayRef<RecordMemberKind> member_kinds;
+  mutable const UnionLayout *layout = nullptr;
 
   UnionTypeStorage(llvm::ArrayRef<cir::Type> members, cir::StringAttr name,
                    bool incomplete, bool packed, cir::Type padding,
@@ -404,7 +438,7 @@ struct UnionTypeStorage : public cir::TypeStorage {
 
   static llvm::hash_code hashKey(const KeyTy &key) {
     if (key.name)
-      return llvm::hash_combine(key.name);
+      return hashParam(key.name);
     return llvm::hash_combine(key.members, key.incomplete, key.packed,
                               key.padding, key.member_kinds);
   }

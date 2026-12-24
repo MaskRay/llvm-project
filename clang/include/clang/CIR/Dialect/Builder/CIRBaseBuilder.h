@@ -608,8 +608,7 @@ public:
                     llvm::ArrayRef<cir::NamedAttrList> argAttrs,
                     llvm::ArrayRef<cir::NamedAttribute> resAttrs,
                     cir::CallingConv callingConv) {
-    for (cir::NamedAttribute attr : attrs)
-      op->setAttr(attr.getName(), attr.getValue());
+    op->addAttrs(attrs);
     if (callingConv != cir::CallingConv::C)
       op.setCallingConv(callingConv);
 

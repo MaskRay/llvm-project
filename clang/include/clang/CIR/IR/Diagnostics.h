@@ -27,7 +27,7 @@ enum class DiagnosticSeverity { Note, Warning, Error, Remark };
 class Diagnostic {
 public:
   Diagnostic(Location loc, DiagnosticSeverity severity)
-      : loc(loc), severity(severity) {}
+      : loc(loc.resolve()), severity(severity) {}
 
   DiagnosticSeverity getSeverity() const { return severity; }
   Location getLocation() const { return loc; }

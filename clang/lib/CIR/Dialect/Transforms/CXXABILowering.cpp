@@ -124,6 +124,12 @@ static std::optional<ABIDependentOp> getABIDependentOp(Operation *op) {
   return std::nullopt;
 }
 
+// Whether getABIDependentOp can find something in a module of `ctx`.
+static bool mayHaveABIDependentOps(const Context &ctx) {
+  return ctx.hasCreated<DataMemberType, MethodType, DeleteArrayOp,
+                        DynamicCastOp, NewArrayOp, VTableGetTypeInfoOp>();
+}
+
 void CXXABIOpLowering::lower(ABIDependentOp dependentOp) {
   Operation *op = dependentOp.op;
   bool isDataMember = dependentOp.isDataMember;
@@ -376,24 +382,31 @@ void CXXABILoweringPass::runOnModule() {
     return signalPassFailure();
   }
 
+  const Context &ctx = getContext();
+  const bool hasMemberPointers = ctx.hasCreated<DataMemberType, MethodType>();
+
   DataLayout dataLayout(mod);
   CIRABITypeConverter typeConverter(dataLayout, lowerModule->getCXXABI());
-  typeConverter.foldChangingOps(mod);
+  if (hasMemberPointers)
+    typeConverter.foldChangingOps(mod);
 
   // The conversion erases the difference between data member and method
   // pointers.
   llvm::SmallVector<ABIDependentOp> dependentOps;
-  mod->walk<WalkOrder::PreOrder>([&](Operation *op) {
-    if (std::optional<ABIDependentOp> dependentOp = getABIDependentOp(op))
-      dependentOps.push_back(*dependentOp);
-  });
-  typeConverter.convertModuleTypes(mod);
+  if (mayHaveABIDependentOps(ctx))
+    mod->walk<WalkOrder::PreOrder>([&](Operation *op) {
+      if (std::optional<ABIDependentOp> dependentOp = getABIDependentOp(op))
+        dependentOps.push_back(*dependentOp);
+    });
+  if (hasMemberPointers)
+    typeConverter.convertModuleTypes(mod);
 
   CXXABIOpLowering opLowering(*lowerModule, dataLayout);
   for (ABIDependentOp dependentOp : dependentOps)
     opLowering.lower(dependentOp);
 
-  foldSameTypeCasts(mod);
+  if (hasMemberPointers || ctx.hasNested<LangAddressSpaceAttr>())
+    foldSameTypeCasts(mod);
   typeConverter.restoreRecordTypeNames();
 }
 

@@ -143,8 +143,10 @@ public:
   GreedyDriver(Region &scope, Rewriter::Listener *next)
       : scope(scope), next(next) {}
   void push(Operation *op) {
-    if (index.try_emplace(op, worklist.size()).second)
-      worklist.push_back(op);
+    if (op->worklistIndex)
+      return;
+    worklist.push_back(op);
+    op->worklistIndex = worklist.size();
   }
   void run(Context *ctx, ArrayRef<const RewritePattern *> patterns);
 
@@ -159,7 +161,7 @@ public:
                            Region::iterator previousIt) override {
     if (next)
       next->notifyBlockInserted(block, previous, previousIt);
-    reachable.clear();
+    clearReachability();
   }
   void notifyOperationModified(Operation *op) override {
     if (next)
@@ -175,24 +177,30 @@ public:
   void notifyBlockErased(Block *block) override {
     if (next)
       next->notifyBlockErased(block);
-    reachable.clear();
+    clearReachability();
   }
 
 private:
   void invalidateReachability(Operation *op) {
     if (op->getNumSuccessors())
-      reachable.clear();
+      clearReachability();
+  }
+  void clearReachability() {
+    reachable.clear();
+    lastReachable = nullptr;
   }
   void pushWithParents(Operation *op);
   bool isReachable(Operation *op);
 
   Region &scope;
   Rewriter::Listener *next;
-  // An erased operation leaves a null entry.
+  // An erased operation leaves a null entry. The worklistIndex of an operation
+  // is one more than its position.
   std::vector<Operation *> worklist;
-  DenseMap<Operation *, unsigned> index;
   // The blocks that the entry of the region reaches.
   DenseMap<Region *, llvm::SmallPtrSet<Block *, 8>> reachable;
+  // The block of the last operation that was found to be reachable.
+  Block *lastReachable = nullptr;
 };
 } // namespace
 
@@ -224,15 +232,16 @@ void GreedyDriver::notifyOperationErased(Operation *op) {
     if (others.size() <= 1)
       pushWithParents(def);
   }
-  if (auto it = index.find(op); it != index.end()) {
-    worklist[it->second] = nullptr;
-    index.erase(it);
-  }
+  if (op->worklistIndex)
+    worklist[op->worklistIndex - 1] = nullptr;
 }
 
 // An operation in an unreachable block may use its own result, so folding it
 // need not end.
 bool GreedyDriver::isReachable(Operation *op) {
+  Block *opBlock = op->getBlock();
+  if (opBlock && opBlock == lastReachable)
+    return true;
   for (; op && op->getBlock(); op = op->getParentOp()) {
     Block *block = op->getBlock();
     Region *region = block->getParent();
@@ -246,6 +255,7 @@ bool GreedyDriver::isReachable(Operation *op) {
     if (region == &scope)
       break;
   }
+  lastReachable = opBlock;
   return true;
 }
 
@@ -257,7 +267,7 @@ void GreedyDriver::run(Context *ctx,
     worklist.pop_back();
     if (!op)
       continue;
-    index.erase(op);
+    op->worklistIndex = 0;
     if (!isReachable(op))
       continue;
     if (isOpTriviallyDead(op)) {
