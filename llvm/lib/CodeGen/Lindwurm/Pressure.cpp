@@ -1307,3 +1307,150 @@ void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
   if (Policy)
     scheduleAdjacent(F, Ctx, Policy, Rebase);
 }
+
+// The order with the operation at End moved up behind the one at Start, along
+// with the operations between them that emit no code and that it depends on.
+// False if it depends on an instruction between them.
+static bool hoistedOrder(ArrayRef<Operation *> Operations, unsigned Start,
+                         unsigned End, std::vector<Operation *> &Result) {
+  SmallVector<Operation *, 4> Cluster = {Operations[End]};
+  SmallVector<Operation *, 16> Later;
+  for (unsigned I = End; --I != Start;) {
+    Operation *Op = Operations[I];
+    if (none_of(Cluster, [&](const Operation *Reader) {
+          return any_of(Reader->Operands, [&](const Operand *O) {
+            return O->get() && O->get()->getDefiningOperation() == Op;
+          });
+        })) {
+      Later.push_back(Op);
+      continue;
+    }
+    if (emitsInstruction(*Op))
+      return false;
+    Cluster.push_back(Op);
+  }
+  Result.assign(Operations.begin(), Operations.begin() + Start + 1);
+  Result.insert(Result.end(), Cluster.rbegin(), Cluster.rend());
+  Result.insert(Result.end(), Later.rbegin(), Later.rend());
+  Result.insert(Result.end(), Operations.begin() + End + 1, Operations.end());
+  return true;
+}
+
+// Order the loads of each run of them in Operations. One that depends on
+// another, be it by a state, starts a new run.
+static void sortLoadRuns(MutableArrayRef<Operation *> Operations,
+                         const DenseMap<const Operation *, PairableLoad> &Loads) {
+  for (unsigned Start = 0, E = Operations.size(); Start != E;) {
+    SmallVector<const Value *, 4> Bases;
+    unsigned End = Start;
+    for (; End != E; ++End) {
+      auto It = Loads.find(Operations[End]);
+      if (It == Loads.end() ||
+          any_of(Operations[End]->Operands, [&](const Operand *O) {
+            return is_contained(Operations.slice(Start, End - Start),
+                                O->get()->getDefiningOperation());
+          }))
+        break;
+      if (!is_contained(Bases, It->second.Base))
+        Bases.push_back(It->second.Base);
+    }
+    if (End == Start) {
+      ++Start;
+      continue;
+    }
+    auto Key = [&](const Operation *Op) {
+      const PairableLoad &Load = Loads.find(Op)->second;
+      return std::tuple(find(Bases, Load.Base) - Bases.begin(),
+                        Load.Offset >= 0 && Load.Offset < 2 * Load.Bytes,
+                        Load.Offset);
+    };
+    stable_sort(Operations.slice(Start, End - Start),
+                [&](const Operation *X, const Operation *Y) {
+                  return Key(X) < Key(Y);
+                });
+    Start = End;
+  }
+}
+
+void lindwurm::pairLoads(
+    MIFunction &F, Liveness &Live, ArrayRef<PressureBank> Banks,
+    ArrayRef<MCPhysReg> Unspillable,
+    function_ref<std::optional<PairableLoad>(const Operation &)> GetLoad) {
+  std::optional<PressureContext> Ctx;
+  std::vector<Operation *> Candidate;
+  SmallVector<std::pair<PairableLoad, Operation *>, 16> Loads;
+  DenseMap<const Operation *, PairableLoad> LoadOf;
+  for (Block *B : F.Blocks) {
+    Loads.clear();
+    for (Operation *Op : B->Operations)
+      if (std::optional<PairableLoad> Load = GetLoad(*Op))
+        Loads.push_back({*Load, Op});
+    if (Loads.size() < 2 || B->Operations.size() > MaxOperations)
+      continue;
+    std::optional<BlockProblem> Problem;
+    std::optional<Score> Baseline;
+    SmallVector<unsigned, MaxBanks> Limits;
+    auto TakeCandidate = [&] {
+      if (!Problem) {
+        if (!Ctx)
+          Ctx.emplace(F, Live, Banks, Unspillable);
+        Problem.emplace(*Ctx, *B, nullptr, nullptr);
+        Baseline = Problem->evaluate(B->Operations);
+        assert(Baseline && "unspillable lifetimes not repaired");
+        Limits = getLimits(Banks, *Baseline);
+      }
+      std::optional<Score> New = Problem->evaluate(Candidate);
+      if (!isAcceptable(New, *Baseline, Limits))
+        return;
+      setOperations(*B, Candidate);
+      Baseline = New;
+    };
+    SmallPtrSet<const Operation *, 16> Paired;
+    // By offset, so that a run of loads falls into pairs from its start.
+    stable_sort(Loads, [](const auto &X, const auto &Y) {
+      return X.first.Offset < Y.first.Offset;
+    });
+    for (unsigned I = 0, E = Loads.size(); I != E; ++I) {
+      auto [Low, First] = Loads[I];
+      if (Paired.contains(First))
+        continue;
+      auto Next = std::find_if(
+          Loads.begin() + I + 1, Loads.end(), [&, &Low = Low](const auto &X) {
+            const PairableLoad &High = X.first;
+            return High.Base == Low.Base && High.Kind == Low.Kind &&
+                   High.Offset == Low.Offset + Low.Bytes &&
+                   !Paired.contains(X.second);
+          });
+      if (Next == Loads.end())
+        continue;
+      Operation *Second = Next->second;
+      Paired.insert(First);
+      Paired.insert(Second);
+      ArrayRef<Operation *> Operations = B->Operations;
+      unsigned Start = find(Operations, First) - Operations.begin();
+      unsigned End = find(Operations, Second) - Operations.begin();
+      if (Start > End)
+        std::swap(Start, End);
+      const Operation *Earlier = Operations[Start];
+      if (none_of(Operations.slice(Start + 1, End - Start - 1),
+                  [&](const Operation *Op) {
+                    return any_of(Op->Operands, [&](const Operand *O) {
+                      return O->get() && !O->get()->Type.isState() &&
+                             O->get()->getDefiningOperation() == Earlier;
+                    });
+                  }) ||
+          !hoistedOrder(Operations, Start, End, Candidate))
+        continue;
+      TakeCandidate();
+    }
+    LoadOf.clear();
+    for (auto &[Load, Op] : Loads)
+      LoadOf[Op] = Load;
+    // A load in front of others from its base keeps the register of the base
+    // from what it loads, which a loop may carry there.
+    Candidate.assign(B->Operations.begin(), B->Operations.end());
+    sortLoadRuns(Candidate, LoadOf);
+    if (!equal(Candidate, B->Operations))
+      TakeCandidate();
+  }
+}
