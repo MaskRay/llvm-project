@@ -1,0 +1,163 @@
+// RUN: lindwurm-opt --dump-flow %s | FileCheck %s
+// What register allocation looks ahead with: per value and position, four an
+// instruction, the distance to its next use and to the next edge that passes
+// it on, the weight of the use, the register units written on the way and the
+// registers its uses want.
+
+// CHECK-LABEL: func @main
+// CHECK: ^entry out: %15 %17 %1 %2 %3 %4 %5 %6 %7
+// A value that lives across the call sees what the call writes, in this block
+// before its next use, which is the edge that hands it to the exit in RBX.
+// CHECK: ^entry %2@22: use=10 transfer=10 weight=1 clobber=[[CALL:[0-9a-f]+]] affinity=[[CALL]] local=[[CALL]] hints=[RBX@10*1]
+// The call reads another operand in RDI, which its target has to leave.
+// CHECK: ^entry %13@20: use=1 transfer=never weight=1 clobber=[[RDI:[0-9a-f]+]] affinity=[[RDI]] local=[[RDI]] hints=[]
+// CHECK: ^entry %13@21: use=0 transfer=never weight=1 clobber=0 affinity=0 local=0 hints=[]
+// The operand read in RDI wants to be there.
+// CHECK: ^entry %14@19: use=2 transfer=never weight=1 clobber=0 affinity=0 local=0 hints=[RDI@2*1]
+// A result nothing reads.
+// CHECK: ^entry %16@23: use=never transfer=never weight=0 clobber=0 affinity=0 local=0 hints=[]
+// CHECK: ^entry exit %17: use=0 transfer=0 weight=1 clobber=0 affinity=0 local=0 hints=[RAX@0*1]
+
+// CHECK-LABEL: func @crc
+// The edge into the loop passes %4 on; the loop reads it right away and runs
+// 32 times as often. Its value ends up in RAX behind the loop, through a
+// chain of tied results that pass the wish back, and leaving the loop adds
+// 4 * 2^20 to the distance.
+// CHECK: ^entry exit %4: use=1 transfer=0 weight=32 clobber=0 affinity=0 local=0 hints=[RAX@4194400*1]
+// CHECK: ^loop %16@5: use=0 transfer=never weight=32 clobber=0 affinity=0 local=0 hints=[RAX@4194395*1]
+// CHECK: ^loop %19@7: use=10 transfer=never weight=32 clobber=0 affinity=0 local=0 hints=[RAX@4194393*1]
+
+// CHECK-LABEL: func @clobbers
+// A write of the register a later use wants takes the wish away.
+// CHECK: ^entry %2@2: use=6 transfer=6 weight=1 clobber=[[C:[0-9a-f]+]] affinity=[[C]] local=[[C]] hints=[]
+
+// CHECK-LABEL: func @tail_count
+// Of two paths the use on the hotter one gives the weight, not the nearer.
+// CHECK: ^entry exit %3: use=4 transfer=4 weight=0.625
+
+// CHECK-LABEL: func @gcd
+// What is written during the life of a block argument does not bind the
+// register of the value an edge passes to it, but it stays a preference.
+// CHECK: ^entry exit %2: use=1 transfer=0 weight=32 clobber=0 affinity={{[1-9a-f][0-9a-f]*}} local=0 hints=[]
+
+// CHECK-LABEL: func @memory_signed
+// The division writes RDX before it reads its operands.
+// CHECK: ^entry %1@0: use=1 transfer=never weight=1 clobber=[[RDX:[0-9a-f]+]] affinity=[[RDX]] local=[[RDX]] hints=[RAX@1*1]
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+@printer = constant ptr @puts
+@message = private unnamed_addr constant [6 x i8] c"relro\00"
+declare i32 @puts(ptr)
+declare i32 @main()
+declare i64 @crc(ptr, i64, ptr, i64)
+declare preserve_nonecc void @clobbers()
+declare dso_local i64 @tail_count(i64, i64)
+declare i32 @gcd(i32, i32)
+declare i64 @memory_signed(i64, i64, ptr)
+}
+g = import generic
+x = import x86
+func @main scheduled {
+  ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
+    %8:state = g.arbitrary_state
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.gr64 = x.MOV64rm [@printer@GOTPCREL] %8:state
+    %12:state, %13:x.gr64 = x.MOV64rm [(#1)] %0:state, %11:x.gr64
+    %14:x.gr64 = x.LEA64r [@message@RIPREL]
+    %15:state, %16:x.rax = x.CALL64r [0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %12:state, %13:x.gr64, %14:x.rdi, %9:state
+    %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %15, %17, %1, %2, %3, %4, %5, %6, %7
+  ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+}
+func @crc scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
+    %12:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %0, %12, %4
+  ^exit.0(%13:state):
+    x.RET64
+    > ^exit %13, %59, %5, %6, %7, %8, %9, %10, %11
+  ^loop(%14:state, %15:x.gr64, %16:x.gr64):
+    %17:x.gr64<sub_32bit>, %18:x.eflags = x.SHR32ri [24] %16:x.gr64<sub_32bit>
+    %19:x.gr64, %20:x.eflags = x.SHL64ri [8] %16:x.gr64
+    %21:state, %22:x.gr64<sub_8bit>, %23:x.eflags = x.XOR8rm [(#2,#3)] %14:state, %17:x.gr64<sub_8bit>, %1:x.gr64, %15:x.gr64
+    %24:x.gr64<sub_32bit> = x.MOVZX32rr8 %22:x.gr64<sub_8bit>
+    %25:state, %26:x.gr64, %27:x.eflags = x.XOR64rm [(#2,#3,8)] %14:state, %19:x.gr64, %3:x.gr64, %24:x.gr64
+    %28:x.gr64<sub_32bit>, %29:x.eflags = x.SHR32ri [24] %26:x.gr64<sub_32bit>
+    %30:x.gr64, %31:x.eflags = x.SHL64ri [8] %26:x.gr64
+    %32:state, %33:x.gr64<sub_8bit>, %34:x.eflags = x.XOR8rm [1(#2,#3)] %14:state, %28:x.gr64<sub_8bit>, %1:x.gr64, %15:x.gr64
+    %35:x.gr64<sub_32bit> = x.MOVZX32rr8 %33:x.gr64<sub_8bit>
+    %36:state, %37:x.gr64, %38:x.eflags = x.XOR64rm [(#2,#3,8)] %14:state, %30:x.gr64, %3:x.gr64, %35:x.gr64
+    %39:x.gr64<sub_32bit>, %40:x.eflags = x.SHR32ri [24] %37:x.gr64<sub_32bit>
+    %41:x.gr64, %42:x.eflags = x.SHL64ri [8] %37:x.gr64
+    %43:state, %44:x.gr64<sub_8bit>, %45:x.eflags = x.XOR8rm [2(#2,#3)] %14:state, %39:x.gr64<sub_8bit>, %1:x.gr64, %15:x.gr64
+    %46:x.gr64<sub_32bit> = x.MOVZX32rr8 %44:x.gr64<sub_8bit>
+    %47:state, %48:x.gr64, %49:x.eflags = x.XOR64rm [(#2,#3,8)] %14:state, %41:x.gr64, %3:x.gr64, %46:x.gr64
+    %50:x.gr64<sub_32bit>, %51:x.eflags = x.SHR32ri [24] %48:x.gr64<sub_32bit>
+    %52:x.gr64, %53:x.eflags = x.SHL64ri [8] %48:x.gr64
+    %54:state, %55:x.gr64<sub_8bit>, %56:x.eflags = x.XOR8rm [3(#2,#3)] %14:state, %50:x.gr64<sub_8bit>, %1:x.gr64, %15:x.gr64
+    %57:x.gr64<sub_32bit> = x.MOVZX32rr8 %55:x.gr64<sub_8bit>
+    %58:state, %59:x.gr64, %60:x.eflags = x.XOR64rm [(#2,#3,8)] %14:state, %52:x.gr64, %3:x.gr64, %57:x.gr64
+    %61:state = g.state_join %21:state, %25:state, %32:state, %36:state, %43:state, %47:state, %54:state, %58:state
+    %62:x.gr64 = x.LEA64r [4(#0)] %15:x.gr64
+    %63:x.eflags = x.CMP64rr %2:x.gr64, %62:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %63:x.eflags
+    > ^exit.0 %61
+    > ^loop_loop
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %61, %62, %59
+  ^exit(%64:state, %65:x.rax, %66:x.rsp, %67:x.rbx, %68:x.rbp, %69:x.r12, %70:x.r13, %71:x.r14, %72:x.r15):
+}
+func @clobbers scheduled {
+  ^entry(%0:state, %1:x.rsp, %2:x.rbp):
+    %3:state = x.INLINEASM ["", (), 0x180000f000000000000000000000000000000000000000000001ffe00000006000000000000003c] %0:state
+    x.RET64
+    > ^exit %3, %1, %2
+  ^exit(%4:state, %5:x.rsp, %6:x.rbp):
+}
+func @tail_count scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x30000000, 0x50000000)] %10:x.eflags
+    > ^base %0
+    > ^recurse %0
+  ^base(%11:state):
+    x.RET64
+    > ^exit %11, %2, %3, %4, %5, %6, %7, %8, %9
+  ^recurse(%12:state):
+    %13:x.gr64 = x.LEA64r [(#0,#1)] %2:x.gr64, %1:x.gr64
+    %14:x.gr64 = x.LEA64r [-1(#0)] %1:x.gr64
+    %15:state, %16:x.rax = x.TAILJMPd64 [@tail_count@RIPREL] %12:state, %14:x.rdi, %13:x.rsi
+    > ^exit %15, %16, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%17:state, %18:x.rax, %19:x.rsp, %20:x.rbx, %21:x.rbp, %22:x.r12, %23:x.r13, %24:x.r14, %25:x.r15):
+}
+func @gcd scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    x.JMP_1
+    > ^loop %0, %1, %2
+  ^exit.0(%10:state):
+    x.RET64
+    > ^exit %10, %12, %3, %4, %5, %6, %7, %8, %9
+  ^loop(%11:state, %12:x.gr64, %13:x.gr64):
+    %14:x.eflags = x.TEST32rr %13:x.gr64<sub_32bit>, %13:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %14:x.eflags
+    > ^exit.0 %11
+    > ^body %11
+  ^body(%15:state):
+    %16:x.rax<sub_32bit>, %17:x.rdx<sub_32bit> = x.CDQ %12:x.rax<sub_32bit>
+    %18:state, %19:x.rax<sub_32bit>, %20:x.rdx<sub_32bit>, %21:x.eflags = x.IDIV32r %15:state, %16:x.rax<sub_32bit>, %17:x.rdx<sub_32bit>, %13:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^loop %18, %13, %20
+  ^exit(%22:state, %23:x.rax, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
+}
+func @memory_signed scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:state, %12:x.rax, %13:x.rdx<early_clobber>, %14:x.eflags = x.IDIV64r_GUARDED %0:state, %1:x.rax, %2:x.gr64
+    %15:state = x.MOV64mr [(#2)] %11:state, %12:x.gr64, %3:x.gr64
+    x.RET64
+    > ^exit %15, %13, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+}

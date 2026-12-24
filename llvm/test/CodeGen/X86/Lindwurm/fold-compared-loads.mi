@@ -1,0 +1,138 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// After placement's CSE merged the comparisons of two blocks, a load whose
+// only reader is the remaining comparison becomes its memory operand. A
+// load read again, one in another block, and one the other operand depends
+// on through the state chain stay loads.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @merged_comparisons {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.eflags = x.CMP32rr %13:x.gr64<sub_32bit>, %15:x.gr64<sub_32bit>
+    %11:state = g.state_join %12:state, %14:state
+    %12:state, %13:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+    %14:state, %15:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %2:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %10:x.eflags
+    > ^same %11
+    > ^differ %11
+  ^differ(%16:state):
+    %18:x.eflags = x.CMP32rr %13:x.gr64<sub_32bit>, %15:x.gr64<sub_32bit>
+    %19:x.gr64<sub_8bit> = x.SETCCr [$x.greater_equal] %18:x.eflags
+    %20:x.gr64<sub_32bit> = x.MOVZX32rr8 %19:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %16, %20, %3, %4, %5, %6, %7, %8, %9
+  ^same(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [2]
+    x.RET64
+    > ^exit %21, %22, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%29:state, %30:x.rax, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
+}
+// ```output
+// func @merged_comparisons {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %2:x.gr64
+//     %12:state, %13:x.eflags = x.CMP32mr [(#2)] %0:state, %11:x.gr64<sub_32bit>, %1:x.gr64
+//     %14:state = g.state_join %12:state, %10:state
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %13:x.eflags
+//     > ^same %14
+//     > ^differ %14
+//   ^differ(%15:state):
+//     %16:x.gr64<sub_8bit> = x.SETCCr [$x.greater_equal] %13:x.eflags
+//     %17:x.gr64<sub_32bit> = x.MOVZX32rr8 %16:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %15, %17, %3, %4, %5, %6, %7, %8, %9
+//   ^same(%18:state):
+//     %19:x.gr64<sub_32bit> = x.MOV32ri [2]
+//     x.RET64
+//     > ^exit %18, %19, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%20:state, %21:x.rax, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
+// }
+// ```
+func @ordered_loads {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state, %11:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1)] %0:state, %1:x.gr64
+    %12:state, %13:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1)] %10:state, %2:x.gr64
+    %14:x.eflags = x.CMP8rr %11:x.gr64<sub_8bit>, %13:x.gr64<sub_8bit>
+    %15:x.gr64<sub_8bit> = x.SETCCr [$x.above] %14:x.eflags
+    %16:x.gr64<sub_32bit> = x.MOVZX32rr8 %15:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %12, %16, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%17:state, %18:x.rax, %19:x.rsp, %20:x.rbx, %21:x.rbp, %22:x.r12, %23:x.r13, %24:x.r14, %25:x.r15):
+}
+// ```output
+// func @ordered_loads {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1)] %0:state, %1:x.gr64
+//     %12:state, %13:x.eflags = x.CMP8rm [(#2)] %10:state, %11:x.gr64<sub_8bit>, %2:x.gr64
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.above] %13:x.eflags
+//     %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %12, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+// }
+// ```
+func @stored_too {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+    %12:state = x.MOV32mr [(#2)] %10:state, %11:x.gr64<sub_32bit>, %2:x.gr64
+    %13:x.eflags = x.CMP32ri [9] %11:x.gr64<sub_32bit>
+    %14:x.gr64<sub_8bit> = x.SETCCr [$x.less] %13:x.eflags
+    %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %12, %15, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+}
+// ```output
+// func @stored_too {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+//     %12:state = x.MOV32mr [(#2)] %10:state, %11:x.gr64<sub_32bit>, %2:x.gr64
+//     %13:x.eflags = x.CMP32ri [9] %11:x.gr64<sub_32bit>
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.less] %13:x.eflags
+//     %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %12, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+// }
+// ```
+func @loaded_in_predecessor {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+    %12:x.eflags = x.TEST32rr %2:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %12:x.eflags
+    > ^zero %10
+    > ^compare %10
+  ^compare(%13:state):
+    %14:x.eflags = x.CMP32ri [9] %11:x.gr64<sub_32bit>
+    %15:x.gr64<sub_8bit> = x.SETCCr [$x.less] %14:x.eflags
+    %16:x.gr64<sub_32bit> = x.MOVZX32rr8 %15:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %13, %16, %3, %4, %5, %6, %7, %8, %9
+  ^zero(%17:state):
+    %18:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %17, %18, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+}
+// ```output
+// func @loaded_in_predecessor {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+//     %12:x.eflags = x.TEST32rr %2:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %12:x.eflags
+//     > ^zero %10
+//     > ^compare %10
+//   ^compare(%13:state):
+//     %14:x.eflags = x.CMP32ri [9] %11:x.gr64<sub_32bit>
+//     %15:x.gr64<sub_8bit> = x.SETCCr [$x.less] %14:x.eflags
+//     %16:x.gr64<sub_32bit> = x.MOVZX32rr8 %15:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %13, %16, %3, %4, %5, %6, %7, %8, %9
+//   ^zero(%17:state):
+//     %18:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %17, %18, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+// }
+// ```

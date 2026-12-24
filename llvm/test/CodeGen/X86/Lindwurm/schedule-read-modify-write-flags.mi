@@ -1,0 +1,51 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// Where a call between them clobbers the flags of an instruction on memory,
+// the scheduler turns it back into load, operation and store and recomputes
+// the comparison from the preserved value, without repeating the memory side
+// effect.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// The call clobbers the flags between the update and the branch.
+func @decrement_then_call {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.eflags = x.ADD64mi32 [(#1), -1] %0:state, %1:x.gr64
+    %12:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+    x.JCC_1 [$x.equal] %11:x.eflags
+    > ^zero %12
+    > ^other %12
+  ^zero(%13:state):
+    %14:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %13, %14, %2, %3, %4, %5, %6, %7, %8
+  ^other(%15:state):
+    %16:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %15, %16, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%17:state, %18:x.rax, %19:x.rsp, %20:x.rbx, %21:x.rbp, %22:x.r12, %23:x.r13, %24:x.r14, %25:x.r15):
+}
+// ```output
+// func @decrement_then_call scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state, %11:x.gr64 = x.MOV64rm [(#1)] %0:state, %1:x.gr64
+//     %12:x.gr64, %13:x.eflags = x.ADD64ri32 [-1] %11:x.gr64
+//     %14:state = x.MOV64mr [(#2)] %10:state, %12:x.gr64, %1:x.gr64
+//     %15:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %14:state, %9:state
+//     %16:x.gr64, %17:x.eflags = x.ADD64ri32 [-1] %11:x.gr64
+//     x.JCC_1 [$x.equal] %17:x.eflags
+//     > ^zero %15
+//     > ^other %15
+//   ^zero(%18:state):
+//     %19:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %18, %19, %2, %3, %4, %5, %6, %7, %8
+//   ^other(%20:state):
+//     %21:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %20, %21, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%22:state, %23:x.rax, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
+// }
+// ```

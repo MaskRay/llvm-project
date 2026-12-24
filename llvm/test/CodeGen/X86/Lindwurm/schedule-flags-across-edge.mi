@@ -1,0 +1,199 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// Flags stay live into the block whose only predecessor defines them where
+// nothing writes flags in between; otherwise the scheduler recomputes them
+// at the use: after a subtraction in the reading block, after another
+// comparison in the defining block, in a block with two predecessors and
+// in one two edges away.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @exit_reads_branch_flags {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %10:x.eflags
+    > ^same %0
+    > ^differ %0
+  ^differ(%11:state):
+    %12:x.gr64<sub_8bit> = x.SETCCr [$x.above] %10:x.eflags
+    %13:x.gr64<sub_32bit> = x.MOVZX32rr8 %12:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %11, %13, %3, %4, %5, %6, %7, %8, %9
+  ^same(%14:state):
+    %15:x.gr64<sub_32bit> = x.MOV32ri [2]
+    x.RET64
+    > ^exit %14, %15, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+}
+// ```output
+// func @exit_reads_branch_flags scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %10:x.eflags
+//     > ^same %0
+//     > ^differ %0
+//   ^differ(%11:state):
+//     %12:x.gr64<sub_8bit> = x.SETCCr [$x.above] %10:x.eflags
+//     %13:x.gr64<sub_32bit> = x.MOVZX32rr8 %12:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %11, %13, %3, %4, %5, %6, %7, %8, %9
+//   ^same(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [2]
+//     x.RET64
+//     > ^exit %14, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+// }
+// ```
+func @subtraction_before_read {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %11:x.eflags
+    > ^same %0
+    > ^differ %0
+  ^differ(%12:state):
+    %13:x.gr64<sub_32bit> = x.CMOV32rr [$x.below] %11:x.eflags, %3:x.gr64<sub_32bit>, %14:x.gr64<sub_32bit>
+    %14:x.gr64<sub_32bit>, %15:x.eflags = x.SUB32rr %3:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+    x.RET64
+    > ^exit %12, %13, %4, %5, %6, %7, %8, %9, %10
+  ^same(%16:state):
+    %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %16, %17, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+}
+// ```output
+// func @subtraction_before_read scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %11:x.eflags
+//     > ^same %0
+//     > ^differ %0
+//   ^differ(%12:state):
+//     %13:x.gr64<sub_32bit>, %14:x.eflags = x.SUB32rr %3:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     %15:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     %16:x.gr64<sub_32bit> = x.CMOV32rr [$x.below] %15:x.eflags, %3:x.gr64<sub_32bit>, %13:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %12, %16, %4, %5, %6, %7, %8, %9, %10
+//   ^same(%17:state):
+//     %18:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %17, %18, %4, %5, %6, %7, %8, %9, %10
+//   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+// }
+// ```
+func @branch_on_other_flags {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    %12:x.eflags = x.CMP32ri [7] %3:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %12:x.eflags
+    > ^same %0
+    > ^differ %0
+  ^differ(%13:state):
+    %14:x.gr64<sub_8bit> = x.SETCCr [$x.above] %11:x.eflags
+    %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %13, %15, %4, %5, %6, %7, %8, %9, %10
+  ^same(%16:state):
+    %17:x.gr64<sub_32bit> = x.MOV32ri [2]
+    x.RET64
+    > ^exit %16, %17, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+}
+// ```output
+// func @branch_on_other_flags scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.eflags = x.CMP32ri [7] %3:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %11:x.eflags
+//     > ^same %0
+//     > ^differ %0
+//   ^differ(%12:state):
+//     %13:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.above] %13:x.eflags
+//     %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %12, %15, %4, %5, %6, %7, %8, %9, %10
+//   ^same(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [2]
+//     x.RET64
+//     > ^exit %16, %17, %4, %5, %6, %7, %8, %9, %10
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```
+func @two_predecessors {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %10:x.eflags
+    > ^join %0
+    > ^side %0
+  ^side(%11:state):
+    x.JMP_1
+    > ^join %11
+  ^join(%12:state):
+    %13:x.gr64<sub_8bit> = x.SETCCr [$x.above] %10:x.eflags
+    %14:x.gr64<sub_32bit> = x.MOVZX32rr8 %13:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %12, %14, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%15:state, %16:x.rax, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
+}
+// ```output
+// func @two_predecessors scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %10:x.eflags
+//     > ^join %0
+//     > ^side %0
+//   ^side(%11:state):
+//     x.JMP_1
+//     > ^join %11
+//   ^join(%12:state):
+//     %13:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.above] %13:x.eflags
+//     %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %12, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+// }
+// ```
+func @two_edges_away {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %10:x.eflags
+    > ^same %0
+    > ^middle %0
+  ^middle(%11:state):
+    x.JMP_1
+    > ^differ %11
+  ^differ(%12:state):
+    %13:x.gr64<sub_8bit> = x.SETCCr [$x.above] %10:x.eflags
+    %14:x.gr64<sub_32bit> = x.MOVZX32rr8 %13:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %12, %14, %3, %4, %5, %6, %7, %8, %9
+  ^same(%15:state):
+    %16:x.gr64<sub_32bit> = x.MOV32ri [2]
+    x.RET64
+    > ^exit %15, %16, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%17:state, %18:x.rax, %19:x.rsp, %20:x.rbx, %21:x.rbp, %22:x.r12, %23:x.r13, %24:x.r14, %25:x.r15):
+}
+// ```output
+// func @two_edges_away scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %10:x.eflags
+//     > ^same %0
+//     > ^middle %0
+//   ^middle(%11:state):
+//     x.JMP_1
+//     > ^differ %11
+//   ^differ(%12:state):
+//     %13:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.above] %13:x.eflags
+//     %15:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %12, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^same(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [2]
+//     x.RET64
+//     > ^exit %16, %17, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```

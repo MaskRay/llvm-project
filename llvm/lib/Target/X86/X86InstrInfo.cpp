@@ -17,6 +17,7 @@
 #include "X86MachineFunctionInfo.h"
 #include "X86Subtarget.h"
 #include "X86TargetMachine.h"
+#include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/Sequence.h"
 #include "llvm/CodeGen/LiveIntervals.h"
@@ -3918,6 +3919,27 @@ bool X86InstrInfo::analyzeBranchImpl(
   }
 
   return false;
+}
+
+// With -x86-lindwurm, there often are no copies between the test in front of a
+// loop and the loop. Do not share that test with the one at the end of the
+// loop, which would put a jump into the loop.
+void X86InstrInfo::getTailMergeBlockGroups(
+    const MachineFunction &MF,
+    DenseMap<const MachineBasicBlock *, unsigned> &Groups) const {
+  if (!Subtarget.getCLOpts().lindwurm)
+    return;
+  // In post-order, only an edge that closes a cycle leads to a block that is
+  // not behind its source.
+  DenseMap<const MachineBasicBlock *, unsigned> Order;
+  for (const MachineBasicBlock *MBB : post_order(&MF)) {
+    for (const MachineBasicBlock *Succ : MBB->successors())
+      if (MBB->succ_size() > 1 && !Order.contains(Succ)) {
+        Groups[MBB] = Succ->getNumber() + 1;
+        break;
+      }
+    Order.try_emplace(MBB, Order.size());
+  }
 }
 
 bool X86InstrInfo::analyzeBranch(MachineBasicBlock &MBB,

@@ -1,0 +1,264 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// test/x86/regalloc/equal_arguments.ll before placement. In @equal the
+// second of the two equal arguments of ^head and of ^latch goes, and the
+// subtraction reads one value twice. In @after_cse the two LEAs become
+// one in the entry, which every edge then passes to the argument of
+// ^join: the store reads the LEA itself. In @arbitrary the edge from ^skip
+// has a value for only one of two arguments that otherwise receive the same,
+// so they become one; in @differ an edge passes them two values.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+data {
+declare i64 @next(i64)
+declare void @effect()
+declare i64 @equal(i64, i64)
+declare void @after_cse(ptr, i1, i32)
+}
+g = import generic
+x = import x86
+func @equal {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^head %0, %1, %1, %11
+  ^exit.0(%12:state):
+    %13:x.gr64, %14:x.eflags = x.XOR64rr %15:x.gr64, %17:x.gr64
+    %15:x.gr64, %16:x.eflags = x.SUB64rr %20:x.gr64, %21:x.gr64
+    %17:x.gr64, %18:x.eflags = x.SUB64rr %20:x.gr64, %23:x.gr64
+    x.RET64
+    > ^exit %12, %13, %3, %4, %5, %6, %7, %8, %9
+  ^latch(%19:state, %20:x.gr64, %21:x.gr64):
+    %22:x.eflags = x.CMP64rr %23:x.gr64, %2:x.gr64
+    %23:x.gr64 = x.LEA64r [1(#0)] %27:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %22:x.eflags
+    > ^latch_head
+    > ^exit.0 %19
+  ^latch_head:
+    x.JMP_1
+    > ^head %19, %20, %21, %23
+  ^head(%24:state, %25:x.gr64, %26:x.gr64, %27:x.gr64):
+    %28:x.eflags = x.TEST8ri [1] %27:x.gr64<sub_8bit>
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %28:x.eflags
+    > ^then %24
+    > ^head_latch
+  ^head_latch:
+    x.JMP_1
+    > ^latch %24, %25, %26
+  ^then(%29:state):
+    %30:state, %31:x.rax = x.CALL64pcrel32 [@next@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %29:state, %27:x.rdi, %10:state
+    x.JMP_1
+    > ^latch %30, %31, %31
+  ^exit(%32:state, %33:x.rax, %34:x.rsp, %35:x.rbx, %36:x.rbp, %37:x.r12, %38:x.r13, %39:x.r14, %40:x.r15):
+}
+// ```output
+// func @equal {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %11:state = g.frame_setup %0:state
+//     x.JMP_1
+//     > ^head %0, %1, %10
+//   ^exit.0(%12:state):
+//     %13:x.gr64, %14:x.eflags = x.SUB64rr %20:x.gr64, %20:x.gr64
+//     %15:x.gr64, %16:x.eflags = x.SUB64rr %20:x.gr64, %21:x.gr64
+//     %17:x.gr64, %18:x.eflags = x.XOR64rr %13:x.gr64, %15:x.gr64
+//     x.RET64
+//     > ^exit %12, %17, %3, %4, %5, %6, %7, %8, %9
+//   ^latch(%19:state, %20:x.gr64):
+//     %21:x.gr64 = x.LEA64r [1(#0)] %25:x.gr64
+//     %22:x.eflags = x.CMP64rr %21:x.gr64, %2:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %22:x.eflags
+//     > ^latch_head
+//     > ^exit.0 %19
+//   ^latch_head:
+//     x.JMP_1
+//     > ^head %19, %20, %21
+//   ^head(%23:state, %24:x.gr64, %25:x.gr64):
+//     %26:x.eflags = x.TEST8ri [1] %25:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %26:x.eflags
+//     > ^then %23
+//     > ^head_latch
+//   ^head_latch:
+//     x.JMP_1
+//     > ^latch %23, %24
+//   ^then(%27:state):
+//     %28:state, %29:x.rax = x.CALL64pcrel32 [@next@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %27:state, %25:x.rdi, %11:state
+//     x.JMP_1
+//     > ^latch %28, %29
+//   ^exit(%30:state, %31:x.rax, %32:x.rsp, %33:x.rbx, %34:x.rbp, %35:x.r12, %36:x.r13, %37:x.r14, %38:x.r15):
+// }
+// ```
+func @after_cse {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:state = g.frame_setup %0:state
+    %12:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %12:x.eflags
+    > ^left %0
+    > ^right %0
+  ^join(%13:state, %14:x.gr64):
+    %15:state = x.MOV32mr [(#2)] %16:state, %3:x.gr64<sub_32bit>, %14:x.gr64
+    %16:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %13:state, %11:state
+    x.RET64
+    > ^exit %15, %4, %5, %6, %7, %8, %9, %10
+  ^left(%17:state):
+    %18:x.gr64 = x.LEA64r [64036(#0)] %1:x.gr64
+    %19:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %11:state
+    x.JMP_1
+    > ^join %19, %18
+  ^right(%20:state):
+    %21:x.gr64 = x.LEA64r [64036(#0)] %1:x.gr64
+    x.JMP_1
+    > ^join %20, %21
+  ^exit(%22:state, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
+}
+// ```output
+// func @after_cse {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
+//     %12:state = g.frame_setup %0:state
+//     x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %11:x.eflags
+//     > ^left %0
+//     > ^right %0
+//   ^join(%13:state):
+//     %14:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %13:state, %12:state
+//     %15:x.gr64 = x.LEA64r [64036(#0)] %1:x.gr64
+//     %16:state = x.MOV32mr [(#2)] %14:state, %3:x.gr64<sub_32bit>, %15:x.gr64
+//     x.RET64
+//     > ^exit %16, %4, %5, %6, %7, %8, %9, %10
+//   ^left(%17:state):
+//     %18:state = x.CALL64pcrel32 [@effect@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %17:state, %12:state
+//     x.JMP_1
+//     > ^join %18
+//   ^right(%19:state):
+//     x.JMP_1
+//     > ^join %19
+//   ^exit(%20:state, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+// }
+// ```
+func @arbitrary {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+    %5:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %5:x.eflags
+    > ^skip %0
+    > ^compute %0
+  ^skip(%6:state):
+    %7:x.gr64 = g.arbitrary [x.gr64]
+    x.JMP_1
+    > ^join %6, %7, %3
+  ^compute(%8:state):
+    %9:x.gr64, %10:x.eflags = x.IMUL64rr %2:x.gr64, %3:x.gr64
+    x.JMP_1
+    > ^join %8, %9, %9
+  ^join(%11:state, %12:x.gr64, %13:x.gr64):
+    %14:x.gr64, %15:x.eflags = x.ADD64rr %12:x.gr64, %13:x.gr64
+    x.RET64
+    > ^exit %11, %14, %4
+  ^exit(%16:state, %17:x.rax, %18:x.rsp):
+}
+// ```output
+// func @arbitrary {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+//     %5:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %5:x.eflags
+//     > ^skip %0
+//     > ^compute %0
+//   ^skip(%6:state):
+//     x.JMP_1
+//     > ^join %6, %3
+//   ^compute(%7:state):
+//     %8:x.gr64, %9:x.eflags = x.IMUL64rr %2:x.gr64, %3:x.gr64
+//     x.JMP_1
+//     > ^join %7, %8
+//   ^join(%10:state, %11:x.gr64):
+//     %12:x.gr64, %13:x.eflags = x.ADD64rr %11:x.gr64, %11:x.gr64
+//     x.RET64
+//     > ^exit %10, %12, %4
+//   ^exit(%14:state, %15:x.rax, %16:x.rsp):
+// }
+// ```
+func @differ {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+    %5:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %5:x.eflags
+    > ^skip %0
+    > ^compute %0
+  ^skip(%6:state):
+    %7:x.gr64 = g.arbitrary [x.gr64]
+    x.JMP_1
+    > ^join %6, %7, %3
+  ^compute(%8:state):
+    %9:x.gr64, %10:x.eflags = x.IMUL64rr %2:x.gr64, %3:x.gr64
+    x.JMP_1
+    > ^join %8, %9, %2
+  ^join(%11:state, %12:x.gr64, %13:x.gr64):
+    %14:x.gr64, %15:x.eflags = x.ADD64rr %12:x.gr64, %13:x.gr64
+    x.RET64
+    > ^exit %11, %14, %4
+  ^exit(%16:state, %17:x.rax, %18:x.rsp):
+}
+// ```output
+// func @differ {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
+//     %5:x.eflags = x.TEST8ri [1] %1:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %5:x.eflags
+//     > ^skip %0
+//     > ^compute %0
+//   ^skip(%6:state):
+//     %7:x.gr64 = g.arbitrary [x.gr64]
+//     x.JMP_1
+//     > ^join %6, %7, %3
+//   ^compute(%8:state):
+//     %9:x.gr64, %10:x.eflags = x.IMUL64rr %2:x.gr64, %3:x.gr64
+//     x.JMP_1
+//     > ^join %8, %9, %2
+//   ^join(%11:state, %12:x.gr64, %13:x.gr64):
+//     %14:x.gr64, %15:x.eflags = x.ADD64rr %12:x.gr64, %13:x.gr64
+//     x.RET64
+//     > ^exit %11, %14, %4
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp):
+// }
+// ```
+// ^latch passes the argument of ^head on through a 32-bit move, which leaves
+// its low 32 bits as they are: it is the loaded value all along. The load
+// clears the upper half itself, so the move goes too.
+func @moved {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %17:state, %4:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+    x.JMP_1
+    > ^head %0, %4, %2
+  ^head(%5:state, %6:x.gr64<sub_32bit>, %7:x.gr64):
+    %8:x.gr64<sub_32bit> = x.MOV32rr %6:x.gr64<sub_32bit>
+    %9:x.gr64, %10:x.eflags = x.ADD64rr %7:x.gr64, %8:x.gr64
+    %11:x.eflags = x.CMP64rr %9:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %11:x.eflags
+    > ^latch %5
+    > ^out %5
+  ^latch(%12:state):
+    x.JMP_1
+    > ^head %12, %8, %9
+  ^out(%13:state):
+    x.RET64
+    > ^exit %13, %9, %3
+  ^exit(%14:state, %15:x.rax, %16:x.rsp):
+}
+// ```output
+// func @moved {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:state, %5:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+//     x.JMP_1
+//     > ^head %0, %2
+//   ^head(%6:state, %7:x.gr64):
+//     %8:x.gr64, %9:x.eflags = x.ADD64rr %7:x.gr64, %5:x.gr64
+//     %10:x.eflags = x.CMP64rr %8:x.gr64, %1:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %10:x.eflags
+//     > ^latch %6
+//     > ^out %6
+//   ^latch(%11:state):
+//     x.JMP_1
+//     > ^head %11, %8
+//   ^out(%12:state):
+//     x.RET64
+//     > ^exit %12, %8, %3
+//   ^exit(%13:state, %14:x.rax, %15:x.rsp):
+// }
+// ```

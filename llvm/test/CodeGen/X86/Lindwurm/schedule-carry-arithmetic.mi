@@ -1,0 +1,35 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// A comparison whose flags feed both a CMOV and an ADC: scheduling keeps every
+// flag-writing instruction (the SHR) away from between the CMP and its last
+// reader, so the one CMP serves both.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// The comparison's flags also feed a select.
+func @shared_flags {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.gr64, %12:x.eflags = x.ADC64ri32 [0] %14:x.eflags, %2:x.gr64
+    %13:state = x.MOV64mr [(#2)] %0:state, %15:x.gr64, %3:x.gr64
+    %14:x.eflags = x.CMP64ri32 [2] %1:x.gr64
+    %15:x.gr64 = x.CMOV64rr [$x.below] %14:x.eflags, %16:x.gr64, %18:x.gr64
+    %16:x.gr64, %17:x.eflags = x.SHR64ri [1] %1:x.gr64
+    %18:x.gr64<sub_32bit> = x.MOV32ri [128]
+    x.RET64
+    > ^exit %13, %11, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+}
+// ```output
+// func @shared_flags scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.gr64, %12:x.eflags = x.SHR64ri [1] %1:x.gr64
+//     %13:x.eflags = x.CMP64ri32 [2] %1:x.gr64
+//     %14:x.gr64<sub_32bit> = x.MOV32ri [128]
+//     %15:x.gr64 = x.CMOV64rr [$x.below] %13:x.eflags, %11:x.gr64, %14:x.gr64
+//     %16:state = x.MOV64mr [(#2)] %0:state, %15:x.gr64, %3:x.gr64
+//     %17:x.gr64, %18:x.eflags = x.ADC64ri32 [0] %13:x.eflags, %2:x.gr64
+//     x.RET64
+//     > ^exit %16, %17, %4, %5, %6, %7, %8, %9, %10
+//   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+// }
+// ```

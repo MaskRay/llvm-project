@@ -1,0 +1,51 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// The scheduler reads the old value of a loop-carried block argument before
+// it computes the next one: the exit test reads the next counter, so it
+// cannot sink into the back edge, but the counter increments in place after
+// the last read of the old one.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @_zext_loop {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %0, %10, %10
+  ^exit.0(%11:state):
+    x.RET64
+    > ^exit %11, %16, %3, %4, %5, %6, %7, %8, %9
+  ^loop(%12:state, %13:x.gr64, %14:x.gr64):
+    %15:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %17:x.gr64<sub_32bit>
+    %16:x.gr64 = x.LEA64r [(#0,#1)] %14:x.gr64, %13:x.gr64
+    %17:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %13:x.gr64
+    x.JCC_1 [$x.equal] %15:x.eflags
+    > ^exit.0 %12
+    > ^loop_loop
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %12, %17, %16
+  ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+}
+// ```output
+// func @_zext_loop scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^loop %0, %10, %10
+//   ^exit.0(%11:state):
+//     x.RET64
+//     > ^exit %11, %15, %3, %4, %5, %6, %7, %8, %9
+//   ^loop(%12:state, %13:x.gr64, %14:x.gr64):
+//     %15:x.gr64 = x.LEA64r [(#0,#1)] %14:x.gr64, %13:x.gr64
+//     %16:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %13:x.gr64
+//     %17:x.eflags = x.CMP32rr %1:x.gr64<sub_32bit>, %16:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %17:x.eflags
+//     > ^exit.0 %12
+//     > ^loop_loop
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %12, %16, %15
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```

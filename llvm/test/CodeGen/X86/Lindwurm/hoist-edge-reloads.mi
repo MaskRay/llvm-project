@@ -1,0 +1,128 @@
+// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+// The one reload on a back edge goes in front of the branch, and the block of
+// the edge is left empty. Two reloads stay: the way out of a loop that runs
+// twice would pay for both.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @one_reload scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %v0:x.rsi, %v1:x.rdx):
+    %fs:state = g.frame_setup %s:state
+    %q0:state = x.MOV64mr [stack.0] %s:state, %v0:x.gr64, %fs:state
+    %i:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %q0, %i, %v0, %v1
+  ^loop(%ls:state, %l:x.gr64[x.rax], %x:x.gr64[x.rsi], %y:x.gr64[x.rdx]):
+    %m:x.gr64[x.rsi], %f0:x.eflags = x.IMUL64rr %x:x.gr64, %y:x.gr64
+    %t:state = x.MOV64mr [(#2)] %ls:state, %m:x.gr64, %l:x.gr64
+    %n:x.gr64[x.rax], %f1:x.eflags = x.ADD64ri32 [8] %l:x.gr64
+    %f:x.eflags = x.CMP64ri32 [1000] %n:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
+    > ^again
+    > ^done
+  ^again:
+    %r0s:state, %r0:x.gr64[x.rsi] = x.MOV64rm [stack.0] %fs:state
+    x.JMP_1
+    > ^loop %t, %n, %r0, %y
+  ^done:
+    x.RET64
+    > ^exit %t
+  ^exit(%es:state):
+  frame {
+    stack.0: size=8, align=8, does_not_escape=true, model=direct
+    stack.1: size=8, align=8, does_not_escape=true, model=direct
+  }
+}
+// ```output
+// func @one_reload scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %v0:x.rsi, %v1:x.rdx):
+//     %fs:state = g.frame_setup %s:state
+//     %q0:state = x.MOV64mr [stack.0] %s:state, %v0:x.gr64, %fs:state
+//     %i:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %q0, %i, %v0, %v1
+//   ^loop(%ls:state, %l:x.gr64[x.rax], %x:x.gr64[x.rsi], %y:x.gr64[x.rdx]):
+//     %m:x.gr64[x.rsi], %f0:x.eflags = x.IMUL64rr %x:x.gr64, %y:x.gr64
+//     %t:state = x.MOV64mr [(#2)] %ls:state, %m:x.gr64, %l:x.gr64
+//     %n:x.gr64[x.rax], %f1:x.eflags = x.ADD64ri32 [8] %l:x.gr64
+//     %r0s:state, %r0:x.gr64[x.rsi] = x.MOV64rm [stack.0] %fs:state
+//     %f:x.eflags = x.CMP64ri32 [1000] %n:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
+//     > ^again
+//     > ^done
+//   ^again:
+//     x.JMP_1
+//     > ^loop %t, %n, %r0, %y
+//   ^done:
+//     x.RET64
+//     > ^exit %t
+//   ^exit(%es:state):
+//   frame {
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @two_reloads scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %v0:x.rsi, %v1:x.rdx):
+    %fs:state = g.frame_setup %s:state
+    %q0:state = x.MOV64mr [stack.0] %s:state, %v0:x.gr64, %fs:state
+    %q1:state = x.MOV64mr [stack.1] %s:state, %v1:x.gr64, %fs:state
+    %i:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %q0, %i, %v0, %v1
+  ^loop(%ls:state, %l:x.gr64[x.rax], %x:x.gr64[x.rsi], %y:x.gr64[x.rdx]):
+    %m:x.gr64[x.rsi], %f0:x.eflags = x.IMUL64rr %x:x.gr64, %y:x.gr64
+    %t:state = x.MOV64mr [(#2)] %ls:state, %m:x.gr64, %l:x.gr64
+    %n:x.gr64[x.rax], %f1:x.eflags = x.ADD64ri32 [8] %l:x.gr64
+    %f:x.eflags = x.CMP64ri32 [1000] %n:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
+    > ^again
+    > ^done
+  ^again:
+    %r0s:state, %r0:x.gr64[x.rsi] = x.MOV64rm [stack.0] %fs:state
+    %r1s:state, %r1:x.gr64[x.rdx] = x.MOV64rm [stack.1] %fs:state
+    x.JMP_1
+    > ^loop %t, %n, %r0, %r1
+  ^done:
+    x.RET64
+    > ^exit %t
+  ^exit(%es:state):
+  frame {
+    stack.0: size=8, align=8, does_not_escape=true, model=direct
+    stack.1: size=8, align=8, does_not_escape=true, model=direct
+  }
+}
+// ```output
+// func @two_reloads scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %v0:x.rsi, %v1:x.rdx):
+//     %fs:state = g.frame_setup %s:state
+//     %q0:state = x.MOV64mr [stack.0] %s:state, %v0:x.gr64, %fs:state
+//     %q1:state = x.MOV64mr [stack.1] %s:state, %v1:x.gr64, %fs:state
+//     %i:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %q0, %i, %v0, %v1
+//   ^loop(%ls:state, %l:x.gr64[x.rax], %x:x.gr64[x.rsi], %y:x.gr64[x.rdx]):
+//     %m:x.gr64[x.rsi], %f0:x.eflags = x.IMUL64rr %x:x.gr64, %y:x.gr64
+//     %t:state = x.MOV64mr [(#2)] %ls:state, %m:x.gr64, %l:x.gr64
+//     %n:x.gr64[x.rax], %f1:x.eflags = x.ADD64ri32 [8] %l:x.gr64
+//     %f:x.eflags = x.CMP64ri32 [1000] %n:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
+//     > ^again
+//     > ^done
+//   ^again:
+//     %r0s:state, %r0:x.gr64[x.rsi] = x.MOV64rm [stack.0] %fs:state
+//     %r1s:state, %r1:x.gr64[x.rdx] = x.MOV64rm [stack.1] %fs:state
+//     x.JMP_1
+//     > ^loop %t, %n, %r0, %r1
+//   ^done:
+//     x.RET64
+//     > ^exit %t
+//   ^exit(%es:state):
+//   frame {
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```

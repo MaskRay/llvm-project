@@ -170,6 +170,11 @@ public:
 
 FunctionPass *createX86FixupSetCCLegacyPass();
 
+/// Return a pass that allocates registers on the SSA graph, in front of the
+/// passes that leave SSA form.
+FunctionPass *createX86LindwurmAllocationLegacyPass();
+extern char &X86LindwurmAllocationLegacyID;
+
 /// Return a pass that avoids creating store forward block issues in the
 /// hardware.
 class X86AvoidStoreForwardingBlocksPass
@@ -560,6 +565,7 @@ void initializeX86FastPreTileConfigLegacyPass(PassRegistry &);
 void initializeX86FastTileConfigLegacyPass(PassRegistry &);
 void initializeX86FenceNonTemporalStoresLegacyPass(PassRegistry &);
 void initializeX86FixupSetCCLegacyPass(PassRegistry &);
+void initializeX86LindwurmAllocationLegacyPass(PassRegistry &);
 void initializeX86FlagsCopyLoweringLegacyPass(PassRegistry &);
 void initializeX86IndirectBranchTrackingLegacyPass(PassRegistry &);
 void initializeX86LoadValueInjectionLoadHardeningLegacyPass(PassRegistry &);

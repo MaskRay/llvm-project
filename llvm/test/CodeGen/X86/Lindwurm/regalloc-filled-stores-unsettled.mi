@@ -1,0 +1,154 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// Looking for stores into slots that hold the value already, the numbers of two
+// joins alternate from walk to walk. This has to end.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @unsettled scheduled {
+  attributes "target-cpu"="znver4" "tune-cpu"="znver4" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:state = g.frame_setup %0:state
+    %4:state = g.arbitrary_state
+    %5:x.gr64<sub_32bit>, %6:x.eflags = x.MOV32r0
+    %7:x.gr64, %8:x.eflags = x.SHR64ri [32] %1:x.gr64
+    %9:state, %10:x.vr128x = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state
+    %11:x.vr128x = x.AVX512_FsFLD0SD
+    x.JMP_1
+    > ^b9 %0, %11
+  ^b1(%12:state, %13:x.vr128x):
+    %14:x.eflags = x.CMP64ri32 [1] %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x74b4b4b5, 0x0b4b4b4b)] %14:x.eflags
+    > ^b2 %12
+    > ^b1.0 %12
+  ^b1.0(%15:state):
+    %16:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x2aaaaaae, 0x55555552)] %16:x.eflags
+    > ^b1.0_b5
+    > ^b1.1 %15
+  ^b1.0_b5:
+    x.JMP_1
+    > ^b5 %15, %28
+  ^b1.1(%17:state):
+    %18:x.eflags = x.CMP64ri32 [2] %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000008, 0x3ffffff8)] %18:x.eflags
+    > ^b4 %17
+    > ^b9.loopexit %17
+  ^b2(%19:state):
+    %20:state, %21:x.xmm0 = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %19:state, %5:x.gr64, %11:x.xmm0, %3:state
+    %22:x.vr128x = x.VADDSDZrr %13:x.vr128x, %28:x.vr128x
+    x.JMP_1
+    > ^b1 %20, %22
+  ^b4(%23:state):
+    %24:x.vr128x = x.VMULSDZrr %28:x.vr128x, %11:x.vr128x
+    %25:state, %26:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %23:state, %5:x.gr64, %5:x.rdi, %3:state
+    x.JMP_1
+    > ^b5 %25, %24
+  ^b5(%27:state, %28:x.vr128x):
+    %29:x.eflags = x.TEST64rr %7:x.gr64, %7:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x50000000, 0x30000000)] %29:x.eflags
+    > ^bb.8 %27
+    > ^bb.7 %27
+  ^bb.7(%30:state):
+    x.JMP_1
+    > ^b5.split %30
+  ^bb.8(%31:state):
+    x.JMP_1
+    > ^b5.split %31
+  ^b5.split(%32:state):
+    %33:state, %34:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %32:state, %5:x.gr64, %5:x.rdi, %3:state
+    x.JMP_1
+    > ^b1 %33, %11
+  ^b9.loopexit(%35:state):
+    x.JMP_1
+    > ^b9 %35, %10
+  ^b9(%36:state, %37:x.vr128x):
+    %38:state, %39:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %36:state, %5:x.gr64, %5:x.rdi, %3:state
+    x.JMP_1
+    > ^b5 %38, %37
+  ^exit(%40:state, %41:x.rsp):
+}
+// ```output
+// func @unsettled scheduled registers_assigned {
+//   attributes "target-cpu"="znver4" "tune-cpu"="znver4" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp<sub_32bit>):
+//     %3:state = g.frame_setup %0:state
+//     %4:state = g.arbitrary_state
+//     %5:x.gr64<sub_32bit>[x.rbx], %6:x.eflags = x.MOV32r0
+//     %7:x.gr64[x.r14] = x.MOV64rr %1:x.gr64
+//     %8:x.gr64[x.r14], %9:x.eflags = x.SHR64ri [32] %7:x.gr64
+//     %10:x.vr128x[x.xmm1] = x.AVX512_FsFLD0SD
+//     %11:state = x.VMOVSDmr [stack] %3:state, %10:x.vr128x
+//     %12:x.gr64[x.r15] = x.MOV64rr %1:x.gr64
+//     x.JMP_1
+//     > ^b9 %0, %12, %8
+//   ^b1(%13:state, %14:x.vr128x[x.xmm0], %15:x.vr128x[x.xmm1]):
+//     %16:x.eflags = x.CMP64ri32 [1] %54:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x74b4b4b5, 0x0b4b4b4b)] %16:x.eflags
+//     > ^b2 %13
+//     > ^b1.0 %13
+//   ^b1.0(%17:state):
+//     %18:x.eflags = x.TEST64rr %54:x.gr64, %54:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x2aaaaaae, 0x55555552)] %18:x.eflags
+//     > ^b1.0_b5
+//     > ^b1.1 %17
+//   ^b1.0_b5:
+//     x.JMP_1
+//     > ^b5 %17
+//   ^b1.1(%19:state):
+//     %20:x.eflags = x.CMP64ri32 [2] %54:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x40000008, 0x3ffffff8)] %20:x.eflags
+//     > ^b4 %19
+//     > ^b9.loopexit %19
+//   ^b2(%21:state):
+//     %22:state = x.VMOVSDmr [stack.0] %3:state, %14:x.vr128x
+//     %23:x.vr128x[x.xmm0] = x.AVX512_FsFLD0SD
+//     %24:state, %25:x.xmm0 = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %21:state, %5:x.gr64, %23:x.xmm0, %3:state
+//     %26:state, %27:x.vr128x[x.xmm0] = x.VMOVSDrm_alt [stack.0] %3:state
+//     %28:state, %29:x.vr128x[x.xmm1] = x.VMOVSDrm_alt [stack] %3:state
+//     %30:x.vr128x[x.xmm0] = x.VADDSDZrr %27:x.vr128x, %29:x.vr128x
+//     x.JMP_1
+//     > ^b1 %24, %30, %29
+//   ^b4(%31:state):
+//     %32:x.vr128x[x.xmm0] = x.AVX512_FsFLD0SD
+//     %33:x.vr128x[x.xmm1] = x.VMULSDZrr %15:x.vr128x, %32:x.vr128x
+//     %34:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %35:state = x.VMOVSDmr [stack] %3:state, %33:x.vr128x
+//     %36:state, %37:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %31:state, %5:x.gr64, %34:x.rdi, %3:state
+//     x.JMP_1
+//     > ^b5 %36
+//   ^b5(%38:state):
+//     %39:x.eflags = x.TEST64rr %55:x.gr64, %55:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x50000000, 0x30000000)] %39:x.eflags
+//     > ^bb.8 %38
+//     > ^bb.7 %38
+//   ^bb.7(%40:state):
+//     x.JMP_1
+//     > ^b5.split %40
+//   ^bb.8(%41:state):
+//     x.JMP_1
+//     > ^b5.split %41
+//   ^b5.split(%42:state):
+//     %43:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %44:state, %45:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %42:state, %5:x.gr64, %43:x.rdi, %3:state
+//     %46:state, %47:x.vr128x[x.xmm1] = x.VMOVSDrm_alt [stack] %3:state
+//     %48:x.vr128x[x.xmm0] = x.AVX512_FsFLD0SD
+//     x.JMP_1
+//     > ^b1 %44, %48, %47
+//   ^b9.loopexit(%49:state):
+//     %50:state, %51:x.vr128x[x.xmm0] = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state
+//     %52:state = x.VMOVSDmr [stack] %3:state, %51:x.vr128x
+//     x.JMP_1
+//     > ^b9 %49, %54, %55
+//   ^b9(%53:state, %54:x.gr64[x.r15], %55:x.gr64[x.r14]):
+//     %56:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %57:state, %58:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %53:state, %5:x.gr64, %56:x.rdi, %3:state
+//     x.JMP_1
+//     > ^b5 %57
+//   ^exit(%59:state, %60:x.rsp):
+//   frame {
+//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```

@@ -1,0 +1,123 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// The call overwrites every XMM register on each round: the additions read the
+// invariants from their slots, without reloads on the back edge or copies in
+// front of the loop.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @loop_call_args scheduled {
+  constant_pool {
+    @const.loop_call_args.f64.4010000000000000 = private unnamed_addr constant double 4.000000e+00, align 8
+  }
+  ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rdi, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:state = g.frame_setup %0:state
+    %12:state = g.arbitrary_state
+    %13:state, %14:x.vr128 = x.MOVSDrm [@const.loop_call_args.f64.4010000000000000@RIPREL] %12:state
+    %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %16:x.vr128 = x.V_SET0
+    x.JMP_1
+    > ^loop %0, %15, %16, %16
+  ^exit.0(%17:state):
+    x.RET64
+    > ^exit %17, %30, %4, %5, %6, %7, %8, %9, %10
+  ^loop(%18:state, %19:x.gr64, %20:x.vr128, %21:x.vr128):
+    %22:x.vr128 = x.MULSDrr %20:x.vr128, %20:x.vr128
+    %23:x.vr128 = x.MULSDrr %20:x.vr128, %21:x.vr128
+    %24:x.vr128 = x.MULSDrr %21:x.vr128, %21:x.vr128
+    %25:x.vr128 = x.SUBSDrr %22:x.vr128, %24:x.vr128
+    %26:x.vr128 = x.ADDSDrr %25:x.vr128, %1:x.vr128
+    %27:x.vr128 = x.ADDSDrr %23:x.vr128, %23:x.vr128
+    %28:x.vr128 = x.ADDSDrr %27:x.vr128, %2:x.vr128
+    %29:state, %30:x.xmm0 = x.CALL64pcrel32 [@hypot@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %18:state, %26:x.xmm0, %28:x.xmm1, %11:state
+    %31:x.eflags = x.UCOMISDrr %14:x.vr128, %30:x.vr128
+    x.JCC_1 [$x.float_above] %31:x.eflags
+    > ^loop.cond.split %29
+    > ^loop_exit.0
+  ^loop_exit.0:
+    x.JMP_1
+    > ^exit.0 %29
+  ^loop.cond.split(%32:state):
+    %33:x.eflags = x.CMP32rr %19:x.gr64<sub_32bit>, %3:x.gr64<sub_32bit>
+    x.JCC_1 [$x.below] %33:x.eflags
+    > ^loop.cond.split_loop
+    > ^loop.cond.split_exit.0
+  ^loop.cond.split_exit.0:
+    x.JMP_1
+    > ^exit.0 %32
+  ^loop.cond.split_loop:
+    %34:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %19:x.gr64
+    x.JMP_1
+    > ^loop %32, %34, %26, %28
+  ^exit(%35:state, %36:x.xmm0, %37:x.rsp, %38:x.rbx, %39:x.rbp, %40:x.r12, %41:x.r13, %42:x.r14, %43:x.r15):
+}
+// ```output
+// func @loop_call_args scheduled registers_assigned {
+//   constant_pool {
+//     @const.loop_call_args.f64.4010000000000000 = private unnamed_addr constant double 4.000000e+00, align 8
+//   }
+//   ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rdi<sub_32bit>, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:state = g.frame_setup %0:state
+//     %12:state = g.arbitrary_state
+//     %13:x.vr128[x.xmm3] = x.V_SET0
+//     %14:state = x.MOV64mr [stack] %11:state, %10:x.gr64
+//     %15:state = x.MOV64mr [stack.0] %11:state, %9:x.gr64
+//     %16:state = x.MOVSDmr [stack.1] %11:state, %2:x.vr128
+//     %17:state = x.MOVSDmr [stack.2] %11:state, %1:x.vr128
+//     %18:x.gr64<sub_32bit>[x.r15] = x.MOV32ri [1]
+//     %19:x.vr128[x.xmm0] = x.V_SET0
+//     %20:x.gr64<sub_32bit>[x.r14] = x.MOV32rr %3:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^loop %0, %18, %19, %13, %20
+//   ^exit.0(%21:state):
+//     %22:state, %23:x.gr64[x.r14] = x.MOV64rm [stack.0] %11:state
+//     %24:state, %25:x.gr64[x.r15] = x.MOV64rm [stack] %11:state
+//     x.RET64
+//     > ^exit %21, %47, %4, %5, %6, %7, %8, %23, %25
+//   ^loop(%26:state, %27:x.gr64<sub_32bit>[x.r15], %28:x.vr128[x.xmm0], %29:x.vr128[x.xmm3], %30:x.gr64<sub_32bit>[x.r14]):
+//     %31:x.vr128[x.xmm1] = x.MOVAPSrr %28:x.vr128
+//     %32:x.vr128[x.xmm1] = x.MULSDrr %31:x.vr128, %28:x.vr128
+//     %33:x.vr128[x.xmm0] = x.MULSDrr %28:x.vr128, %29:x.vr128
+//     %34:x.vr128[x.xmm3] = x.MULSDrr %29:x.vr128, %29:x.vr128
+//     %35:x.vr128[x.xmm1] = x.SUBSDrr %32:x.vr128, %34:x.vr128
+//     %36:state, %37:x.vr128[x.xmm1] = x.ADDSDrm [stack.2] %11:state, %35:x.vr128
+//     %38:x.vr128[x.xmm0] = x.ADDSDrr %33:x.vr128, %33:x.vr128
+//     %39:state, %40:x.vr128[x.xmm0] = x.ADDSDrm [stack.1] %11:state, %38:x.vr128
+//     %41:state = x.MOVSDmr [stack.3] %11:state, %40:x.vr128
+//     %42:x.vr128[x.xmm0] = x.MOVAPSrr %37:x.vr128
+//     %43:state = x.MOVSDmr [stack.4] %11:state, %37:x.vr128
+//     %44:state, %45:x.vr128[x.xmm1] = x.MOVSDrm_alt [stack.3] %11:state
+//     %46:state, %47:x.xmm0 = x.CALL64pcrel32 [@hypot@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %26:state, %42:x.xmm0, %45:x.xmm1, %11:state
+//     %48:state, %49:x.vr128[x.xmm1] = x.MOVSDrm [@const.loop_call_args.f64.4010000000000000@RIPREL] %12:state
+//     %50:x.eflags = x.UCOMISDrr %49:x.vr128, %47:x.vr128
+//     x.JCC_1 [$x.float_above] %50:x.eflags
+//     > ^loop.cond.split %46
+//     > ^loop_exit.0
+//   ^loop_exit.0:
+//     x.JMP_1
+//     > ^exit.0 %46
+//   ^loop.cond.split(%51:state):
+//     %52:x.eflags = x.CMP32rr %27:x.gr64<sub_32bit>, %30:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below] %52:x.eflags
+//     > ^loop.cond.split_loop
+//     > ^loop.cond.split_exit.0
+//   ^loop.cond.split_exit.0:
+//     x.JMP_1
+//     > ^exit.0 %51
+//   ^loop.cond.split_loop:
+//     %53:x.gr64<sub_32bit>[x.r15] = x.LEA64_32r [1(#0)] %27:x.gr64
+//     %54:state, %55:x.vr128[x.xmm0] = x.MOVSDrm_alt [stack.4] %11:state
+//     %56:state, %57:x.vr128[x.xmm3] = x.MOVSDrm_alt [stack.3] %11:state
+//     x.JMP_1
+//     > ^loop %51, %53, %55, %57, %30
+//   ^exit(%58:state, %59:x.xmm0, %60:x.rsp, %61:x.rbx, %62:x.rbp, %63:x.r12, %64:x.r13, %65:x.r14, %66:x.r15):
+//   frame {
+//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//     stack.2: size=8, align=8, does_not_escape=true, model=direct
+//     stack.3: size=8, align=8, does_not_escape=true, model=direct
+//     stack.4: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```

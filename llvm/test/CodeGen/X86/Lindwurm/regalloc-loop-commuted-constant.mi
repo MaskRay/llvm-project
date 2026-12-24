@@ -1,0 +1,57 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// The conditional move reads the constant in its tied operand, but takes it in
+// the other one with the condition inverted: the constant keeps a register
+// through the loop instead of being made again in every round.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @clamp scheduled {
+  ^entry(%s:state, %p:x.rdi, %n:x.rsi, %x:x.rdx<sub_32bit>):
+    %k:x.gr64<sub_32bit> = x.MOV32ri [88]
+    x.JMP_1
+    > ^loop %s, %p, %n, %x
+  ^loop(%ls:state, %lp:x.gr64, %ln:x.gr64, %lx:x.gr64<sub_32bit>):
+    %a:x.gr64<sub_32bit>, %af:x.eflags = x.ADD32ri [7] %lx:x.gr64<sub_32bit>
+    %cf:x.eflags = x.CMP32ri [88] %a:x.gr64<sub_32bit>
+    %c:x.gr64<sub_32bit> = x.CMOV32rr [$x.less] %cf:x.eflags, %k:x.gr64<sub_32bit>, %a:x.gr64<sub_32bit>
+    %st:state = x.MOV32mr [(#2)] %ls:state, %c:x.gr64<sub_32bit>, %lp:x.gr64
+    %np:x.gr64, %pf:x.eflags = x.ADD64ri32 [4] %lp:x.gr64
+    %nn:x.gr64, %nf:x.eflags = x.DEC64r %ln:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %nf:x.eflags
+    > ^latch %st
+    > ^done %st
+  ^latch(%bs:state):
+    x.JMP_1
+    > ^loop %bs, %np, %nn, %c
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %c
+  ^exit(%es:state, %r:x.rax):
+}
+// ```output
+// func @clamp scheduled registers_assigned {
+//   ^entry(%s:state, %p:x.rdi, %n:x.rsi, %x:x.rdx<sub_32bit>):
+//     %0:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [88]
+//     x.JMP_1
+//     > ^loop %s, %p, %n, %x
+//   ^loop(%ls:state, %lp:x.gr64[x.rdi], %ln:x.gr64[x.rsi], %lx:x.gr64<sub_32bit>[x.rdx]):
+//     %a:x.gr64<sub_32bit>[x.rdx], %af:x.eflags = x.ADD32ri [7] %lx:x.gr64<sub_32bit>
+//     %cf:x.eflags = x.CMP32ri [88] %a:x.gr64<sub_32bit>
+//     %c:x.gr64<sub_32bit>[x.rdx] = x.CMOV32rr [$x.greater_equal] %cf:x.eflags, %a:x.gr64<sub_32bit>, %0:x.gr64<sub_32bit>
+//     %st:state = x.MOV32mr [(#2)] %ls:state, %c:x.gr64<sub_32bit>, %lp:x.gr64
+//     %np:x.gr64[x.rdi], %pf:x.eflags = x.ADD64ri32 [4] %lp:x.gr64
+//     %nn:x.gr64[x.rsi], %nf:x.eflags = x.DEC64r %ln:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %nf:x.eflags
+//     > ^latch %st
+//     > ^done %st
+//   ^latch(%bs:state):
+//     x.JMP_1
+//     > ^loop %bs, %np, %nn, %c
+//   ^done(%ds:state):
+//     %1:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %c:x.gr64<sub_32bit>
+//     x.RET64
+//     > ^exit %ds, %1
+//   ^exit(%es:state, %r:x.rax):
+// }
+// ```

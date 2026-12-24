@@ -1,0 +1,290 @@
+// RUN: not lindwurm-opt %s 2>&1 | FileCheck %s --implicit-check-not=error:
+
+// What the verifier reports of each function, which is the first thing wrong
+// with it.
+
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+
+// CHECK: error: {{.*}}: @tied_registers as read: block ^entry: {{.*}}registers on tied operands do not match: rsi, rax
+func @tied_registers scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rax], %4:x.eflags = x.IMUL64rr %2:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %0, %3
+  ^exit(%5:state, %6:x.rax):
+}
+
+// CHECK: error: {{.*}}: @fixed_register as read: block ^entry: {{.*}}expected the value of operand 1 in register rsi, got rdi
+func @fixed_register scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi):
+    %2:state = x.CALL64pcrel32 [@f@PLT, 0x0] %0:state, %1:x.rsi
+    x.RET64
+    > ^exit %2
+  ^exit(%3:state):
+}
+
+// CHECK: error: {{.*}}: @undescribed_operand as read: block ^entry: {{.*}}operand 1 is none the opcode describes, so it must be in a fixed register
+func @undescribed_operand {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64 = x.MOV64rr %1:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %0, %2
+  ^exit(%3:state, %4:x.rax):
+}
+
+// CHECK: error: {{.*}}: @missing_state as read: block ^entry: {{.*}}operand 0 must be a state
+func @missing_state {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64 = x.MOV64rm [(#0)] %1:x.gr64
+    x.RET64
+    > ^exit %0, %2
+  ^exit(%3:state, %4:x.rax):
+}
+
+// CHECK: error: {{.*}}: @other_bank as read: block ^entry: {{.*}}value in xmm0 read by an operand of x.gr64
+func @other_bank {
+  ^entry(%0:state, %1:x.xmm0):
+    %2:x.gr64 = x.MOV64rr %1:x.gr64
+    x.RET64
+    > ^exit %0, %2
+  ^exit(%3:state, %4:x.rax):
+}
+
+// CHECK: error: {{.*}}: @address_operand as read: block ^entry: {{.*}}an address refers to operand 1, which the operation does not have
+func @address_operand {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64 = x.LEA64r [8(#0,#1)] %1:x.gr64
+    x.RET64
+    > ^exit %0, %2
+  ^exit(%3:state, %4:x.rax):
+}
+
+// CHECK: error: {{.*}}: @branch_to_exit as read: block ^entry: {{.*}}an edge of the terminator must not lead to the function's exit block
+func @branch_to_exit {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal] %2:x.eflags
+    > ^exit %0
+    > ^return %0
+  ^return(%3:state):
+    x.RET64
+    > ^exit %3
+  ^exit(%4:state):
+}
+
+// CHECK: error: {{.*}}: @edge_count as read: block ^entry: {{.*}}the terminator requires 1 outgoing edges, got 2
+func @edge_count {
+  ^entry(%0:state):
+    x.JMP_1
+    > ^return %0
+    > ^return %0
+  ^return(%1:state):
+    x.RET64
+    > ^exit %1
+  ^exit(%2:state):
+}
+
+// CHECK: error: {{.*}}: @edge_values as read: block ^exit: {{.*}}an edge from ^entry passes 1 values to 2 arguments
+func @edge_values {
+  ^entry(%0:state, %1:x.rdi):
+    x.RET64
+    > ^exit %0
+  ^exit(%2:state, %3:x.rax):
+}
+
+// CHECK: error: {{.*}}: @edge_bank as read: block ^return: {{.*}}an edge passes argument 1 a value of registers it cannot be copied from
+func @edge_bank {
+  ^entry(%0:state, %1:x.xmm0):
+    x.JMP_1
+    > ^return %0, %1
+  ^return(%2:state, %3:x.gr64):
+    x.RET64
+    > ^exit %2, %3
+  ^exit(%4:state, %5:x.rax):
+}
+
+// CHECK: error: {{.*}}: @probabilities as read: block ^entry: {{.*}}successor probabilities do not sum to 1
+func @probabilities {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x30000000)] %2:x.eflags
+    > ^return %0
+    > ^return %0
+  ^return(%3:state):
+    x.RET64
+    > ^exit %3
+  ^exit(%4:state):
+}
+
+// CHECK: error: {{.*}}: @landing_pad as read: block ^pad: {{.*}}a landing pad's fixed-register arguments, and only those, are set by the unwinder
+func @landing_pad {
+  ^entry(%0:state, %1:x.rdi):
+    %2:state = x.CALL64pcrel32_INVOKE [@f@PLT, 0x0] %0:state
+    > ^return %2
+    > ^pad %2, %1
+  ^pad(%3:state, %4:x.rdx) landing_pad:
+    %5:state = x.UNREACHABLE %3:state
+  ^return(%6:state):
+    x.RET64
+    > ^exit %6
+  ^exit(%7:state):
+}
+
+// CHECK: error: {{.*}}: @no_terminator as read: block ^entry: {{.*}}the last operation of a block is not a terminator
+func @no_terminator {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64 = x.MOV64rr %1:x.gr64
+  ^exit(%3:state):
+}
+
+// CHECK: error: {{.*}}: @state_join as read: block ^entry: {{.*}}g.state_join requires state operand constraints
+func @state_join {
+  ^entry(%0:state, %1:x.rdi):
+    %2:state = g.state_join %1:x.gr64
+    x.RET64
+    > ^exit %2
+  ^exit(%3:state):
+}
+
+// CHECK: error: {{.*}}: @stack_contents as read: block ^entry: {{.*}}stack contents operand must refer to the same stack object
+func @stack_contents scheduled {
+  ^entry(%0:state, %1:x.rdi):
+    %2:state = g.frame_setup %0:state
+    %3:state, %4:contents(a) = x.MOV64mr [a] %0:state, %1:x.gr64, %2:state
+    %5:state, %6:x.gr64 = x.MOV64rm [b] %3:state, %2:state, %4:contents(b)
+    x.RET64
+    > ^exit %5, %6
+  ^exit(%7:state, %8:x.rax):
+  frame {
+    a: size=8, align=8, model=ssa
+    b: size=8, align=8, model=ssa
+  }
+}
+
+// CHECK: error: {{.*}}: @unassigned as read: block ^entry: {{.*}}no register assigned
+func @unassigned scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64, %3:x.eflags = x.ADD64rr %1:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %0, %2
+  ^exit(%4:state, %5:x.rax):
+}
+
+// CHECK: error: {{.*}}: @sibling as read: block ^right: {{.*}}defined in block ^left, which does not dominate the use
+func @sibling {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal] %3:x.eflags
+    > ^left %0
+    > ^right %0
+  ^left(%4:state):
+    %5:x.gr64 = x.LEA64r [1(#0)] %1:x.gr64
+    x.RET64
+    > ^exit %4, %5, %2
+  ^right(%6:state):
+    x.RET64
+    > ^exit %6, %5, %2
+  ^exit(%7:state, %8:x.rax, %9:x.rsp):
+}
+
+// CHECK: error: {{.*}}: @late as read: block ^entry: {{.*}}used before x.LEA64r defines it
+func @late scheduled {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = x.LEA64r [1(#0)] %4:x.gr64
+    %4:x.gr64 = x.LEA64r [1(#0)] %1:x.gr64
+    x.RET64
+    > ^exit %0, %3, %2
+  ^exit(%5:state, %6:x.rax, %7:x.rsp):
+}
+
+// A terminator is last, so nothing in its block reads its results, scheduled
+// or not.
+// CHECK: error: {{.*}}: @before_invoke as read: block ^entry: {{.*}}used before x.CALL64pcrel32_INVOKE defines it
+func @before_invoke {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = g.arbitrary [x.gr64]
+    %4:x.gr64 = x.LEA64r [1(#0)] %6:x.gr64
+    %5:state, %6:x.rax = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x1] %0:state, %1:x.rdi
+    > ^done %5
+    > ^pad %5, %3
+  ^done(%7:state):
+    x.RET64
+    > ^exit %7, %4, %2
+  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+    x.RET64
+    > ^exit %8, %9, %2
+  ^exit(%10:state, %11:x.rax, %12:x.rsp):
+}
+
+// CHECK: error: {{.*}}: @invoke_result_on_pad as read: block ^pad: {{.*}}an invoke's results exist only on its normal edge
+func @invoke_result_on_pad {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:x.gr64 = g.arbitrary [x.gr64]
+    %5:state, %6:x.rax = x.CALL64pcrel32_INVOKE [@may_throw@PLT, 0x1] %0:state, %1:x.rdi
+    > ^done %5
+    > ^pad %5, %3
+  ^done(%7:state):
+    x.RET64
+    > ^exit %7, %6, %2
+  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+    %4:x.gr64 = x.LEA64r [1(#0)] %6:x.gr64
+    x.RET64
+    > ^exit %8, %4, %2
+  ^exit(%10:state, %11:x.rax, %12:x.rsp):
+}
+
+// CHECK: error: {{.*}}: @overlap as read: block ^entry: `{{.*}}LEA64r{{.*}}`: two live values in $rax and $rax in front of the operation
+func @overlap scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rax] = x.MOV64rr %1:x.gr64
+    %4:x.gr64[x.rax] = x.MOV64rr %2:x.gr64
+    %5:x.gr64[x.rcx] = x.LEA64r [(#0,#1)] %3:x.gr64, %4:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%6:state):
+}
+
+// A result may take the register of an operand that dies at its operation.
+func @reuse scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rdi] = x.LEA64r [(#0,#1)] %1:x.gr64, %2:x.gr64
+    %4:x.gr64[x.rsi] = x.MOV64rr %3:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @unread_write as read: block ^entry: `{{.*}}MOV64rr{{.*}}`: two live values in $rdi and $rdi behind the operation
+func @unread_write scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.gr64[x.rdi] = x.MOV64rr %2:x.gr64
+    %4:x.gr64[x.rcx] = x.MOV64rr %1:x.gr64
+    x.RET64
+    > ^exit %0
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @clobbered as read: block ^entry: `{{.*}}CALL64pcrel32{{.*}}`: clobbers the live value in $rcx
+func @clobbered scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi):
+    %2:x.gr64[x.rcx] = x.MOV64rr %1:x.gr64
+    %3:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %0:state
+    %4:x.gr64[x.rdx] = x.MOV64rr %2:x.gr64
+    x.RET64
+    > ^exit %3
+  ^exit(%5:state):
+}
+
+// CHECK: error: {{.*}}: @early_clobber as read: block ^entry: `{{.*}}DIV64r_GUARDED{{.*}}`: early-clobber result in $rdx shares a register with operand 2
+func @early_clobber scheduled registers_assigned {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
+    %3:x.rax = x.MOV64rr %1:x.gr64
+    %4:x.gr64[x.rdx] = x.MOV64rr %2:x.gr64
+    %5:state, %6:x.rax, %7:x.rdx<early_clobber>, %8:x.eflags = x.DIV64r_GUARDED %0:state, %3:x.rax, %4:x.gr64
+    x.RET64
+    > ^exit %5
+  ^exit(%9:state):
+}

@@ -1,0 +1,167 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// A scratch sum occupies the first carry's home when the next value loads.
+// Share a spare register between disjoint old/new lifetimes instead of
+// copying on every backedge. A tied read or overlapping lifetimes prevents it.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+x = import x86
+func @carried_fp scheduled {
+  attributes "target-cpu"="x86-64-v3"
+  ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %s, %zero, %a0, %b0
+  ^loop(%state:state, %i:x.gr64, %a:x.vr128, %b:x.vr128):
+    %sum:x.vr128 = x.VADDSDrr %a:x.vr128, %b:x.vr128
+    %loaded:state, %next_a:x.vr128 = x.VMOVSDrm [(#1)] %state:state, %ptr:x.gr64
+    %next_b:x.vr128 = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+    %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %ptr:x.gr64
+    %next_i:x.gr64 = x.LEA64r [1(#0)] %i:x.gr64
+    %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %limit:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+    > ^back
+    > ^done
+  ^back:
+    x.JMP_1
+    > ^loop %stored, %next_i, %next_a, %next_b
+  ^done:
+    x.RET64
+    > ^exit %stored, %next_b
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @carried_fp scheduled registers_assigned {
+//   attributes "target-cpu"="x86-64-v3"
+//   ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+//     %zero:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     %0:x.vr128[x.xmm3] = x.VMOVAPSrr %a0:x.vr128
+//     x.JMP_1
+//     > ^loop %s, %zero, %0, %b0, %ptr, %limit
+//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm3], %b:x.vr128[x.xmm1], %1:x.gr64[x.rdi], %2:x.gr64[x.rsi]):
+//     %sum:x.vr128[x.xmm0] = x.VADDSDrr %a:x.vr128, %b:x.vr128
+//     %loaded:state, %next_a:x.vr128[x.xmm3] = x.VMOVSDrm [(#1)] %state:state, %1:x.gr64
+//     %next_b:x.vr128[x.xmm1] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %1:x.gr64
+//     %next_i:x.gr64[x.rax] = x.LEA64r [1(#0)] %i:x.gr64
+//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %2:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+//     > ^back
+//     > ^done
+//   ^back:
+//     x.JMP_1
+//     > ^loop %stored, %next_i, %next_a, %next_b, %1, %2
+//   ^done:
+//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
+//     x.RET64
+//     > ^exit %stored, %3
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+
+func @tied_carry scheduled {
+  attributes "target-cpu"="x86-64-v3"
+  ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %s, %zero, %a0, %b0
+  ^loop(%state:state, %i:x.gr64, %a:x.vr128, %b:x.vr128):
+    %sum:x.vr128 = x.ADDSDrr %a:x.vr128, %b:x.vr128
+    %loaded:state, %next_a:x.vr128 = x.VMOVSDrm [(#1)] %state:state, %ptr:x.gr64
+    %next_b:x.vr128 = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+    %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %ptr:x.gr64
+    %next_i:x.gr64 = x.LEA64r [1(#0)] %i:x.gr64
+    %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %limit:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+    > ^back
+    > ^done
+  ^back:
+    x.JMP_1
+    > ^loop %stored, %next_i, %next_a, %next_b
+  ^done:
+    x.RET64
+    > ^exit %stored, %next_b
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @tied_carry scheduled registers_assigned {
+//   attributes "target-cpu"="x86-64-v3"
+//   ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+//     %zero:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^loop %s, %zero, %a0, %b0, %ptr, %limit
+//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm0], %b:x.vr128[x.xmm1], %0:x.gr64[x.rdi], %1:x.gr64[x.rsi]):
+//     %sum:x.vr128[x.xmm0] = x.ADDSDrr %a:x.vr128, %b:x.vr128
+//     %loaded:state, %next_a:x.vr128[x.xmm2] = x.VMOVSDrm [(#1)] %state:state, %0:x.gr64
+//     %next_b:x.vr128[x.xmm1] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %0:x.gr64
+//     %next_i:x.gr64[x.rax] = x.LEA64r [1(#0)] %i:x.gr64
+//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %1:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+//     > ^back
+//     > ^done
+//   ^back:
+//     %2:x.vr128[x.xmm0] = x.VMOVAPSrr %next_a:x.vr128
+//     x.JMP_1
+//     > ^loop %stored, %next_i, %2, %next_b, %0, %1
+//   ^done:
+//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
+//     x.RET64
+//     > ^exit %stored, %3
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+
+func @overlapping_carry scheduled {
+  attributes "target-cpu"="x86-64-v3"
+  ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+    %zero:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %s, %zero, %a0, %b0
+  ^loop(%state:state, %i:x.gr64, %a:x.vr128, %b:x.vr128):
+    %sum:x.vr128 = x.VADDSDrr %a:x.vr128, %b:x.vr128
+    %loaded:state, %next_a:x.vr128 = x.VMOVSDrm [(#1)] %state:state, %ptr:x.gr64
+    %still_a:x.vr128 = x.VADDSDrr %a:x.vr128, %next_a:x.vr128
+    %next_b:x.vr128 = x.VADDSDrr %sum:x.vr128, %still_a:x.vr128
+    %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %ptr:x.gr64
+    %next_i:x.gr64 = x.LEA64r [1(#0)] %i:x.gr64
+    %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %limit:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+    > ^back
+    > ^done
+  ^back:
+    x.JMP_1
+    > ^loop %stored, %next_i, %next_a, %next_b
+  ^done:
+    x.RET64
+    > ^exit %stored, %next_b
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @overlapping_carry scheduled registers_assigned {
+//   attributes "target-cpu"="x86-64-v3"
+//   ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
+//     %zero:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^loop %s, %zero, %a0, %b0, %ptr, %limit
+//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm0], %b:x.vr128[x.xmm1], %0:x.gr64[x.rdi], %1:x.gr64[x.rsi]):
+//     %sum:x.vr128[x.xmm1] = x.VADDSDrr %a:x.vr128, %b:x.vr128
+//     %loaded:state, %next_a:x.vr128[x.xmm2] = x.VMOVSDrm [(#1)] %state:state, %0:x.gr64
+//     %still_a:x.vr128[x.xmm0] = x.VADDSDrr %a:x.vr128, %next_a:x.vr128
+//     %next_b:x.vr128[x.xmm1] = x.VADDSDrr %sum:x.vr128, %still_a:x.vr128
+//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %0:x.gr64
+//     %next_i:x.gr64[x.rax] = x.LEA64r [1(#0)] %i:x.gr64
+//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %1:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
+//     > ^back
+//     > ^done
+//   ^back:
+//     %2:x.vr128[x.xmm0] = x.VMOVAPSrr %next_a:x.vr128
+//     x.JMP_1
+//     > ^loop %stored, %next_i, %2, %next_b, %0, %1
+//   ^done:
+//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
+//     x.RET64
+//     > ^exit %stored, %3
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```

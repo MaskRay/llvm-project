@@ -1,0 +1,129 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// The call clobbers the flags of the 16-bit decrement on memory between the
+// update and the branch: the scheduler turns the instruction back into load,
+// operation and store and repeats the operation for its flags. A narrow
+// operation that reads memory becomes the load in front of the call and the
+// register form behind it.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @decrement_word_call {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:state, %12:x.eflags = x.ADD16mi [(#1), 65535] %0:state, %1:x.gr64
+    %13:state = x.CALL64pcrel32 [@change16@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %11:state, %1:x.rdi, %10:state
+    x.JCC_1 [$x.equal] %12:x.eflags
+    > ^yes %13
+    > ^no %13
+  ^yes(%14:state):
+    %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %14, %15, %3, %4, %5, %6, %7, %8, %9
+  ^no(%16:state):
+    %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %16, %17, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+}
+// ```output
+// func @decrement_word_call scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state = g.frame_setup %0:state
+//     %11:state, %12:x.gr64<sub_32bit> = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
+//     %13:x.gr64<sub_16bit>, %14:x.eflags = x.ADD16ri [65535] %12:x.gr64<sub_16bit>
+//     %15:state = x.MOV16mr [(#2)] %11:state, %13:x.gr64<sub_16bit>, %1:x.gr64
+//     %16:state = x.CALL64pcrel32 [@change16@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %15:state, %1:x.rdi, %10:state
+//     %17:x.gr64<sub_16bit>, %18:x.eflags = x.ADD16ri [65535] %12:x.gr64<sub_16bit>
+//     x.JCC_1 [$x.equal] %18:x.eflags
+//     > ^yes %16
+//     > ^no %16
+//   ^yes(%19:state):
+//     %20:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %19, %20, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%21:state):
+//     %22:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %21, %22, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%23:state, %24:x.rax, %25:x.rsp, %26:x.rbx, %27:x.rbp, %28:x.r12, %29:x.r13, %30:x.r14, %31:x.r15):
+// }
+// ```
+func @subtract_byte_call {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:state, %12:x.gr64<sub_8bit>, %13:x.eflags = x.SUB8rm [(#2)] %0:state, %2:x.gr64<sub_8bit>, %1:x.gr64
+    %14:state = x.CALL64pcrel32 [@change8@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %11:state, %1:x.rdi, %10:state
+    x.JCC_1 [$x.equal] %13:x.eflags
+    > ^yes %14
+    > ^no %14
+  ^yes(%15:state):
+    %16:x.gr64<sub_32bit> = x.MOVZX32rr8 %12:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %15, %16, %3, %4, %5, %6, %7, %8, %9
+  ^no(%17:state):
+    %18:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %17, %18, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+}
+// ```output
+// func @subtract_byte_call scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state = g.frame_setup %0:state
+//     %11:state, %12:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1)] %0:state, %1:x.gr64
+//     %13:state = x.CALL64pcrel32 [@change8@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %11:state, %1:x.rdi, %10:state
+//     %14:x.gr64<sub_8bit>, %15:x.eflags = x.SUB8rr %2:x.gr64<sub_8bit>, %12:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal] %15:x.eflags
+//     > ^yes %13
+//     > ^no %13
+//   ^yes(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %16, %17, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%18:state):
+//     %19:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %18, %19, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%20:state, %21:x.rax, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
+// }
+// ```
+func @or_word_call {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:state, %12:x.gr64<sub_16bit>, %13:x.eflags = x.OR16rm [(#2)] %0:state, %2:x.gr64<sub_16bit>, %1:x.gr64
+    %14:state = x.CALL64pcrel32 [@change16@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %11:state, %1:x.rdi, %10:state
+    x.JCC_1 [$x.not_equal] %13:x.eflags
+    > ^yes %14
+    > ^no %14
+  ^yes(%15:state):
+    %16:x.gr64<sub_32bit> = x.MOVZX32rr16 %12:x.gr64<sub_16bit>
+    x.RET64
+    > ^exit %15, %16, %3, %4, %5, %6, %7, %8, %9
+  ^no(%17:state):
+    %18:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %17, %18, %3, %4, %5, %6, %7, %8, %9
+  ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
+}
+// ```output
+// func @or_word_call scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:state = g.frame_setup %0:state
+//     %11:state, %12:x.gr64<sub_32bit> = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
+//     %13:state = x.CALL64pcrel32 [@change16@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %11:state, %1:x.rdi, %10:state
+//     %14:x.gr64<sub_16bit>, %15:x.eflags = x.OR16rr %2:x.gr64<sub_16bit>, %12:x.gr64<sub_16bit>
+//     x.JCC_1 [$x.not_equal] %15:x.eflags
+//     > ^yes %13
+//     > ^no %13
+//   ^yes(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOVZX32rr16 %14:x.gr64<sub_16bit>
+//     x.RET64
+//     > ^exit %16, %17, %3, %4, %5, %6, %7, %8, %9
+//   ^no(%18:state):
+//     %19:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %18, %19, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%20:state, %21:x.rax, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
+// }
+// ```

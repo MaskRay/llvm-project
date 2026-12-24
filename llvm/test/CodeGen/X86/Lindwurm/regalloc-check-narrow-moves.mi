@@ -1,0 +1,476 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// The slot of the argument of ^b5.preheader holds it on every way back there:
+// the 32-bit move of it that ^c5 passes on has the same low bits, so nothing is
+// stored on that edge, and the value flow check follows that.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @argument_in_slot scheduled {
+  attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+    %3:state = g.frame_setup %0:state
+    %4:x.gr64<sub_8bit> = x.MOV8ri [1]
+    %5:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %6:x.gr64<sub_32bit>, %7:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^b1.preheader %0, %6
+  ^b1(%8:state, %9:x.gr64<sub_32bit>):
+    %10:state, %11:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %8:state, %6:x.gr64, %6:x.rdi, %3:state
+    %12:x.eflags = x.TEST8rr %4:x.gr64<sub_8bit>, %4:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %12:x.eflags
+    > ^b1_b1
+    > ^b1_b5.preheader
+  ^b1_b5.preheader:
+    x.JMP_1
+    > ^b5.preheader %10, %9
+  ^b1_b1:
+    x.JMP_1
+    > ^b1 %10, %6
+  ^b3(%13:state, %14:x.gr64):
+    %15:state, %16:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %13:state, %6:x.gr64, %6:x.rdi, %3:state
+    %17:x.eflags = x.CMP64ri32 [4] %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x74b4b4b5, 0x0b4b4b4b)] %17:x.eflags
+    > ^b3_b3
+    > ^b3.0 %15
+  ^b3_b3:
+    x.JMP_1
+    > ^b3 %15, %25
+  ^b3.0(%18:state):
+    %19:x.eflags = x.TEST64rr %1:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x2aaaaaae, 0x55555552)] %19:x.eflags
+    > ^b1.preheader.loopexit %18
+    > ^b3.1 %18
+  ^b3.1(%20:state):
+    %21:x.eflags = x.CMP64ri32 [2] %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000008, 0x3ffffff8)] %21:x.eflags
+    > ^b7.loopexit1 %20
+    > ^b3.1_b1.preheader
+  ^b3.1_b1.preheader:
+    x.JMP_1
+    > ^b1.preheader %20, %6
+  ^c5(%22:state):
+    x.JMP_1
+    > ^b7.outer %22, %5, %46
+  ^b7.loopexit1(%23:state):
+    x.JMP_1
+    > ^b7 %23, %14
+  ^b7(%24:state, %25:x.gr64):
+    %26:x.eflags = x.CMP64ri32 [4] %37:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %26:x.eflags
+    > ^b3.preheader %24
+    > ^b7.0 %24
+  ^b7.0(%27:state):
+    %28:x.eflags = x.TEST64rr %35:x.gr64, %35:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x20000000, 0x60000000)] %28:x.eflags
+    > ^b5.preheader.loopexit2 %27
+    > ^b7.1 %27
+  ^b7.1(%29:state):
+    %30:x.eflags = x.CMP64ri32 [5] %35:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x2aaaaaab, 0x55555555)] %30:x.eflags
+    > ^b7.1_b1.preheader
+    > ^b7.2 %29
+  ^b7.1_b1.preheader:
+    x.JMP_1
+    > ^b1.preheader %29, %6
+  ^b7.2(%31:state):
+    %32:x.eflags = x.CMP64ri32 [7] %35:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %32:x.eflags
+    > ^b7.2_b1.preheader
+    > ^b7.outer.loopexit %31
+  ^b7.2_b1.preheader:
+    x.JMP_1
+    > ^b1.preheader %31, %6
+  ^b7.outer.loopexit(%33:state):
+    x.JMP_1
+    > ^b7.outer %33, %6, %6
+  ^b7.outer(%34:state, %35:x.gr64, %36:x.gr64<sub_32bit>):
+    %37:x.gr64, %38:x.eflags = x.DEC64r %35:x.gr64
+    x.JMP_1
+    > ^b7 %34, %6
+  ^b3.preheader(%39:state):
+    x.JMP_1
+    > ^b3 %39, %6
+  ^b1.preheader.loopexit(%40:state):
+    x.JMP_1
+    > ^b1.preheader %40, %5
+  ^b1.preheader(%41:state, %42:x.gr64<sub_32bit>):
+    x.JMP_1
+    > ^b1 %41, %42
+  ^b5.preheader.loopexit2(%43:state):
+    x.JMP_1
+    > ^b5.preheader %43, %36
+  ^b5.preheader(%44:state, %45:x.gr64<sub_32bit>):
+    %46:x.gr64<sub_32bit> = x.MOV32rr %45:x.gr64<sub_32bit>
+    %47:x.eflags = x.TEST8rr %4:x.gr64<sub_8bit>, %4:x.gr64<sub_8bit>
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %47:x.eflags
+    > ^c5 %44
+    > ^exit %44
+  ^exit(%48:state):
+    x.RET [0]
+    > ^exit.0 %48, %46, %2
+  ^exit.0(%49:state, %50:x.rax, %51:x.rsp):
+}
+// ```output
+// func @argument_in_slot scheduled registers_assigned {
+//   attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp):
+//     %3:state = g.frame_setup %0:state
+//     %4:x.gr64<sub_8bit>[x.rbx] = x.MOV8ri [1]
+//     %5:x.gr64<sub_32bit>[x.r14], %6:x.eflags = x.MOV32r0
+//     %7:state = x.MOV64mr [stack] %3:state, %1:x.gr64
+//     %8:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b1.preheader %0
+//   ^b1(%9:state):
+//     %10:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %11:state, %12:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %9:state, %5:x.gr64, %10:x.rdi, %3:state
+//     %13:x.eflags = x.TEST8rr %4:x.gr64<sub_8bit>, %4:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %13:x.eflags
+//     > ^b1_b1
+//     > ^b1_b5.preheader
+//   ^b1_b5.preheader:
+//     %14:state, %15:x.gr64[x.r15] = x.MOV64rm [stack] %3:state
+//     %16:state, %17:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.0] %3:state
+//     x.JMP_1
+//     > ^b5.preheader %11, %17
+//   ^b1_b1:
+//     %18:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b1 %11
+//   ^b3(%19:state):
+//     %20:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %21:state, %22:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %19:state, %5:x.gr64, %20:x.rdi, %3:state
+//     %23:x.eflags = x.CMP64ri32 [4] %15:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x74b4b4b5, 0x0b4b4b4b)] %23:x.eflags
+//     > ^b3_b3
+//     > ^b3.0 %21
+//   ^b3_b3:
+//     x.JMP_1
+//     > ^b3 %21
+//   ^b3.0(%24:state):
+//     %25:x.eflags = x.TEST64rr %15:x.gr64, %15:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x2aaaaaae, 0x55555552)] %25:x.eflags
+//     > ^b1.preheader.loopexit %24
+//     > ^b3.1 %24
+//   ^b3.1(%26:state):
+//     %27:x.eflags = x.CMP64ri32 [2] %15:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x40000008, 0x3ffffff8)] %27:x.eflags
+//     > ^b7.loopexit1 %26
+//     > ^b3.1_b1.preheader
+//   ^b3.1_b1.preheader:
+//     %28:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b1.preheader %26
+//   ^c5(%29:state):
+//     %30:x.gr64<sub_32bit>[x.r12] = x.MOV32ri [1]
+//     x.JMP_1
+//     > ^b7.outer %29, %30
+//   ^b7.loopexit1(%31:state):
+//     x.JMP_1
+//     > ^b7 %31, %33
+//   ^b7(%32:state, %33:x.gr64[x.r13]):
+//     %34:x.eflags = x.CMP64ri32 [4] %33:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %34:x.eflags
+//     > ^b3.preheader %32
+//     > ^b7.0 %32
+//   ^b7.0(%35:state):
+//     %36:state, %37:x.gr64[x.rax] = x.MOV64rm [stack.1] %3:state
+//     %38:x.eflags = x.TEST64rr %37:x.gr64, %37:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x20000000, 0x60000000)] %38:x.eflags
+//     > ^b5.preheader.loopexit2 %35
+//     > ^b7.1 %35
+//   ^b7.1(%39:state):
+//     %40:x.eflags = x.CMP64ri32 [5] %37:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x2aaaaaab, 0x55555555)] %40:x.eflags
+//     > ^b7.1_b1.preheader
+//     > ^b7.2 %39
+//   ^b7.1_b1.preheader:
+//     %41:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b1.preheader %39
+//   ^b7.2(%42:state):
+//     %43:x.eflags = x.CMP64ri32 [7] %37:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x40000000, 0x40000000)] %43:x.eflags
+//     > ^b7.2_b1.preheader
+//     > ^b7.outer.loopexit %42
+//   ^b7.2_b1.preheader:
+//     %44:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b1.preheader %42
+//   ^b7.outer.loopexit(%45:state):
+//     %46:state = x.MOV32mr [stack.0] %3:state, %5:x.gr64<sub_32bit>
+//     %47:x.gr64<sub_32bit>[x.r12] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^b7.outer %45, %47
+//   ^b7.outer(%48:state, %49:x.gr64[x.r12]):
+//     %50:x.gr64[x.r13] = x.MOV64rr %49:x.gr64
+//     %51:x.gr64[x.r13], %52:x.eflags = x.DEC64r %50:x.gr64
+//     %53:state = x.MOV64mr [stack.1] %3:state, %49:x.gr64
+//     x.JMP_1
+//     > ^b7 %48, %51
+//   ^b3.preheader(%54:state):
+//     x.JMP_1
+//     > ^b3 %54
+//   ^b1.preheader.loopexit(%55:state):
+//     %56:state = x.MOV32mi [stack.0, 1] %3:state
+//     x.JMP_1
+//     > ^b1.preheader %55
+//   ^b1.preheader(%57:state):
+//     x.JMP_1
+//     > ^b1 %57
+//   ^b5.preheader.loopexit2(%58:state):
+//     %59:state, %60:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.0] %3:state
+//     x.JMP_1
+//     > ^b5.preheader %58, %60
+//   ^b5.preheader(%61:state, %62:x.gr64<sub_32bit>[x.rax]):
+//     %63:x.gr64<sub_32bit>[x.r12] = x.MOV32rr %62:x.gr64<sub_32bit>
+//     %64:x.eflags = x.TEST8rr %4:x.gr64<sub_8bit>, %4:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %64:x.eflags
+//     > ^c5 %61
+//     > ^exit %61
+//   ^exit(%65:state):
+//     %66:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %63:x.gr64<sub_32bit>
+//     x.RET [0]
+//     > ^exit.0 %65, %66, %2
+//   ^exit.0(%67:state, %68:x.rax, %69:x.rsp):
+//   frame {
+//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=4, align=4, does_not_escape=true, model=direct
+//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+// The first two arguments of ^b1, of 16 and of 64 bits, get the same on every
+// edge. Both go to the stack, where one slot turns out to hold what the other
+// does, so that a store goes: the 16-bit value came with all of the register.
+func @arguments_of_two_widths scheduled {
+  attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp):
+    %6:state = g.frame_setup %0:state
+    %7:state = g.arbitrary_state
+    %8:x.gr64<sub_32bit> = x.MOV32ri [130]
+    %9:x.gr64<sub_32bit> = x.MOV32ri [13]
+    %10:x.gr64<sub_32bit> = x.MOV32ri [1]
+    %11:x.gr64<sub_32bit>, %12:x.eflags = x.MOV32r0
+    %13:x.gr64<sub_8bit> = x.MOV8ri [1]
+    %14:x.gr64<sub_16bit> = x.MOV16ri [1]
+    x.JMP_1
+    > ^b1 %0, %11, %11, %11, %11, %13, %13, %14
+  ^b1.loopexit(%15:state):
+    x.JMP_1
+    > ^b1 %15, %52, %52, %2, %13, %11, %11, %11
+  ^b1.loopexit1(%16:state):
+    x.JMP_1
+    > ^b1 %16, %18, %19, %34, %11, %37, %11, %36
+  ^b1(%17:state, %18:x.gr64<sub_16bit>, %19:x.gr64, %20:x.gr64<sub_16bit>, %21:x.gr64<sub_8bit>, %22:x.gr64<sub_8bit>, %23:x.gr64<sub_8bit>, %24:x.gr64<sub_16bit>):
+    %25:x.eflags, %26:x.rax<sub_16bit> = x.MUL8r %22:x.rax<sub_8bit>, %23:x.gr64<sub_8bit>
+    %27:x.gr64<sub_32bit>, %28:x.eflags = x.ADD32rr %18:x.gr64<sub_32bit>, %20:x.gr64<sub_32bit>
+    %29:x.gr64 = x.MOVSX64rr8 %21:x.gr64<sub_8bit>
+    %30:x.gr64, %31:x.eflags = x.DEC64r %29:x.gr64
+    x.JMP_1
+    > ^b3 %17, %27, %26, %24
+  ^b2.loopexit(%32:state):
+    x.JMP_1
+    > ^b4 %32, %19
+  ^b3(%33:state, %34:x.gr64<sub_16bit>, %35:x.gr64<sub_8bit>, %36:x.gr64<sub_16bit>):
+    %37:x.gr64<sub_8bit>, %38:x.eflags = x.XOR8rr %35:x.gr64<sub_8bit>, %3:x.gr64<sub_8bit>
+    %39:state, %40:x.rax<sub_16bit>, %41:x.rdx<sub_16bit>, %42:x.eflags = x.DIV16r %33:state, %24:x.rax<sub_16bit>, %11:x.rdx<sub_16bit>, %4:x.gr64<sub_16bit>
+    %43:state, %44:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %39:state, %11:x.gr64, %11:x.rdi, %6:state
+    %45:x.eflags = x.CMP64ri32 [3] %30:x.gr64
+    x.JCC_1 [$x.above, probabilities=(0x01f81f82, 0x7e07e07e)] %45:x.eflags
+    > ^b1.loopexit1 %43
+    > ^b3.0 %43
+  ^b3.0(%46:state):
+    %47:x.gr64<sub_32bit>, %48:x.eflags = x.ADD32rr %34:x.gr64<sub_32bit>, %18:x.gr64<sub_32bit>
+    %49:state = x.JMP64m [jt(0)(,#1,8), probabilities=(0x7c000000, 0x02000000, 0x02000000)] %7:state, %30:x.gr64
+    > ^b3.backedge %46
+    > ^b3.0_b8
+    > ^b2.loopexit %46
+  ^b3.0_b8:
+    x.JMP_1
+    > ^b8 %46
+  ^b3.backedge(%50:state):
+    x.JMP_1
+    > ^b3 %50, %47, %37, %40
+  ^b4(%51:state, %52:x.gr64):
+    %53:x.eflags = x.CMP64ri32 [7] %1:x.gr64
+    x.JCC_1 [$x.above, probabilities=(0x00f4898d, 0x7f0b7673)] %53:x.eflags
+    > ^b4_b6
+    > ^b4.0 %51
+  ^b4_b6:
+    x.JMP_1
+    > ^b6 %51
+  ^b4.0(%54:state):
+    %55:x.eflags = x.BT64rr %8:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x77569dd5, 0x08a9622b)] %55:x.eflags
+    > ^b4.0_b4
+    > ^b4.1 %54
+  ^b4.0_b4:
+    x.JMP_1
+    > ^b4 %54, %52
+  ^b4.1(%56:state):
+    %57:x.eflags = x.BT64rr %9:x.gr64, %1:x.gr64
+    x.JCC_1 [$x.below, probabilities=(0x5555555a, 0x2aaaaaa6)] %57:x.eflags
+    > ^b1.loopexit %56
+    > ^b4.2 %56
+  ^b4.2(%58:state):
+    %59:x.eflags = x.CMP64ri32 [5] %1:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x55555564, 0x2aaaaa9c)] %59:x.eflags
+    > ^b4.2_b8
+    > ^b4.2_b6
+  ^b4.2_b6:
+    x.JMP_1
+    > ^b6 %58
+  ^b4.2_b8:
+    x.JMP_1
+    > ^b8 %58
+  ^b6(%60:state):
+    x.RET [0]
+    > ^exit %60, %19, %5
+  ^b8(%61:state):
+    x.JMP_1
+    > ^b4 %61, %10
+  ^exit(%62:state, %63:x.rax, %64:x.rsp):
+  jump_tables {
+    0: ^b3.0, 0, 1, 0, 2
+  }
+}
+// ```output
+// func @arguments_of_two_widths scheduled registers_assigned {
+//   attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi<sub_32bit>, %3:x.rdx<sub_32bit>, %4:x.rcx<sub_32bit>, %5:x.rsp):
+//     %6:state = g.frame_setup %0:state
+//     %7:state = g.arbitrary_state
+//     %8:x.gr64<sub_32bit>[x.r15], %9:x.eflags = x.MOV32r0
+//     %10:x.gr64<sub_16bit>[x.r9] = x.MOV16ri [1]
+//     %11:state = x.MOV32mr [stack] %6:state, %2:x.gr64<sub_32bit>
+//     %12:state = x.MOV64mr [stack.0] %6:state, %1:x.gr64
+//     %13:state = x.MOV32mr [stack.1] %6:state, %10:x.gr64<sub_32bit>
+//     %14:state = x.MOV64mr [stack.2] %6:state, %8:x.gr64
+//     %15:x.gr64<sub_32bit>[x.r12] = x.MOV32rr %4:x.gr64<sub_32bit>
+//     %16:x.gr64<sub_32bit>[x.r13] = x.MOV32ri [0]
+//     %17:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^b1 %0, %8, %17, %16, %15
+//   ^b1.loopexit(%18:state):
+//     %19:state = x.MOV32mr [stack.1] %6:state, %91:x.gr64<sub_32bit>
+//     %20:state, %21:x.gr64[x.rax] = x.MOV64rm [stack.3] %6:state
+//     %22:state = x.MOV64mr [stack.2] %6:state, %21:x.gr64
+//     %23:state, %24:x.gr64[x.r15] = x.MOV64rm [stack.3] %6:state
+//     %25:state, %26:x.gr64<sub_32bit>[x.rcx] = x.MOV32rm [stack] %6:state
+//     %27:x.gr64<sub_8bit>[x.r13] = x.MOV8ri [1]
+//     x.JMP_1
+//     > ^b1 %18, %24, %26, %27, %92
+//   ^b1.loopexit1(%28:state):
+//     %29:state, %30:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.4] %6:state
+//     %31:state = x.MOV32mr [stack.1] %6:state, %30:x.gr64<sub_32bit>
+//     %32:x.gr64<sub_32bit>[x.r13] = x.MOV32ri [0]
+//     %33:state, %34:x.gr64[x.r15] = x.MOV64rm [stack.3] %6:state
+//     %35:state, %36:x.gr64<sub_32bit>[x.rcx] = x.MOV32rm [stack.5] %6:state
+//     x.JMP_1
+//     > ^b1 %28, %34, %36, %32, %41
+//   ^b1(%37:state, %38:x.gr64<sub_16bit>[x.r15], %39:x.gr64<sub_16bit>[x.rcx], %40:x.gr64<sub_8bit>[x.r13], %41:x.gr64<sub_32bit>[x.r12]):
+//     %42:x.gr64<sub_32bit>[x.r14] = x.MOV32rr %38:x.gr64<sub_32bit>
+//     %43:x.gr64<sub_32bit>[x.r14], %44:x.eflags = x.ADD32rr %42:x.gr64<sub_32bit>, %39:x.gr64<sub_32bit>
+//     %45:x.gr64[x.r13] = x.MOVSX64rr8 %40:x.gr64<sub_8bit>
+//     %46:x.gr64[x.r13], %47:x.eflags = x.DEC64r %45:x.gr64
+//     %48:state = x.MOV32mr [stack.5] %6:state, %43:x.gr64<sub_32bit>
+//     %49:state = x.MOV64mr [stack.3] %6:state, %38:x.gr64
+//     %50:state, %51:x.gr64<sub_32bit>[x.rcx] = x.MOV32rm [stack.1] %6:state
+//     %52:state = x.MOV32mr [stack.4] %6:state, %51:x.gr64<sub_32bit>
+//     %53:x.gr64<sub_32bit>[x.r14] = x.MOV32ri [0]
+//     %54:state, %55:x.gr64<sub_32bit>[x.r15] = x.MOV32rm [stack.1] %6:state
+//     x.JMP_1
+//     > ^b3 %37, %46
+//   ^b2.loopexit(%56:state):
+//     %57:state, %58:x.gr64[x.rax] = x.MOV64rm [stack.0] %6:state
+//     %59:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [130]
+//     x.JMP_1
+//     > ^b4 %56, %58, %59, %53, %41
+//   ^b3(%60:state, %61:x.gr64[x.r13]):
+//     %62:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %55:x.gr64<sub_32bit>
+//     %63:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [0]
+//     %64:state, %65:x.rax<sub_16bit>, %66:x.rdx<sub_16bit>, %67:x.eflags = x.DIV16r %60:state, %62:x.rax<sub_16bit>, %63:x.rdx<sub_16bit>, %41:x.gr64<sub_16bit>
+//     %68:x.gr64<sub_32bit>[x.rdi] = x.MOV32ri [0]
+//     %69:state = x.MOV32mr [stack.6] %6:state, %65:x.gr64<sub_32bit>
+//     %70:state, %71:x.rax = x.CALL64r [0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %64:state, %53:x.gr64, %68:x.rdi, %6:state
+//     %72:x.eflags = x.CMP64ri32 [3] %61:x.gr64
+//     x.JCC_1 [$x.above, probabilities=(0x01f81f82, 0x7e07e07e)] %72:x.eflags
+//     > ^b1.loopexit1 %70
+//     > ^b3.0 %70
+//   ^b3.0(%73:state):
+//     %74:state, %75:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.5] %6:state
+//     %76:state, %77:x.gr64<sub_32bit>[x.rax], %78:x.eflags = x.ADD32rm [stack.3] %6:state, %75:x.gr64<sub_32bit>
+//     %79:state = x.JMP64m [jt(0)(,#1,8), probabilities=(0x7c000000, 0x02000000, 0x02000000)] %7:state, %61:x.gr64
+//     > ^b3.backedge %73
+//     > ^b3.0_b8
+//     > ^b2.loopexit %73
+//   ^b3.0_b8:
+//     %80:state, %81:x.gr64[x.rax] = x.MOV64rm [stack.0] %6:state
+//     %82:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [130]
+//     x.JMP_1
+//     > ^b8 %73, %53, %41, %81, %82
+//   ^b3.backedge(%83:state):
+//     %84:state = x.MOV32mr [stack.5] %6:state, %77:x.gr64<sub_32bit>
+//     %85:state, %86:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.6] %6:state
+//     %87:state = x.MOV32mr [stack.4] %6:state, %86:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^b3 %83, %61
+//   ^b4(%88:state, %89:x.gr64[x.rax], %90:x.gr64<sub_32bit>[x.rcx], %91:x.gr64<sub_32bit>[x.r14], %92:x.gr64<sub_32bit>[x.r12]):
+//     %93:x.eflags = x.CMP64ri32 [7] %89:x.gr64
+//     x.JCC_1 [$x.above, probabilities=(0x00f4898d, 0x7f0b7673)] %93:x.eflags
+//     > ^b4_b6
+//     > ^b4.0 %88
+//   ^b4_b6:
+//     x.JMP_1
+//     > ^b6 %88
+//   ^b4.0(%94:state):
+//     %95:x.eflags = x.BT64rr %90:x.gr64, %89:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x77569dd5, 0x08a9622b)] %95:x.eflags
+//     > ^b4.0_b4
+//     > ^b4.1 %94
+//   ^b4.0_b4:
+//     x.JMP_1
+//     > ^b4 %94, %89, %90, %91, %92
+//   ^b4.1(%96:state):
+//     %97:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [13]
+//     %98:x.eflags = x.BT64rr %97:x.gr64, %89:x.gr64
+//     x.JCC_1 [$x.below, probabilities=(0x5555555a, 0x2aaaaaa6)] %98:x.eflags
+//     > ^b1.loopexit %96
+//     > ^b4.2 %96
+//   ^b4.2(%99:state):
+//     %100:x.eflags = x.CMP64ri32 [5] %89:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x55555564, 0x2aaaaa9c)] %100:x.eflags
+//     > ^b4.2_b8
+//     > ^b4.2_b6
+//   ^b4.2_b6:
+//     x.JMP_1
+//     > ^b6 %99
+//   ^b4.2_b8:
+//     x.JMP_1
+//     > ^b8 %99, %91, %92, %89, %90
+//   ^b6(%101:state):
+//     %102:state, %103:x.gr64[x.rax] = x.MOV64rm [stack.2] %6:state
+//     x.RET [0]
+//     > ^exit %101, %103, %5
+//   ^b8(%104:state, %105:x.gr64<sub_32bit>[x.r14], %106:x.gr64<sub_32bit>[x.r12], %107:x.gr64[x.rax], %108:x.gr64<sub_32bit>[x.rcx]):
+//     %109:state = x.MOV64mi32 [stack.3, 1] %6:state
+//     x.JMP_1
+//     > ^b4 %104, %107, %108, %105, %106
+//   ^exit(%110:state, %111:x.rax, %112:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack.1: size=4, align=4, does_not_escape=true, model=direct
+//     stack.2: size=8, align=8, does_not_escape=true, model=direct
+//     stack.3: size=8, align=8, does_not_escape=true, model=direct
+//     stack.4: size=4, align=4, does_not_escape=true, model=direct
+//     stack.5: size=4, align=4, does_not_escape=true, model=direct
+//     stack.6: size=4, align=4, does_not_escape=true, model=direct
+//   }
+//   jump_tables {
+//     0: ^b3.0, 0, 1, 0, 2
+//   }
+// }
+// ```

@@ -1,0 +1,295 @@
+// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// Both back edges copy RDX to RAX, which the way out of the loop still reads,
+// so the copy cannot go in front of their branches. The loop makes it instead,
+// and the entry has its value in RDX.
+func @two_latches scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %p:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64[x.rax]):
+    %n:x.gr64[x.rdx] = x.LEA64r [8(#0)] %l:x.gr64
+    %f:x.eflags = x.CMP64rr %n:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^first %ls
+    > ^more %ls
+  ^more(%ms:state):
+    %g:x.eflags = x.TEST64rr %n:x.gr64, %n:x.gr64
+    x.JCC_1 [$x.equal] %g:x.eflags
+    > ^done %ms
+    > ^second %ms
+  ^first(%fs:state):
+    %fc:x.gr64[x.rax] = x.MOV64rr %n:x.gr64
+    x.JMP_1
+    > ^loop %fs, %fc
+  ^second(%ss:state):
+    %sc:x.gr64[x.rax] = x.MOV64rr %n:x.gr64
+    x.JMP_1
+    > ^loop %ss, %sc
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %l
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @two_latches scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %p:x.gr64[x.rdx] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64[x.rdx]):
+//     %0:x.gr64[x.rax] = x.MOV64rr %l:x.gr64
+//     %n:x.gr64[x.rdx] = x.LEA64r [8(#0)] %0:x.gr64
+//     %f:x.eflags = x.CMP64rr %n:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^first %ls
+//     > ^more %ls
+//   ^more(%ms:state):
+//     %g:x.eflags = x.TEST64rr %n:x.gr64, %n:x.gr64
+//     x.JCC_1 [$x.equal] %g:x.eflags
+//     > ^done %ms
+//     > ^second %ms
+//   ^first(%fs:state):
+//     x.JMP_1
+//     > ^loop %fs, %n
+//   ^second(%ss:state):
+//     x.JMP_1
+//     > ^loop %ss, %n
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds, %0
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// RDX holds a value that lives through the loop: the copies stay.
+func @occupied scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rdx):
+    %p:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64[x.rax]):
+    %f:x.eflags = x.CMP64rr %l:x.gr64, %a:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^first %ls
+    > ^more %ls
+  ^more(%ms:state):
+    %g:x.eflags = x.TEST64rr %l:x.gr64, %l:x.gr64
+    x.JCC_1 [$x.equal] %g:x.eflags
+    > ^done %ms
+    > ^second %ms
+  ^first(%fs:state):
+    %fc:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+    x.JMP_1
+    > ^loop %fs, %fc
+  ^second(%ss:state):
+    %sc:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+    x.JMP_1
+    > ^loop %ss, %sc
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds, %l
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @occupied scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rdx):
+//     %p:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64[x.rax]):
+//     %f:x.eflags = x.CMP64rr %l:x.gr64, %a:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^first %ls
+//     > ^more %ls
+//   ^more(%ms:state):
+//     %g:x.eflags = x.TEST64rr %l:x.gr64, %l:x.gr64
+//     x.JCC_1 [$x.equal] %g:x.eflags
+//     > ^done %ms
+//     > ^second %ms
+//   ^first(%fs:state):
+//     %fc:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+//     x.JMP_1
+//     > ^loop %fs, %fc
+//   ^second(%ss:state):
+//     %sc:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+//     x.JMP_1
+//     > ^loop %ss, %sc
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds, %l
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The branch of the only back edge leaves the loop the other way, so LLVM's
+// block placement would keep the jump. The value has 8 bits, its copy 32.
+func @single_latch scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi):
+    %p:x.gr64<sub_8bit>[x.rax] = x.MOV8ri [1]
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64<sub_8bit>[x.rax]):
+    %n:x.gr64<sub_32bit>[x.rdx] = x.MOVZX32rr8 %l:x.gr64<sub_8bit>
+    x.NOOP
+    %f:x.eflags = x.TEST32rr %n:x.gr64<sub_32bit>, %n:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^done %ls
+    > ^latch %ls
+  ^latch(%ms:state):
+    %c:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %n:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^loop %ms, %c
+  ^done(%ds:state):
+    %r:x.gr64<sub_32bit>[x.rax] = x.MOVZX32rr8 %l:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %ds, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @single_latch scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi):
+//     %p:x.gr64<sub_8bit>[x.rdx] = x.MOV8ri [1]
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64<sub_8bit>[x.rdx]):
+//     %0:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %l:x.gr64<sub_32bit>
+//     %n:x.gr64<sub_32bit>[x.rdx] = x.MOVZX32rr8 %0:x.gr64<sub_8bit>
+//     x.NOOP
+//     %f:x.eflags = x.TEST32rr %n:x.gr64<sub_32bit>, %n:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^done %ls
+//     > ^latch %ls
+//   ^latch(%ms:state):
+//     x.JMP_1
+//     > ^loop %ms, %n
+//   ^done(%ds:state):
+//     %r:x.gr64<sub_32bit>[x.rax] = x.MOVZX32rr8 %0:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %ds, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// Only the back edge reads the sum: it is computed there, in the register of
+// the argument, which is that of its input, so that no copy is left.
+func @computed scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi):
+    %p:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64[x.rcx]):
+    %t:x.gr64[x.rdx] = x.MOV64rr %l:x.gr64
+    %n:x.gr64[x.rdx], %nf:x.eflags = x.ADD64ri32 [24] %t:x.gr64
+    %f:x.eflags = x.TEST64rr %l:x.gr64, %l:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^done %ls
+    > ^latch %ls
+  ^latch(%ms:state):
+    %c:x.gr64[x.rcx] = x.MOV64rr %n:x.gr64
+    x.JMP_1
+    > ^loop %ms, %c
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds
+  ^exit(%xs:state):
+}
+// ```output
+// func @computed scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi):
+//     %p:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64[x.rcx]):
+//     %f:x.eflags = x.TEST64rr %l:x.gr64, %l:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^done %ls
+//     > ^latch %ls
+//   ^latch(%ms:state):
+//     %n:x.gr64[x.rcx], %nf:x.eflags = x.ADD64ri32 [24] %l:x.gr64
+//     x.JMP_1
+//     > ^loop %ms, %n
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds
+//   ^exit(%xs:state):
+// }
+// ```
+// The call overwrites the input of the sum.
+func @overwritten scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %rsp:x.rsp, %rbx:x.rbx):
+    %fs:state = g.frame_setup %s:state
+    %p:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64[x.rcx]):
+    %n:x.gr64[x.rbx] = x.LEA64r [24(#0)] %l:x.gr64
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %ls:state, %fs:state
+    %c:x.gr64[x.rcx] = x.MOV64rr %n:x.gr64
+    x.JMP_1
+    > ^loop %cs, %c
+  ^exit(%xs:state):
+}
+// ```output
+// func @overwritten scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %rsp:x.rsp, %rbx:x.rbx):
+//     %fs:state = g.frame_setup %s:state
+//     %p:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64[x.rcx]):
+//     %n:x.gr64[x.rbx] = x.LEA64r [24(#0)] %l:x.gr64
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %ls:state, %fs:state
+//     %c:x.gr64[x.rcx] = x.MOV64rr %n:x.gr64
+//     x.JMP_1
+//     > ^loop %cs, %c
+//   ^exit(%xs:state):
+// }
+// ```
+// As @computed, but the move of the 32-bit argument also clears what may be
+// above it in the register, which the 64-bit addition reads: it has to stay.
+func @clears_upper_half scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi):
+    %p:x.gr64<sub_32bit>[x.rcx] = x.MOV32rr %a:x.gr64<sub_32bit>
+    x.JMP_1
+    > ^loop %s, %p
+  ^loop(%ls:state, %l:x.gr64<sub_32bit>[x.rcx]):
+    %t:x.gr64<sub_32bit>[x.rdx] = x.MOV32rr %l:x.gr64<sub_32bit>
+    %n:x.gr64[x.rdx], %nf:x.eflags = x.ADD64ri32 [24] %t:x.gr64
+    %f:x.eflags = x.TEST32rr %l:x.gr64<sub_32bit>, %l:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^done %ls
+    > ^latch %ls
+  ^latch(%ms:state):
+    %c:x.gr64[x.rcx] = x.MOV64rr %n:x.gr64
+    x.JMP_1
+    > ^loop %ms, %c
+  ^done(%ds:state):
+    x.RET64
+    > ^exit %ds
+  ^exit(%xs:state):
+}
+// ```output
+// func @clears_upper_half scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi):
+//     %p:x.gr64<sub_32bit>[x.rdx] = x.MOV32rr %a:x.gr64<sub_32bit>
+//     x.JMP_1
+//     > ^loop %s, %p
+//   ^loop(%ls:state, %l:x.gr64<sub_32bit>[x.rdx]):
+//     %0:x.gr64<sub_32bit>[x.rcx] = x.MOV32rr %l:x.gr64<sub_32bit>
+//     %t:x.gr64<sub_32bit>[x.rdx] = x.MOV32rr %0:x.gr64<sub_32bit>
+//     %n:x.gr64[x.rdx], %nf:x.eflags = x.ADD64ri32 [24] %t:x.gr64
+//     %f:x.eflags = x.TEST32rr %0:x.gr64<sub_32bit>, %0:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^done %ls
+//     > ^latch %ls
+//   ^latch(%ms:state):
+//     x.JMP_1
+//     > ^loop %ms, %n
+//   ^done(%ds:state):
+//     x.RET64
+//     > ^exit %ds
+//   ^exit(%xs:state):
+// }
+// ```

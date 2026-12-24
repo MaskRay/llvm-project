@@ -1,0 +1,61 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// A branch in another block reads the flags of a byte `and`: the scheduler
+// recomputes them there with a `test` of its result, rather than copying
+// the `and`, whose destination it would have to copy as well.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @byte_and_flags_in_successor {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+    %11:x.eflags = x.CMP32ri [15] %1:x.gr64<sub_32bit>
+    %12:x.gr64<sub_8bit> = x.SETCCr [$x.above] %11:x.eflags
+    %13:x.eflags = x.CMP32ri [1] %2:x.gr64<sub_32bit>
+    %14:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %13:x.eflags
+    %15:x.gr64<sub_8bit>, %16:x.eflags = x.AND8rr %12:x.gr64<sub_8bit>, %14:x.gr64<sub_8bit>
+    %17:x.eflags = x.TEST32rr %3:x.gr64<sub_32bit>, %3:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %17:x.eflags
+    > ^next %0
+    > ^no %0
+  ^next(%18:state):
+    x.JCC_1 [$x.not_equal] %16:x.eflags
+    > ^yes %18
+    > ^no %18
+  ^yes(%19:state):
+    %20:x.gr64<sub_32bit> = x.MOVZX32rr8 %15:x.gr64<sub_8bit>
+    x.RET64
+    > ^exit %19, %20, %4, %5, %6, %7, %8, %9, %10
+  ^no(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [7]
+    x.RET64
+    > ^exit %21, %22, %4, %5, %6, %7, %8, %9, %10
+  ^exit(%23:state, %24:x.rax, %25:x.rsp, %26:x.rbx, %27:x.rbp, %28:x.r12, %29:x.r13, %30:x.r14, %31:x.r15):
+}
+// ```output
+// func @byte_and_flags_in_successor scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
+//     %11:x.eflags = x.CMP32ri [15] %1:x.gr64<sub_32bit>
+//     %12:x.gr64<sub_8bit> = x.SETCCr [$x.above] %11:x.eflags
+//     %13:x.eflags = x.CMP32ri [1] %2:x.gr64<sub_32bit>
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %13:x.eflags
+//     %15:x.gr64<sub_8bit>, %16:x.eflags = x.AND8rr %12:x.gr64<sub_8bit>, %14:x.gr64<sub_8bit>
+//     %17:x.eflags = x.TEST32rr %3:x.gr64<sub_32bit>, %3:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.equal] %17:x.eflags
+//     > ^next %0
+//     > ^no %0
+//   ^next(%18:state):
+//     %19:x.eflags = x.TEST8rr %15:x.gr64<sub_8bit>, %15:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal] %19:x.eflags
+//     > ^yes %18
+//     > ^no %18
+//   ^yes(%20:state):
+//     %21:x.gr64<sub_32bit> = x.MOVZX32rr8 %15:x.gr64<sub_8bit>
+//     x.RET64
+//     > ^exit %20, %21, %4, %5, %6, %7, %8, %9, %10
+//   ^no(%22:state):
+//     %23:x.gr64<sub_32bit> = x.MOV32ri [7]
+//     x.RET64
+//     > ^exit %22, %23, %4, %5, %6, %7, %8, %9, %10
+//   ^exit(%24:state, %25:x.rax, %26:x.rsp, %27:x.rbx, %28:x.rbp, %29:x.r12, %30:x.r13, %31:x.r14, %32:x.r15):
+// }
+// ```

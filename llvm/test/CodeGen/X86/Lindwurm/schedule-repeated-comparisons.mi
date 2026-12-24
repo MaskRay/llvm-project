@@ -1,0 +1,202 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// The scheduler repeats a comparison whose flags a call clobbers. The address
+// of a symbol is a constant that the comparison can read again; a bit test of
+// memory reads the bit once and tests the preserved value.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @symbol {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %11:x.eflags = x.CMP64ri32 [@table +8] %1:x.gr64
+    %20:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %9:state
+    x.JCC_1 [$x.below] %11:x.eflags
+    > ^one %20
+    > ^zero %20
+  ^one(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
+  ^zero(%23:state):
+    %24:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %23, %24, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @symbol scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %9:state
+//     %11:x.eflags = x.CMP64ri32 [@table +8] %1:x.gr64
+//     x.JCC_1 [$x.below] %11:x.eflags
+//     > ^one %10
+//     > ^zero %10
+//   ^one(%12:state):
+//     %13:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %12, %13, %2, %3, %4, %5, %6, %7, %8
+//   ^zero(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
+// }
+// ```
+func @symbol_in_memory {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.eflags = x.CMP64mi32 [(#1), @table] %0:state, %1:x.gr64
+    %20:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+    x.JCC_1 [$x.below] %11:x.eflags
+    > ^one %20
+    > ^zero %20
+  ^one(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
+  ^zero(%23:state):
+    %24:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %23, %24, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @symbol_in_memory scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state, %11:x.gr64 = x.MOV64rm [(#1)] %0:state, %1:x.gr64
+//     %12:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+//     %13:x.eflags = x.CMP64ri32 [@table] %11:x.gr64
+//     x.JCC_1 [$x.below] %13:x.eflags
+//     > ^one %12
+//     > ^zero %12
+//   ^one(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+//   ^zero(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %16, %17, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```
+func @bit16 {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.eflags = x.BT16mi8 [(#1), 9] %0:state, %1:x.gr64
+    %20:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+    x.JCC_1 [$x.below] %11:x.eflags
+    > ^one %20
+    > ^zero %20
+  ^one(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
+  ^zero(%23:state):
+    %24:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %23, %24, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @bit16 scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
+//     %12:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+//     %13:x.eflags = x.BT16ri8 [9] %11:x.gr64<sub_16bit>
+//     x.JCC_1 [$x.below] %13:x.eflags
+//     > ^one %12
+//     > ^zero %12
+//   ^one(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+//   ^zero(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %16, %17, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```
+func @bit32 {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.eflags = x.BT32mi8 [(#1), 9] %0:state, %1:x.gr64
+    %20:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+    x.JCC_1 [$x.below] %11:x.eflags
+    > ^one %20
+    > ^zero %20
+  ^one(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
+  ^zero(%23:state):
+    %24:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %23, %24, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @bit32 scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state, %11:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
+//     %12:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+//     %13:x.eflags = x.BT32ri8 [9] %11:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below] %13:x.eflags
+//     > ^one %12
+//     > ^zero %12
+//   ^one(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+//   ^zero(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %16, %17, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```
+func @bit64 {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+    %9:state = g.frame_setup %0:state
+    %10:state, %11:x.eflags = x.BT64mi8 [(#1), 9] %0:state, %1:x.gr64
+    %20:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+    x.JCC_1 [$x.below] %11:x.eflags
+    > ^one %20
+    > ^zero %20
+  ^one(%21:state):
+    %22:x.gr64<sub_32bit> = x.MOV32ri [1]
+    x.RET64
+    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
+  ^zero(%23:state):
+    %24:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.RET64
+    > ^exit %23, %24, %2, %3, %4, %5, %6, %7, %8
+  ^exit(%25:state, %26:x.rax, %27:x.rsp, %28:x.rbx, %29:x.rbp, %30:x.r12, %31:x.r13, %32:x.r14, %33:x.r15):
+}
+// ```output
+// func @bit64 scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
+//     %9:state = g.frame_setup %0:state
+//     %10:state, %11:x.gr64 = x.MOV64rm [(#1)] %0:state, %1:x.gr64
+//     %12:state = x.CALL64pcrel32 [@clobber@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %10:state, %9:state
+//     %13:x.eflags = x.BT64ri8 [9] %11:x.gr64
+//     x.JCC_1 [$x.below] %13:x.eflags
+//     > ^one %12
+//     > ^zero %12
+//   ^one(%14:state):
+//     %15:x.gr64<sub_32bit> = x.MOV32ri [1]
+//     x.RET64
+//     > ^exit %14, %15, %2, %3, %4, %5, %6, %7, %8
+//   ^zero(%16:state):
+//     %17:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.RET64
+//     > ^exit %16, %17, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
+// }
+// ```

@@ -1,0 +1,72 @@
+// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+// The loop makes the copies of its back edge, and the entry copies XMM0, a
+// value of the class without XMM16 to XMM31, to XMM17 for it: a VEX move with
+// the classes of its EVEX form.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @wider_copy scheduled registers_assigned {
+  attributes "target-cpu"="skylake-avx512" "tune-cpu"="skylake-avx512" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  ^entry(%0:state, %1:x.xmm0, %2:x.rdi<sub_32bit>, %3:x.rsp):
+    %4:state = g.arbitrary_state
+    %5:state, %6:x.vr128x[x.xmm2] = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state
+    %7:x.vr128x[x.xmm12] = x.AVX512_FsFLD0SD
+    %8:x.vr128x[x.xmm6] = x.AVX512_FsFLD0SD
+    %9:x.vr128x[x.xmm9] = x.AVX512_FsFLD0SD
+    x.JMP_1
+    > ^loop97 %0, %7, %8, %9, %1, %2
+  ^loop97(%10:state, %11:x.vr128x[x.xmm12], %12:x.vr128x[x.xmm6], %13:x.vr128x[x.xmm9], %14:x.vr128x[x.xmm0], %15:x.gr64<sub_32bit>[x.rdi]):
+    %16:x.vr128x[x.xmm17] = x.VADDSDZrr %12:x.vr128x, %6:x.vr128x
+    %17:x.eflags = x.TEST8ri [1] %15:x.gr64<sub_8bit>
+    x.JCC_1 [$x.equal, probabilities=(0x7c000000, 0x04000000)] %17:x.eflags
+    > ^loop97_loop97
+    > ^done97 %10
+  ^loop97_loop97:
+    %18:x.vr128x[x.xmm6] = x.VMOVAPSrr %13:x.vr128x
+    %19:x.vr128x[x.xmm9] = x.VMOVAPSrr %11:x.vr128x
+    %20:x.vr128x[x.xmm12] = x.VMOVAPSrr %14:x.vr128x
+    %21:x.vr128x[x.xmm0] = x.VMOVAPSrr %16:x.vr128x
+    x.JMP_1
+    > ^loop97 %10, %20, %18, %19, %21, %15
+  ^done97(%22:state):
+    %23:x.gr64[x.rax] = x.VMOVSDto64Zrr %14:x.vr128x
+    x.RET [0]
+    > ^exit %22, %23, %3
+  ^exit(%24:state, %25:x.rax, %26:x.rsp):
+}
+// ```output
+// func @wider_copy scheduled registers_assigned {
+//   attributes "target-cpu"="skylake-avx512" "tune-cpu"="skylake-avx512" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+//   ^entry(%0:state, %1:x.xmm0, %2:x.rdi<sub_32bit>, %3:x.rsp):
+//     %4:state = g.arbitrary_state
+//     %5:state, %6:x.vr128x[x.xmm2] = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state
+//     %7:x.vr128x[x.xmm12] = x.AVX512_FsFLD0SD
+//     %8:x.vr128x[x.xmm6] = x.AVX512_FsFLD0SD
+//     %9:x.vr128x[x.xmm9] = x.AVX512_FsFLD0SD
+//     %10:x.vr128x[x.xmm17] = x.VMOVAPSrr %1:x.vr128x
+//     %11:x.vr128x[x.xmm0] = x.VMOVAPSrr %7:x.vr128x
+//     %12:x.vr128x[x.xmm12] = x.VMOVAPSrr %9:x.vr128x
+//     %13:x.vr128x[x.xmm9] = x.VMOVAPSrr %8:x.vr128x
+//     x.JMP_1
+//     > ^loop97 %0, %11, %13, %12, %10, %2
+//   ^loop97(%14:state, %15:x.vr128x[x.xmm0], %16:x.vr128x[x.xmm9], %17:x.vr128x[x.xmm12], %18:x.vr128x[x.xmm17], %19:x.gr64<sub_32bit>[x.rdi]):
+//     %20:x.vr128x[x.xmm6] = x.VMOVAPSrr %16:x.vr128x
+//     %21:x.vr128x[x.xmm9] = x.VMOVAPSrr %17:x.vr128x
+//     %22:x.vr128x[x.xmm12] = x.VMOVAPSrr %15:x.vr128x
+//     %23:x.vr128x[x.xmm0] = x.VMOVAPSrr %18:x.vr128x
+//     %24:x.vr128x[x.xmm17] = x.VADDSDZrr %20:x.vr128x, %6:x.vr128x
+//     %25:x.eflags = x.TEST8ri [1] %19:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.equal, probabilities=(0x7c000000, 0x04000000)] %25:x.eflags
+//     > ^loop97_loop97
+//     > ^done97 %14
+//   ^loop97_loop97:
+//     x.JMP_1
+//     > ^loop97 %14, %23, %21, %22, %24, %19
+//   ^done97(%26:state):
+//     %27:x.gr64[x.rax] = x.VMOVSDto64Zrr %23:x.vr128x
+//     x.RET [0]
+//     > ^exit %26, %27, %3
+//   ^exit(%28:state, %29:x.rax, %30:x.rsp):
+// }
+// ```

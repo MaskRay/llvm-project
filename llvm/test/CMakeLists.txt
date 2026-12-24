@@ -200,6 +200,11 @@ if (TARGET llvm-calc-occupancy)
   list(APPEND LLVM_TEST_DEPENDS llvm-calc-occupancy)
 endif ()
 
+# Only built when the X86 target is enabled.
+if (TARGET lindwurm-opt)
+  list(APPEND LLVM_TEST_DEPENDS lindwurm-opt)
+endif ()
+
 if (TARGET Ciao)
   list(APPEND LLVM_TEST_DEPENDS Ciao)
 endif()

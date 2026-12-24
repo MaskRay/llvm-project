@@ -1,0 +1,99 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// A MOVSD whose tied source lives on commutes into the dying source's register
+// as SHUFPD, or as BLENDPD with SSE4.1, rather than copying the tied source; a
+// blend commutes with its mask inverted.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+x = import x86
+func @shuffle scheduled {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %low:x.vr128 = x.MOVSDrr %a:x.vr128, %b:x.vr128
+    %sum:x.vr128 = x.ADDPDrr %low:x.vr128, %a:x.vr128
+    x.RET64
+    > ^exit %s, %sum
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @shuffle scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %low:x.vr128[x.xmm1] = x.SHUFPDrri [2] %b:x.vr128, %a:x.vr128
+//     %sum:x.vr128[x.xmm0] = x.ADDPDrr %a:x.vr128, %low:x.vr128
+//     x.RET64
+//     > ^exit %s, %sum
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+func @blend scheduled {
+  attributes "target-cpu"="x86-64-v2"
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %low:x.vr128 = x.MOVSDrr %a:x.vr128, %b:x.vr128
+    %sum:x.vr128 = x.ADDPDrr %low:x.vr128, %a:x.vr128
+    x.RET64
+    > ^exit %s, %sum
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @blend scheduled registers_assigned {
+//   attributes "target-cpu"="x86-64-v2"
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %low:x.vr128[x.xmm1] = x.BLENDPDrri [2] %b:x.vr128, %a:x.vr128
+//     %sum:x.vr128[x.xmm0] = x.ADDPDrr %a:x.vr128, %low:x.vr128
+//     x.RET64
+//     > ^exit %s, %sum
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+func @blendpd scheduled {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %low:x.vr128 = x.BLENDPDrri [1] %a:x.vr128, %b:x.vr128
+    %sum:x.vr128 = x.ADDPDrr %low:x.vr128, %a:x.vr128
+    x.RET64
+    > ^exit %s, %sum
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @blendpd scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %low:x.vr128[x.xmm1] = x.BLENDPDrri [2] %b:x.vr128, %a:x.vr128
+//     %sum:x.vr128[x.xmm0] = x.ADDPDrr %a:x.vr128, %low:x.vr128
+//     x.RET64
+//     > ^exit %s, %sum
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+func @blendps scheduled {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %low:x.vr128 = x.BLENDPSrri [1] %a:x.vr128, %b:x.vr128
+    %sum:x.vr128 = x.ADDPDrr %low:x.vr128, %a:x.vr128
+    x.RET64
+    > ^exit %s, %sum
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @blendps scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %low:x.vr128[x.xmm1] = x.BLENDPSrri [14] %b:x.vr128, %a:x.vr128
+//     %sum:x.vr128[x.xmm0] = x.ADDPDrr %a:x.vr128, %low:x.vr128
+//     x.RET64
+//     > ^exit %s, %sum
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```
+func @pblendw scheduled {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %low:x.vr128 = x.PBLENDWrri [15] %a:x.vr128, %b:x.vr128
+    %sum:x.vr128 = x.ADDPDrr %low:x.vr128, %a:x.vr128
+    x.RET64
+    > ^exit %s, %sum
+  ^exit(%out_s:state, %out:x.xmm0):
+}
+// ```output
+// func @pblendw scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %low:x.vr128[x.xmm1] = x.PBLENDWrri [240] %b:x.vr128, %a:x.vr128
+//     %sum:x.vr128[x.xmm0] = x.ADDPDrr %a:x.vr128, %low:x.vr128
+//     x.RET64
+//     > ^exit %s, %sum
+//   ^exit(%out_s:state, %out:x.xmm0):
+// }
+// ```

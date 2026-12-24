@@ -249,6 +249,7 @@ tools = [
 tools.extend(
     [
         "dsymutil",
+        "lindwurm-opt",
         "lli",
         "lli-child-target",
         "llubi",

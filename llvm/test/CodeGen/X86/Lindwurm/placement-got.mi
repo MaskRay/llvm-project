@@ -1,0 +1,91 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// The address of a preemptable global comes out of the GOT, which the dynamic
+// linker fills before the program runs: the load takes the ARBITRARY state,
+// like a constant pool load, so placement moves it like a pure operation.
+// Selection puts both in the start block. @counter's sinks to the exit that
+// stores through it. @log's stays above the loop: its only use is in the loop,
+// which runs more often than the start block (got_remat.mi has the allocator
+// recreating it in the cold block instead of keeping it in a register).
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// Two GOT addresses, one used on a cold path in the loop, one after it.
+func @sum {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+    %10:state = g.frame_setup %0:state
+    %11:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %12:state, %13:x.gr64 = x.MOV64rm [@counter@GOTPCREL] %14:state
+    %14:state = g.arbitrary_state
+    %15:state, %16:x.gr64 = x.MOV64rm [@log@GOTPCREL] %14:state
+    x.JMP_1
+    > ^loop %0, %11, %11
+  ^exit.0(%17:state):
+    %18:state = x.MOV64mr [(#2)] %17:state, %21:x.gr64, %13:x.gr64
+    x.RET64
+    > ^exit %18, %21, %3, %4, %5, %6, %7, %8, %9
+  ^next(%19:state):
+    %20:x.eflags = x.CMP64rr %22:x.gr64, %2:x.gr64
+    %21:x.gr64 = x.LEA64r [(#0,#1)] %25:x.gr64, %28:x.gr64
+    %22:x.gr64 = x.LEA64r [1(#0)] %24:x.gr64
+    x.JCC_1 [$x.below] %20:x.eflags
+    > ^next_loop
+    > ^exit.0 %19
+  ^next_loop:
+    x.JMP_1
+    > ^loop %19, %22, %21
+  ^loop(%23:state, %24:x.gr64, %25:x.gr64):
+    %26:x.eflags = x.TEST64rr %28:x.gr64, %28:x.gr64
+    %27:state, %28:x.gr64 = x.MOV64rm [(#1,#2,8)] %23:state, %1:x.gr64, %24:x.gr64
+    x.JCC_1 [$x.sign] %26:x.eflags
+    > ^cold %27
+    > ^loop_next
+  ^loop_next:
+    x.JMP_1
+    > ^next %27
+  ^cold(%29:state):
+    %30:state = x.CALL64pcrel32 [@report@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %29:state, %16:x.rdi, %10:state
+    x.JMP_1
+    > ^next %30
+  ^exit(%31:state, %32:x.rax, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
+}
+// ```output
+// func @sum {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
+//     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %11:state = g.arbitrary_state
+//     %12:state = g.frame_setup %0:state
+//     %13:state, %14:x.gr64 = x.MOV64rm [@log@GOTPCREL] %11:state
+//     x.JMP_1
+//     > ^loop %0, %10, %10
+//   ^exit.0(%15:state):
+//     %16:state, %17:x.gr64 = x.MOV64rm [@counter@GOTPCREL] %11:state
+//     %18:state = x.MOV64mr [(#2)] %15:state, %20:x.gr64, %17:x.gr64
+//     x.RET64
+//     > ^exit %18, %20, %3, %4, %5, %6, %7, %8, %9
+//   ^next(%19:state):
+//     %20:x.gr64 = x.LEA64r [(#0,#1)] %25:x.gr64, %27:x.gr64
+//     %21:x.gr64 = x.LEA64r [1(#0)] %24:x.gr64
+//     %22:x.eflags = x.CMP64rr %21:x.gr64, %2:x.gr64
+//     x.JCC_1 [$x.below] %22:x.eflags
+//     > ^next_loop
+//     > ^exit.0 %19
+//   ^next_loop:
+//     x.JMP_1
+//     > ^loop %19, %21, %20
+//   ^loop(%23:state, %24:x.gr64, %25:x.gr64):
+//     %26:state, %27:x.gr64 = x.MOV64rm [(#1,#2,8)] %23:state, %1:x.gr64, %24:x.gr64
+//     %28:x.eflags = x.TEST64rr %27:x.gr64, %27:x.gr64
+//     x.JCC_1 [$x.sign] %28:x.eflags
+//     > ^cold %26
+//     > ^loop_next
+//   ^loop_next:
+//     x.JMP_1
+//     > ^next %26
+//   ^cold(%29:state):
+//     %30:state = x.CALL64pcrel32 [@report@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %29:state, %14:x.rdi, %12:state
+//     x.JMP_1
+//     > ^next %30
+//   ^exit(%31:state, %32:x.rax, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
+// }
+// ```

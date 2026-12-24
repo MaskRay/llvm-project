@@ -1,0 +1,223 @@
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// No register survives the call: the instructions themselves read the values
+// from their slots.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @select scheduled {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi, %c:x.rdx, %d:x.rcx, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %f:x.eflags = x.CMP32rr %a:x.gr64<sub_32bit>, %b:x.gr64<sub_32bit>
+    %r:x.gr64<sub_32bit> = x.CMOV32rr [$x.less] %f:x.eflags, %d:x.gr64<sub_32bit>, %c:x.gr64<sub_32bit>
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+}
+// ```output
+// func @select scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi<sub_32bit>, %b:x.rsi<sub_32bit>, %c:x.rdx<sub_32bit>, %d:x.rcx<sub_32bit>, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOV32mr [stack] %fs:state, %d:x.gr64<sub_32bit>
+//     %1:state = x.MOV32mr [stack.0] %fs:state, %c:x.gr64<sub_32bit>
+//     %2:state = x.MOV32mr [stack.1] %fs:state, %b:x.gr64<sub_32bit>
+//     %3:state = x.MOV32mr [stack.2] %fs:state, %a:x.gr64<sub_32bit>
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %4:state, %5:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack.1] %fs:state
+//     %6:state, %f:x.eflags = x.CMP32rm [stack.2] %fs:state, %5:x.gr64<sub_32bit>
+//     %7:state, %8:x.gr64<sub_32bit>[x.rax] = x.MOV32rm [stack] %fs:state
+//     %9:state, %r:x.gr64<sub_32bit>[x.rax] = x.CMOV32rm [stack.0, $x.greater] %fs:state, %f:x.eflags, %8:x.gr64<sub_32bit>
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//     stack.0: size=4, align=4, does_not_escape=true, model=direct
+//     stack.1: size=4, align=4, does_not_escape=true, model=direct
+//     stack.2: size=4, align=4, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @extend scheduled {
+  ^entry(%s:state, %a:x.rdi, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.gr64 = x.MOVSX64rr32 %a:x.gr64<sub_32bit>
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+}
+// ```output
+// func @extend scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi<sub_32bit>, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOV32mr [stack] %fs:state, %a:x.gr64<sub_32bit>
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %r:x.gr64[x.rax] = x.MOVSX64rm32 [stack] %fs:state
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @multiply scheduled {
+  ^entry(%s:state, %a:x.rdi, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.gr64<sub_32bit>, %f:x.eflags = x.IMUL32rri [1000] %a:x.gr64<sub_32bit>
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+}
+// ```output
+// func @multiply scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi<sub_32bit>, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOV32mr [stack] %fs:state, %a:x.gr64<sub_32bit>
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %r:x.gr64<sub_32bit>[x.rax], %f:x.eflags = x.IMUL32rmi [stack, 1000] %fs:state
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @convert scheduled {
+  ^entry(%s:state, %a:x.rdi, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.vr128 = x.CVTSI2SDrr %a:x.gr64<sub_32bit>
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+}
+// ```output
+// func @convert scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi<sub_32bit>, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOV32mr [stack] %fs:state, %a:x.gr64<sub_32bit>
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %r:x.vr128[x.xmm0] = x.CVTSI2SDrm [stack] %fs:state
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @shuffle scheduled {
+  ^entry(%s:state, %a:x.xmm0, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.vr128 = x.PSHUFDri [27] %a:x.vr128
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+}
+// ```output
+// func @shuffle scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOVUPSmr [stack] %fs:state, %a:x.vr128
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %r:x.vr128[x.xmm0] = x.PSHUFDmi [stack, 27] %fs:state
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+//   frame {
+//     stack: size=16, align=16, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+func @minimum scheduled {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.vr128 = x.MINSDrr %a:x.vr128, %b:x.vr128
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+}
+// ```output
+// func @minimum scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOVSDmr [stack] %fs:state, %b:x.vr128
+//     %1:state = x.MOVSDmr [stack.0] %fs:state, %a:x.vr128
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %2:state, %3:x.vr128[x.xmm0] = x.MOVSDrm_alt [stack.0] %fs:state
+//     %4:state, %r:x.vr128[x.xmm0] = x.MINSDrm [stack] %fs:state, %3:x.vr128
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+//   frame {
+//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+// Not a square root, which from memory depends on what the register held.
+func @root scheduled {
+  ^entry(%s:state, %a:x.xmm0, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %r:x.vr128 = x.SQRTSDr %a:x.vr128
+    x.RET [0]
+    > ^exit %cs, %r, %rsp
+  ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+}
+// ```output
+// func @root scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOVSDmr [stack] %fs:state, %a:x.vr128
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %2:x.vr128[x.xmm0] = x.MOVSDrm_alt [stack] %fs:state
+//     %r:x.vr128[x.xmm0] = x.SQRTSDr %2:x.vr128
+//     x.RET [0]
+//     > ^exit %cs, %r, %rsp
+//   ^exit(%xs:state, %xr:x.xmm0, %xsp:x.rsp):
+//   frame {
+//     stack: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```
+// The extended value gets a slot of its own. It is not extended again from the
+// slot of its input, where another value may be by then.
+func @repeated scheduled {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi, %rsp:x.rsp):
+    %fs:state = g.frame_setup %s:state
+    %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+    %x:x.gr64 = x.MOVSX64rr32 %a:x.gr64<sub_32bit>
+    %cs2:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %cs:state, %fs:state
+    %y:x.gr64, %f:x.eflags = x.ADD64rr %x:x.gr64, %x:x.gr64
+    x.RET [0]
+    > ^exit %cs2, %y, %rsp
+  ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+}
+// ```output
+// func @repeated scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi<sub_32bit>, %b:x.rsi<sub_32bit>, %rsp:x.rsp):
+//     %fs:state = g.frame_setup %s:state
+//     %0:state = x.MOV32mr [stack] %fs:state, %a:x.gr64<sub_32bit>
+//     %cs:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %s:state, %fs:state
+//     %1:state, %x:x.gr64[x.rax] = x.MOVSX64rm32 [stack] %fs:state
+//     %2:state = x.MOV64mr [stack.0] %fs:state, %x:x.gr64
+//     %cs2:state = x.CALL64pcrel32 [@f@PLT, 0x5e7ffffffffffffffffffffffffffffffffffe7ffffffffffffffffffffffeffffffffffffffffff] %cs:state, %fs:state
+//     %3:state, %4:x.gr64[x.rax] = x.MOV64rm [stack.0] %fs:state
+//     %y:x.gr64[x.rax], %f:x.eflags = x.ADD64rr %4:x.gr64, %4:x.gr64
+//     x.RET [0]
+//     > ^exit %cs2, %y, %rsp
+//   ^exit(%xs:state, %xr:x.rax, %xsp:x.rsp):
+//   frame {
+//     stack: size=4, align=4, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//   }
+// }
+// ```

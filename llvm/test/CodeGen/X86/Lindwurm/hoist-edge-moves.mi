@@ -1,0 +1,809 @@
+// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+// Each join has two nops in front of its return, too many for tail duplication
+// to copy it into the edge blocks, which would leave them nothing to save.
+// ^constant would overwrite RCX, which ^copy reads. Once the copy is in front
+// of the comparison, the constant goes there too, behind it. The state join
+// between the comparison and the branch emits nothing.
+func @front_of_compare scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %c:x.rcx):
+    %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+    %js:state = g.state_join %s:state, %s:state
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^constant %js
+    > ^copy %js
+  ^constant(%ks:state):
+    %k:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [5]
+    x.JMP_1
+    > ^left %ks, %k
+  ^copy(%cs:state):
+    %x:x.gr64[x.rax] = x.MOV64rr %c:x.gr64
+    x.JMP_1
+    > ^right %cs, %x
+  ^left(%ls:state, %l:x.gr64[x.rcx]):
+    %m:x.gr64[x.rax] = x.MOV64rr %l:x.gr64
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %ls, %m
+  ^right(%rs:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %rs, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @front_of_compare scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %c:x.rcx):
+//     %x:x.gr64[x.rax] = x.MOV64rr %c:x.gr64
+//     %k:x.gr64<sub_32bit>[x.rcx] = x.MOV32ri [5]
+//     %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+//     %js:state = g.state_join %s:state, %s:state
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^constant %js
+//     > ^copy %js
+//   ^constant(%ks:state):
+//     x.JMP_1
+//     > ^left %ks, %k
+//   ^copy(%cs:state):
+//     x.JMP_1
+//     > ^right %cs, %x
+//   ^left(%ls:state, %l:x.gr64[x.rcx]):
+//     %m:x.gr64[x.rax] = x.MOV64rr %l:x.gr64
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %ls, %m
+//   ^right(%rs:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %rs, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The copy reads the argument of ^edge, which goes, and the other successor
+// starts with the same copy, which goes too.
+func @argument_and_twin scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s, %a
+    > ^other %s
+  ^edge(%es:state, %e:x.gr64[x.rdi]):
+    %c:x.gr64[x.rax] = x.MOV64rr %e:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %t:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %t:x.gr64, %b:x.gr64
+    x.JMP_1
+    > ^join %os, %d
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @argument_and_twin scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %c:x.gr64, %b:x.gr64
+//     x.JMP_1
+//     > ^join %os, %d
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// RAX holds the address, not the copy, at the branch: the copy of the other
+// successor stays.
+func @overwritten_twin scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    %p:x.gr64[x.rax] = x.LEA64r [8(#0)] %c:x.gr64
+    x.JMP_1
+    > ^join %es, %p
+  ^other(%os:state):
+    %t:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %t:x.gr64, %b:x.gr64
+    x.JMP_1
+    > ^join %os, %d
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @overwritten_twin scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %p:x.gr64[x.rax] = x.LEA64r [8(#0)] %c:x.gr64
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %p
+//   ^other(%os:state):
+//     %t:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %t:x.gr64, %b:x.gr64
+//     x.JMP_1
+//     > ^join %os, %d
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The other successor writes RAX before its copy: the copy stays.
+func @written_before_twin scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %u:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+    %v:x.gr64[x.rsi] = x.MOV64rr %u:x.gr64
+    %t:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %t:x.gr64, %v:x.gr64
+    x.JMP_1
+    > ^join %os, %d
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @written_before_twin scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %u:x.gr64[x.rax] = x.MOV64rr %b:x.gr64
+//     %v:x.gr64[x.rsi] = x.MOV64rr %u:x.gr64
+//     %t:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %d:x.gr64[x.rax], %df:x.eflags = x.ADD64rr %t:x.gr64, %v:x.gr64
+//     x.JMP_1
+//     > ^join %os, %d
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The copy overwrites what the comparison reads, so it goes between the
+// comparison and the branch, which do not fuse.
+func @behind_compare scheduled registers_assigned {
+  ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+    %f:x.eflags = x.UCOMISDrr %a:x.vr128, %b:x.vr128
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.vr128[x.xmm0] = x.MOVAPSrr %b:x.vr128
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %z:x.vr128[x.xmm0] = x.V_SET0
+    x.JMP_1
+    > ^join %os, %z
+  ^join(%js:state, %r:x.vr128[x.xmm0]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.xmm0):
+}
+// ```output
+// func @behind_compare scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.xmm0, %b:x.xmm1):
+//     %f:x.eflags = x.UCOMISDrr %a:x.vr128, %b:x.vr128
+//     %c:x.vr128[x.xmm0] = x.MOVAPSrr %b:x.vr128
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %z:x.vr128[x.xmm0] = x.V_SET0
+//     x.JMP_1
+//     > ^join %os, %z
+//   ^join(%js:state, %r:x.vr128[x.xmm0]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.xmm0):
+// }
+// ```
+// The copy overwrites what the comparison reads, and the comparison fuses
+// with the branch: the copy stays.
+func @fused_operand scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rdi] = x.MOV64rr %b:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rdi], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rdi):
+}
+// ```output
+// func @fused_operand scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     %c:x.gr64[x.rdi] = x.MOV64rr %b:x.gr64
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rdi], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rdi):
+// }
+// ```
+// The same without macro-fusion: the copy goes in front of the branch.
+func @unfused_operand scheduled registers_assigned {
+  attributes "target-features"="-macrofusion"
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rdi] = x.MOV64rr %b:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rdi], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rdi):
+}
+// ```output
+// func @unfused_operand scheduled registers_assigned {
+//   attributes "target-features"="-macrofusion"
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     %c:x.gr64[x.rdi] = x.MOV64rr %b:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rdi], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rdi):
+// }
+// ```
+// The copy reads the result of the decrement that fuses with the branch: it
+// stays.
+func @fused_result scheduled registers_assigned {
+  ^entry(%s:state, %v:x.rax):
+    %next:x.gr64[x.rax], %f:x.eflags = x.SUB64ri32 [1] %v:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s, %next
+    > ^other %s
+  ^edge(%es:state, %a:x.gr64[x.rax]):
+    %copy:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %copy
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rcx], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rcx]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rcx):
+}
+// ```output
+// func @fused_result scheduled registers_assigned {
+//   ^entry(%s:state, %v:x.rax):
+//     %next:x.gr64[x.rax], %f:x.eflags = x.SUB64ri32 [1] %v:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s, %next
+//     > ^other %s
+//   ^edge(%es:state, %a:x.gr64[x.rax]):
+//     %copy:x.gr64[x.rcx] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^join %es, %copy
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rcx], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rcx]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rcx):
+// }
+// ```
+// The result of the ANDN in RDX is unread, but a constant in front of it
+// would be overwritten: the constant goes in front of the branch.
+func @dead_result scheduled registers_assigned {
+  attributes "target-features"="+bmi"
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %d:x.gr64<sub_32bit>[x.rdx], %f:x.eflags = x.ANDN32rr %a:x.gr64<sub_32bit>, %b:x.gr64<sub_32bit>
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [1]
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rdx], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rdx]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rdx):
+}
+// ```output
+// func @dead_result scheduled registers_assigned {
+//   attributes "target-features"="+bmi"
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %d:x.gr64<sub_32bit>[x.rdx], %f:x.eflags = x.ANDN32rr %a:x.gr64<sub_32bit>, %b:x.gr64<sub_32bit>
+//     %c:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [1]
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rdx], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rdx]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rdx):
+// }
+// ```
+// A move between the comparison and the branch keeps them apart: the copy
+// goes in front of the branch.
+func @apart scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    %m:x.gr64[x.rdx] = x.MOV64rr %a:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @apart scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     %m:x.gr64[x.rdx] = x.MOV64rr %a:x.gr64
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// ^edge runs 0.28 times as often as ^other: its copy stays.
+func @rare scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x1c000000, 0x64000000)] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @rare scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x1c000000, 0x64000000)] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// 0.36 times as often: the copy goes.
+func @often_enough scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal, probabilities=(0x22000000, 0x5e000000)] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @often_enough scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x22000000, 0x5e000000)] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// RAX is live into the other successor, through the block behind it.
+func @live_into_other scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %v:x.rax):
+    %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state):
+    x.JMP_1
+    > ^next %os
+  ^next(%ns:state):
+    x.JMP_1
+    > ^join %ns, %v
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @live_into_other scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %v:x.rax):
+//     %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state):
+//     x.JMP_1
+//     > ^next %os
+//   ^next(%ns:state):
+//     x.JMP_1
+//     > ^join %ns, %v
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The other edge passes RSI on.
+func @passed_on_other_edge scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s, %b
+  ^edge(%es:state):
+    %c:x.gr64[x.rsi] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %es, %c
+  ^other(%os:state, %o:x.gr64[x.rsi]):
+    x.JMP_1
+    > ^join %os, %o
+  ^join(%js:state, %r:x.gr64[x.rsi]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rsi):
+}
+// ```output
+// func @passed_on_other_edge scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s, %b
+//   ^edge(%es:state):
+//     %c:x.gr64[x.rsi] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^join %es, %c
+//   ^other(%os:state, %o:x.gr64[x.rsi]):
+//     x.JMP_1
+//     > ^join %os, %o
+//   ^join(%js:state, %r:x.gr64[x.rsi]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rsi):
+// }
+// ```
+// Zeroing writes the flags that the branch reads, which does not fuse with
+// the bit test; a load reads the state; and the last edge block keeps its
+// moves on purpose: all stay.
+func @unmovable scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.BT64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.below] %f:x.eflags
+    > ^zero %s
+    > ^second %s
+  ^zero(%zs:state):
+    %z:x.gr64<sub_32bit>[x.rax], %zf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %zs, %z
+  ^second(%ss:state):
+    %g:x.eflags = x.TEST64rr %b:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %g:x.eflags
+    > ^load %ss
+    > ^third %ss
+  ^load(%ls:state):
+    %l:state, %v:x.gr64[x.rax] = x.MOV64rm [(#1)] %ls:state, %a:x.gr64
+    x.JMP_1
+    > ^join %l, %v
+  ^third(%ts:state):
+    %h:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+    x.JCC_1 [$x.equal] %h:x.eflags
+    > ^kept %ts
+    > ^last %ts
+  ^kept(%ks:state) no_edge_hoist:
+    %k:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    x.JMP_1
+    > ^join %ks, %k
+  ^last(%as:state):
+    %n:x.gr64<sub_32bit>[x.rax], %nf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %as, %n
+  ^join(%js:state, %r:x.gr64[x.rax]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @unmovable scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %f:x.eflags = x.BT64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.below] %f:x.eflags
+//     > ^zero %s
+//     > ^second %s
+//   ^zero(%zs:state):
+//     %z:x.gr64<sub_32bit>[x.rax], %zf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %zs, %z
+//   ^second(%ss:state):
+//     %g:x.eflags = x.TEST64rr %b:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %g:x.eflags
+//     > ^load %ss
+//     > ^third %ss
+//   ^load(%ls:state):
+//     %l:state, %v:x.gr64[x.rax] = x.MOV64rm [(#1)] %ls:state, %a:x.gr64
+//     x.JMP_1
+//     > ^join %l, %v
+//   ^third(%ts:state):
+//     %h:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
+//     x.JCC_1 [$x.equal] %h:x.eflags
+//     > ^kept %ts
+//     > ^last %ts
+//   ^kept(%ks:state) no_edge_hoist:
+//     %k:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     x.JMP_1
+//     > ^join %ks, %k
+//   ^last(%as:state):
+//     %n:x.gr64<sub_32bit>[x.rax], %nf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %as, %n
+//   ^join(%js:state, %r:x.gr64[x.rax]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```
+// The value of no register that the edge passes stays with the jump.
+func @arbitrary scheduled registers_assigned {
+  ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+    %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+    x.JCC_1 [$x.equal] %f:x.eflags
+    > ^edge %s
+    > ^other %s
+  ^edge(%es:state):
+    %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+    %u:x.gr64 = g.arbitrary [x.gr64]
+    x.JMP_1
+    > ^join %es, %c, %u
+  ^other(%os:state):
+    %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+    x.JMP_1
+    > ^join %os, %k, %a
+  ^join(%js:state, %r:x.gr64[x.rax], %q:x.gr64[x.rdi]):
+    x.NOOP
+    x.NOOP
+    x.RET64
+    > ^exit %js, %r
+  ^exit(%xs:state, %xr:x.rax):
+}
+// ```output
+// func @arbitrary scheduled registers_assigned {
+//   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
+//     %c:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
+//     %f:x.eflags = x.TEST64rr %a:x.gr64, %a:x.gr64
+//     x.JCC_1 [$x.equal] %f:x.eflags
+//     > ^edge %s
+//     > ^other %s
+//   ^edge(%es:state):
+//     %u:x.gr64 = g.arbitrary [x.gr64]
+//     x.JMP_1
+//     > ^join %es, %c, %u
+//   ^other(%os:state):
+//     %k:x.gr64<sub_32bit>[x.rax], %kf:x.eflags = x.MOV32r0
+//     x.JMP_1
+//     > ^join %os, %k, %a
+//   ^join(%js:state, %r:x.gr64[x.rax], %q:x.gr64[x.rdi]):
+//     x.NOOP
+//     x.NOOP
+//     x.RET64
+//     > ^exit %js, %r
+//   ^exit(%xs:state, %xr:x.rax):
+// }
+// ```

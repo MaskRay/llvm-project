@@ -1,0 +1,108 @@
+// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// A commutative instruction overwrites its register source. Where that is
+// read again, the scheduler loads the other source on its own and overwrites
+// that: a load instead of a copy. @scale keeps its factor in a register
+// across the loop, @last reads the source for the last time, and a
+// subtraction cannot swap its sources.
+target triple = "x86_64-unknown-linux-gnu"
+target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
+g = import generic
+x = import x86
+func @scale {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.xmm0, %4:x.rsp):
+    %5:x.gr64<sub_32bit> = x.MOV32ri [0]
+    x.JMP_1
+    > ^loop %0, %5
+  ^loop(%6:state, %7:x.gr64):
+    %8:state, %9:x.vr128 = x.MULSDrm [(#2,#3,8)] %6:state, %3:x.vr128, %1:x.gr64, %7:x.gr64
+    %10:state = x.MOVSDmr [(#2,#3,8)] %8:state, %9:x.vr128, %1:x.gr64, %7:x.gr64
+    %11:x.gr64, %12:x.eflags = x.ADD64ri32 [1] %7:x.gr64
+    %13:x.eflags = x.CMP64rr %11:x.gr64, %2:x.gr64
+    x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %13:x.eflags
+    > ^again
+    > ^done
+  ^again:
+    x.JMP_1
+    > ^loop %10, %11
+  ^done:
+    x.RET64
+    > ^exit %10, %4
+  ^exit(%14:state, %15:x.rsp):
+}
+// ```output
+// func @scale scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.xmm0, %4:x.rsp):
+//     %5:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     x.JMP_1
+//     > ^loop %0, %5
+//   ^loop(%6:state, %7:x.gr64):
+//     %8:state, %9:x.vr128 = x.MOVSDrm_alt [(#1,#2,8)] %6:state, %1:x.gr64, %7:x.gr64
+//     %10:x.vr128 = x.MULSDrr %9:x.vr128, %3:x.vr128
+//     %11:state = x.MOVSDmr [(#2,#3,8)] %8:state, %10:x.vr128, %1:x.gr64, %7:x.gr64
+//     %12:x.gr64, %13:x.eflags = x.ADD64ri32 [1] %7:x.gr64
+//     %14:x.eflags = x.CMP64rr %12:x.gr64, %2:x.gr64
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %14:x.eflags
+//     > ^again
+//     > ^done
+//   ^again:
+//     x.JMP_1
+//     > ^loop %11, %12
+//   ^done:
+//     x.RET64
+//     > ^exit %11, %4
+//   ^exit(%15:state, %16:x.rsp):
+// }
+// ```
+func @last {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:state, %5:x.gr64, %6:x.eflags = x.ADD64rm [(#2)] %0:state, %1:x.gr64, %2:x.gr64
+    x.RET64
+    > ^exit %4, %5, %3
+  ^exit(%7:state, %8:x.rax, %9:x.rsp):
+}
+// ```output
+// func @last scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:state, %5:x.gr64, %6:x.eflags = x.ADD64rm [(#2)] %0:state, %1:x.gr64, %2:x.gr64
+//     x.RET64
+//     > ^exit %4, %5, %3
+//   ^exit(%7:state, %8:x.rax, %9:x.rsp):
+// }
+// ```
+func @again_in_block {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:state, %5:x.gr64, %6:x.eflags = x.IMUL64rm [8(#2)] %0:state, %1:x.gr64, %2:x.gr64
+    %7:x.gr64, %8:x.eflags = x.SUB64rr %5:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %4, %7, %3
+  ^exit(%9:state, %10:x.rax, %11:x.rsp):
+}
+// ```output
+// func @again_in_block scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:state, %5:x.gr64 = x.MOV64rm [8(#1)] %0:state, %2:x.gr64
+//     %6:x.gr64, %7:x.eflags = x.IMUL64rr %5:x.gr64, %1:x.gr64
+//     %8:x.gr64, %9:x.eflags = x.SUB64rr %6:x.gr64, %1:x.gr64
+//     x.RET64
+//     > ^exit %4, %8, %3
+//   ^exit(%10:state, %11:x.rax, %12:x.rsp):
+// }
+// ```
+func @subtraction {
+  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+    %4:state, %5:x.gr64, %6:x.eflags = x.SUB64rm [(#2)] %0:state, %1:x.gr64, %2:x.gr64
+    %7:x.gr64, %8:x.eflags = x.IMUL64rr %5:x.gr64, %1:x.gr64
+    x.RET64
+    > ^exit %4, %7, %3
+  ^exit(%9:state, %10:x.rax, %11:x.rsp):
+}
+// ```output
+// func @subtraction scheduled {
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
+//     %4:state, %5:x.gr64, %6:x.eflags = x.SUB64rm [(#2)] %0:state, %1:x.gr64, %2:x.gr64
+//     %7:x.gr64, %8:x.eflags = x.IMUL64rr %5:x.gr64, %1:x.gr64
+//     x.RET64
+//     > ^exit %4, %7, %3
+//   ^exit(%9:state, %10:x.rax, %11:x.rsp):
+// }
+// ```
