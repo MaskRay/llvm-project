@@ -643,6 +643,59 @@ TEST(PassManager, CallbackCallsModifier0) {
   Passes.add(P);
   Passes.run(*M);
 }
+
+// Passes that log their names. "skip" makes "main" the next one to run.
+static std::string SkipLog;
+template <char Name> struct LogPass : public FunctionPass {
+  static char ID;
+  LogPass() : FunctionPass(ID) {}
+  void getAnalysisUsage(AnalysisUsage &AU) const override;
+  bool runOnFunction(Function &F) override {
+    SkipLog += Name;
+    if (Name == 's' && F.getName() == "skip")
+      static_cast<FPPassManager &>(getResolver()->getPMDataManager())
+          .skipPassesUntil(&LogPass<'m'>::ID);
+    return false;
+  }
+};
+template <char Name> char LogPass<Name>::ID = 0;
+// main requires b, which requires a.
+template <char Name>
+void LogPass<Name>::getAnalysisUsage(AnalysisUsage &AU) const {
+  if (Name == 'm')
+    AU.addRequiredID(LogPass<'b'>::ID);
+  if (Name == 'b')
+    AU.addRequiredID(LogPass<'a'>::ID);
+  if (Name != 'x')
+    AU.setPreservesAll();
+}
+
+TEST(PassManager, SkipPasses) {
+  LLVMContext Context;
+  SMDiagnostic Err;
+  std::unique_ptr<Module> M =
+      parseAssemblyString("define void @run() { ret void }\n"
+                          "define void @skip() { ret void }\n"
+                          "define void @run2() { ret void }\n",
+                          Err, Context);
+  ASSERT_TRUE(M);
+  legacy::PassManager Passes;
+  Passes.add(new LogPass<'s'>());
+  // x invalidates a and b, so only the second instances are needed.
+  for (unsigned I = 0; I != 2; ++I) {
+    Passes.add(new LogPass<'a'>());
+    Passes.add(new LogPass<'b'>());
+    if (!I)
+      Passes.add(new LogPass<'x'>());
+  }
+  Passes.add(new LogPass<'m'>());
+  Passes.add(new LogPass<'z'>());
+  SkipLog.clear();
+  Passes.run(*M);
+  EXPECT_EQ(SkipLog, "sabxabmz"
+                     "sabmz"
+                     "sabxabmz");
+}
 } // namespace
 
 INITIALIZE_PASS(ModuleNDM, "mndm", "mndm", false, false)

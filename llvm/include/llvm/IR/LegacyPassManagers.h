@@ -461,6 +461,12 @@ public:
   /// run - Execute all of the passes scheduled for execution.  Keep track of
   /// whether any of the passes modifies the module, and if so, return true.
   bool runOnFunction(Function &F);
+
+  /// Called by a pass that has done the work of the passes up to the one with
+  /// ID \p PassID: for the current function, run only that pass, the ones it
+  /// requires directly or indirectly, and the ones after it.
+  void skipPassesUntil(AnalysisID PassID) { SkipUntil = PassID; }
+
   bool runOnModule(Module &M) override;
 
   /// cleanup - After running all passes, clean up pass manager cache.
@@ -506,6 +512,14 @@ public:
   PassManagerType getPassManagerType() const override {
     return PMT_FunctionPassManager;
   }
+
+private:
+  void computeSkipPath();
+
+  AnalysisID SkipUntil = nullptr;
+  // The indices of the passes to run up to SkipPathTarget, which is last.
+  AnalysisID SkipPathTarget = nullptr;
+  SmallVector<unsigned, 8> SkipPath;
 };
 }
 

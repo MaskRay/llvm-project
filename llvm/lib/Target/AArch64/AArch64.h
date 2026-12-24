@@ -38,6 +38,7 @@ struct SLSHardeningInserter;
 
 namespace llvm {
 
+struct DirectCodeGenOptions;
 class AArch64RegisterBankInfo;
 struct AArch64Options;
 class AArch64Subtarget;
@@ -79,6 +80,10 @@ FunctionPass *createAArch64PTrueCoalescingLegacyPass();
 FunctionPass *createAArch64CleanupLocalDynamicTLSPass();
 
 FunctionPass *createAArch64CollectLOHPass();
+// Return the direct -O0 code generator.
+FunctionPass *createAArch64DirectCodeGenPass(AArch64TargetMachine &TM,
+                                             const DirectCodeGenOptions &Opts);
+extern char &AArch64AsmPrinterID;
 Pass *createAArch64PredicateAsCounterLoopRewritesPass();
 FunctionPass *createSMEPeepholeOptPass();
 FunctionPass *createMachineSMEABIPass();

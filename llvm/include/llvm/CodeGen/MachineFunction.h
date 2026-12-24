@@ -55,6 +55,7 @@ class Function;
 class GISelChangeObserver;
 class GlobalValue;
 class TargetMachine;
+struct EncodedCode;
 class MachineConstantPool;
 class MachineFrameInfo;
 class MachineFunction;
@@ -164,6 +165,10 @@ class LLVM_ABI MachineFunction {
 
   // Keep track of jump tables for switch instructions
   MachineJumpTableInfo *JumpTableInfo;
+
+  // The code that ENCODED_CODE instructions refer to, owned by the pass that
+  // created them.
+  const EncodedCode *Encoded = nullptr;
 
   // Keep track of the function section.
   MCSection *Section = nullptr;
@@ -663,6 +668,11 @@ public:
   /// Returns true if the frame pointer must always either point to a new frame
   /// record or be un-modified in this function.
   bool framePointerIsReserved() const;
+
+  /// The code that ENCODED_CODE instructions refer to, or null. It must live
+  /// until the function is printed.
+  const EncodedCode *getEncodedCode() const { return Encoded; }
+  void setEncodedCode(const EncodedCode *Code) { Encoded = Code; }
 
   /// getJumpTableInfo - Return the jump table info object for the current
   /// function.  This object contains information about jump tables in the

@@ -448,6 +448,24 @@ void MCObjectStreamer::emitInstruction(const MCInst &Inst,
   emitInstToFragment(Inst, STI);
 }
 
+void MCObjectStreamer::emitEncodedInstructions(ArrayRef<char> Code,
+                                               ArrayRef<MCFixup> Fixups,
+                                               size_t FixupBase,
+                                               const MCSubtargetInfo &STI) {
+  getCurrentSectionOnly()->setHasInstructions(true);
+  MCDwarfLineEntry::make(this, getCurrentSectionOnly());
+  ensureHeadroom(Code.size());
+  MCFragment *F = getCurrentFragment();
+  size_t Base = getCurFragSize();
+  appendContents(Code);
+  F->setHasInstructions(STI);
+  for (MCFixup Fixup : Fixups) {
+    visitUsedExpr(*Fixup.getValue());
+    Fixup.setOffset(Base + Fixup.getOffset() - FixupBase);
+    F->addFixup(Fixup);
+  }
+}
+
 void MCObjectStreamer::emitInstToData(const MCInst &Inst,
                                       const MCSubtargetInfo &STI) {
   MCFragment *F = getCurrentFragment();
