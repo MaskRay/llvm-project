@@ -19,6 +19,7 @@
 #include "X86Lindwurm.h"
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringMap.h"
+#include "llvm/CodeGen/Lindwurm/DebugInstrs.h"
 #include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/IR/DebugLoc.h"
 #include <array>
@@ -63,19 +64,7 @@ struct X86ImportedFunction {
   // The instruction of each call, whose symbols, metadata and call site
   // information the export carries over.
   DenseMap<const Operation *, const MachineInstr *> Calls;
-  // The value of each instruction number and operand that debug instructions
-  // may refer to.
-  DenseMap<std::pair<unsigned, unsigned>, const Value *> NumberedValues;
-  // The debug instructions and the effects among them, in order, with the
-  // block each went to. Undef says that the location of a debug value is
-  // dropped.
-  struct DebugEntry {
-    const Block *B;
-    const Operation *Op;
-    const MachineInstr *Debug;
-    bool Undef;
-  };
-  std::vector<DebugEntry> DebugOrder;
+  ImportedDebugInstrs Debug;
 };
 
 // Make MF, in SSA form, an MIFunction. Returns what in MF has no MIR yet, in

@@ -742,7 +742,7 @@ bool Importer::createBlocks() {
         return refuse(Phi, "result");
       VRegs[Def.getReg()] = &New.addArgument(C);
       if (unsigned Number = Phi.peekDebugInstrNum())
-        R.NumberedValues[{Number, 0}] = VRegs[Def.getReg()];
+        R.Debug.NumberedValues[{Number, 0}] = VRegs[Def.getReg()];
     }
     // The registers that the unwinder sets, from each landing pad in front.
     if (MBB.isEHPad())
@@ -1120,7 +1120,7 @@ void Importer::importDebug(const MachineInstr &MI) {
       Undef |=
           MO.isReg() && MO.getReg() &&
           (MO.getReg().isVirtual() || !(AtEntry || MI.isDebugEntryValue()));
-  R.DebugOrder.push_back({B, nullptr, &MI, Undef});
+  R.Debug.Order.push_back({B, nullptr, &MI, Undef});
 }
 
 bool Importer::importInstruction(const MachineInstr &MI) {
@@ -1489,7 +1489,7 @@ bool Importer::importInstruction(const MachineInstr &MI) {
           if (Held == MO.getReg().asMCReg() && holdsValues(Held))
             V = Result;
       if (V && V->getDefiningOperation() == &Op)
-        R.NumberedValues[{Number, MO.getOperandNo()}] = V;
+        R.Debug.NumberedValues[{Number, MO.getOperandNo()}] = V;
     }
   }
   if (IsCall && InvokeBegin)
@@ -1709,8 +1709,8 @@ bool Importer::importTailCall(const MachineInstr &MI, Value &State) {
 }
 
 // The jump table of each block that jumps through one: the one that the block
-// names or whose address its target is computed from, or else the only one whose
-// blocks are the block's successors.
+// names or whose address its target is computed from, or else the only one
+// whose blocks are the block's successors.
 bool Importer::findTableBlocks() {
   const MachineJumpTableInfo *Tables = MF.getJumpTableInfo();
   if (!Tables || Tables->isEmpty())
@@ -1734,9 +1734,9 @@ bool Importer::findTableBlocks() {
       SmallDenseSet<Register, 8> Seen;
       while (!Work.empty()) {
         Register Reg = Work.pop_back_val();
-        const MachineInstr *Def =
-            Reg.isVirtual() && Seen.insert(Reg).second ? MRI.getVRegDef(Reg)
-                                                       : nullptr;
+        const MachineInstr *Def = Reg.isVirtual() && Seen.insert(Reg).second
+                                      ? MRI.getVRegDef(Reg)
+                                      : nullptr;
         // What memory a load reads is not the address it adds to.
         if (!Def || Def->isPHI() || Def->mayLoad())
           continue;
@@ -1772,8 +1772,7 @@ bool Importer::findTableBlocks() {
   return true;
 }
 
-bool Importer::sharesTable(const MachineBasicBlock &MBB,
-                           unsigned Table) const {
+bool Importer::sharesTable(const MachineBasicBlock &MBB, unsigned Table) const {
   auto It = TableBlocks.find(&MBB);
   return It != TableBlocks.end() && It->second == Table &&
          count_if(TableBlocks,
@@ -1789,7 +1788,8 @@ bool Importer::staysInBlock(const MachineInstr &MI) const {
     for (const MachineOperand &Def : Work.pop_back_val()->defs()) {
       if (!Def.getReg().isVirtual())
         continue;
-      for (const MachineInstr &User : MRI.use_nodbg_instructions(Def.getReg())) {
+      for (const MachineInstr &User :
+           MRI.use_nodbg_instructions(Def.getReg())) {
         if (User.getParent() != MI.getParent() || User.isPHI())
           return false;
         if (Seen.insert(&User).second)
@@ -2088,7 +2088,7 @@ bool Importer::importBlock(const MachineBasicBlock &MBB) {
     // schedule keeps.
     if (const Operation *Op = Effect->getDefiningOperation();
         Debug && Effect != Before && Op)
-      R.DebugOrder.push_back({Op->Parent, Op, nullptr, false});
+      R.Debug.Order.push_back({Op->Parent, Op, nullptr, false});
     if (LostCopy)
       return refuse(*I, "copy into a register that nothing reads");
   }

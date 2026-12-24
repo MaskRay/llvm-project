@@ -37,18 +37,6 @@ using namespace llvm::lindwurm;
 
 #define DEBUG_TYPE "x86-lindwurm"
 
-STATISTIC(NumDebugKept, "Number of debug instructions kept");
-STATISTIC(NumDebugPhis, "Number of DBG_PHIs made of PHIs");
-STATISTIC(NumRefsDropped,
-          "Number of instruction references made undef: no definition left");
-STATISTIC(NumSuperseded, "Number of debug values dropped: another of the "
-                         "variable follows at the same place");
-STATISTIC(NumRefsOvertaken, "Number of instruction references made undef: "
-                            "defined behind the next location of the variable");
-STATISTIC(NumLocationsDropped,
-          "Number of register locations of debug values made undef or of "
-          "DBG_PHIs dropped");
-
 // Value is that of MIR in here.
 namespace llvm::lindwurm {
 namespace {
@@ -79,17 +67,10 @@ class Exporter {
   bool MovingFrames;
   const Operation *FramedCall = nullptr;
   int64_t Unpushed = 0;
-  // The operation of each instruction, if debug instructions have to find
-  // their places among them; the number and operand of the definition of each
-  // value that they refer to; and the calls with what they carry over.
-  DenseMap<const MachineInstr *, const Operation *> Origins;
-  DenseMap<const Value *, std::pair<unsigned, unsigned>> Numbers, NumberedDefs;
+  DebugInstrExporter Debug;
+  // The calls with what they carry over.
   SmallVector<std::pair<const MachineInstr *, MachineInstr *>, 8> Calls;
 
-  void setOrigin(const MachineInstr *MI, const Operation &Op) {
-    if (!R.DebugOrder.empty())
-      Origins[MI] = &Op;
-  }
   bool fail(const Operation &Op, const Twine &Why) {
     if (Problem.empty())
       Problem = (Op.Name->Name + ": " + Why).str();
@@ -125,16 +106,12 @@ class Exporter {
   bool openFrame(const Operation &Op, const Operation &Call);
   bool exportPush(const Operation &Op);
   bool admitsRegisters(const Operation &Op);
-  void numberResults(const Operation &Op, MachineInstr &MI);
   bool exportOperation(const Operation &Op);
   bool exportBlock(const Block &B);
   bool placeUndefReads(ArrayRef<MachineBasicBlock *> New);
   bool placeFrameSetups(ArrayRef<MachineBasicBlock *> New);
   void foldCopiesIntoLeas(ArrayRef<MachineBasicBlock *> New);
   void mergeJumpTables();
-  void exportDebug();
-  void dropSupersededValues();
-  void dropOvertakenReferences();
 
 public:
   Exporter(X86ImportedFunction &R, MachineFunction &MF)
@@ -142,7 +119,8 @@ public:
         TII(*MF.getSubtarget().getInstrInfo()), MFI(MF.getFrameInfo()),
         FrameIndices(R.FrameIndices),
         MovingFrames(
-            !MF.getSubtarget().getFrameLowering()->hasReservedCallFrame(MF)) {}
+            !MF.getSubtarget().getFrameLowering()->hasReservedCallFrame(MF)),
+        Debug(R.Debug, MF, Regs) {}
   std::string run();
 };
 } // namespace
@@ -344,12 +322,12 @@ bool Exporter::exportPush(const Operation &Op) {
         Undef);
     if (!Reg)
       return false;
-    setOrigin(BuildMI(MBB, DL, TII.get(X86::PUSH64r))
-                  .addReg(Reg, getUndefRegState(Undef)),
-              Op);
+    Debug.setOrigin(*BuildMI(MBB, DL, TII.get(X86::PUSH64r))
+                         .addReg(Reg, getUndefRegState(Undef)),
+                    Op);
   } else {
     MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(X86::PUSH64i32));
-    setOrigin(MIB, Op);
+    Debug.setOrigin(*MIB, Op);
     const Property &P =
         Op.Props[Op.Name->findSpec(OperandSpec::Immediate)->Field];
     if (!P.IsAddress)
@@ -385,36 +363,6 @@ bool Exporter::admitsRegisters(const Operation &Op) {
       return false;
   }
   return true;
-}
-
-// Number the definitions of the values of Op that debug instructions refer
-// to: with the number of the instruction that Op was made of where each is the
-// same operand of MI as of that instruction, else with a new one.
-void Exporter::numberResults(const Operation &Op, MachineInstr &MI) {
-  SmallVector<std::pair<const Value *, unsigned>, 2> Defs;
-  unsigned Number = 0;
-  bool Same = true;
-  for (const Value *Result : Op.Results) {
-    auto It = Numbers.find(Result);
-    MCRegister Reg = getResultRegister(Regs, *Result);
-    if (It == Numbers.end() || !Reg)
-      continue;
-    for (const MachineOperand &MO : MI.all_defs()) {
-      if (MO.getReg() != Reg)
-        continue;
-      Defs.push_back({Result, MO.getOperandNo()});
-      Same &= It->second.second == MO.getOperandNo() &&
-              (!Number || Number == It->second.first);
-      Number = It->second.first;
-      break;
-    }
-  }
-  if (Defs.empty())
-    return;
-  if (Same)
-    MI.setDebugInstrNum(Number);
-  for (auto [Result, Index] : Defs)
-    NumberedDefs[Result] = {MI.getDebugInstrNum(), Index};
 }
 
 // The memory operands of what Op was made of: of a load that was split from
@@ -457,9 +405,10 @@ bool Exporter::exportOperation(const Operation &Op) {
         Regs.getValueRegister(Op.Results[0]->Type.Reg, X86::sub_8bit);
     if (!Reg || CC & X86Cond::FloatParity)
       return fail(Op, "condition that tests the parity flag besides");
-    setOrigin(BuildMI(MBB, R.Locations.lookup(&Op), TII.get(X86::SETCCr), Reg)
-                  .addImm(CC & 0xF),
-              Op);
+    Debug.setOrigin(
+        *BuildMI(MBB, R.Locations.lookup(&Op), TII.get(X86::SETCCr), Reg)
+             .addImm(CC & 0xF),
+        Op);
     return true;
   }
   // An access to the arguments of a call in memory is inside the call's
@@ -486,9 +435,8 @@ bool Exporter::exportOperation(const Operation &Op) {
   std::pair<MCSymbol *, MCSymbol *> Labels;
   if (Name.Shape == ControlFlow::Invoke) {
     StringRef Call = Name.Name;
-    const OperationName *Plain = Call.consume_back("_INVOKE")
-                                     ? F.Tgt.lookupOperation(Call)
-                                     : nullptr;
+    const OperationName *Plain =
+        Call.consume_back("_INVOKE") ? F.Tgt.lookupOperation(Call) : nullptr;
     Labels = R.InvokeLabels.lookup(&Op);
     if (!Plain || !Labels.first)
       return fail(Op, "invoke that the function did not have");
@@ -550,7 +498,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   if (IsCall && Unpushed)
     return fail(Op, "call in front of the pushes of its arguments");
   MachineInstrBuilder MIB = BuildMI(MBB, DL, TII.get(Opcode));
-  setOrigin(MIB, Op);
+  Debug.setOrigin(*MIB, Op);
 
   // The explicit operands, in the order of the instruction's.
   unsigned NumOperands = Desc.getNumOperands();
@@ -669,7 +617,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   for (const Value *Result : DefinedWhole)
     addWholeRegister(MIB, *Result);
   addMemRefs(Op, *MIB);
-  numberResults(Op, *MIB);
+  Debug.numberResults(Op, *MIB);
   if (IsCall) {
     BuildMI(MBB, DL, TII.get(X86::ADJCALLSTACKUP64))
         .addImm(CallFrame[3])
@@ -953,212 +901,10 @@ void Exporter::foldCopiesIntoLeas(ArrayRef<MachineBasicBlock *> New) {
               .addImm(Disp)
               .addReg(MCRegister());
       // The result is operand 0 of both.
-      Lea->setDebugInstrNum(MI.peekDebugInstrNum());
-      if (const Operation *Op = Origins.lookup(&MI))
-        setOrigin(Lea, *Op);
-      Origins.erase(&MI);
-      Origins.erase(Copy);
+      Debug.replaceInstr(MI, *Lea);
+      Debug.forgetInstr(*Copy);
       Copy->eraseFromParent();
       MI.eraseFromParent();
-    }
-  }
-}
-
-// Each debug instruction goes behind the instruction of the last effect in
-// front of it in its block, whose order the schedule keeps, else behind the
-// labels at the block start; in front of the terminators and never in front
-// of the debug instruction before it. A definition behind it in the block is
-// a use before the definition, which starts the location there. A reference
-// to a value that no instruction defines any more becomes undef; a PHI that
-// one refers to is a DBG_PHI of the register that its block argument is in.
-void Exporter::exportDebug() {
-  using Pair = std::pair<unsigned, unsigned>;
-  DenseSet<Pair> Defined;
-  for (const Block *B : F.Blocks) {
-    MachineBasicBlock *Dest = Blocks.lookup(B);
-    for (const Value *Argument : B->Arguments) {
-      auto It = Numbers.find(Argument);
-      MCRegister Reg = getResultRegister(Regs, *Argument);
-      if (It == Numbers.end() || !Dest || !Reg || !Argument->hasUses())
-        continue;
-      BuildMI(*Dest, Dest->SkipPHIsLabelsAndDebug(Dest->begin()), DebugLoc(),
-              TII.get(TargetOpcode::DBG_PHI))
-          .addReg(Reg)
-          .addImm(It->second.first);
-      Defined.insert(It->second);
-      ++NumDebugPhis;
-    }
-  }
-  SmallVector<MachineFunction::DebugSubstitution, 8> Added;
-  for (auto [Number, V] : R.NumberedValues) {
-    auto It = NumberedDefs.find(V);
-    if (It == NumberedDefs.end())
-      continue;
-    Defined.insert(Number);
-    if (It->second != Number)
-      Added.push_back({Number, It->second, 0});
-  }
-  for (const X86ImportedFunction::DebugEntry &E : R.DebugOrder)
-    if (E.Debug && E.Debug->isDebugPHI() && !E.Undef)
-      Defined.insert({E.Debug->getOperand(1).getImm(), 0});
-  DenseMap<Pair, Pair> Substitutions;
-  for (const MachineFunction::DebugSubstitution &S : MF.DebugValueSubstitutions)
-    Substitutions[S.Src] = S.Dest;
-  auto IsDefined = [&](Pair P) {
-    for (auto It = Substitutions.find(P); It != Substitutions.end();
-         It = Substitutions.find(P))
-      P = It->second;
-    return Defined.contains(P);
-  };
-
-  DenseMap<const Operation *, const MachineInstr *> Placed;
-  for (auto [MI, Op] : Origins)
-    Placed[Op] = MI;
-  const Block *B = nullptr;
-  SmallVector<MachineInstr *, 32> Instrs;
-  DenseMap<const MachineInstr *, unsigned> Order;
-  // Indices into Instrs: the first that a debug instruction may go in front
-  // of, the first terminator, behind the last effect, the last place.
-  unsigned Start = 0, End = 0, Behind = 0, Last = 0;
-  for (const X86ImportedFunction::DebugEntry &E : R.DebugOrder) {
-    if (E.B != B) {
-      B = E.B;
-      MBB = Blocks.lookup(B);
-      Instrs.clear();
-      Order.clear();
-      for (MachineInstr &MI : *MBB)
-        if (!MI.isDebugInstr()) {
-          Order[&MI] = Instrs.size();
-          Instrs.push_back(&MI);
-        }
-      Start = 0;
-      while (Start != Instrs.size() && Instrs[Start]->isLabel())
-        ++Start;
-      Behind = Last = Start;
-      auto Terminator = MBB->getFirstTerminator();
-      End = Terminator == MBB->end() ? Instrs.size() : Order[&*Terminator];
-    }
-    if (E.Op) {
-      if (const MachineInstr *MI = Placed.lookup(E.Op);
-          MI && MI->getParent() == MBB)
-        Behind = std::max(Order[MI] + 1, Start);
-      continue;
-    }
-    bool Undef = E.Undef;
-    if (Undef && E.Debug->isDebugPHI()) {
-      ++NumLocationsDropped;
-      continue;
-    }
-    if (E.Debug->isDebugRef() &&
-        any_of(E.Debug->debug_operands(), [&](const MachineOperand &MO) {
-          return MO.isDbgInstrRef() && !IsDefined({MO.getInstrRefInstrIndex(),
-                                                   MO.getInstrRefOpIndex()});
-        })) {
-      Undef = true;
-      ++NumRefsDropped;
-    } else if (Undef) {
-      ++NumLocationsDropped;
-    } else {
-      ++NumDebugKept;
-    }
-    Last = std::min(std::max(Behind, Last), End);
-    MachineInstr &Debug = *MF.CloneMachineInstr(E.Debug);
-    MBB->insert(Last < Instrs.size() ? Instrs[Last]->getIterator() : MBB->end(),
-                &Debug);
-    if (!Undef)
-      continue;
-    if (Debug.isDebugRef())
-      Debug.setDesc(TII.get(TargetOpcode::DBG_VALUE_LIST));
-    for (MachineOperand &MO : Debug.debug_operands())
-      if (MO.isReg() || MO.isDbgInstrRef())
-        MO.ChangeToRegister(Register(), /*isDef=*/false, /*isImp=*/false,
-                            /*isKill=*/false, /*isDead=*/false,
-                            /*isUndef=*/false, /*isDebug=*/true);
-  }
-  erase_if(MF.DebugValueSubstitutions,
-           [&](const MachineFunction::DebugSubstitution &S) {
-             return !IsDefined(S.Src);
-           });
-  llvm::sort(Added);
-  append_range(MF.DebugValueSubstitutions, Added);
-  dropSupersededValues();
-  dropOvertakenReferences();
-}
-
-// A debug value that another of its variable follows with nothing but debug
-// instructions between has an empty range; LiveDebugVariables may emit the two
-// at one slot index in the other order, so it is dropped.
-void Exporter::dropSupersededValues() {
-  for (const Block *B : F.Blocks) {
-    MachineBasicBlock *DebugMBB = Blocks.lookup(B);
-    if (!DebugMBB || BarePads.contains(B))
-      continue;
-    DenseMap<DebugVariable, MachineInstr *> Last;
-    for (MachineInstr &MI : make_early_inc_range(*DebugMBB)) {
-      if (!MI.isDebugInstr()) {
-        Last.clear();
-        continue;
-      }
-      if (!MI.isDebugValueLike())
-        continue;
-      MachineInstr *&Previous =
-          Last[{MI.getDebugVariable(), MI.getDebugExpression(),
-                MI.getDebugLoc()->getInlinedAt()}];
-      if (Previous) {
-        Previous->eraseFromParent();
-        ++NumSuperseded;
-      }
-      Previous = &MI;
-    }
-  }
-}
-
-// InstrRefBasedLDV starts the location of a reference to a value defined
-// behind it in its block at the definition, also where a later debug
-// instruction of the variable comes first: such a reference is made undef.
-void Exporter::dropOvertakenReferences() {
-  using Pair = std::pair<unsigned, unsigned>;
-  DenseMap<Pair, Pair> Substitutions;
-  for (const MachineFunction::DebugSubstitution &S : MF.DebugValueSubstitutions)
-    Substitutions[S.Src] = S.Dest;
-  for (const Block *B : F.Blocks) {
-    MachineBasicBlock *DebugMBB = Blocks.lookup(B);
-    if (!DebugMBB || BarePads.contains(B))
-      continue;
-    DenseMap<unsigned, unsigned> Defined;
-    SmallVector<MachineInstr *, 32> Instrs(make_pointer_range(*DebugMBB));
-    for (unsigned I = 0, E = Instrs.size(); I != E; ++I)
-      if (unsigned Number = Instrs[I]->peekDebugInstrNum())
-        Defined[Number] = I;
-    // The position of the next debug instruction of the same variable.
-    DenseMap<DebugVariable, unsigned> Next;
-    for (unsigned I = Instrs.size(); I--;) {
-      MachineInstr &MI = *Instrs[I];
-      if (!MI.isDebugValueLike())
-        continue;
-      DebugVariable Var(MI.getDebugVariable(), MI.getDebugExpression(),
-                        MI.getDebugLoc()->getInlinedAt());
-      auto [It, New] = Next.try_emplace(Var, I);
-      unsigned Later = It->second;
-      It->second = I;
-      if (New || !MI.isDebugRef() ||
-          none_of(MI.debug_operands(), [&](const MachineOperand &MO) {
-            if (!MO.isDbgInstrRef())
-              return false;
-            Pair P(MO.getInstrRefInstrIndex(), MO.getInstrRefOpIndex());
-            for (auto S = Substitutions.find(P); S != Substitutions.end();
-                 S = Substitutions.find(P))
-              P = S->second;
-            return Defined.lookup(P.first) > Later;
-          }))
-        continue;
-      ++NumRefsOvertaken;
-      MI.setDesc(TII.get(TargetOpcode::DBG_VALUE_LIST));
-      for (MachineOperand &MO : MI.debug_operands())
-        if (MO.isDbgInstrRef())
-          MO.ChangeToRegister(Register(), /*isDef=*/false, /*isImp=*/false,
-                              /*isKill=*/false, /*isDead=*/false,
-                              /*isUndef=*/false, /*isDebug=*/true);
     }
   }
 }
@@ -1207,9 +953,6 @@ void Exporter::mergeJumpTables() {
 }
 
 std::string Exporter::run() {
-  for (auto [Number, V] : R.NumberedValues)
-    Numbers[V] = Number;
-  unsigned NumberingCount = MF.DebugInstrNumberingCount;
   SmallVector<MachineBasicBlock *, 16> Old;
   for (MachineBasicBlock &OldMBB : MF)
     Old.push_back(&OldMBB);
@@ -1259,10 +1002,10 @@ std::string Exporter::run() {
       MF.erase(NewMBB);
     for (int FrameIndex : NewFrameIndices)
       MFI.RemoveStackObject(FrameIndex);
-    MF.setDebugInstrNumberingCount(NumberingCount);
+    Debug.abandon();
     return Problem;
   }
-  exportDebug();
+  Debug.run(F, Blocks, BarePads);
   for (auto [Original, Call] : Calls)
     if (Original->shouldUpdateAdditionalCallInfo())
       MF.copyAdditionalCallInfo(Original, Call);

@@ -6,6 +6,7 @@ add_llvm_component_library(LLVMLindwurm
   ClassConstraints.cpp
   CSE.cpp
   DeadCode.cpp
+  DebugInstrs.cpp
   EdgeMoves.cpp
   IR.cpp
   Liveness.cpp
@@ -30,10 +31,15 @@ add_llvm_component_library(LLVMLindwurm
   SpillSlots.cpp
   Verifier.cpp
 
+  # The header of CodeGen has a Value of its own.
+  DISABLE_PCH_REUSE
+
   ADDITIONAL_HEADER_DIRS
   ${LLVM_MAIN_INCLUDE_DIR}/llvm/CodeGen/Lindwurm
 
   LINK_COMPONENTS
+  CodeGen
+  Core
   MC
   Support
   )
