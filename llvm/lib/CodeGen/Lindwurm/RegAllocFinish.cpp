@@ -562,11 +562,13 @@ void Allocator::run() {
   BoundaryParameters.resize(F.getNumBlockNumbers());
   prepareLoopCosts(Pressure ? &*Pressure : nullptr);
   findCalls();
+  findCallerValues();
   coalesceSpillSlots();
 
   std::vector<BlockEdge *> Edges;
   DenseSet<Block *> Joins = hammockJoins();
   for (Block *B : cfgRPO(F)) {
+    CurrentBlock = B;
     FlowCursor NextUses = cursor(*B);
     AllocState &Entry = EntryStates.set(*B, computeEntryState(*B, NextUses));
     // Each edge is recorded once, when both of its ends are allocated.

@@ -7,11 +7,11 @@
 declare void @copy(ptr, ptr)
 
 ;; Shrink-wrapping needs it: any other load or store could be one of the stack,
-;; and then the path without the call would save registers as well.
+;; and then the path without the call would set up the frame as well.
 ; CHECK-LABEL: assign:
-; CHECK-NOT:     push
+; CHECK-NOT:     %rsp
 ; CHECK:         retq
-; CHECK:         pushq
+; CHECK:         subq $24, %rsp
 ; CHECK:         callq copy
 define ptr @assign(ptr %to, ptr %from) nounwind {
 entry:

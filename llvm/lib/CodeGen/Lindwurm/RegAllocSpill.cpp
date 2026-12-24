@@ -74,6 +74,10 @@ void Allocator::spillValue(RegAllocState &S, Value *Original,
   Value *V = S.Current.find(Original)->second;
   unsigned Reg = S.Register.find(Original)->second;
   if (!isRematerializable(Original)) {
+    if (waitsForReturn(Original))
+      noteCallerValueSpill(S.B, Original);
+    else if (!CallerValues.empty())
+      noteFrameUse(S.B);
     if (!S.InMemory.contains(Original)) {
       stackObject(Original);
       auto Point = S.PreservationPoints.find(Original);
@@ -337,8 +341,8 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
                                   const RegUnits &AvoidUnits,
                                   int64_t FartherThan, Loop *L,
                                   double MaxCost) {
-  Value *Victim = nullptr;
-  unsigned VictimReg = 0;
+  Value *Victim = nullptr, *Waiting = nullptr;
+  unsigned VictimReg = 0, WaitingReg = 0;
   std::tuple<bool, bool, double, int64_t> VictimKey;
   if (!L)
     L = getLoop(S.B);
@@ -352,6 +356,10 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
     bool Doomed = doomed(S, Occupant);
     if (!Doomed && Distance <= FartherThan)
       continue;
+    if (!Waiting && waitsForReturn(Occupant)) {
+      Waiting = Occupant;
+      WaitingReg = Reg;
+    }
     bool Dormant = L && L->Depth > 0 &&
                    !ReadsBefore.isReadIn(*Occupant, *L) &&
                    !is_contained(DemotedArguments, Occupant) &&
@@ -368,6 +376,11 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
   if (!Victim ||
       (!std::get<0>(VictimKey) && spillRestoreCost(S, Victim) > MaxCost))
     return 0;
+  if (Waiting && Victim != Waiting && !std::get<0>(VictimKey) &&
+      paysForCallerValue(S, Waiting, spillRestoreCost(S, Victim) / 2.0)) {
+    Victim = Waiting;
+    VictimReg = WaitingReg;
+  }
   // Class may be a small part of its bank. A register that is free in the rest
   // and that the victim can stay in is cheaper than its slot.
   unsigned Bank = Target.getWidestCopyClass(*S.Current.find(Victim)->second);
@@ -384,30 +397,60 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
 // What an eviction costs: the store in full, since it is paid once whatever
 // comes next, and the restores per instruction of distance to the next use.
 // The recreation of a constant is divided like a restore. A value that only
-// waits for the return pays its store at the entry. The distance divides
-// without its loop exit penalties.
+// waits for the return pays for the place where the function saves those. The
+// distance divides without its loop exit penalties.
 double Allocator::twoPartCost(RegAllocState &S, Value *V, int64_t Distance) {
   if (Distance < NoNextUse)
     Distance %= FlowInfo::LoopExitPenalty;
   double Divisor = double(std::max<int64_t>(Distance, 1));
   if (isRematerializable(V))
     return rematerializationCost(S, V) / Divisor;
+  if (waitsForReturn(V))
+    return callerValueCost(S, V);
   FlowSummary Ahead = S.NextUses.lookahead(*V);
-  double Store = !S.InMemory.contains(V) && waitsForReturn(V)
-                     ? weight(*V->getBlock())
-                     : spillStoreCost(S, V);
-  return 2.0 * (Store + Ahead.UseWeight / Divisor);
+  return 2.0 * (spillStoreCost(S, V) + Ahead.UseWeight / Divisor);
 }
 
-// Whether V is an argument of the entry that nothing reads but the edges
-// into the exit: the caller's value in a callee-saved register.
-bool Allocator::waitsForReturn(Value *V) {
-  auto *B = dyn_cast<Block>(V->Owner);
-  if (!B || !B->Ins.empty())
-    return false;
-  return all_of(V->uses(), [](Operand &Use) {
-    return Use.getEdge() && Use.getEdge()->Dest->Outs.empty();
+// Whether the function has to have set up its frame before Op.
+static bool usesFrame(const Operation &Op) {
+  if (Op.hasTrait(Trait::Call))
+    return !Op.hasTrait(Trait::Terminator);
+  ArrayRef<Property> Props(Op.Props, Op.Name->Fields.size());
+  return any_of(Props, [](const Property &P) {
+    return P.Address.HasAddress &&
+           P.Address.Address.Reloc == Relocation::StackAddress;
   });
+}
+
+// Find the arguments of the entry that nothing reads but the edges into the
+// exit: the caller's values in callee-saved registers. Before allocation, which
+// makes the reads of other arguments read their copies.
+void Allocator::findCallerValues() {
+  for (Value *V : F.getEntry().Arguments)
+    if (V->hasUses() && all_of(V->uses(), [](Operand &Use) {
+          return Use.getEdge() && Use.getEdge()->Dest->Outs.empty();
+        }))
+      CallerValues.insert(V);
+  if (CallerValues.empty())
+    return;
+  for (Block *B : F.Blocks)
+    if (any_of(B->Operations,
+               [](const Operation *Op) { return usesFrame(*Op); }))
+      noteFrameUse(*B);
+}
+
+// Whether to turn out Waiting, a caller's value, rather than a value for which
+// that costs Cost. Each time the other value may be the cheaper one, but its
+// register is free only until its next use, and the caller's for good. So
+// once the function has spent as much on others as the store and the reload
+// of the caller's value cost, that one goes.
+bool Allocator::paysForCallerValue(RegAllocState &S, Value *Waiting,
+                                   double Cost) {
+  SpentBesideCaller += Cost;
+  if (SpentBesideCaller < callerValueCost(S, Waiting))
+    return false;
+  SpentBesideCaller = 0.0;
+  return true;
 }
 
 // How often the hottest block that writes Reg while V lives runs: there V has
@@ -477,7 +520,8 @@ double Allocator::spillRestoreCost(RegAllocState &S, Value *V) {
 bool Allocator::tryPreserve(RegAllocState &S, Value *Original,
                             Operation &Before, unsigned Preferred,
                             unsigned Class) {
-  if (isRematerializable(Original))
+  // The function saves the caller's values in memory.
+  if (isRematerializable(Original) || waitsForReturn(Original))
     return false;
   Value *Current = S.Current.find(Original)->second;
   if (Class == NoClass)
@@ -544,10 +588,7 @@ unsigned Allocator::exchangeEntryValue(RegAllocState &S, Value *Original,
     if (!available(S.AssignedUnits & ~units(S.Register.find(Victim)->second),
                    Reg))
       continue;
-    double SaveWeight = weight(saveBlock(S, Victim));
-    bool Stored = S.InMemory.contains(Victim);
-    double Cost = CopyWeight + SaveWeight * (Stored ? 1.0 : 2.0);
-    if (Cost <= Benefit) {
+    if (CopyWeight + callerValueCost(S, Victim) <= Benefit) {
       spillValue(S, Victim, Before);
       return Reg;
     }
@@ -555,18 +596,11 @@ unsigned Allocator::exchangeEntryValue(RegAllocState &S, Value *Original,
   return 0;
 }
 
-// Where the save of the caller's value Victim lands if it is spilled here:
-// the nearest common dominator of this block and its other spill points,
-// outside every loop.
-Block &Allocator::saveBlock(RegAllocState &S, Value *Victim) {
-  Block *B = &S.B;
-  auto Points = SpillPoints.find(Victim);
-  if (Points != SpillPoints.end())
-    for (const SpillPoint &Point : Points->second)
-      B = Dominators->findNearestCommonDominator(B, Point.B);
-  Loop *L = getLoop(*B);
+// Where code that is to run once for B goes: in front of every loop.
+Block &Allocator::aboveLoops(Block &B) {
+  Loop *L = getLoop(B);
   if (L->Depth == 0)
-    return *B;
+    return B;
   while (L->Parent && L->Parent->Depth > 0)
     L = L->Parent;
   Block *Header = L->getHeader();
@@ -574,9 +608,33 @@ Block &Allocator::saveBlock(RegAllocState &S, Value *Victim) {
   return Above ? *Above->getBlock() : *Header;
 }
 
-// How often a reload of V runs after the calls from Before on in its block,
-// for a read that needs the value in a register: each serves the reads up to
-// the next call, and the last one those in the blocks behind.
+void Allocator::noteCallerValueSpill(Block &B, Value *V) {
+  SavedCallerValues.insert(V);
+  noteFrameUse(B);
+}
+
+// The function saves the caller's values where it sets up its frame.
+void Allocator::noteFrameUse(Block &B) {
+  SaveRegion = &aboveLoops(
+      SaveRegion ? *Dominators->findNearestCommonDominator(SaveRegion, &B) : B);
+}
+
+// What turning out the caller's value V here costs: its store and its reload.
+// The function saves all of them in one place, so if that has to move up for
+// this one, the others cost more as well.
+double Allocator::callerValueCost(RegAllocState &S, Value *V) {
+  unsigned Count = SavedCallerValues.size();
+  double Before = SaveRegion ? Count * weight(*SaveRegion) : 0.0;
+  Block &Region = aboveLoops(
+      SaveRegion ? *Dominators->findNearestCommonDominator(SaveRegion, &S.B)
+                 : S.B);
+  Count += !SavedCallerValues.contains(V);
+  return 2.0 * std::max(0.0, Count * weight(Region) - Before);
+}
+
+// What reloads of V after the calls from Before on in its block cost: each
+// serves the reads up to the next call, and the last one those in the blocks
+// behind.
 double Allocator::laterCallReloads(RegAllocState &S, Value *V,
                                    Operation &Before) {
   unsigned Position = CallPositions.lookup(&Before);
@@ -585,14 +643,16 @@ double Allocator::laterCallReloads(RegAllocState &S, Value *V,
   double Total = 0.0;
   // From the last call back; an operand of the next call is read in front of
   // it.
-  auto &Reads = RegisterReads.lookup(V);
+  auto &ReadsOfV = Reads.lookup(V);
   for (unsigned I = Calls.size(); I-- != 0 && Calls[I] >= Position;) {
     bool IsLast = I + 1 == Calls.size();
-    if (any_of(Reads, [&](const RegisterRead &R) {
-          return R.B == &S.B && R.Position > Calls[I] &&
-                 (IsLast || R.Position <= Calls[I + 1]);
-        }))
-      Total += weight(S.B);
+    double Cost = 0.0;
+    for (const Read &R : ReadsOfV)
+      if (R.B == &S.B && R.Position > Calls[I] &&
+          (IsLast || R.Position <= Calls[I + 1]))
+        Cost += R.ReloadCost;
+    if (Cost != 0.0)
+      Total += std::min(Cost, 1.0) * weight(S.B);
     else if (IsLast && Live->isLiveOut(S.B, *V))
       Total += successorReloads(S.B, entryReloads(V));
   }
@@ -614,10 +674,8 @@ Allocator::successorReloads(Block &B,
   return std::min(Result, weight(B));
 }
 
-// How often a reload of V at the entry of each block it is live into runs, for
-// the reads that need it in a register in front of any call. A read needs the
-// register unless it is an edge operand, a fixed or tied operand, or one the
-// target folds a reload into.
+// What a reload of V at the entry of each block it is live into costs, for the
+// reads in front of any call. Edges read it in its slot.
 const DenseMap<unsigned, double> &Allocator::entryReloads(Value *V) {
   auto [It, New] = EntryReloads.try_emplace(V);
   DenseMap<unsigned, double> &Entries = It->second;
@@ -636,15 +694,17 @@ const DenseMap<unsigned, double> &Allocator::entryReloads(Value *V) {
   sort(Blocks, [](const LiveBlock &A, const LiveBlock &B) {
     return A.Order < B.Order;
   });
-  auto &Reads = RegisterReads.lookup(V);
+  DenseMap<Block *, double> Costs;
+  for (const Read &R : Reads.lookup(V)) {
+    ArrayRef<unsigned> Calls = CallsOf[R.B->Number];
+    if (Calls.empty() || R.Position <= Calls.front())
+      Costs[R.B] += R.ReloadCost;
+  }
   for (LiveBlock &L : Blocks) {
     Block *B = Postorder[L.Order];
-    ArrayRef<unsigned> Calls = CallsOf[B->Number];
-    if (any_of(Reads, [&](const RegisterRead &R) {
-          return R.B == B && (Calls.empty() || R.Position <= Calls.front());
-        }))
-      L.Local = weight(*B);
-    else if (!Calls.empty())
+    if (double Cost = Costs.lookup(B))
+      L.Local = std::min(Cost, 1.0) * weight(*B);
+    else if (!CallsOf[B->Number].empty())
       L.Local = 0.0;
   }
   // The weights converge only in the limit around a loop.
@@ -664,7 +724,7 @@ const DenseMap<unsigned, double> &Allocator::entryReloads(Value *V) {
   return Entries;
 }
 
-// For the exchange at calls: find the calls, the reads that need a register
+// For the exchange at calls: find the calls, what a reload for each read costs
 // and the blocks that a call follows.
 void Allocator::findCalls() {
   Dominators = std::make_unique<DomTree>();
@@ -692,14 +752,20 @@ void Allocator::findCalls() {
       if (CallsAhead.insert(Edge->Source).second)
         Pending.push_back(Edge->Source);
   }
-  RegisterReads.reset(F.getNumValueIds());
+  Reads.reset(F.getNumValueIds());
   for (Block *B : F.Blocks)
     for (unsigned I = 0, E = B->Operations.size(); I != E; ++I) {
       Operation *Op = B->Operations[I];
-      for (Operand *O : Op->Operands)
-        if (O->C.Kind == Constraint::RegClass && O->C.TiedTo < 0 &&
-            !Target.foldsReload(*Op, O->Number))
-          RegisterReads[O->get()].push_back({B, I});
+      for (Operand *O : Op->Operands) {
+        if (!O->get()->Type.isRegister())
+          continue;
+        // The reload for any other read takes the place of a copy or becomes
+        // part of the operation, but it is a load all the same.
+        bool NeedsRegister = O->C.Kind == Constraint::RegClass &&
+                             O->C.TiedTo < 0 &&
+                             !Target.foldsReload(*Op, O->Number);
+        Reads[O->get()].push_back({B, I, NeedsRegister ? 1.0 : 0.5});
+      }
     }
   Postorder = cfgRPO(F);
   std::reverse(Postorder.begin(), Postorder.end());

@@ -240,13 +240,15 @@ struct Allocator {
   IdSet FilledOnEntry;
   DenseMap<Block *, DenseMap<Value *, double>> DispatchReads;
   // The calls of each block by position, as they were before the walk, and the
-  // reads of each value that need it in a register.
+  // reads of each value.
   std::vector<std::vector<unsigned>> CallsOf;
-  struct RegisterRead {
+  struct Read {
     Block *B;
     unsigned Position;
+    // Of a reload for this read, in instructions.
+    double ReloadCost;
   };
-  IdMap<SmallVector<RegisterRead, 2>> RegisterReads;
+  IdMap<SmallVector<Read, 2>> Reads;
   // The position of each call, -1 for any other operation.
   IdMap<int> CallPositions;
   // Per value asked for, how often a reload for a read behind the entry of a
@@ -368,7 +370,25 @@ struct Allocator {
                          double MaxCost = HUGE_VAL);
   double clobberWeight(RegAllocState &S, Value *V, unsigned Reg);
   double twoPartCost(RegAllocState &S, Value *V, int64_t Distance);
-  bool waitsForReturn(Value *V);
+  void findCallerValues();
+  // Whether V is a value of the caller that waits in its register for the
+  // return.
+  bool waitsForReturn(const Value *V) const { return CallerValues.contains(V); }
+  bool paysForCallerValue(RegAllocState &S, Value *Waiting, double Cost);
+  double callerValueCost(RegAllocState &S, Value *V);
+  void noteCallerValueSpill(Block &B, Value *V);
+  void noteFrameUse(Block &B);
+  Block &aboveLoops(Block &B);
+  // What the function has spent on turning out other values since a caller's
+  // value was last turned out.
+  double SpentBesideCaller = 0.0;
+  SmallPtrSet<const Value *, 8> CallerValues;
+  // The caller's values that were turned out, and the block that dominates
+  // each place where one was.
+  SmallPtrSet<const Value *, 8> SavedCallerValues;
+  Block *SaveRegion = nullptr;
+  // The block being allocated.
+  Block *CurrentBlock = nullptr;
   unsigned takeRegister(RegAllocState &S, unsigned Class, Operation &Before,
                         const SortedValueSet &Keep,
                         const RegUnits &AvoidUnits = RegUnits(),
@@ -380,7 +400,6 @@ struct Allocator {
   unsigned exchangeEntryValue(RegAllocState &S, Value *Original,
                               Operation &Before, unsigned Class,
                               const RegUnits &Forbidden);
-  Block &saveBlock(RegAllocState &S, Value *Victim);
   double laterCallReloads(RegAllocState &S, Value *V, Operation &Before);
   double successorReloads(Block &B, const DenseMap<unsigned, double> &Entries);
   const DenseMap<unsigned, double> &entryReloads(Value *V);

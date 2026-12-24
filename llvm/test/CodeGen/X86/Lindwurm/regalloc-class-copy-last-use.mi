@@ -26,19 +26,20 @@ func @copied_last scheduled {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi<sub_32bit>, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.frame_setup %0:state
 //     %11:state, %12:x.gr64_abcd<sub_32bit>[x.rax] = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
-//     %13:x.gr64[x.rsi] = x.MOV64rr %4:x.gr64
-//     %14:state = x.MOV32mr [stack] %10:state, %12:x.gr64<sub_32bit>
+//     %13:state = x.MOV32mr [stack] %10:state, %12:x.gr64<sub_32bit>
+//     %14:state = x.MOV64mr [stack.0] %10:state, %4:x.gr64
 //     %15:state = x.INLINEASM ["", (), 0xb4000000000000000000000000000000000000000000000000000000000002d08008000260000cf] %11:state
 //     %16:state, %17:x.gr64<sub_32bit>[x.r8] = x.MOV32rm [stack] %10:state
 //     %18:state = x.INLINEASM ["", ("o1"), 0x800800002000000] %15:state, %17:x.r8
 //     %19:x.gr64_abcd<sub_32bit>[x.rax] = x.MOV32rr %17:x.gr64<sub_32bit>
 //     %20:state = x.INLINEASM ["", ("o1", "o2"), 0x800800002000000] %18:state, %17:x.gr64<sub_32bit>, %19:x.gr64_abcd<sub_32bit>
-//     %21:x.gr64[x.rbx] = x.MOV64rr %13:x.gr64
+//     %21:state, %22:x.gr64[x.rbx] = x.MOV64rm [stack.0] %10:state
 //     x.RET64
-//     > ^exit %20, %3, %21, %5, %6, %7, %8, %9
-//   ^exit(%22:state, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
+//     > ^exit %20, %3, %22, %5, %6, %7, %8, %9
+//   ^exit(%23:state, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
 //   frame {
 //     stack: size=4, align=4, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8, does_not_escape=true, model=direct
 //   }
 // }
 // ```

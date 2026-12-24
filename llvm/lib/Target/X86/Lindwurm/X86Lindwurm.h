@@ -207,6 +207,17 @@ void dumpX86Extensions(MIFunction &F, raw_ostream &OS);
 // allocation itself, and the VEX and EVEX forms of what it inserted.
 void allocateX86Registers(MIFunction &F, const X86Target &Tgt);
 
+// Have the entry of F take, and its exit take back, the caller's value of each
+// general purpose register of the null-terminated list CalleeSaved that is not
+// an argument or a result, so that allocation knows what it costs to use one.
+void addX86CallerValues(MIFunction &F, const X86Target &Tgt,
+                        const MCPhysReg *CalleeSaved);
+// Take out of the allocated F the caller's values, which are the arguments of
+// the entry from NumArguments on, with the code that keeps them. False if
+// something else reads one, which is not to happen.
+bool removeX86CallerValues(MIFunction &F, const X86Target &Tgt,
+                           unsigned NumArguments);
+
 // The ValueFlowCheck of allocateX86Registers(): construct it before, and ask
 // after for the reads that no longer find their value.
 class X86ValueFlowCheck {

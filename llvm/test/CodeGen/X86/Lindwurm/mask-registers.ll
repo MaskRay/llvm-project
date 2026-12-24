@@ -46,18 +46,17 @@ define i64 @bytes(<64 x i8> %a, <64 x i8> %b, i64 %x) {
 define <8 x i64> @across_call(ptr %p, ptr %q) nounwind {
 ; CHECK-LABEL: across_call:
 ; CHECK:       # %bb.0:
-; CHECK-NEXT:    pushq %rbx
-; CHECK-NEXT:    subq $16, %rsp
+; CHECK-NEXT:    subq $24, %rsp
 ; CHECK-NEXT:    vmovdqa64 (%rdi), %zmm0
 ; CHECK-NEXT:    vpcmpnleuq (%rsi), %zmm0, %k1
-; CHECK-NEXT:    movq %rsi, %rbx
 ; CHECK-NEXT:    kmovq %k1, {{[0-9]+}}(%rsp)
+; CHECK-NEXT:    movq %rsi, {{[0-9]+}}(%rsp)
 ; CHECK-NEXT:    vzeroupper
 ; CHECK-NEXT:    callq f@PLT
 ; CHECK-NEXT:    kmovq {{[0-9]+}}(%rsp), %k1
-; CHECK-NEXT:    vmovdqa64 (%rbx), %zmm0 {%k1} {z}
-; CHECK-NEXT:    addq $16, %rsp
-; CHECK-NEXT:    popq %rbx
+; CHECK-NEXT:    movq {{[0-9]+}}(%rsp), %rax
+; CHECK-NEXT:    vmovdqa64 (%rax), %zmm0 {%k1} {z}
+; CHECK-NEXT:    addq $24, %rsp
 ; CHECK-NEXT:    retq
   %a = load <8 x i64>, ptr %p
   %b = load <8 x i64>, ptr %q

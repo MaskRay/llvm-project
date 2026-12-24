@@ -105,7 +105,11 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   std::optional<X86ValueFlowCheck> ValueFlow;
   if (Options.lindwurm_check)
     ValueFlow.emplace(F, *Tgt);
+  unsigned NumArguments = F.getEntry().Arguments.size();
+  addX86CallerValues(F, *Tgt, MF.getRegInfo().getCalleeSavedRegs());
   allocateX86Registers(F, *Tgt);
+  if (!removeX86CallerValues(F, *Tgt, NumArguments))
+    return Refuse("a caller's value of a register is read");
   if (Wrong("allocation"))
     return false;
   hoistX86EdgeMoves(F, *Tgt);

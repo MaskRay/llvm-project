@@ -10,33 +10,37 @@ declare dso_local void @g(i32)
 define dso_local void @f(i32 %n) nounwind {
 ; CHECK-LABEL: f:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    pushq %rbx
-; CHECK-NEXT:    movl %edi, %ebx
-; CHECK-NEXT:    decl %ebx
-; CHECK-NEXT:    jne .LBB0_1
-; CHECK-NEXT:  .LBB0_5: # %exit
-; CHECK-NEXT:    popq %rbx
-; CHECK-NEXT:    retq
+; CHECK-NEXT:    movl %edi, %eax
+; CHECK-NEXT:    decl %eax
+; CHECK-NEXT:    je .LBB0_7
+; CHECK-NEXT:  # %bb.1: # %loop.preheader
+; CHECK-NEXT:    pushq %rbp
+; CHECK-NEXT:    movl %eax, %ebp
+; CHECK-NEXT:    jmp .LBB0_2
 ; CHECK-NEXT:    .p2align 4
-; CHECK-NEXT:  .LBB0_3: # %other
-; CHECK-NEXT:    # in Loop: Header=BB0_1 Depth=1
+; CHECK-NEXT:  .LBB0_4: # %other
+; CHECK-NEXT:    # in Loop: Header=BB0_2 Depth=1
 ; CHECK-NEXT:    movl $2, %edi
-; CHECK-NEXT:  .LBB0_4: # %latch
-; CHECK-NEXT:    # in Loop: Header=BB0_1 Depth=1
+; CHECK-NEXT:  .LBB0_5: # %latch
+; CHECK-NEXT:    # in Loop: Header=BB0_2 Depth=1
 ; CHECK-NEXT:    callq g
-; CHECK-NEXT:    movl %ebx, count(%rip)
-; CHECK-NEXT:    decl %ebx
-; CHECK-NEXT:    je .LBB0_5
-; CHECK-NEXT:  .LBB0_1: # %loop
+; CHECK-NEXT:    movl %ebp, count(%rip)
+; CHECK-NEXT:    decl %ebp
+; CHECK-NEXT:    je .LBB0_6
+; CHECK-NEXT:  .LBB0_2: # %loop
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
-; CHECK-NEXT:    movl %ebx, %edi
+; CHECK-NEXT:    movl %ebp, %edi
 ; CHECK-NEXT:    callq g
 ; CHECK-NEXT:    cmpl $0, count(%rip)
-; CHECK-NEXT:    jns .LBB0_3
-; CHECK-NEXT:  # %bb.2: # %skip
-; CHECK-NEXT:    # in Loop: Header=BB0_1 Depth=1
+; CHECK-NEXT:    jns .LBB0_4
+; CHECK-NEXT:  # %bb.3: # %skip
+; CHECK-NEXT:    # in Loop: Header=BB0_2 Depth=1
 ; CHECK-NEXT:    movl $1, %edi
-; CHECK-NEXT:    jmp .LBB0_4
+; CHECK-NEXT:    jmp .LBB0_5
+; CHECK-NEXT:  .LBB0_6:
+; CHECK-NEXT:    popq %rbp
+; CHECK-NEXT:  .LBB0_7: # %exit
+; CHECK-NEXT:    retq
 entry:
   %first = add i32 %n, -1
   %none = icmp eq i32 %first, 0

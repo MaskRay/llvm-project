@@ -106,6 +106,7 @@ set(sources
   GISel/X86PostLegalizerCombiner.cpp
   GISel/X86PreLegalizerCombiner.cpp
   GISel/X86RegisterBankInfo.cpp
+  Lindwurm/X86CallerValues.cpp
   Lindwurm/X86Evex.cpp
   Lindwurm/X86Extensions.cpp
   Lindwurm/X86FalseDependencies.cpp

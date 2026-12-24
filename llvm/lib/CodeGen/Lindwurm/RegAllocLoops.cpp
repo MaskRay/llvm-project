@@ -678,6 +678,8 @@ void Allocator::exchangeLoopEntryRegisters(Block &B, AllocState &State,
 void Allocator::yieldRegister(AllocState &State, Value *V) {
   if (isRematerializable(V))
     return;
+  if (waitsForReturn(V))
+    noteCallerValueSpill(*CurrentBlock, V);
   State.InMemory.insert(V);
   Displaced.insert(V);
   stackObject(V);
