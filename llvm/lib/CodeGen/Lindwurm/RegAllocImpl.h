@@ -164,16 +164,16 @@ struct Allocator {
   MIFunction &F;
   RegAllocTarget &Target;
   const RegisterTable &Regs;
+  const DomTree &Dominators;
+  const LoopTree &Loops;
+  const BranchProbabilities &Probabilities;
+  const BlockFrequencies &Frequencies;
   std::unique_ptr<Liveness> Live;
-  // What the lookahead was built with.
-  std::unique_ptr<LoopTree> Loops;
-  std::unique_ptr<BranchProbabilities> Probabilities;
-  std::unique_ptr<BlockFrequencies> Frequencies;
   std::unique_ptr<FlowInfo> Flow;
   RegUnits UnallocatableUnits;
   SmallVector<unsigned, 2> UnallocatableModeled;
 
-  DenseMap<Value *, MapVector<Loop *, double>> LoopRematerialization;
+  DenseMap<Value *, MapVector<const Loop *, double>> LoopRematerialization;
   // The reads as they were before the walk; empty without loops.
   BlockReads ReadsBefore;
   // The units some operation of each loop overwrites, by number.
@@ -241,10 +241,9 @@ struct Allocator {
   std::vector<unsigned> PostorderOf;
   // The blocks with a call, or with one in a block reachable from them.
   DenseSet<Block *> CallsAhead;
-  std::unique_ptr<DomTree> Dominators;
   DenseMap<unsigned, unsigned> ClassUnitCounts;
 
-  Allocator(MIFunction &F, RegAllocTarget &Target);
+  Allocator(MIFunction &F, const CFGInfo &CFG, RegAllocTarget &Target);
 
   // Null for the operand of an edge that reconciliation has yet to fill.
   Value *origin(Value *V) const {
@@ -270,7 +269,7 @@ struct Allocator {
     return It == Target.CheaperRegisters.end() ? nullptr : &It->second;
   }
   // The innermost loop around B; null for a block the entry does not reach.
-  Loop *getLoop(Block &B) const { return Loops->getLoopFor(B); }
+  const Loop *getLoop(Block &B) const { return Loops.getLoopFor(B); }
   FlowCursor cursor(Block &B) const { return FlowCursor(*Flow, B); }
   AllocState *entryState(Block &B) { return EntryStates.get(B); }
   AllocState *exitState(Block &B) { return ExitStates.get(B); }
@@ -331,15 +330,15 @@ struct Allocator {
   double weight(Block &B);
   void collectReads();
   void prepareLoopCosts(const RegisterPressure *Pressure);
-  bool tiesOtherOperand(const Operand &Use, Loop *L);
-  bool readsInPlace(Value *V, Loop *L);
-  bool hasRoom(Value *V, Loop *L);
+  bool tiesOtherOperand(const Operand &Use, const Loop *L);
+  bool readsInPlace(Value *V, const Loop *L);
+  bool hasRoom(Value *V, const Loop *L);
   double rematerializationCost(RegAllocState &S, Value *V);
   double spillStoreCost(RegAllocState &S, Value *V);
   unsigned evictRegister(RegAllocState &S, unsigned Class, Operation &Before,
                          const SortedValueSet &Keep,
                          const RegUnits &AvoidUnits = RegUnits(),
-                         int64_t FartherThan = -1, Loop *L = nullptr,
+                         int64_t FartherThan = -1, const Loop *L = nullptr,
                          double MaxCost = HUGE_VAL);
   double clobberWeight(RegAllocState &S, Value *V, unsigned Reg);
   double twoPartCost(RegAllocState &S, Value *V, int64_t Distance);
@@ -365,7 +364,7 @@ struct Allocator {
   unsigned takeRegister(RegAllocState &S, unsigned Class, Operation &Before,
                         const SortedValueSet &Keep,
                         const RegUnits &AvoidUnits = RegUnits(),
-                        int64_t Distance = 0, Loop *L = nullptr,
+                        int64_t Distance = 0, const Loop *L = nullptr,
                         Value *Placed = nullptr);
   double spillRestoreCost(RegAllocState &S, Value *V);
   bool tryPreserve(RegAllocState &S, Value *Original, Operation &Before,
@@ -426,8 +425,8 @@ struct Allocator {
   AllocState computeEntryState(Block &B, const FlowCursor &NextUses);
   bool lostBeforeUse(Block &B, Value *V, unsigned Reg,
                      const FlowSummary &Ahead);
-  bool loopCalls(Loop *L);
-  bool headerKeeps(Block &B, Loop *L, Value *V, unsigned Reg);
+  bool loopCalls(const Loop *L);
+  bool headerKeeps(Block &B, const Loop *L, Value *V, unsigned Reg);
   RegUnits loopEntryClobbers(Block &B, const RegUnits &Clobbers);
   std::tuple<int64_t, bool, unsigned>
   loopEntryPriority(const FlowCursor &NextUses, const RegUnits &Assigned,
@@ -445,7 +444,7 @@ struct Allocator {
                        ArrayRef<Block *> Allocated, const FlowCursor &NextUses,
                        LoopEntryBudget &Budgets, const RegUnits &ReservedUnits,
                        const RegUnits &ReservedHomes);
-  bool slotServesLoop(AllocState &State, Value *V, Value *Source, Loop *L,
+  bool slotServesLoop(AllocState &State, Value *V, Value *Source, const Loop *L,
                       unsigned Reg);
   unsigned
   loopEntryRegister(ArrayRef<unsigned> Candidates, const RegUnits &AvoidUnits,
@@ -498,10 +497,9 @@ struct Allocator {
     double Weight;
     Value *V;
   };
-  std::optional<StorePlace> dominatingTop(const DomTree &DT, Value *V,
+  std::optional<StorePlace> dominatingTop(Value *V,
                                           ArrayRef<SpillPoint> Needs);
-  std::vector<SpillPoint> firstNeeds(const DomTree &DT,
-                                     ArrayRef<SpillPoint> Needs);
+  std::vector<SpillPoint> firstNeeds(ArrayRef<SpillPoint> Needs);
   void emitDeferredSpills();
   bool pointAvailable(Value *V, const SpillPoint &Point);
   bool enteredFilled(Value *V, Block &B, ArrayRef<SpillPoint> Edges);

@@ -250,9 +250,11 @@ void lindwurm::splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt) {
       insertAtEnd(New, Jump);
     }
   }
+  sortIncomingEdges(F);
 }
 
-void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
+void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
+                                 const CFGInfo &CFG) {
   const MCSubtargetInfo &STI = *F.STI;
   auto Fuses = [&](const Operation &First, const Operation &Second) {
     return fuses(STI, First, Second);
@@ -286,7 +288,7 @@ void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
       return false;
     }
   };
-  hoistEdgeMoves(F,
+  hoistEdgeMoves(F, CFG,
                  STI.hasFeature(X86::TuningBranchFusion) ||
                          STI.hasFeature(X86::TuningMacroFusion)
                      ? ShouldScheduleAdjacent(Fuses)
@@ -294,7 +296,8 @@ void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
                  CalleeSaved, {IsCopy, MakeCopy, IsReload});
 }
 
-std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt) {
+std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
+                                         const CFGInfo &CFG) {
   bool ReserveFramePointer = F.hasProperty(FunctionProperty::FramePointer);
   std::vector<PressureBank> Banks =
       makePressureBanks(F, Tgt, ReserveFramePointer);
@@ -316,7 +319,7 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt) {
   Options.Recompute = Recompute;
   Options.Prepare = Prepare;
   Options.CarriedReaderBanks = Banks;
-  if (std::string Problem = scheduleFunction(F, Options); !Problem.empty())
+  if (std::string Problem = scheduleFunction(F, CFG.Dominators, Options); !Problem.empty())
     return Problem;
 
   const MCSubtargetInfo &STI = *F.STI;

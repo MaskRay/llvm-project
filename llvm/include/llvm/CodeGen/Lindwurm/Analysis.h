@@ -132,7 +132,6 @@ class LoopTree {
 
 public:
   explicit LoopTree(const MIFunction &F);
-  Loop &getRoot() { return Loops.front(); }
   const Loop &getRoot() const { return Loops.front(); }
   // The innermost loop around B.
   Loop *getLoopFor(const Block &B) const { return BlockLoops[B.Number]; }
@@ -178,6 +177,21 @@ public:
   double get(const Block &B) const { return Frequencies[B.Number]; }
   void set(const Block &B, double Frequency) {
     Frequencies[B.Number] = Frequency;
+  }
+};
+
+// What the blocks of a function and their edges say by themselves. The passes
+// behind the splitting of critical edges move, add and remove operations and
+// block arguments only, so they share one.
+struct CFGInfo {
+  DomTree Dominators;
+  LoopTree Loops;
+  BranchProbabilities Probabilities;
+  BlockFrequencies Frequencies;
+
+  explicit CFGInfo(MIFunction &F)
+      : Loops(F), Probabilities(Loops), Frequencies(Loops, Probabilities) {
+    computeDominatorTree(Dominators, F);
   }
 };
 

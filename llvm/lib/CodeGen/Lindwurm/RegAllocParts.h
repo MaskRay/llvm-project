@@ -52,7 +52,7 @@ RegisterPressure computeRegisterPressure(const MIFunction &F,
 // the edge into the loop passes it, the same bits.
 struct CarriedValue {
   Value *V;
-  Loop *L;
+  const Loop *L;
 };
 
 // Give the values that a loop reads more often than it is entered a register

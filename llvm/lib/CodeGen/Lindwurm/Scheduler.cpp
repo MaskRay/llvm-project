@@ -326,7 +326,7 @@ class FlagRepair {
   const RegisterSet &Set;
   const ScheduleOptions &Options;
   Positions &Pos;
-  DomTree DT;
+  const DomTree &DT;
   // Producers and their copies; those nothing reads any more go.
   MapVector<Operation *, Value *> Cleanup;
   // Readers that reach the start of their block with the producer in its
@@ -345,11 +345,9 @@ class FlagRepair {
   void repair(Block &B, MCPhysReg Reg);
 
 public:
-  FlagRepair(MIFunction &F, const RegisterSet &Set,
+  FlagRepair(MIFunction &F, const DomTree &DT, const RegisterSet &Set,
              const ScheduleOptions &Options, Positions &Pos)
-      : F(F), Set(Set), Options(Options), Pos(Pos) {
-    computeDominatorTree(DT, F);
-  }
+      : F(F), Set(Set), Options(Options), Pos(Pos), DT(DT) {}
   // Return what could not be repaired, if anything.
   std::string run();
 };
@@ -1072,7 +1070,7 @@ void BlockScheduler::run() {
     B.Operations[I] = Operations[Schedule[I]];
 }
 
-std::string lindwurm::scheduleFunction(MIFunction &F,
+std::string lindwurm::scheduleFunction(MIFunction &F, const DomTree &DT,
                                        const ScheduleOptions &Options) {
   const RegisterTable &Regs = F.Tgt.getRegisters();
   RegisterSet Unspillable(Regs, Options.Unspillable);
@@ -1090,7 +1088,8 @@ std::string lindwurm::scheduleFunction(MIFunction &F,
     fixRanges(*B, Single, Pos);
   }
   if (!Unspillable.empty() && !F.Blocks.empty()) {
-    if (std::string Problem = FlagRepair(F, Unspillable, Options, Pos).run();
+    if (std::string Problem =
+            FlagRepair(F, DT, Unspillable, Options, Pos).run();
         !Problem.empty())
       return Problem;
   }

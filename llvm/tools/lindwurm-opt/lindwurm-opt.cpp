@@ -55,17 +55,24 @@ static cl::opt<bool> CheckRegAlloc(
 // whose results nothing reads.
 static cl::opt<std::string> BreakAllocation("break-allocation", cl::Hidden);
 
-using PassFn = void (*)(MIFunction &, const X86Target &);
+using PassFn = void (*)(MIFunction &, const X86Target &, const CFGInfo &);
 static const std::pair<StringLiteral, PassFn> Passes[] = {
-    {"split-critical-edges", splitX86CriticalEdges},
+    {"split-critical-edges",
+     [](MIFunction &F, const X86Target &Tgt, const CFGInfo &) {
+       splitX86CriticalEdges(F, Tgt);
+     }},
     {"place", placeOperations},
     {"schedule",
-     [](MIFunction &F, const X86Target &Tgt) {
-       if (std::string Problem = scheduleOperations(F, Tgt); !Problem.empty())
+     [](MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG) {
+       if (std::string Problem = scheduleOperations(F, Tgt, CFG);
+           !Problem.empty())
          report_fatal_error(Twine(Problem));
      }},
     // The first stage of allocate.
-    {"prepare-allocation", prepareX86Allocation},
+    {"prepare-allocation",
+     [](MIFunction &F, const X86Target &Tgt, const CFGInfo &) {
+       prepareX86Allocation(F, Tgt);
+     }},
     {"allocate", allocateX86Registers},
     {"hoist-edge-moves", hoistX86EdgeMoves},
 };
@@ -188,7 +195,7 @@ int main(int argc, char **argv) {
     for (auto [F, ValueFlow] : zip_equal(Functions, ValueFlows)) {
       if (Check && Allocate)
         ValueFlow.emplace(*F, *Tgt);
-      Fn(*F, *Tgt);
+      Fn(*F, *Tgt, CFGInfo(*F));
       if (!Check || !ValueFlow)
         continue;
       if (Allocate && !BreakAllocation.empty())
@@ -215,10 +222,9 @@ int main(int argc, char **argv) {
   }
   if (DumpAnalysis) {
     for (auto &F : Functions) {
-      DomTree DT;
-      computeDominatorTree(DT, *F);
-      LoopTree LT(*F);
-      BlockFrequencies Frequencies(LT, BranchProbabilities(LT));
+      CFGInfo CFG(*F);
+      const DomTree &DT = CFG.Dominators;
+      const LoopTree &LT = CFG.Loops;
       DenseMap<const Block *, unsigned> Pre;
       for (Block *B : domTreePreorder(DT))
         Pre[B] = Pre.size();
@@ -235,7 +241,7 @@ int main(int argc, char **argv) {
                << " idom=" << (IDom ? IDom->getBlock()->Name : "-")
                << " depth=" << L->Depth
                << " header=" << (L->Depth ? L->getHeader()->Name : "-")
-               << " frequency=" << format("%.17g", Frequencies.get(*B)) << '\n';
+               << " frequency=" << format("%.17g", CFG.Frequencies.get(*B)) << '\n';
       }
     }
     return 0;

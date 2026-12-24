@@ -196,7 +196,7 @@ static void rebuild(Value &V, const BlockSet &Members, BlockEdge &Entry,
 // take the nearest definition: after a loop its argument carries on where the
 // loop is left, joined with the value by a new argument where a path around
 // the loop meets it.
-static void splitAtHeaders(Value &V, ArrayRef<Loop *> Loops,
+static void splitAtHeaders(Value &V, ArrayRef<const Loop *> Loops,
                            RegAllocTarget &Target, MemberCache &Cache,
                            MapVector<Value *, CarriedValue> &Carried) {
   unsigned Class = Target.getCopyClass(V);
@@ -207,8 +207,8 @@ static void splitAtHeaders(Value &V, ArrayRef<Loop *> Loops,
     Uses.push_back(&Use);
   Reconstruction SSA(Type);
   SSA.write(*V.getBlock(), V);
-  SmallVector<std::pair<Loop *, Value *>, 4> Arguments;
-  for (Loop *L : Loops) {
+  SmallVector<std::pair<const Loop *, Value *>, 4> Arguments;
+  for (const Loop *L : Loops) {
     Block &Header = *L->getHeader();
     Value &Argument = Header.addArgument(Type);
     for (BlockEdge *Edge : Header.Ins) {
@@ -271,7 +271,7 @@ bool lindwurm::carryLoopInvariants(
   }
 
   struct Choice {
-    Loop *L;
+    const Loop *L;
     Value *V;
     bool Recipe;
     BlockEdge *Entry;
@@ -283,7 +283,7 @@ bool lindwurm::carryLoopInvariants(
 
   // Outer loops choose first, of loops side by side the one nearest the
   // entry.
-  SmallVector<Loop *, 8> Stack;
+  SmallVector<const Loop *, 8> Stack;
   auto PushInner = [&](const Loop &L) {
     unsigned Size = Stack.size();
     for (Loop::Member M : L.Members)
@@ -293,7 +293,7 @@ bool lindwurm::carryLoopInvariants(
   };
   PushInner(Loops.getRoot());
   while (!Stack.empty()) {
-    Loop *L = Stack.pop_back_val();
+    const Loop *L = Stack.pop_back_val();
     PushInner(*L);
     const BlockSet &Members = getMembers(*L, Cache);
     Block *Header = L->getHeader();
@@ -397,7 +397,7 @@ bool lindwurm::carryLoopInvariants(
     }
   }
 
-  MapVector<Value *, SmallVector<Loop *, 2>> ByValue;
+  MapVector<Value *, SmallVector<const Loop *, 2>> ByValue;
   for (const Choice &C : Chosen) {
     if (C.Recipe)
       rebuild(*C.V, getMembers(*C.L, Cache), *C.Entry, Target);

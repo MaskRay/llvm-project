@@ -99,7 +99,7 @@ const OperationName *getX86EvexForm(const X86Target &Tgt,
 
 // Put each operation into the block that suits it and merge common
 // subexpressions; see placeOperations() of Passes.h.
-void placeOperations(MIFunction &F, const X86Target &Tgt);
+void placeOperations(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG);
 
 // The pairs of operands of Op that register allocation may swap, by changing
 // what the instruction needs changed with them, the most natural first.
@@ -126,8 +126,8 @@ void adjustX86Commutation(const X86Target &Tgt, const MCSubtargetInfo &STI,
 // Order the operations of each block by register demand, with the pairs the
 // processor fuses kept adjacent. Return why the flags could not be kept for a
 // reader, if so; F is of no use then.
-[[nodiscard]] std::string scheduleOperations(MIFunction &F,
-                                             const X86Target &Tgt);
+[[nodiscard]] std::string
+scheduleOperations(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG);
 
 // Whether V is what an instruction wrote as 32 bits, which cleared the rest of
 // its register. A block argument, the result of a call, or a value that is
@@ -149,16 +149,19 @@ void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt);
 
 // Give each edge that leaves a block with several successors a block of its
 // own for the moves of the edge, unless it can need none: its destination has
-// no other predecessor and no argument that allocation places.
+// no other predecessor and no argument that allocation places. Then put the
+// incoming edges of each block into the order of their sources: of edges that
+// run equally often, a join takes the first.
 void splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt);
 
 // hoistEdgeMoves() with the pairs the processor fuses kept adjacent.
-void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt);
+void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
+                       const CFGInfo &CFG);
 
-// What comes before register allocation proper: incoming edges in the order
-// of their sources, the classes with xmm16 to xmm31 where AVX-512 has them,
-// each value in the class its readers accept, block arguments that are read
-// only as 32 bits made narrow, and copies for operands of a smaller class.
+// What comes before register allocation proper: the classes with xmm16 to xmm31
+// where AVX-512 has them, each value in the class its readers accept, block
+// arguments that are read only as 32 bits made narrow, and copies for operands
+// of a smaller class.
 void prepareX86Allocation(MIFunction &F, const X86Target &Tgt);
 // Prepare F for allocation and print the liveness and the lookahead that
 // allocation then starts from.
@@ -182,7 +185,8 @@ void widenSignExtendedX86Arguments(MIFunction &F);
 
 // Give every register value of F a register: prepareX86Allocation(), the
 // allocation itself, and the VEX and EVEX forms of what it inserted.
-void allocateX86Registers(MIFunction &F, const X86Target &Tgt);
+void allocateX86Registers(MIFunction &F, const X86Target &Tgt,
+                          const CFGInfo &CFG);
 
 // Have the entry of F take, and its exit take back, the caller's value of each
 // general purpose register of the null-terminated list CalleeSaved that is not
@@ -258,7 +262,7 @@ void getX86ReplacementOperands(
 // Read a constant from the pool in the instruction that uses it where that is
 // its only use and in its block, and a scalar one in all its readers in loops
 // that clobber every XMM register.
-void foldConstantLoads(MIFunction &F, const X86Target &Tgt);
+void foldConstantLoads(MIFunction &F, const X86Target &Tgt, const LoopTree &LT);
 
 } // namespace llvm::lindwurm
 

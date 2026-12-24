@@ -323,7 +323,6 @@ void lindwurm::sortIntoDefinitionOrder(MIFunction &F) {
     std::copy(Order[I].begin(), Order[I].end(),
               F.Blocks[I]->Operations.begin());
   }
-  sortIncomingEdges(F);
 }
 
 void lindwurm::sortIncomingEdges(MIFunction &F) {

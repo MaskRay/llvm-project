@@ -94,10 +94,11 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   if (Wrong("import"))
     return false;
   splitX86CriticalEdges(F, *Tgt);
-  placeOperations(F, *Tgt);
+  CFGInfo CFG(F);
+  placeOperations(F, *Tgt, CFG);
   if (Wrong("placement"))
     return false;
-  if (std::string Problem = scheduleOperations(F, *Tgt); !Problem.empty())
+  if (std::string Problem = scheduleOperations(F, *Tgt, CFG); !Problem.empty())
     return Refuse(Problem);
   if (Wrong("scheduling"))
     return false;
@@ -106,12 +107,12 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
     ValueFlow.emplace(F, *Tgt);
   unsigned NumArguments = F.getEntry().Arguments.size();
   addX86CallerValues(F, *Tgt, MF.getRegInfo().getCalleeSavedRegs());
-  allocateX86Registers(F, *Tgt);
+  allocateX86Registers(F, *Tgt, CFG);
   if (!removeX86CallerValues(F, *Tgt, NumArguments))
     return Refuse("a caller's value of a register is read");
   if (Wrong("allocation"))
     return false;
-  hoistX86EdgeMoves(F, *Tgt);
+  hoistX86EdgeMoves(F, *Tgt, CFG);
   shareX86SpillSlots(F);
   if (Wrong("hoisting edge moves"))
     return false;

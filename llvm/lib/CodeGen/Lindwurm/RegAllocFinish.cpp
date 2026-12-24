@@ -32,18 +32,18 @@ static bool untiedReadClasses(ArrayRef<Operand *> Reads,
 // else in the header uses: that saves the copy on the back edge for one on
 // the entry.
 void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   if (L->Depth == 0 || L->getHeader() != &B)
     return;
   SmallVector<BlockEdge *, 4> BackEdges;
   double BackWeight = 0, EntryWeight = 0;
   for (BlockEdge *Edge : B.Ins)
-    if (Loops->contains(*L, *Edge->Source)) {
+    if (Loops.contains(*L, *Edge->Source)) {
       BackEdges.push_back(Edge);
       BackWeight += edgeWeight(*Edge);
     }
   for (BlockEdge *Edge : B.Ins)
-    if (!Loops->contains(*L, *Edge->Source))
+    if (!Loops.contains(*L, *Edge->Source))
       EntryWeight += edgeWeight(*Edge);
   if (BackWeight <= EntryWeight)
     return;
@@ -124,38 +124,37 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
   }
 }
 
-Allocator::Allocator(MIFunction &F, RegAllocTarget &Target)
+Allocator::Allocator(MIFunction &F, const CFGInfo &CFG, RegAllocTarget &Target)
     : F(F), Target(Target), Regs(F.Tgt.getRegisters()),
+      Dominators(CFG.Dominators), Loops(CFG.Loops),
+      Probabilities(CFG.Probabilities), Frequencies(CFG.Frequencies),
       UnallocatableUnits(Target.Unallocatable),
       UnallocatableModeled(Target.UnallocatableModeled) {}
 
 double Allocator::weight(Block &B) {
-  return std::min(Frequencies->get(B), 1000000.0);
+  return std::min(Frequencies.get(B), 1000000.0);
 }
 
 void Allocator::run() {
   assert(F.hasProperty(FunctionProperty::Scheduled));
   Live = std::make_unique<Liveness>(F);
-  Loops = std::make_unique<LoopTree>(F);
-  Probabilities = std::make_unique<BranchProbabilities>(*Loops);
-  Frequencies = std::make_unique<BlockFrequencies>(*Loops, *Probabilities);
   // Only loops ask for the pressure, of their own blocks.
   DenseSet<const Block *> InLoops;
   for (Block *B : F.Blocks)
-    if (Loop *L = getLoop(*B); L && L->Depth)
+    if (const Loop *L = getLoop(*B); L && L->Depth)
       InLoops.insert(B);
   std::optional<RegisterPressure> Pressure;
   if (!Target.PressureBanks.empty() && !InLoops.empty())
     Pressure = computeRegisterPressure(F, *Live, Target.PressureBanks, InLoops);
   if (Pressure && Target.CarryLoopInvariants &&
       carryLoopInvariants(
-          F, *Live, *Pressure, *Loops, *Frequencies, Target,
+          F, *Live, *Pressure, Loops, Frequencies, Target,
           [](const Value &V) { return isRematerializable(&V); }, Carried)) {
     Live = std::make_unique<Liveness>(F);
     Pressure = computeRegisterPressure(F, *Live, Target.PressureBanks, InLoops);
   }
   Flow = std::make_unique<FlowInfo>(
-      F, *Live, *Loops, *Frequencies,
+      F, *Live, Loops, Frequencies,
       [&](const Value &V) { return Target.getCopyClass(V); });
   computeValueOrder();
   SpillLeader.reset(F.getNumValueIds());
@@ -213,6 +212,7 @@ void Allocator::run() {
     removeDeadCode(F);
 }
 
-void lindwurm::allocateRegisters(MIFunction &F, RegAllocTarget &Target) {
-  Allocator(F, Target).run();
+void lindwurm::allocateRegisters(MIFunction &F, const CFGInfo &CFG,
+                                 RegAllocTarget &Target) {
+  Allocator(F, CFG, Target).run();
 }

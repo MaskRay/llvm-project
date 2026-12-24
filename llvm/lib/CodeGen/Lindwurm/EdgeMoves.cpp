@@ -141,9 +141,9 @@ class EdgeMoveMotion {
   ShouldScheduleAdjacent Policy;
   RegUnits CalleeSaved;
   const RegisterCopies &Copying;
-  LoopTree Loops;
-  BlockFrequencies Frequencies;
-  DomTree DT;
+  const LoopTree &Loops;
+  const BlockFrequencies &Frequencies;
+  const DomTree &DT;
   double Largest = 0;
   // By block number: whether the block uses the frame or a callee-saved
   // register, which shrink-wrapping saves around.
@@ -214,11 +214,12 @@ class EdgeMoveMotion {
             SmallVectorImpl<Block *> &Changed);
 
 public:
-  EdgeMoveMotion(MIFunction &F, ShouldScheduleAdjacent Policy,
-                 const RegUnits &CalleeSaved, const RegisterCopies &Copying)
+  EdgeMoveMotion(MIFunction &F, const CFGInfo &CFG,
+                 ShouldScheduleAdjacent Policy, const RegUnits &CalleeSaved,
+                 const RegisterCopies &Copying)
       : F(F), Regs(F.Tgt.getRegisters()), Policy(Policy),
-        CalleeSaved(CalleeSaved), Copying(Copying), Loops(F),
-        Frequencies(Loops, BranchProbabilities(Loops)) {}
+        CalleeSaved(CalleeSaved), Copying(Copying), Loops(CFG.Loops),
+        Frequencies(CFG.Frequencies), DT(CFG.Dominators) {}
   void run();
 };
 } // namespace
@@ -987,7 +988,6 @@ bool EdgeMoveMotion::sink(Block &Header, const Block &Latch,
 void EdgeMoveMotion::run() {
   for (Block *B : F.Blocks)
     Largest = std::max(Largest, Frequencies.get(*B));
-  computeDominatorTree(DT, F);
   Transfers.resize(F.getNumBlockNumbers());
   LiveIn.resize(F.getNumBlockNumbers());
   UsesFrame.resize(F.getNumBlockNumbers());
@@ -1062,8 +1062,9 @@ void EdgeMoveMotion::run() {
   }
 }
 
-void lindwurm::hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy,
+void lindwurm::hoistEdgeMoves(MIFunction &F, const CFGInfo &CFG,
+                              ShouldScheduleAdjacent Policy,
                               const RegUnits &CalleeSaved,
                               const RegisterCopies &Copying) {
-  EdgeMoveMotion(F, Policy, CalleeSaved, Copying).run();
+  EdgeMoveMotion(F, CFG, Policy, CalleeSaved, Copying).run();
 }

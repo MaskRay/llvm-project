@@ -341,10 +341,9 @@ RegUnits getClobberMask(const Operation &Op);
 // operation behind what it reads, the terminator last.
 std::vector<std::vector<Operation *>> printedOperations(const MIFunction &F);
 // Put the lists of F into the order of an unscheduled function, with every
-// operation behind what it reads, and the incoming edges
-// of each block into the order of their sources: what a pass whose result
-// follows the order in which it visits operations starts from, so that it
-// does the same after a dump was read back.
+// operation behind what it reads: what a pass whose result follows the order
+// in which it visits operations starts from, so that it does the same after a
+// dump was read back.
 void sortIntoDefinitionOrder(MIFunction &F);
 // Order the incoming edges of each block by their sources, as the blocks are
 // listed, and by their place there: the order that parsing a dump gives.

@@ -690,14 +690,12 @@ static DenseSet<const Value *> findNarrowReads(const X86Moves &Moves,
   return Candidates;
 }
 
-// Incoming edges in the order of their sources, the classes with xmm16 to
-// xmm31, each value in the class its readers accept, and the values that are
-// read only as 32 bits: an argument becomes a narrow value, a result goes
-// into Moves, since its type says what its instruction writes.
+// The classes with xmm16 to xmm31, each value in the class its readers accept,
+// and the values that are read only as 32 bits: an argument becomes a narrow
+// value, a result goes into Moves, since its type says what its instruction
+// writes.
 static void narrowValues(MIFunction &F, const X86Target &Tgt,
                          const MCSubtargetInfo &STI, X86Moves &Moves) {
-  // Of edges that run equally often, a join takes the first.
-  sortIncomingEdges(F);
   widenEvexClasses(F, Tgt, STI);
   narrowToUseClasses(F, Tgt, STI);
   widenSignExtendedX86Arguments(F);
@@ -1472,11 +1470,12 @@ void X86RegAllocTarget::prepare() {
   constrainClasses(F, Moves, Unallocatable);
 }
 
-void lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt) {
+void lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt,
+                                    const CFGInfo &CFG) {
   const MCSubtargetInfo &STI = *F.STI;
   X86RegAllocTarget Target(Tgt, F, STI);
   Target.prepare();
-  allocateRegisters(F, Target);
+  allocateRegisters(F, CFG, Target);
   useVexMoves(F, Tgt, STI);
   admitExtendedRegisters(F, Tgt, STI);
   F.Properties |= FunctionProperty::RegistersAssigned;
@@ -1489,9 +1488,8 @@ void lindwurm::dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,
   const MCSubtargetInfo &STI = *F.STI;
   X86Moves Moves(Tgt, F, STI);
   Liveness Live(F);
-  LoopTree Loops(F);
-  BlockFrequencies Frequencies(Loops, BranchProbabilities(Loops));
-  FlowInfo Flow(F, Live, Loops, Frequencies,
+  CFGInfo CFG(F);
+  FlowInfo Flow(F, Live, CFG.Loops, CFG.Frequencies,
                 [&](const Value &V) { return Moves.getCopyClass(V); });
   Flow.print(OS, F, Live);
 }

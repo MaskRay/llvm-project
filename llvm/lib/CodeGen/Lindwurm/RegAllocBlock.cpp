@@ -218,19 +218,19 @@ Operation &Allocator::afterDefinition(Value *V) {
 // dominates all of them, lies below the definition of V and has V in its
 // register on entry. Of equally frequent ones the deepest.
 std::optional<Allocator::StorePlace>
-Allocator::dominatingTop(const DomTree &DT, Value *V,
+Allocator::dominatingTop(Value *V,
                          ArrayRef<SpillPoint> Needs) {
   Block *Definition = V->getBlock();
   Block *B = Needs[0].B;
   for (const SpillPoint &Need : Needs.drop_front())
-    B = DT.findNearestCommonDominator(B, Need.B);
+    B = Dominators.findNearestCommonDominator(B, Need.B);
   std::optional<StorePlace> Best;
   while (B != Definition) {
     AllocState *State = entryState(*B);
     if (State && State->Register.contains(V) && !State->InMemory.contains(V) &&
         (!Best || weight(*B) < Best->Weight))
       Best = StorePlace{&topOf(*B), weight(*B), State->representative(V)};
-    auto *Parent = DT.getNode(B)->getIDom();
+    auto *Parent = Dominators.getNode(B)->getIDom();
     if (!Parent)
       break;
     B = Parent->getBlock();
@@ -239,12 +239,11 @@ Allocator::dominatingTop(const DomTree &DT, Value *V,
 }
 
 // The needs whose block the block of no other need strictly dominates.
-std::vector<SpillPoint> Allocator::firstNeeds(const DomTree &DT,
-                                              ArrayRef<SpillPoint> Needs) {
+std::vector<SpillPoint> Allocator::firstNeeds(ArrayRef<SpillPoint> Needs) {
   std::vector<SpillPoint> First;
   for (const SpillPoint &Need : Needs)
     if (none_of(Needs, [&](const SpillPoint &Other) {
-          return DT.properlyDominates(Other.B, Need.B);
+          return Dominators.properlyDominates(Other.B, Need.B);
         }))
       First.push_back(Need);
   return First;
@@ -265,8 +264,6 @@ std::vector<SpillPoint> Allocator::firstNeeds(const DomTree &DT,
 // edge into its block brings the slot filled, else only the definition and
 // the dominating top remain.
 void Allocator::emitDeferredSpills() {
-  DomTree DT;
-  computeDominatorTree(DT, F);
   std::vector<Value *> Values;
   for (auto &Entry : SpillPoints)
     Values.push_back(Entry.first);
@@ -351,7 +348,7 @@ void Allocator::emitDeferredSpills() {
       // keeps sums of rounded weights from winning a tie.
       std::vector<SpillPoint> Needs = Points;
       append_range(Needs, Edges);
-      std::vector<SpillPoint> First = firstNeeds(DT, Needs);
+      std::vector<SpillPoint> First = firstNeeds(Needs);
       Choices.push_back({WeightOf(First) * (1 + 1e-9), 4, PlacesOf(First)});
     } else if (AvailablePoints && Points.size() > 1 && Edges.empty()) {
       // A store where each need arises.
@@ -360,7 +357,7 @@ void Allocator::emitDeferredSpills() {
     std::vector<SpillPoint> Needs = Points;
     append_range(Needs, Edges);
     if (!Needs.empty())
-      if (auto Top = dominatingTop(DT, V, Needs))
+      if (auto Top = dominatingTop(V, Needs))
         Choices.push_back({Top->Weight, 2, {{Top->At, Top->V}}});
     // Stores below the definition and the dominating top only where they
     // are strictly cheaper.

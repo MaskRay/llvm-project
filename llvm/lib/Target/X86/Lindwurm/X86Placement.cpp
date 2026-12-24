@@ -518,11 +518,12 @@ static void removeUpperHalfClears(MIFunction &F) {
   }
 }
 
-void lindwurm::placeOperations(MIFunction &F, const X86Target &Tgt) {
+void lindwurm::placeOperations(MIFunction &F, const X86Target &Tgt,
+                               const CFGInfo &CFG) {
   X86CSE Policy;
   // EFLAGS cannot be saved across a block boundary.
-  placeOperations(F, Tgt.getRegisters().getUnits(X86::EFLAGS), Policy);
+  placeOperations(F, CFG, Tgt.getRegisters().getUnits(X86::EFLAGS), Policy);
   removeUpperHalfClears(F);
   // What placement left next to its only reader.
-  foldConstantLoads(F, Tgt);
+  foldConstantLoads(F, Tgt, CFG.Loops);
 }

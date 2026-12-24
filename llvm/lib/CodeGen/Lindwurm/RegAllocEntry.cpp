@@ -322,7 +322,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
 // less than a quarter as often as the join and it may be clobbered.
 bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
                               const FlowSummary &Ahead) {
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   if (!L || L->Depth == 0 || V->Type.Kind != Constraint::RegClass)
     return false;
   if (clobbered(Ahead.LocalBeforeUse, Reg))
@@ -339,8 +339,8 @@ bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
 }
 
 // Whether a block of L, nested loops included, calls.
-bool Allocator::loopCalls(Loop *L) {
-  for (Block *Member : Loops->getBlocks(*L))
+bool Allocator::loopCalls(const Loop *L) {
+  for (Block *Member : Loops.getBlocks(*L))
     for (Operation *Op : Member->Operations)
       if (Op->hasTrait(Trait::Call))
         return true;
@@ -353,7 +353,7 @@ bool Allocator::loopCalls(Loop *L) {
 // some edge into the join has its stack copy; for a rematerializable value,
 // where every edge into the join brings it in Reg. Turning it out at the
 // join then only moves the restore to the back edges.
-bool Allocator::headerKeeps(Block &B, Loop *L, Value *V, unsigned Reg) {
+bool Allocator::headerKeeps(Block &B, const Loop *L, Value *V, unsigned Reg) {
   constexpr unsigned HeaderWalkBlocks = 32;
   Block *Header = L->getHeader();
   AllocState *Boundary = entryState(*Header);
@@ -388,7 +388,7 @@ bool Allocator::headerKeeps(Block &B, Loop *L, Value *V, unsigned Reg) {
       Block *Successor = Edge->Dest;
       // Paths that leave the loop take the value along as it is.
       if (Successor == Header || Seen.contains(Successor) ||
-          !Loops->contains(*L, *Successor))
+          !Loops.contains(*L, *Successor))
         continue;
       if (Seen.size() == HeaderWalkBlocks)
         return false;
@@ -459,14 +459,14 @@ void LoopEntryBudget::consume(ArrayRef<unsigned> Banks) {
 // the loop are admitted.
 LoopEntryBudget Allocator::loopEntryBudgets(Block &B,
                                             ArrayRef<Value *> Entries) {
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   ArrayRef<unsigned> Peak = LoopPressure[L->Number];
   LoopEntryBudget Budgets;
   for (unsigned Bank = 0, E = Target.PressureBanks.size(); Bank != E; ++Bank) {
     const PressureBank &PB = Target.PressureBanks[Bank];
     int Incoming = count_if(Entries, [&](Value *V) {
       return PB.domain(Regs, V->Type) &&
-             (V->Owner == &B || !Loops->contains(*L, *V->getBlock()));
+             (V->Owner == &B || !Loops.contains(*L, *V->getBlock()));
     });
     int PeakCount = Peak.empty() ? 0 : int(Peak[Bank]);
     int Internal = std::max(0, PeakCount - Incoming);

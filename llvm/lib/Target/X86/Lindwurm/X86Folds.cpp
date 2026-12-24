@@ -588,7 +588,8 @@ static const AddressMode *getPoolRead(const Operation &Load, unsigned &Bits,
 // The blocks whose innermost loop holds an operation that overwrites every
 // XMM register, itself or in a loop within.
 static DenseSet<const Block *> clobberingLoopBlocks(const MIFunction &F,
-                                                    const RegisterTable &Regs) {
+                                                    const LoopTree &LT) {
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   ArrayRef<MCPhysReg> Bank = Regs.getMembers(X86::VR128RegClassID);
   auto ClobbersBank = [&](const Operation &Op) {
     RegUnits Units = getClobberedUnits(Op, Regs);
@@ -597,21 +598,18 @@ static DenseSet<const Block *> clobberingLoopBlocks(const MIFunction &F,
     });
   };
   DenseSet<const Block *> Result;
-  std::unique_ptr<LoopTree> LT;
   DenseSet<const Loop *> Affected;
   for (Block *B : F.Blocks) {
     if (none_of(B->Operations,
                 [&](const Operation *Op) { return ClobbersBank(*Op); }))
       continue;
-    if (!LT)
-      LT = std::make_unique<LoopTree>(F);
-    for (const Loop *L = LT->getLoopFor(*B);
+    for (const Loop *L = LT.getLoopFor(*B);
          L && L->Parent && Affected.insert(L).second;)
       L = L->Parent;
   }
-  if (LT)
-    for (Block *B : LT->getBlocks(LT->getRoot()))
-      if (Affected.count(LT->getLoopFor(*B)))
+  if (!Affected.empty())
+    for (Block *B : LT.getBlocks(LT.getRoot()))
+      if (Affected.count(LT.getLoopFor(*B)))
         Result.insert(B);
   return Result;
 }
@@ -636,7 +634,8 @@ static bool scalarPoolReaders(const X86Target &Tgt, const Value &Result,
   return !Readers.empty();
 }
 
-void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
+void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt,
+                                 const LoopTree &LT) {
   std::optional<DenseSet<const Block *>> Clobbering;
   SmallVector<Operand *, 4> Readers;
   for (Block *B : F.Blocks) {
@@ -666,7 +665,7 @@ void lindwurm::foldConstantLoads(MIFunction &F, const X86Target &Tgt) {
             Readers.size() == 1 && Readers[0]->getOperation()->Parent == B;
         if (!Local) {
           if (!Clobbering)
-            Clobbering = clobberingLoopBlocks(F, Tgt.getRegisters());
+            Clobbering = clobberingLoopBlocks(F, LT);
           if (any_of(Readers, [&](const Operand *Use) {
                 return !Clobbering->count(Use->getOperation()->Parent);
               }))

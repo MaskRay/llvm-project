@@ -44,17 +44,18 @@ struct Placement {
   MIFunction &F;
   const RegisterTable &Regs;
   RegUnits Unspillable;
-  DomTree DT;
+  const DomTree &DT;
   std::vector<Block *> Preorder;
   // The index of each block in Preorder, by number.
   std::vector<unsigned> Pre;
-  std::unique_ptr<BlockFrequencies> Frequencies;
+  BlockFrequencies Frequencies;
   // Uncommitted arbitrary values, kept in the entry block while their readers
   // move.
   OperationSet Parked;
 
-  Placement(MIFunction &F, const RegUnits &Unspillable)
-      : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable) {}
+  Placement(MIFunction &F, const CFGInfo &CFG, const RegUnits &Unspillable)
+      : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable),
+        DT(CFG.Dominators), Frequencies(CFG.Frequencies) {}
 
   bool isReachable(const Block *B) const { return DT.getNode(B); }
   unsigned depth(const Block *B) const { return DT.getNode(B)->getLevel(); }
@@ -62,7 +63,7 @@ struct Placement {
     auto *IDom = DT.getNode(B)->getIDom();
     return IDom ? IDom->getBlock() : nullptr;
   }
-  double frequency(const Block *B) const { return Frequencies->get(*B); }
+  double frequency(const Block *B) const { return Frequencies.get(*B); }
 
   bool isUnspillable(const Constraint &Type) const {
     return Type.Kind == Constraint::FixedReg &&
@@ -868,13 +869,13 @@ static bool mergeEqualArguments(MIFunction &F, const CSEPolicy &Policy) {
   return !Leaders.empty();
 }
 
-void lindwurm::placeOperations(
-    MIFunction &F, const RegUnits &Unspillable, CSEPolicy &Policy) {
+void lindwurm::placeOperations(MIFunction &F, const CFGInfo &CFG,
+                               const RegUnits &Unspillable, CSEPolicy &Policy) {
   for (Block *B : F.Blocks)
     if (!hasFixedArguments(*B))
       joinArbitraryArguments(*B);
 
-  Placement P(F, Unspillable);
+  Placement P(F, CFG, Unspillable);
   Block &Entry = F.getEntry();
   std::vector<std::vector<Operation *>> Original;
   for (Block *B : F.Blocks)
@@ -897,15 +898,11 @@ void lindwurm::placeOperations(
     P.Parked.insert(Op);
   }
 
-  computeDominatorTree(P.DT, F);
   P.Preorder = domTreePreorder(P.DT);
   P.Pre.resize(F.getNumBlockNumbers());
   for (unsigned I = 0, E = P.Preorder.size(); I != E; ++I)
     P.Pre[P.Preorder[I]->Number] = I;
   P.hoist();
-  LoopTree LT(F);
-  P.Frequencies =
-      std::make_unique<BlockFrequencies>(LT, BranchProbabilities(LT));
   // Code in a block that only passes on a critical edge runs its jump too,
   // which costs nothing while the block stays empty. Not for the one way into
   // a loop from outside, which layout puts in front of the loop.
@@ -918,7 +915,7 @@ void lindwurm::placeOperations(
     if (any_of(Dest->Ins, [&](BlockEdge *In) {
           return In->Source != B && !P.DT.dominates(Dest, In->Source);
         }))
-      P.Frequencies->set(*B, 2 * P.frequency(B));
+      P.Frequencies.set(*B, 2 * P.frequency(B));
   }
   PathMinimum Paths(P);
   auto Merge = [&] {

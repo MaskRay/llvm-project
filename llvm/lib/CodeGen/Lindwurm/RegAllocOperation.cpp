@@ -370,7 +370,7 @@ std::vector<std::pair<Value *, unsigned>> Allocator::resolveOperands(
 // the argument's next round, and taking its register saves the copy on the
 // back edge.
 bool Allocator::carriedBack(RegAllocState &S, Value *Result, Value *Dying) {
-  Loop *L = getLoop(S.B);
+  const Loop *L = getLoop(S.B);
   Value *Argument = origin(Dying);
   if (L->Depth == 0 || Argument->Owner != L->getHeader())
     return false;
@@ -380,7 +380,7 @@ bool Allocator::carriedBack(RegAllocState &S, Value *Result, Value *Dying) {
     Value *V = Pending.pop_back_val();
     for (Operand &Use : V->uses()) {
       BlockEdge *Edge = Use.getEdge();
-      if (!Edge || !Loops->contains(*L, *Edge->Dest))
+      if (!Edge || !Loops.contains(*L, *Edge->Dest))
         continue;
       Value *TargetValue = Edge->Dest->Arguments[Use.Number];
       if (TargetValue == Argument)
@@ -407,9 +407,9 @@ bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
     if (!Edge)
       continue;
     Block &Dest = *Edge->Dest;
-    Loop *L = getLoop(Dest);
+    const Loop *L = getLoop(Dest);
     if (L->Depth == 0 || L->getHeader() != &Dest ||
-        !Loops->contains(*L, *Edge->Source))
+        !Loops.contains(*L, *Edge->Source))
       continue;
     AllocState *Boundary = entryState(Dest);
     if (!Boundary || Boundary->getRegister(Dest.Arguments[Use.Number]) != Reg)
@@ -517,7 +517,7 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
       Reg = Reuse;
     } else {
       auto Remat = LoopRematerialization.find(Result);
-      Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
+      const Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
                     ? nullptr
                     : Remat->second.front().first;
       Reg = takeRegister(S, Type.Class, Op, Pinned, AvoidUnits,

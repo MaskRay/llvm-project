@@ -163,10 +163,10 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
       none_of(Allocated,
               [&](Block *P) { return exitState(*P)->Register.contains(V); }))
     return;
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   RegUnits Assigned = assignedUnits(State) | UnallocatableUnits;
   if (isRematerializable(V) && ReadsBefore.isReadIn(*V, *L) &&
-      !Loops->contains(*L, *V->getBlock())) {
+      !Loops.contains(*L, *V->getBlock())) {
     // Fixed, tied and edge uses need a copy anyway: recreating a cheap
     // constant there costs no more, without a register through the loop.
     auto Remat = LoopRematerialization.find(V);
@@ -271,25 +271,25 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
 // costs the loop nothing. A read in a nested loop does not count as folded. V
 // is what lives in or an argument of the header that stands in for Source.
 bool Allocator::slotServesLoop(AllocState &State, Value *V, Value *Source,
-                               Loop *L, unsigned Reg) {
+                               const Loop *L, unsigned Reg) {
   if (!State.InMemory.contains(Source)) {
     double Reloads = 0.0;
     for (auto &[B, Units] : BlockClobbers)
-      if (B && clobbered(Units, Reg) && Loops->contains(*L, *B))
+      if (B && clobbered(Units, Reg) && Loops.contains(*L, *B))
         Reloads = std::max(Reloads, weight(*B));
     if (Reloads <= weight(*Source->getBlock()))
       return false;
   }
   for (Operand &Use : V->uses()) {
     if (BlockEdge *Edge = Use.getEdge()) {
-      if (Loops->contains(*L, *Edge->Source) &&
+      if (Loops.contains(*L, *Edge->Source) &&
           Edge->Dest->Arguments[Use.Number] != V)
         return false;
       continue;
     }
     Operation *Reader = Use.getOperation();
     Block *B = Reader->Parent;
-    if (Loops->contains(*L, *B) &&
+    if (Loops.contains(*L, *B) &&
         (getLoop(*B) != L || !Target.foldsReload(*Reader, Use.Number)))
       return false;
   }
@@ -663,14 +663,14 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
 double Allocator::edgeWeight(BlockEdge &Edge) {
   Block &Source = *Edge.Source;
   unsigned Slot = find(Source.Outs, &Edge) - Source.Outs.begin();
-  return weight(Source) * Probabilities->get(Source)[Slot];
+  return weight(Source) * Probabilities.get(Source)[Slot];
 }
 
 // Whether Edge enters a loop header from inside its loop.
 bool Allocator::isBackEdge(BlockEdge &Edge) {
-  Loop *L = getLoop(*Edge.Dest);
+  const Loop *L = getLoop(*Edge.Dest);
   return L->Depth > 0 && L->getHeader() == Edge.Dest &&
-         Loops->contains(*L, *Edge.Source);
+         Loops.contains(*L, *Edge.Source);
 }
 
 // The registers of the allocated loop headers that Argument feeds on back
@@ -703,7 +703,7 @@ SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
     return Cached->second;
   SmallVector<FlowHint, 2> Hints;
   Block &B = *cast<Block>(Argument->Owner);
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   // The carried value of a header is no preference for the definition in
   // front of the loop; one that the loop passes round unchanged is.
   if (L->Depth && L->getHeader() == &B && any_of(B.Ins, [&](BlockEdge *Edge) {

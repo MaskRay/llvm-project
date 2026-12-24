@@ -522,7 +522,7 @@ RegUnits Allocator::fallbackClobbers(RegAllocState &S, Value *V, unsigned Class,
 // loop may take a register that is only clobbered after the loop is left.
 RegUnits Allocator::loopLocalClobbers(RegAllocState &S,
                                       const RegUnits &Clobbers) {
-  Loop *L = getLoop(S.B);
+  const Loop *L = getLoop(S.B);
   if (!L)
     return Clobbers;
   return Clobbers & loopClobbers(*L);

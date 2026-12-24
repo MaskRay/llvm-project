@@ -484,7 +484,8 @@ public:
 // Give every register value of the scheduled F a register, with the copies,
 // spills and reloads that takes. Critical edges have to be split and the
 // lives of unspillable values repaired.
-void allocateRegisters(MIFunction &F, RegAllocTarget &Target);
+void allocateRegisters(MIFunction &F, const CFGInfo &CFG,
+                       RegAllocTarget &Target);
 
 } // namespace llvm::lindwurm
 

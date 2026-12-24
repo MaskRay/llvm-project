@@ -146,8 +146,8 @@ void eliminateCommonSubexpressions(const DomTree &DT,
 // nothing reads are removed.
 //
 // Values in the registers of Unspillable cannot cross a block boundary.
-void placeOperations(MIFunction &F, const RegUnits &Unspillable,
-                     CSEPolicy &Policy);
+void placeOperations(MIFunction &F, const CFGInfo &CFG,
+                     const RegUnits &Unspillable, CSEPolicy &Policy);
 
 // Disjoint whole registers that the same values compete for.
 struct PressureBank {
@@ -194,7 +194,7 @@ struct ScheduleOptions {
 // last, and repair the lifetimes of the unspillable registers. Return why
 // one could not be repaired, where the target has no way to compute its value
 // again; F is of no use then.
-[[nodiscard]] std::string scheduleFunction(MIFunction &F,
+[[nodiscard]] std::string scheduleFunction(MIFunction &F, const DomTree &DT,
                                            const ScheduleOptions &Options);
 
 // Whether the target wants Second, which reads a result of First in its
@@ -255,8 +255,9 @@ struct RegisterCopies {
 // Then, where the copies that a back edge makes stay in a block with a jump,
 // have the loop take the values in the registers they are copied from and copy
 // them at its top, if the other edges into the loop run less often.
-void hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy,
-                    const RegUnits &CalleeSaved, const RegisterCopies &Copying);
+void hoistEdgeMoves(MIFunction &F, const CFGInfo &CFG,
+                    ShouldScheduleAdjacent Policy, const RegUnits &CalleeSaved,
+                    const RegisterCopies &Copying);
 
 // Check the invariants of MIR that hold at every stage. Returns the first
 // violation, or an empty string.

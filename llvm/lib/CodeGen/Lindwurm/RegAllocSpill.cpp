@@ -174,7 +174,7 @@ bool BlockReads::isReadIn(const Value &V, const Loop &L) const {
 
 void Allocator::collectReads() {
   std::vector<std::pair<const Value *, unsigned>> Reads;
-  ArrayRef<Block *> Blocks = Loops->getBlocks(Loops->getRoot());
+  ArrayRef<Block *> Blocks = Loops.getBlocks(Loops.getRoot());
   for (unsigned I = 0, E = Blocks.size(); I != E; ++I) {
     for (Operation *Op : Blocks[I]->Operations)
       for (Operand *O : Op->Operands)
@@ -192,20 +192,12 @@ void Allocator::collectReads() {
 // recreated on every back edge, if the loop reads it where it could use the
 // register as it is.
 void Allocator::prepareLoopCosts(const RegisterPressure *Pressure) {
-  std::vector<Loop *> Order;
-  std::vector<Loop *> Pending = {&Loops->getRoot()};
-  while (!Pending.empty()) {
-    Loop *L = Pending.back();
-    Pending.pop_back();
-    Order.push_back(L);
-    for (Loop::Member M : L->Members)
-      if (auto *Child = dyn_cast<Loop *>(M))
-        Pending.push_back(Child);
-  }
-  LoopClobbers.assign(Loops->getNumLoops(), RegUnits());
-  LoopPressure.assign(Loops->getNumLoops(), {});
+  LoopClobbers.assign(Loops.getNumLoops(), RegUnits());
+  LoopPressure.assign(Loops.getNumLoops(), {});
   BlockClobbers.assign(F.getNumBlockNumbers(), {});
-  for (Loop *L : reverse(Order)) {
+  // Inner loops first.
+  for (unsigned Number = Loops.getNumLoops(); Number--;) {
+    const Loop *L = &Loops.getLoop(Number);
     RegUnits &Clobbers = LoopClobbers[L->Number];
     auto &Peak = LoopPressure[L->Number];
     if (L->Depth && Pressure)
@@ -230,16 +222,15 @@ void Allocator::prepareLoopCosts(const RegisterPressure *Pressure) {
         Peak[Bank] = std::max(Peak[Bank], Demand[Bank].Count);
     }
   }
-  if (Order.size() == 1)
+  if (Loops.getNumLoops() == 1)
     return;
   collectReads();
-  // Inner loops first: the first loop of a value is the innermost around it.
-  for (Loop *L : reverse(Order)) {
-    if (L->Depth == 0)
-      continue;
+  // Again, so the first loop of a value is the innermost around it.
+  for (unsigned Number = Loops.getNumLoops(); --Number;) {
+    const Loop *L = &Loops.getLoop(Number);
     Block *Header = L->getHeader();
     for (Value *V : Live->getLiveIn(*Header)) {
-      if (!isRematerializable(V) || Loops->contains(*L, *V->getBlock()))
+      if (!isRematerializable(V) || Loops.contains(*L, *V->getBlock()))
         continue;
       if (readsInPlace(V, L))
         LoopRematerialization[V][L] = weight(*Header);
@@ -249,7 +240,7 @@ void Allocator::prepareLoopCosts(const RegisterPressure *Pressure) {
 
 // Whether swapping operands of the reader of Use, which is tied, ties a value
 // computed in L instead.
-bool Allocator::tiesOtherOperand(const Operand &Use, Loop *L) {
+bool Allocator::tiesOtherOperand(const Operand &Use, const Loop *L) {
   Operation &Reader = *Use.getOperation();
   SmallVector<Commutation, 2> Swaps;
   Target.getCommutations(Reader, Swaps);
@@ -259,7 +250,7 @@ bool Allocator::tiesOtherOperand(const Operand &Use, Loop *L) {
     unsigned Other = Swap.Index0 == Use.Number ? Swap.Index1 : Swap.Index0;
     Value *V = Reader.Operands[Other]->get();
     return V != Use.get() && !isRematerializable(V) &&
-           Loops->contains(*L, *V->getBlock());
+           Loops.contains(*L, *V->getBlock());
   });
 }
 
@@ -268,11 +259,11 @@ bool Allocator::tiesOtherOperand(const Operand &Use, Loop *L) {
 // a tied read that can swap with a value of the loop, or of a value whose copy
 // is cheaper than its recreation where the peak demand of the loop leaves its
 // bank a register.
-bool Allocator::readsInPlace(Value *V, Loop *L) {
+bool Allocator::readsInPlace(Value *V, const Loop *L) {
   bool Cheaper = Target.isCopyCheaper(*V) && hasRoom(V, L);
   for (Operand &Use : V->uses()) {
     Operation *Reader = Use.getOperation();
-    if (!Reader || !Loops->contains(*L, *Reader->Parent))
+    if (!Reader || !Loops.contains(*L, *Reader->Parent))
       continue;
     if (Use.C.Kind == Constraint::RegClass &&
         (Use.C.TiedTo < 0 || Cheaper || tiesOtherOperand(Use, L)))
@@ -283,11 +274,11 @@ bool Allocator::readsInPlace(Value *V, Loop *L) {
 
 // Whether the registers of the bank of V hold the peak demand of L but for
 // the values that live through the outermost loop around it unread.
-bool Allocator::hasRoom(Value *V, Loop *L) {
+bool Allocator::hasRoom(Value *V, const Loop *L) {
   ArrayRef<unsigned> Peak = LoopPressure[L->Number];
   if (Peak.empty())
     return false;
-  Loop *Outermost = L;
+  const Loop *Outermost = L;
   while (Outermost->Parent && Outermost->Parent->Depth > 0)
     Outermost = Outermost->Parent;
   SmallVector<Value *, 16> Passing;
@@ -312,7 +303,7 @@ double Allocator::rematerializationCost(RegAllocState &S, Value *V) {
   auto It = LoopRematerialization.find(V);
   if (It != LoopRematerialization.end())
     for (auto &[L, Weight] : It->second)
-      if (&S.B == V->getBlock() || Loops->contains(*L, S.B))
+      if (&S.B == V->getBlock() || Loops.contains(*L, S.B))
         Cost = std::max(Cost, Weight);
   return Cost;
 }
@@ -333,7 +324,7 @@ double Allocator::spillStoreCost(RegAllocState &S, Value *V) {
 unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
                                   Operation &Before, const SortedValueSet &Keep,
                                   const RegUnits &AvoidUnits,
-                                  int64_t FartherThan, Loop *L,
+                                  int64_t FartherThan, const Loop *L,
                                   double MaxCost) {
   Value *Victim = nullptr, *Waiting = nullptr;
   unsigned VictimReg = 0, WaitingReg = 0;
@@ -357,7 +348,7 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
     bool Dormant = L && L->Depth > 0 &&
                    !ReadsBefore.isReadIn(*Occupant, *L) &&
                    !is_contained(DemotedArguments, Occupant) &&
-                   !Loops->contains(*L, *Occupant->getBlock());
+                   !Loops.contains(*L, *Occupant->getBlock());
     double Cost = Doomed ? 0.0 : twoPartCost(S, Occupant, Distance);
     std::tuple<bool, bool, double, int64_t> Key(Doomed, Dormant, -Cost,
                                                 Distance);
@@ -470,7 +461,7 @@ double Allocator::clobberWeight(RegAllocState &S, Value *V, unsigned Reg) {
 unsigned Allocator::takeRegister(RegAllocState &S, unsigned Class,
                                  Operation &Before, const SortedValueSet &Keep,
                                  const RegUnits &AvoidUnits, int64_t Distance,
-                                 Loop *L, Value *Placed) {
+                                 const Loop *L, Value *Placed) {
   unsigned Available =
       availableFromClass(S.AssignedUnits, Class, AvoidUnits, getCheaper(Class));
   if (Available && !clobbered(AvoidUnits, Available))
@@ -592,13 +583,13 @@ unsigned Allocator::exchangeEntryValue(RegAllocState &S, Value *Original,
 
 // Where code that is to run once for B goes: in front of every loop.
 Block &Allocator::aboveLoops(Block &B) {
-  Loop *L = getLoop(B);
+  const Loop *L = getLoop(B);
   if (L->Depth == 0)
     return B;
   while (L->Parent && L->Parent->Depth > 0)
     L = L->Parent;
   Block *Header = L->getHeader();
-  auto *Above = Dominators->getNode(Header)->getIDom();
+  auto *Above = Dominators.getNode(Header)->getIDom();
   return Above ? *Above->getBlock() : *Header;
 }
 
@@ -610,7 +601,7 @@ void Allocator::noteCallerValueSpill(Block &B, Value *V) {
 // The function saves the caller's values where it sets up its frame.
 void Allocator::noteFrameUse(Block &B) {
   SaveRegion = &aboveLoops(
-      SaveRegion ? *Dominators->findNearestCommonDominator(SaveRegion, &B) : B);
+      SaveRegion ? *Dominators.findNearestCommonDominator(SaveRegion, &B) : B);
 }
 
 // What turning out the caller's value V here costs: its store and its reload.
@@ -620,7 +611,7 @@ double Allocator::callerValueCost(RegAllocState &S, Value *V) {
   unsigned Count = SavedCallerValues.size();
   double Before = SaveRegion ? Count * weight(*SaveRegion) : 0.0;
   Block &Region = aboveLoops(
-      SaveRegion ? *Dominators->findNearestCommonDominator(SaveRegion, &S.B)
+      SaveRegion ? *Dominators.findNearestCommonDominator(SaveRegion, &S.B)
                  : S.B);
   Count += !SavedCallerValues.contains(V);
   return 2.0 * std::max(0.0, Count * weight(Region) - Before);
@@ -721,8 +712,6 @@ const DenseMap<unsigned, double> &Allocator::entryReloads(Value *V) {
 // For the exchange at calls: find the calls, what a reload for each read costs
 // and the blocks that a call follows.
 void Allocator::findCalls() {
-  Dominators = std::make_unique<DomTree>();
-  computeDominatorTree(*Dominators, F);
   CallPositions = IdMap<int>(F.getNumOperationIds(), -1);
   CallsOf.resize(F.getNumBlockNumbers());
   std::vector<Block *> Pending;
