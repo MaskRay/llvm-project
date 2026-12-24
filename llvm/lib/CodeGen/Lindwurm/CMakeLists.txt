@@ -6,7 +6,6 @@ add_llvm_component_library(LLVMLindwurm
   CSE.cpp
   DeadCode.cpp
   EdgeMoves.cpp
-  FalseDependencies.cpp
   IR.cpp
   Liveness.cpp
   MIR.cpp

@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // No register survives the call: the instructions themselves read the values
 // from their slots.
 target triple = "x86_64-unknown-linux-gnu"

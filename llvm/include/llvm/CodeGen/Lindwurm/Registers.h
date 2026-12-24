@@ -169,9 +169,6 @@ public:
   unsigned getValueRegister(unsigned Reg, unsigned SubReg) const {
     return Reg && SubReg ? getSubRegister(Reg, SubReg) : Reg;
   }
-
-  // For comparing the table with another implementation's.
-  void dump(raw_ostream &OS) const;
 };
 
 } // namespace llvm::lindwurm

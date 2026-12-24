@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Scalar loads from the constant pool in the forms that LLVM's instruction
 // selection gives FR32 and FR64 values fold into their readers. A constant of
 // an inner loop whose outer loop calls is restored on the way into the inner

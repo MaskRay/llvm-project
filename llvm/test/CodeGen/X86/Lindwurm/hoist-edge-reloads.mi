@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+// RUN: lindwurm-opt --check --run-pass=hoist-edge-moves %s
 // The one reload on a back edge goes in front of the branch, and the block of
 // the edge is left empty. Two reloads stay: the way out of a loop that runs
 // twice would pay for both.

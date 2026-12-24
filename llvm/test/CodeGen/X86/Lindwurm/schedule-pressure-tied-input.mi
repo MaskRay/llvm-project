@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The pressure scheduler charges a copy for a tied input that outlives its
 // instruction: the two shuffles that read x (%22 in the output) stay in
 // front of the FMA that overwrites it (%31), so x needs no copy. Without the

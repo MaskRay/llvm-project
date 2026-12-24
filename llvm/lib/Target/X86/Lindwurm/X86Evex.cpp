@@ -161,14 +161,3 @@ const OperationName *lindwurm::getX86EvexForm(const X86Target &Tgt,
                  : Tgt.getOperation(It->second);
   return Evex && haveSameLayout(Name, *Evex) ? Evex : nullptr;
 }
-
-void X86Target::dumpEvexForms(raw_ostream &OS) const {
-  // Every feature, for every form.
-  const MCSubtargetInfo &STI = getSubtargetInfo(
-      "\"target-features\"=\"+avx512f,+avx512vl,+avx512bw,+avx512dq\"");
-  const MCInstrInfo &MII = getMCInstrInfo();
-  for (unsigned Opcode = 1, E = MII.getNumOpcodes(); Opcode != E; ++Opcode)
-    if (const OperationName *Name = getOperation(Opcode))
-      if (const OperationName *Evex = getX86EvexForm(*this, *Name, STI))
-        OS << Name->Name << ' ' << Evex->Name << '\n';
-}

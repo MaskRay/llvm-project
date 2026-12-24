@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // CSE during placement takes the two operands of an instruction that
 // computes the same with them swapped as a set: `imul b, a` is `imul a, b`,
 // also from a dominating block,

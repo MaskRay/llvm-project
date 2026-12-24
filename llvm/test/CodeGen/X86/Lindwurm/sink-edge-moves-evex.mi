@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=scheduler.edge_moves.hoist_edge_moves %s
+// RUN: lindwurm-opt --check --run-pass=hoist-edge-moves %s
 // The loop makes the copies of its back edge, and the entry copies XMM0, a
 // value of the class without XMM16 to XMM31, to XMM17 for it: a VEX move with
 // the classes of its EVEX form.

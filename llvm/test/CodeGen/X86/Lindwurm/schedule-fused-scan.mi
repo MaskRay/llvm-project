@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Scheduling of fused_scan.ll: the compare of @scan_table and @scan_stack
 // reads the old index in its address in front of the increment; it is
 // rebased onto the incremented index, its displacement 8 lower, and goes

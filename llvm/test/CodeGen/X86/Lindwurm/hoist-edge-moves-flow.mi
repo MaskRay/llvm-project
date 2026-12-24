@@ -1,9 +1,9 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers,scheduler.edge_moves.hoist_edge_moves %s
-// RUN: not lindwurm-opt --check-regalloc --run-pass=scheduler.edge_moves.hoist_edge_moves %s 2>&1 | FileCheck %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate,hoist-edge-moves %s
+// RUN: not lindwurm-opt --check-regalloc --run-pass=hoist-edge-moves %s 2>&1 | FileCheck %s
 // The copy of the back edge goes in front of the test, and the value flow
 // check follows it there. Without the allocation in the same run there is no
 // value flow to check.
-// CHECK: --check-regalloc checks 'scheduler.edge_moves.hoist_edge_moves' only behind the allocation
+// CHECK: --check-regalloc checks 'hoist-edge-moves' only behind the allocation
 target triple = "x86_64-unknown-linux-gnu"
 target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 data {

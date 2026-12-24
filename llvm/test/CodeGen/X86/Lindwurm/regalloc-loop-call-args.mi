@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The call overwrites every XMM register on each round: the additions read the
 // invariants from their slots, without reloads on the back edge or copies in
 // front of the loop.

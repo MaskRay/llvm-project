@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The call clobbers the flags of the 16-bit decrement on memory between the
 // update and the branch: the scheduler turns the instruction back into load,
 // operation and store and repeats the operation for its flags. A narrow

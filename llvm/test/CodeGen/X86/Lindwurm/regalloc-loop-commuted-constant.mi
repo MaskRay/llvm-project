@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The conditional move reads the constant in its tied operand, but takes it in
 // the other one with the condition inverted: the constant keeps a register
 // through the loop instead of being made again in every round.

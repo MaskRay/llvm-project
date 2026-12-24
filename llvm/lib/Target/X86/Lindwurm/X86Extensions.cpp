@@ -436,27 +436,3 @@ void lindwurm::widenSignExtendedX86Arguments(MIFunction &F) {
         Type.SubReg = 0;
     }
 }
-
-void lindwurm::dumpX86Extensions(MIFunction &F, raw_ostream &OS) {
-  F.numberValues(printedOperations(F));
-  KnownExtensions Known;
-  OS << "func @" << F.Name << '\n';
-  auto Print = [&](const Value &V) {
-    if (!V.Type.isRegister())
-      return;
-    OS << "  ";
-    F.printValueName(OS, V);
-    OS << ':';
-    for (const Extension &Fact : Known.facts(V))
-      OS << ' ' << (Fact.Sign ? "sign" : "zero") << '@' << Fact.Bits << '/'
-         << Fact.Width;
-    OS << '\n';
-  };
-  for (Block *B : F.Blocks) {
-    for (Value *Argument : B->Arguments)
-      Print(*Argument);
-    for (Operation *Op : B->Operations)
-      for (Value *Result : Op->Results)
-        Print(*Result);
-  }
-}

@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // checks divides in two failure paths one after the other; static branch
 // probabilities give them 0.625 and 0.5, more than the entry together, but a
 // merged division in the entry would run on the path that fails neither

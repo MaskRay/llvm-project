@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // Default placement keeps one definition of 3*a while preserving conditional
 // stores and needed ? 3*a : a returns. duplicate_loop carries the definition
 // and both branch inputs across its loop and subsequent join.

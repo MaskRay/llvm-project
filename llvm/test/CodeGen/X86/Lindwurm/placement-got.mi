@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // The address of a preemptable global comes out of the GOT, which the dynamic
 // linker fills before the program runs: the load takes the ARBITRARY state,
 // like a constant pool load, so placement moves it like a pure operation.

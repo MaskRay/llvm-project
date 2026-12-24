@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // After placement's CSE merged the comparisons of two blocks, a load whose
 // only reader is the remaining comparison becomes its memory operand. A
 // load read again, one in another block, and one the other operand depends

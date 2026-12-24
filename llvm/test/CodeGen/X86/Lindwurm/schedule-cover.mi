@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Each function is the smallest of a corpus that one rule of the scheduler
 // decides the order of:
 // * main: the operands of a call are computed in the order it reads them

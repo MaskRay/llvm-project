@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // A freeze of undef that two reads share is one committed ARBITRARY
 // instance: an ordinary definition, which
 // placement sinks into the only block that reads it in committed_sinks, as it

@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The pressure scheduler moves work behind a call in front of it where that
 // leaves fewer values live across the call: the comparison of the two
 // loaded counts (%16, %18 in the output) and the CMOV that selects the

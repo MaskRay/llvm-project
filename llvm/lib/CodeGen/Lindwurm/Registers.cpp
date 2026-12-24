@@ -134,22 +134,3 @@ unsigned RegisterTable::getOuterRegister(unsigned Reg, unsigned Class) const {
       return Member;
   return 0;
 }
-
-void RegisterTable::dump(raw_ostream &OS) const {
-  for (unsigned Unit = 0, E = UnitOwners.size(); Unit != E; ++Unit)
-    OS << "unit " << Unit << ' ' << Regs[UnitOwners[Unit]].Name << '\n';
-  for (unsigned Reg = 1, E = Regs.size(); Reg != E; ++Reg) {
-    OS << "reg " << Regs[Reg].Name << ' ';
-    Regs[Reg].Units.print(OS);
-    for (auto &Sub : Regs[Reg].SubRegs)
-      OS << ' ' << SubRegIndexNames[Sub.first] << '=' << Regs[Sub.second].Name;
-    OS << '\n';
-  }
-  for (unsigned Class = 0, E = Classes.size(); Class != E; ++Class) {
-    OS << "class " << Classes[Class].Name << ' ';
-    Classes[Class].Units.print(OS);
-    for (MCPhysReg Reg : getMembers(Class))
-      OS << ' ' << Regs[Reg].Name;
-    OS << '\n';
-  }
-}

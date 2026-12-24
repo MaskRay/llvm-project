@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The result of the shift in ^b6 is the third argument of ^b0, which is in
 // RCX, but the count is there already: the shift must not move the count to
 // the register it has in ^b0 and take RCX itself.

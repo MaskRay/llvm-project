@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Looking for stores into slots that hold the value already, the numbers of two
 // joins alternate from walk to walk. This has to end.
 target triple = "x86_64-unknown-linux-gnu"

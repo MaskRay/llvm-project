@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Reload the outer invariant only on the exit path, after the exit branch;
 // bypass and pressure paths must supply the right value without a hot-loop
 // reload or overlapping assignments. Known header preferences leave the

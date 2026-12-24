@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Nonfusible conditions/CPUs preserve loop-carried ordering. A real consumer
 // or excessive bank pressure must not be moved across its producer.
 target triple = "x86_64-unknown-linux-gnu"

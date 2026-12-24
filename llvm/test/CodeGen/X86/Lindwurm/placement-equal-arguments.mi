@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // test/x86/regalloc/equal_arguments.ll before placement. In @equal the
 // second of the two equal arguments of ^head and of ^latch goes, and the
 // subtraction reads one value twice. In @after_cse the two LEAs become

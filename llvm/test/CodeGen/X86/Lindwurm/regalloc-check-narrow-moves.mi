@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The slot of the argument of ^b5.preheader holds it on every way back there:
 // the 32-bit move of it that ^c5 passes on has the same low bits, so nothing is
 // stored on that edge, and the value flow check follows that.

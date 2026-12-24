@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Three carry chains of i129 limbs, (x ^ y) + a - b + c as
 // cg.wide_limbs.t's pass_129 computes it, each chain adding to the limbs of
 // the one before, masks of the top limb in between. An `adc` or `sbb` reads

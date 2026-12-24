@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The inline assembly that clobbers RAX to RDX spills the word, the next
 // reloads it into R8, and the last reads it twice: in any register, and
 // last in x.gr64_abcd, for which it is copied into RAX. The earlier operand

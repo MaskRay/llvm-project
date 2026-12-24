@@ -1055,6 +1055,10 @@ static bool isAcceptable(const std::optional<Score> &New,
          !exceeds(*New, Limits);
 }
 
+// Move the first operation of each pair that Policy requests down to the
+// second where no instruction between them reads it and the register demand
+// allows: a bank that fits may fill up, one beyond its capacity keeps its peak,
+// and no loop edge gets a copy.
 static void scheduleAdjacent(MIFunction &F, PressureContext &Ctx,
                              ShouldScheduleAdjacent Policy, RebaseRead Rebase) {
   bool Rebased = false;
@@ -1119,14 +1123,6 @@ static void scheduleAdjacent(MIFunction &F, PressureContext &Ctx,
   }
   if (Rebased)
     Ctx.Live.reset();
-}
-
-void lindwurm::scheduleAdjacent(MIFunction &F, ArrayRef<PressureBank> Banks,
-                                ArrayRef<MCPhysReg> Unspillable,
-                                ShouldScheduleAdjacent Policy,
-                                RebaseRead Rebase) {
-  PressureContext Ctx(F, Banks, Unspillable);
-  ::scheduleAdjacent(F, Ctx, Policy, Rebase);
 }
 
 // Where a carried update must come in front of readers of the old value, as
@@ -1460,7 +1456,7 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
          !F.hasProperty(FunctionProperty::RegistersAssigned));
   PressureContext Ctx(F, Banks, Unspillable);
   if (Policy)
-    ::scheduleAdjacent(F, Ctx, Policy, Rebase);
+    scheduleAdjacent(F, Ctx, Policy, Rebase);
   bool Rebased = false;
   for (Block *B : F.Blocks) {
     unsigned Size = count_if(B->Operations, [](const Operation *Op) {
@@ -1506,5 +1502,5 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
   if (Rebased)
     Ctx.Live.reset();
   if (Policy)
-    ::scheduleAdjacent(F, Ctx, Policy, Rebase);
+    scheduleAdjacent(F, Ctx, Policy, Rebase);
 }

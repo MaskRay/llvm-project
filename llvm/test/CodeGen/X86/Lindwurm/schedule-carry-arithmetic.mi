@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // A comparison whose flags feed both a CMOV and an ADC: scheduling keeps every
 // flag-writing instruction (the SHR) away from between the CMP and its last
 // reader, so the one CMP serves both.

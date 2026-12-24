@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // A commutative instruction overwrites its register source. Where that is
 // read again, the scheduler loads the other source on its own and overwrites
 // that: a load instead of a copy. @scale keeps its factor in a register

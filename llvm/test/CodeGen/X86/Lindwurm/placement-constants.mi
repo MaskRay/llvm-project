@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // A constant gets a copy for each group of its uses where one definition
 // above them would run on a path that needs none.
 // early_exit: the early return and the call each need a zero, and every path

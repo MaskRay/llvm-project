@@ -291,8 +291,7 @@ void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
                  CalleeSaved, {IsCopy, MakeCopy, IsReload});
 }
 
-std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
-                                         X86ScheduleKind Kind) {
+std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt) {
   bool ReserveFramePointer = Tgt.reservesFramePointer(F);
   std::vector<PressureBank> Banks =
       makePressureBanks(F, Tgt, ReserveFramePointer);
@@ -315,8 +314,7 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   Options.Prepare = Prepare;
   Options.AcrossEdges = true;
   Options.CarriedReaderBanks = Banks;
-  if (std::string Problem = scheduleFunction(F, Options);
-      !Problem.empty() || Kind == X86ScheduleKind::Normal)
+  if (std::string Problem = scheduleFunction(F, Options); !Problem.empty())
     return Problem;
 
   const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
@@ -330,15 +328,9 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
     Policy = Fuses;
   SmallVector<MCPhysReg, 4> Single(Reserved.begin(), Reserved.end());
   Single.push_back(X86::EFLAGS);
-  if (Kind == X86ScheduleKind::Current) {
-    if (Policy)
-      scheduleAdjacent(F, Banks, Single, Policy);
-  } else {
-    schedulePressure(F, Banks, Single, Policy, getX86Commutations, rebaseRead);
-  }
+  schedulePressure(F, Banks, Single, Policy, getX86Commutations, rebaseRead);
   hoistFlagProducers(F, Unspillable, Policy);
   unfoldX86TiedReads(F, Tgt);
-  if (Kind == X86ScheduleKind::Pressure)
-    checkUnspillableLifetimes(F, Unspillable, /*AcrossEdges=*/true);
+  checkUnspillableLifetimes(F, Unspillable, /*AcrossEdges=*/true);
   return std::string();
 }

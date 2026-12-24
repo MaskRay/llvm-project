@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // Each function is the smallest of a corpus that one rule of placement
 // decides the result for:
 // * conditional_frame: a reader of the frame-ready state stays where it is

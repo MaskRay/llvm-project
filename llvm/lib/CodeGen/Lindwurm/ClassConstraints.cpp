@@ -16,8 +16,9 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-bool lindwurm::fitsClass(const RegisterTable &Regs, const Value &V,
-                         unsigned Class) {
+// Whether every register that V may get is one of Class.
+static bool fitsClass(const RegisterTable &Regs, const Value &V,
+                      unsigned Class) {
   if (V.Type.Kind == Constraint::FixedReg)
     return Regs.contains(Class, V.Type.Reg);
   if (V.Type.Kind == Constraint::RegClass)

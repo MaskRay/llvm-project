@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // The sum reads the YMM register around an XMM value. It still does where the
 // reload of its other operand is folded into it: the reload of the XMM value
 // stays one of an XMM register.

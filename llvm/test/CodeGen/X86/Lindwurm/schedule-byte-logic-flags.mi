@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // A branch in another block reads the flags of a byte `and`: the scheduler
 // recomputes them there with a `test` of its result, rather than copying
 // the `and`, whose destination it would have to copy as well.

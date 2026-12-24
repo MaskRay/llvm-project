@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The scheduler reads the old value of a loop-carried block argument before
 // it computes the next one: the exit test reads the next counter, so it
 // cannot sink into the back edge, but the counter increments in place after

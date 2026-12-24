@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // A multiplication by a 64-bit constant that the call dropped from its
 // register, of a value that lives on: the entry value of RBX, which the
 // call preserves and the return gives back. The operands commute, so the

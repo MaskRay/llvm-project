@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.regalloc.x86_prepare_allocation %s
+// RUN: lindwurm-opt --check --run-pass=prepare-allocation %s
 // The classes of values and operands in front of register allocation:
 // * xmm_qwords_to_dwords: with AVX-512 VL the operand and result of an instruction with an EVEX form take xmm0 to xmm31
 // * insert1_i16: the low part of a ZMM register is read in place from all 32, and an argument read only as 32 bits becomes a 32-bit value

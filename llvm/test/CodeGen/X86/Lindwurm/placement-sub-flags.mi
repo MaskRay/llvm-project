@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // Placement's CSE pairs a comparison's CMP with the SUB that computes the same
 // difference, so that the branch or select uses the SUB's flags.
 // This works for either LLVM instruction order,

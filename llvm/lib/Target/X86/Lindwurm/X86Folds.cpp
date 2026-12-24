@@ -1167,18 +1167,6 @@ Operation &lindwurm::foldX86Trap(Operation &Op, unsigned Index,
   return New;
 }
 
-void X86Target::dumpReloadFolds(raw_ostream &OS) const {
-  const MCInstrInfo &MII = getMCInstrInfo();
-  for (unsigned Opcode = 1, E = MII.getNumOpcodes(); Opcode != E; ++Opcode) {
-    if (foldKind(Opcode) == FoldKind::None)
-      continue;
-    const OperationName &Name = *getOperation(Opcode);
-    for (const OperandSpec *Source : explicitSources(Name))
-      if (MemoryForm Form = getMemoryForm(*this, Name, *Source); Form.Name)
-        OS << Name.Name << ' ' << Form.Name->Name << ' ' << Form.Bits << '\n';
-  }
-}
-
 bool lindwurm::isX86IntegerComparison(unsigned Opcode) {
   switch (Opcode) {
   case X86::CMP8rr:

@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The flags of `sub %p, %u` are clobbered between their readers, so the
 // scheduler repeats the subtraction. The copy reads the same ARBITRARY
 // instance %u as the original: both must see the same bits, and %u, now read

@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // sink moves the sum only to its demanded arm. common hoists identical sums
 // into one definition above both uses. loop puts the global address outside
 // the loop but below the bypass branch. guarded keeps trapping division

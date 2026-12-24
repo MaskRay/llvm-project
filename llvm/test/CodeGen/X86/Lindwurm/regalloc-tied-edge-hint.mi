@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Teach the rotate the dying XOR/header operand register before assignment,
 // so its result feeds the tied use without two avoidable backedge copies.
 target triple = "x86_64-unknown-linux-gnu"

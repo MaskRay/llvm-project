@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // A load from an argument slot, read as AH and later as a whole register by
 // a tied operand. The high-byte read narrows it to x.gr64_abcd; after the
 // call the load is repeated in RSI, which the tied result wants, so the

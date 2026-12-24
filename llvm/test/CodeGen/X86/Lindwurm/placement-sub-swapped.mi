@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_place_operations %s
+// RUN: lindwurm-opt --check --run-pass=place %s
 // The comparison has the subtraction's operands the other way round. CSE
 // during placement lets it use the subtraction's flags with the condition
 // turned, b < a being a > b, so one SUB remains.

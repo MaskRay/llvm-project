@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Flags stay live into the block whose only predecessor defines them where
 // nothing writes flags in between; otherwise the scheduler recomputes them
 // at the use: after a subtraction in the reading block, after another

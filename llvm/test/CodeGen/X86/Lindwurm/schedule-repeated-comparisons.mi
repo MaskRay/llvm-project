@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // The scheduler repeats a comparison whose flags a call clobbers. The address
 // of a symbol is a constant that the comparison can read again; a bit test of
 // memory reads the bit once and tests the preserved value.

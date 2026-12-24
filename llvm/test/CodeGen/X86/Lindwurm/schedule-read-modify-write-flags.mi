@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Where a call between them clobbers the flags of an instruction on memory,
 // the scheduler turns it back into load, operation and store and recomputes
 // the comparison from the preserved value, without repeating the memory side

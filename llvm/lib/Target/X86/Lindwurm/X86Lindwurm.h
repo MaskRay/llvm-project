@@ -47,11 +47,6 @@ public:
   // dynamic stack or a read of the frame address, and for the kinds that keep
   // a record only in functions that call out, by whether F does.
   bool reservesFramePointer(const MIFunction &F) const;
-
-  // For comparing the tables with another implementation's.
-  void dumpOperations(raw_ostream &OS) const;
-  void dumpReloadFolds(raw_ostream &OS) const;
-  void dumpEvexForms(raw_ostream &OS) const;
 };
 
 // Condition codes: the low four bits are the condition an instruction
@@ -109,12 +104,6 @@ const OperationName *getX86EvexForm(const X86Target &Tgt,
                                     const OperationName &Name,
                                     const MCSubtargetInfo &STI);
 
-// Break the dependency of an instruction on the last value of a register that
-// it writes only in part, or reads without needing it, where that value was
-// written recently: zero the register in front, or read another one. Runs
-// last before emission.
-void breakFalseDependencies(MIFunction &F, const X86Target &Tgt);
-
 // Put each operation into the block that suits it and merge common
 // subexpressions; see placeOperations() of Passes.h.
 void placeOperations(MIFunction &F, const X86Target &Tgt);
@@ -141,14 +130,11 @@ bool isPlainX86Commutation(const Operation &Op, unsigned Index0,
 void adjustX86Commutation(const X86Target &Tgt, const MCSubtargetInfo &STI,
                           Operation &Op, unsigned Index0, unsigned Index1);
 
-// Order the operations of each block: the order of the normal scheduler,
-// then, unless Kind says otherwise, an order found by register demand, with
-// the pairs the processor fuses kept adjacent. Return why the flags could
-// not be kept for a reader, if so; F is of no use then.
-enum class X86ScheduleKind { Normal, Current, Pressure };
-[[nodiscard]] std::string
-scheduleOperations(MIFunction &F, const X86Target &Tgt,
-                   X86ScheduleKind Kind = X86ScheduleKind::Pressure);
+// Order the operations of each block by register demand, with the pairs the
+// processor fuses kept adjacent. Return why the flags could not be kept for a
+// reader, if so; F is of no use then.
+[[nodiscard]] std::string scheduleOperations(MIFunction &F,
+                                             const X86Target &Tgt);
 
 // Whether V is what an instruction wrote as 32 bits, which cleared the rest of
 // its register. A block argument, the result of a call, or a value that is
@@ -181,7 +167,7 @@ void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt);
 // only as 32 bits made narrow, and copies for operands of a smaller class.
 void prepareX86Allocation(MIFunction &F, const X86Target &Tgt);
 // Prepare F for allocation and print the liveness and the lookahead that
-// allocation then starts from, for comparing with another implementation's.
+// allocation then starts from.
 void dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,
                            raw_ostream &OS);
 
@@ -199,9 +185,6 @@ Value *prepareX86FlagRematerialization(const X86Target &Tgt, Value &Flags);
 // hold its sign beyond bit 31 a value of the whole register: its readers take
 // all of it, and a 32-bit copy, store or reload would clear the upper half.
 void widenSignExtendedX86Arguments(MIFunction &F);
-// Print what is known of the bits above each register value of F, for
-// comparing with another implementation's.
-void dumpX86Extensions(MIFunction &F, raw_ostream &OS);
 
 // Give every register value of F a register: prepareX86Allocation(), the
 // allocation itself, and the VEX and EVEX forms of what it inserted.

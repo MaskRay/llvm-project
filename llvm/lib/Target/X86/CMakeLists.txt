@@ -109,7 +109,6 @@ set(sources
   Lindwurm/X86CallerValues.cpp
   Lindwurm/X86Evex.cpp
   Lindwurm/X86Extensions.cpp
-  Lindwurm/X86FalseDependencies.cpp
   Lindwurm/X86Flags.cpp
   Lindwurm/X86Folds.cpp
   Lindwurm/X86LindwurmAllocation.cpp
@@ -127,7 +126,6 @@ set(sources
 set_source_files_properties(
   Lindwurm/X86Evex.cpp
   Lindwurm/X86Extensions.cpp
-  Lindwurm/X86FalseDependencies.cpp
   Lindwurm/X86Flags.cpp
   Lindwurm/X86Folds.cpp
   Lindwurm/X86Operations.cpp

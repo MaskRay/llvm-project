@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s
+// RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // A MOVSD whose tied source lives on commutes into the dying source's register
 // as SHUFPD, or as BLENDPD with SSE4.1, rather than copying the tied source; a
 // blend commutes with its mask inverted.

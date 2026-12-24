@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // A separate comparison clobbers the shift's flags before a successor reads
 // them. Reconstruct TEST of the saved result; do not repeat the tied shift.
 target triple = "x86_64-unknown-linux-gnu"

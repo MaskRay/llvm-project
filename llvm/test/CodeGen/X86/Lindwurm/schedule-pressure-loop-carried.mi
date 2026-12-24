@@ -1,4 +1,4 @@
-// RUN: lindwurm-opt --check --run-pass=x86.passes.x86_schedule %s
+// RUN: lindwurm-opt --check --run-pass=schedule %s
 // Two lanes of an XXH64 round: each loop-carried accumulator is read by the
 // lea that adds its lane's product and passed back after the second
 // multiply. The pressure scheduler keeps each lane together: computing both

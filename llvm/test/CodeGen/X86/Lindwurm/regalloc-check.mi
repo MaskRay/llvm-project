@@ -1,11 +1,11 @@
-// RUN: lindwurm-opt --check-regalloc --run-pass=x86.regalloc.x86_allocate_registers %s > /dev/null
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:1 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND1
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:4 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND4
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:6 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND6
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:9 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=OPERAND9
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=edge:1 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=EDGE1
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=remove:0 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=REMOVE0
-// RUN: not lindwurm-opt --check-regalloc --break-allocation=remove:3 --run-pass=x86.regalloc.x86_allocate_registers %s 2>&1 | FileCheck %s --check-prefix=REMOVE3
+// RUN: lindwurm-opt --check-regalloc --run-pass=allocate %s > /dev/null
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:1 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=OPERAND1
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:4 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=OPERAND4
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:6 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=OPERAND6
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=operand:9 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=OPERAND9
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=edge:1 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=EDGE1
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=remove:0 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=REMOVE0
+// RUN: not lindwurm-opt --check-regalloc --break-allocation=remove:3 --run-pass=allocate %s 2>&1 | FileCheck %s --check-prefix=REMOVE3
 
 // The value flow check accepts the allocation of each function, and reports
 // what a fault put into it breaks: the N-th register operand of an operation
@@ -13,84 +13,84 @@
 // operation that nothing reads removed. A value with a prime was added by
 // allocation and is named as the allocated function prints it.
 
-// OPERAND1: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1: @soft_add_select: value flow differs after allocate:
 // OPERAND1-NEXT: entry: x.CALL64pcrel32 operand 1: expected %3, got %14' (x.MOVAPSrr) holding {%2}
-// OPERAND1-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND1-NEXT: atomicrmw.start: x.SUB32rr operand 0: expected %15, got %18' (x.MOV32rr) holding {%1 (low 32 bits)}
-// OPERAND1-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: @never: value flow differs after allocate:
 // OPERAND1-NEXT: entry: x.UNREACHABLE_KEEP operand 2: expected %7, got %3 holding {%3}
-// OPERAND1-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: @after_cse: value flow differs after allocate:
 // OPERAND1-NEXT: entry: x.LEA64r operand 0: expected %1, got %3 holding {%3}
-// OPERAND1-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND1-NEXT: @lp: value flow differs after allocate:
 // OPERAND1-NEXT: entry: x.ADD64rr operand 0: expected %1, got %12' (x.MOV64rr) holding {%4}
 
-// OPERAND4: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4: @soft_add_select: value flow differs after allocate:
 // OPERAND4-NEXT: edge entry -> exit argument %30: expected %5, got %38' (reload by x.MOV64rm) holding {%3}
 // OPERAND4-NEXT: %38' is reloaded in entry
 // OPERAND4-NEXT: no store to the slot on the path from its definition in entry: entry
-// OPERAND4-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND4-NEXT: atomicrmw.start: x.CMP8rr operand 0: expected %15, got %16' (argument of atomicrmw.start) holding {%2}
 // OPERAND4-NEXT: %16' joins at atomicrmw.start: from entry %2 {%2}, from atomicrmw.start_atomicrmw.start %16' {%2}
-// OPERAND4-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: @never: value flow differs after allocate:
 // OPERAND4-NEXT: entry: x.UNREACHABLE_KEEP operand 5: expected %4, got %5 holding {%5}
-// OPERAND4-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: @mid_epilogue: value flow differs after allocate:
 // OPERAND4-NEXT: entry: x.JCC_1 operand 0: expected %12, got %11 holding {%11}
-// OPERAND4-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND4-NEXT: @after_cse: value flow differs after allocate:
 // OPERAND4-NEXT: join: x.MOV32mr operand 2: expected %15 (equal to %12), got %22' (reload by x.MOV64rm) holding {%13}
 // OPERAND4-NEXT: %22' is reloaded in join
 // OPERAND4-NEXT: no store to the slot on the path from its definition in entry: entry -> right -> join
 
-// OPERAND6: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6: @soft_add_select: value flow differs after allocate:
 // OPERAND6-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 1: expected %14, read from a slot holding {%2 (low 32 bits)}
 // OPERAND6-NEXT: no store to the slot on the path from its definition in entry: entry
-// OPERAND6-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 0: expected %18, got %16' (argument of atomicrmw.start) holding {%2}
 // OPERAND6-NEXT: %16' joins at atomicrmw.start: from entry %2 {%2}, from atomicrmw.start_atomicrmw.start %16' {%2}
 // OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 1: expected %10, got %16 holding {%16}
 // OPERAND6-NEXT: atomicrmw.start: x.CMOV32rr operand 2: expected %16, got %12' (inserted x.MOV32ri) holding {%10}
-// OPERAND6-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: @mid_epilogue: value flow differs after allocate:
 // OPERAND6-NEXT: y: x.LEA64r operand 0: expected %1, got %16' (reload by x.MOV64rm) holding nothing known
 // OPERAND6-NEXT: %16' is reloaded in x
 // OPERAND6-NEXT: the slot holds it at the top of x and is overwritten before the read
-// OPERAND6-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND6-NEXT: @after_cse: value flow differs after allocate:
 // OPERAND6-NEXT: join: x.MOV32mr operand 2: expected %15 (equal to %12), got %20' (reload by x.MOV32rm) holding {%3 (low 32 bits)}
 // OPERAND6-NEXT: %20' is reloaded in join
 // OPERAND6-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
 
-// OPERAND9: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9: @soft_add_select: value flow differs after allocate:
 // OPERAND9-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 0: expected %17, got %23' (x.MOVAPSrr) holding {%2}
 // OPERAND9-NEXT: %19' is reloaded in entry
 // OPERAND9-NEXT: no store to the slot on the path from its definition in entry: entry
-// OPERAND9-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND9-NEXT: atomicrmw.start: x.LCMPXCHG8 operand 1: expected %15, got %12' (inserted x.MOV32ri) holding {%10}
-// OPERAND9-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9-NEXT: @mid_epilogue: value flow differs after allocate:
 // OPERAND9-NEXT: y: x.ADD64rm replacing LEA64r operand 0: expected %19, read from a slot holding {%1}
 // OPERAND9-NEXT: no store to the slot on the path from its definition in y: y
 // OPERAND9-NEXT: y: x.ADD64rm replacing LEA64r operand 1: expected %1, got %17 holding {%17}
-// OPERAND9-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// OPERAND9-NEXT: @lp: value flow differs after allocate:
 // OPERAND9-NEXT: pad: x.CALL64pcrel32 operand 1: expected %19, got %23' (x.MOV64rr) holding {%12}
 
-// EDGE1: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1: @soft_add_select: value flow differs after allocate:
 // EDGE1-NEXT: edge entry -> exit argument %29: expected %4, got %26 holding {%26}
-// EDGE1-NEXT: @usub_sat_i8: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: @usub_sat_i8: value flow differs after allocate:
 // EDGE1-NEXT: atomicrmw.start: x.SUB32rr operand 1: expected %2, got %16' (argument of atomicrmw.start) holding {%12}  (1 more read of it)
 // EDGE1-NEXT: %16' joins at atomicrmw.start: from entry %12 {%12}, from atomicrmw.start_atomicrmw.start %16' {%12}
-// EDGE1-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: @mid_epilogue: value flow differs after allocate:
 // EDGE1-NEXT: edge x -> exit argument %23: expected %2, got %15 holding {%15}
-// EDGE1-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: @after_cse: value flow differs after allocate:
 // EDGE1-NEXT: edge join -> exit argument %23: expected %5, got %4 holding {%4}
-// EDGE1-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// EDGE1-NEXT: @lp: value flow differs after allocate:
 // EDGE1-NEXT: edge cont -> exit argument %24: expected %15, got %12 holding {%12}
 
-// REMOVE0: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0: @soft_add_select: value flow differs after allocate:
 // REMOVE0-NEXT: entry: x.MOVPDI2DIrr operand 0: expected %2, got %18' (reload by x.MOVUPSrm) holding nothing known
 // REMOVE0-NEXT: %18' is reloaded in entry
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry
 // REMOVE0-NEXT: entry: x.CALL64pcrel32 operand 1: expected %2, got %22' (x.MOVAPSrr) holding nothing known
 // REMOVE0-NEXT: %18': traced above
-// REMOVE0-NEXT: @never: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: @never: value flow differs after allocate:
 // REMOVE0-NEXT: UNREACHABLE_KEEP, reading registers or ordered by state, was removed
-// REMOVE0-NEXT: @mid_epilogue: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: @mid_epilogue: value flow differs after allocate:
 // REMOVE0-NEXT: y: x.LEA64r operand 0: expected %1, got %20' (reload by x.MOV64rm) holding nothing known
 // REMOVE0-NEXT: %20' is reloaded in y
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> y
@@ -100,18 +100,18 @@
 // REMOVE0-NEXT: x: x.TAILJMPd64 operand 1: expected %1, got %15' (reload by x.MOV64rm) holding nothing known
 // REMOVE0-NEXT: %15' is reloaded in x
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> x
-// REMOVE0-NEXT: @after_cse: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: @after_cse: value flow differs after allocate:
 // REMOVE0-NEXT: join: x.MOV32mr operand 1: expected %3, got %19' (reload by x.MOV32rm) holding nothing known
 // REMOVE0-NEXT: %19' is reloaded in join
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
-// REMOVE0-NEXT: @lp: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE0-NEXT: @lp: value flow differs after allocate:
 // REMOVE0-NEXT: pad: x.UNREACHABLE_KEEP replacing UNREACHABLE_KEEP operand 6: expected %4, read from a slot holding nothing known
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> pad
 // REMOVE0-NEXT: edge cont -> exit argument %26: expected %4, got %19' (reload by x.MOV64rm) holding nothing known
 // REMOVE0-NEXT: %19' is reloaded in cont
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> cont
 
-// REMOVE3: @soft_add_select: value flow differs after x86.regalloc.x86_allocate_registers:
+// REMOVE3: @soft_add_select: value flow differs after allocate:
 // REMOVE3-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 1: expected %14, read from a slot holding nothing known
 // REMOVE3-NEXT: no store to the slot on the path from its definition in entry: entry
 

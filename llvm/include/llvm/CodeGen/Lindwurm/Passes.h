@@ -81,26 +81,6 @@ public:
 // From the values live behind Op to those live in front of it.
 void livenessStepBackward(const Operation &Op, LiveValues &Live);
 
-// Instructions since Units were last written, on the path into Op where that
-// is closest, counted in the final block order; Limit where it is Limit or
-// more, and 1 for a write by the instruction right in front. A call writes
-// its results but not the rest of what it clobbers. A register that an entry
-// argument arrives in counts as written just before the first instruction.
-// Operations without code are not counted.
-unsigned distanceToLastWrite(const MIFunction &F, const Operation &Op,
-                             const RegUnits &Units, unsigned Limit);
-
-// Where Clearance says that an operation writes Reg only in part and wants
-// Preferred instructions between the last write of Reg and itself, and the
-// last write is closer on some path, have InsertBreak put an instruction in
-// front that writes Reg without reading it. Breaks go in block order and count
-// as writes for what follows. Returns how many.
-unsigned breakFalseDependencies(
-    MIFunction &F,
-    function_ref<bool(Operation &Op, unsigned &Reg, unsigned &Preferred)>
-        Clearance,
-    function_ref<void(Operation &Op, unsigned Reg)> InsertBreak);
-
 // What makes operations equal for common subexpression elimination: those
 // with the same bytes are candidates for merging.
 class CSEKey {
@@ -244,15 +224,6 @@ using CanCommute =
     function_ref<void(const Operation &Op,
                       SmallVectorImpl<std::pair<unsigned, unsigned>> &Swaps)>;
 
-// In the scheduled F, move the first operation of each pair that Policy
-// requests down to the second where no instruction between them reads it and
-// the register demand allows: a bank that fits may fill up, one beyond its
-// capacity keeps its peak, and no loop edge gets a copy.
-void scheduleAdjacent(MIFunction &F, ArrayRef<PressureBank> Banks,
-                      ArrayRef<MCPhysReg> Unspillable,
-                      ShouldScheduleAdjacent Policy,
-                      RebaseRead Rebase = nullptr);
-
 // Reorder the blocks of the scheduled, unallocated F where a bounded search
 // finds an order that needs fewer spills, copies or saved registers without
 // raising the peak demand of a bank above that of the given order and its
@@ -334,9 +305,6 @@ using MakeCopy =
     function_ref<Value &(Operation &Before, Value &V, unsigned Class)>;
 // The class whose registers a copy of V may be in; NoClass if it has none.
 using CopyRegisterClass = function_ref<unsigned(const Value &V)>;
-
-// Whether every register that V may get is one of Class.
-bool fitsClass(const RegisterTable &Regs, const Value &V, unsigned Class);
 
 // Before allocation, give each value that an operand reads in a smaller class
 // than its own that class, or the operand a copy in it: the allocator keeps a
