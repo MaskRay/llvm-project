@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "llvm/CodeGen/Lindwurm/MIR.h"
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/CodeGen/Lindwurm/MIRText.h"
@@ -223,82 +224,96 @@ bool lindwurm::isDispatchBlock(const Block &B) {
 namespace {
 // Walks what an operation reads, states first; a terminator also reads what
 // its block hands to the edges.
-struct ReadCursor {
-  Operation *Op;
-  SmallVector<Value *, 8> Values;
+class ReadCursor {
+  bool InStates = true;
+  // The edge whose operands are being read, behind those of the operation.
+  unsigned Edge = 0;
   unsigned Next = 0;
 
-  explicit ReadCursor(Operation *Op) : Op(Op) {
-    SmallVector<Value *, 8> All;
-    for (Operand *O : Op->Operands)
-      All.push_back(O->get());
-    if (Op->hasTrait(Trait::Terminator))
-      for (BlockEdge *Edge : Op->Parent->Outs)
-        for (Operand *O : Edge->Operands)
-          All.push_back(O->get());
-    for (Value *V : All)
-      if (V && V->Type.isState())
-        Values.push_back(V);
-    for (Value *V : All)
-      if (V && !V->Type.isState())
-        Values.push_back(V);
+  ArrayRef<Operand *> operands() const {
+    return Edge == 0 ? ArrayRef<Operand *>(Op->Operands)
+                     : ArrayRef<Operand *>(Op->Parent->Outs[Edge - 1]->Operands);
+  }
+
+public:
+  Operation *Op;
+
+  explicit ReadCursor(Operation *Op) : Op(Op) {}
+  // Null at the end.
+  Value *next() {
+    unsigned NumEdges =
+        Op->hasTrait(Trait::Terminator) ? Op->Parent->Outs.size() : 0;
+    while (true) {
+      while (Next != operands().size()) {
+        Value *V = operands()[Next++]->get();
+        if (V && V->Type.isState() == InStates)
+          return V;
+      }
+      Next = 0;
+      if (Edge != NumEdges) {
+        ++Edge;
+        continue;
+      }
+      if (!InStates)
+        return nullptr;
+      InStates = false;
+      Edge = 0;
+    }
   }
 };
 } // namespace
 
 static std::vector<std::vector<Operation *>>
 definitionOrder(const MIFunction &F) {
-  DenseMap<const Block *, unsigned> BlockNumbers;
-  for (unsigned I = 0, E = F.Blocks.size(); I != E; ++I)
-    BlockNumbers[F.Blocks[I]] = I;
-  std::vector<std::vector<Operation *>> Order(F.Blocks.size());
-  DenseSet<const Operation *> Seen;
-  DenseSet<const Operation *> Terminators;
+  // By block number.
+  std::vector<std::vector<Operation *>> Order(F.getNumBlockNumbers());
   for (Block *B : F.Blocks)
-    if (Operation *Last = B->getTerminator())
-      if (Last->hasTrait(Trait::Terminator))
-        Terminators.insert(Last);
+    Order[B->Number].reserve(B->Operations.size());
+  BitVector Seen(F.getNumOperationIds());
+  auto IsNew = [&](const Operation &Op) {
+    if (Seen.test(Op.Id))
+      return false;
+    Seen.set(Op.Id);
+    return true;
+  };
+  auto IsLast = [](const Operation &Op) {
+    return Op.hasTrait(Trait::Terminator) && Op.Parent->getTerminator() == &Op;
+  };
 
   // Add Root and what it reads to the lists of their blocks, each behind
   // everything it reads. Terminators are held back for the end.
+  SmallVector<ReadCursor, 16> Stack;
   auto Walk = [&](Operation *Root) {
-    if (!Seen.insert(Root).second)
+    if (!IsNew(*Root))
       return;
-    SmallVector<ReadCursor, 16> Stack;
     Stack.emplace_back(Root);
     while (!Stack.empty()) {
-      ReadCursor &Top = Stack.back();
-      Operation *Unseen = nullptr;
-      while (Top.Next != Top.Values.size()) {
-        Operation *Def = Top.Values[Top.Next++]->getDefiningOperation();
-        if (Def && Def->Parent && BlockNumbers.count(Def->Parent) &&
-            Seen.insert(Def).second) {
-          Unseen = Def;
-          break;
-        }
-      }
-      if (Unseen) {
-        Stack.emplace_back(Unseen);
+      Value *V = Stack.back().next();
+      if (!V) {
+        Operation *Op = Stack.pop_back_val().Op;
+        if (!IsLast(*Op))
+          Order[Op->Parent->Number].push_back(Op);
         continue;
       }
-      Operation *Op = Top.Op;
-      Stack.pop_back();
-      if (!Terminators.count(Op))
-        Order[BlockNumbers[Op->Parent]].push_back(Op);
+      Operation *Def = V->getDefiningOperation();
+      if (Def && Def->Parent && IsNew(*Def))
+        Stack.emplace_back(Def);
     }
   };
   for (Block *B : F.Blocks)
-    if (!B->Operations.empty() && Terminators.count(B->Operations.back()))
+    if (!B->Operations.empty() && IsLast(*B->Operations.back()))
       Walk(B->Operations.back());
   for (Block *B : F.Blocks)
     for (Operation *Op : B->Operations)
       Walk(Op);
-  for (unsigned I = 0, E = F.Blocks.size(); I != E; ++I) {
-    Block *B = F.Blocks[I];
-    if (!B->Operations.empty() && Terminators.count(B->Operations.back()))
-      Order[I].push_back(B->Operations.back());
+  std::vector<std::vector<Operation *>> Result;
+  Result.reserve(F.Blocks.size());
+  for (Block *B : F.Blocks) {
+    Result.push_back(std::move(Order[B->Number]));
+    if (!B->Operations.empty() && IsLast(*B->Operations.back()))
+      Result.back().push_back(B->Operations.back());
   }
-  return Order;
+  return Result;
 }
 
 std::vector<std::vector<Operation *>>

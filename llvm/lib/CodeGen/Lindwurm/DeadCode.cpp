@@ -14,7 +14,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/BitVector.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 
 using namespace llvm;
@@ -47,13 +47,15 @@ bool lindwurm::hasEffect(const Operation &Op) {
 }
 
 bool lindwurm::removeDeadCode(MIFunction &F) {
-  DenseSet<const Operation *> LiveOperations;
-  DenseSet<const Value *> LiveArguments;
+  BitVector LiveOperations(F.getNumOperationIds());
+  BitVector LiveArguments(F.getNumValueIds());
   SmallVector<Value *, 32> Pending;
   auto MarkOperation = [&](Operation &Op) {
-    if (LiveOperations.insert(&Op).second)
-      for (Operand *O : Op.Operands)
-        Pending.push_back(O->get());
+    if (LiveOperations.test(Op.Id))
+      return;
+    LiveOperations.set(Op.Id);
+    for (Operand *O : Op.Operands)
+      Pending.push_back(O->get());
   };
   // The arguments of the entry and the exit are the interface of the
   // function, and state arguments order blocks.
@@ -73,21 +75,23 @@ bool lindwurm::removeDeadCode(MIFunction &F) {
       MarkOperation(*Def);
       continue;
     }
-    if (LiveArguments.insert(V).second)
-      for (BlockEdge *Edge : cast<Block>(V->Owner)->Ins)
-        Pending.push_back(Edge->Operands[V->Number]->get());
+    if (LiveArguments.test(V->Id))
+      continue;
+    LiveArguments.set(V->Id);
+    for (BlockEdge *Edge : cast<Block>(V->Owner)->Ins)
+      Pending.push_back(Edge->Operands[V->Number]->get());
   }
 
   bool Changed = false;
   std::vector<Operation *> Dead;
   for (Block *B : F.Blocks) {
     for (unsigned I = B->Arguments.size(); I-- != 0;)
-      if (!LiveArguments.count(B->Arguments[I])) {
+      if (!LiveArguments.test(B->Arguments[I]->Id)) {
         removeBlockArgument(*B->Arguments[I]);
         Changed = true;
       }
     for (Operation *Op : B->Operations)
-      if (!LiveOperations.count(Op))
+      if (!LiveOperations.test(Op->Id))
         Dead.push_back(Op);
   }
   // Their readers are dead too: every operand lets go before any result goes.

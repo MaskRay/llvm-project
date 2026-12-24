@@ -21,9 +21,12 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/CodeGen/Lindwurm/IdMap.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
 #include "llvm/Support/ErrorHandling.h"
+#include <numeric>
 #include <set>
 
 using namespace llvm;
@@ -101,8 +104,18 @@ public:
   }
 };
 
-using Positions = DenseMap<const Operation *, unsigned>;
-using OperationLists = DenseMap<const Operation *, SmallVector<Operation *, 4>>;
+// Where the operations of the block last looked at are in it.
+class Positions {
+  IdMap<unsigned> Index;
+
+public:
+  explicit Positions(const MIFunction &F) : Index(F.getNumOperationIds()) {}
+  void setBlock(const Block &B) {
+    for (unsigned I = 0, E = B.Operations.size(); I != E; ++I)
+      Index[B.Operations[I]] = I;
+  }
+  unsigned operator[](const Operation &Op) const { return Index.lookup(&Op); }
+};
 } // namespace
 
 static std::string describeFailure(const Block &B, const Twine &Message) {
@@ -139,13 +152,6 @@ static Operation &reader(const Operand &Use) {
   return terminator(*Use.getEdge()->Source);
 }
 
-static Positions positions(const Block &B) {
-  Positions Result;
-  for (unsigned I = 0, E = B.Operations.size(); I != E; ++I)
-    Result[B.Operations[I]] = I;
-  return Result;
-}
-
 static unsigned indexOf(const Block &B, const Operation &Op) {
   return find(B.Operations, &Op) - B.Operations.begin();
 }
@@ -168,7 +174,7 @@ usePositions(const Block &B, const Operation &Op, const Positions &Index,
     for (Operand &Use : R->uses()) {
       Operation &Reader = reader(Use);
       if (Reader.Parent == &B)
-        Result.push_back(Index.lookup(&Reader));
+        Result.push_back(Index[Reader]);
     }
   }
   return Result;
@@ -196,7 +202,7 @@ static bool moveEarlier(Block &B, unsigned Index, unsigned Before,
     return false;
   for (Operand *O : Op->Operands) {
     Operation *Def = O->get()->getDefiningOperation();
-    if (Def && Def->Parent == &B && Pos.lookup(Def) >= Before)
+    if (Def && Def->Parent == &B && Pos[*Def] >= Before)
       return false;
   }
   moveWithin(B, Index, Before);
@@ -207,16 +213,14 @@ static bool moveEarlier(Block &B, unsigned Index, unsigned Before,
 // The dependencies of the scheduler are those of SSA values; a definition of a
 // physical register also must not come before the last use of the value
 // before it.
-static void fixRanges(Block &B, const RegisterSet &Set) {
+static void fixRanges(Block &B, const RegisterSet &Set, Positions &Pos) {
   if (Set.empty())
     return;
   std::set<std::vector<Operation *>> SeenOrders;
-  while (SeenOrders
-             .insert(std::vector<Operation *>(B.Operations.begin(),
-                                              B.Operations.end()))
-             .second) {
-    bool Moved = false;
-    Positions Pos = positions(B);
+  bool Moved = true;
+  while (Moved) {
+    Moved = false;
+    Pos.setBlock(B);
     for (unsigned Index = 0, E = B.Operations.size(); Index != E && !Moved;
          ++Index) {
       Operation &Op = *B.Operations[Index];
@@ -256,13 +260,20 @@ static void fixRanges(Block &B, const RegisterSet &Set) {
       if (Use != Users.end())
         Moved = moveEarlier(B, *Use, Clobber, Pos);
     }
-    if (!Moved)
+    // The moves of one value may undo those of another.
+    if (Moved && !SeenOrders
+                      .insert(std::vector<Operation *>(B.Operations.begin(),
+                                                       B.Operations.end()))
+                      .second)
       break;
   }
 }
 
-static void checkRanges(const Block &B, const RegisterSet &Set) {
-  Positions Pos = positions(B);
+static void checkRanges(const Block &B, const RegisterSet &Set,
+                        Positions &Pos) {
+  if (Set.empty())
+    return;
+  Pos.setBlock(B);
   for (unsigned Index = 0, E = B.Operations.size(); Index != E; ++Index) {
     const Operation &Op = *B.Operations[Index];
     unsigned Fixed = Set.defined(Op);
@@ -341,6 +352,7 @@ class FlagRepair {
   MIFunction &F;
   const RegisterSet &Set;
   const ScheduleOptions &Options;
+  Positions &Pos;
   DomTree DT;
   // Producers and their copies; those nothing reads any more go.
   MapVector<Operation *, Value *> Cleanup;
@@ -361,8 +373,8 @@ class FlagRepair {
 
 public:
   FlagRepair(MIFunction &F, const RegisterSet &Set,
-             const ScheduleOptions &Options)
-      : F(F), Set(Set), Options(Options) {
+             const ScheduleOptions &Options, Positions &Pos)
+      : F(F), Set(Set), Options(Options), Pos(Pos) {
     computeDominatorTree(DT, F);
   }
   // Return what could not be repaired, if anything.
@@ -462,8 +474,8 @@ void FlagRepair::restore(ArrayRef<Operand *> Uses, Block &B, Operation *After) {
           return O->get() && Set.holds(O->get()->Type);
         }))
       return false;
-    Positions Pos = positions(B);
-    unsigned Index = Pos.lookup(&Op), AfterIndex = Pos.lookup(After);
+    Pos.setBlock(B);
+    unsigned Index = Pos[Op], AfterIndex = Pos[*After];
     return Index < AfterIndex && moveAfter(B, Index, AfterIndex, Pos, Set);
   };
   if (TryMove())
@@ -607,6 +619,7 @@ void lindwurm::checkUnspillableLifetimes(const MIFunction &F,
                                          ArrayRef<MCPhysReg> Registers,
                                          bool AcrossEdges) {
   RegisterSet Set(F.Module->Tgt.getRegisters(), Registers);
+  Positions Pos(F);
   for (Block *B : F.Blocks) {
     for (const Value *Argument : B->Arguments)
       if (Set.holds(Argument->Type))
@@ -625,73 +638,70 @@ void lindwurm::checkUnspillableLifetimes(const MIFunction &F,
                          " reads");
         }
       }
-    checkRanges(*B, Set);
+    checkRanges(*B, Set, Pos);
   }
 }
 
 namespace {
-// The order of one block.
+// The order of one block. Its operations go by their place in it when the
+// scheduler starts.
 class BlockScheduler {
   Block &B;
   const RegisterSet &Set;
   ArrayRef<PressureBank> Banks;
-  Positions Index;
+  Positions &Pos;
+  std::vector<Operation *> Operations;
   // What each operation waits for, in the order to compute it.
-  OperationLists Before;
-  // What computing each operation, and what it waits for, comes behind.
-  DenseMap<const Operation *, DenseSet<const Operation *>> ReachedCache;
+  std::vector<SmallVector<unsigned, 4>> Before;
+  // What computing an operation, and what it waits for, comes behind.
+  DenseMap<unsigned, BitVector> ReachedCache;
 
   // Whether V takes an allocatable register while it lives.
   bool holdsRegister(const Value &V) const {
     return !V.Type.isState() && !Set.holds(V.Type);
   }
-  SmallVector<Operation *, 4> localDefinitions(const Operation &Op) const;
-  unsigned
-  registerNeed(const Operation &Op, ArrayRef<Operation *> Definitions,
-               const DenseMap<const Operation *, unsigned> &Need) const;
-  bool dependsOn(const Operation &Op, const Operation &Definition) const;
-  DenseSet<const Operation *> reached(const Operation &Op) const;
-  SmallVector<Operation *, 4> readers(const Value &V) const;
-  bool readsFirst(const Operation &Reader, const Operation &Definition) const;
-  bool skipReached(const Value &Old, const Operation &Reader,
-                   const Operation &Definition);
-  void putFirst(const Value &Old, const Operation &Definition);
-  void addTiedChainOrder(Operation &Definition, const Value &Argument);
+  // Whether Op is null or not of the block.
+  bool isOutside(const Operation *Op) const { return !Op || Op->Parent != &B; }
+  SmallVector<unsigned, 4> localDefinitions(const Operation &Op) const;
+  unsigned registerNeed(const Operation &Op, ArrayRef<unsigned> Need) const;
+  void orderDefinitions(unsigned Op, ArrayRef<unsigned> Need);
+  BitVector reached(unsigned Op) const;
+  SmallVector<unsigned, 4> readers(const Value &V) const;
+  bool readsFirst(unsigned Reader, unsigned Definition) const;
+  bool skipReached(const Value &Old, unsigned Reader, unsigned Definition);
+  void putFirst(const Value &Old, unsigned Definition);
+  void addTiedChainOrder(unsigned Definition, const Value &Argument);
   void addLoopCarriedOrder();
   Operation *flagInput(const Operation &Op) const;
   void addFlagChainOrder();
+  std::vector<unsigned> postOrder(ArrayRef<unsigned> Roots) const;
 
 public:
-  BlockScheduler(Block &B, const RegisterSet &Set, ArrayRef<PressureBank> Banks)
-      : B(B), Set(Set), Banks(Banks) {}
+  BlockScheduler(Block &B, const RegisterSet &Set, ArrayRef<PressureBank> Banks,
+                 Positions &Pos)
+      : B(B), Set(Set), Banks(Banks), Pos(Pos) {}
   void splitFlagChains();
   void run();
 };
 } // namespace
 
-// The values Op reads. The terminator also reads what its block passes along
-// its edges: those have to exist when it branches.
-static SmallVector<Value *, 8> operandValues(const Operation &Op) {
-  SmallVector<Value *, 8> Values;
-  for (Operand *O : Op.Operands)
-    if (O->get())
-      Values.push_back(O->get());
-  if (Op.hasTrait(Trait::Terminator))
-    for (BlockEdge *Edge : Op.Parent->Outs)
-      for (Operand *O : Edge->Operands)
-        if (O->get())
-          Values.push_back(O->get());
-  return Values;
-}
-
-SmallVector<Operation *, 4>
+// The operations of the block whose results Op reads. The terminator also
+// reads what its block passes along its edges: those have to exist when it
+// branches.
+SmallVector<unsigned, 4>
 BlockScheduler::localDefinitions(const Operation &Op) const {
-  SmallVector<Operation *, 4> Result;
-  for (Value *V : operandValues(Op)) {
-    Operation *Def = V->getDefiningOperation();
-    if (Def && Def->Parent == &B && Def != &Op && !is_contained(Result, Def))
-      Result.push_back(Def);
-  }
+  SmallVector<unsigned, 4> Result;
+  auto Add = [&](ArrayRef<Operand *> Operands) {
+    for (Operand *O : Operands) {
+      Operation *Def = O->get() ? O->get()->getDefiningOperation() : nullptr;
+      if (!isOutside(Def) && Def != &Op && !is_contained(Result, Pos[*Def]))
+        Result.push_back(Pos[*Def]);
+    }
+  };
+  Add(Op.Operands);
+  if (Op.hasTrait(Trait::Terminator))
+    for (BlockEdge *Edge : B.Outs)
+      Add(Edge->Operands);
   return Result;
 }
 
@@ -699,9 +709,8 @@ BlockScheduler::localDefinitions(const Operation &Op) const {
 // Sethi-Ullman: with the operands in descending order of their needs, the
 // i-th is computed while i earlier results wait. Operands from other blocks
 // are there already and count one. On a graph this is an estimate.
-unsigned BlockScheduler::registerNeed(
-    const Operation &Op, ArrayRef<Operation *> Definitions,
-    const DenseMap<const Operation *, unsigned> &Need) const {
+unsigned BlockScheduler::registerNeed(const Operation &Op,
+                                      ArrayRef<unsigned> Need) const {
   SmallVector<unsigned, 8> Costs;
   SmallVector<const Value *, 8> Seen;
   for (Operand *O : Op.Operands) {
@@ -710,8 +719,7 @@ unsigned BlockScheduler::registerNeed(
       continue;
     Seen.push_back(V);
     Operation *Def = V->getDefiningOperation();
-    Costs.push_back(Def && is_contained(Definitions, Def) ? Need.lookup(Def)
-                                                          : 1);
+    Costs.push_back(isOutside(Def) || Def == &Op ? 1 : Need[Pos[*Def]]);
   }
   sort(Costs, std::greater<unsigned>());
   unsigned Result = 0;
@@ -722,86 +730,68 @@ unsigned BlockScheduler::registerNeed(
   return Result;
 }
 
-// Whether Op has to come behind Definition already.
-bool BlockScheduler::dependsOn(const Operation &Op,
-                               const Operation &Definition) const {
-  DenseSet<const Operation *> Seen;
-  SmallVector<const Operation *, 16> Stack = {&Op};
+// The operations that Op has to come behind already.
+BitVector BlockScheduler::reached(unsigned Op) const {
+  BitVector Seen(Operations.size());
+  SmallVector<unsigned, 16> Stack(Before[Op].begin(), Before[Op].end());
   while (!Stack.empty()) {
-    const Operation *Current = Stack.pop_back_val();
-    if (Current == &Definition)
-      return true;
-    if (Seen.insert(Current).second)
-      append_range(Stack, Before.find(Current)->second);
-  }
-  return false;
-}
-
-DenseSet<const Operation *> BlockScheduler::reached(const Operation &Op) const {
-  DenseSet<const Operation *> Seen;
-  SmallVector<const Operation *, 16> Stack(Before.find(&Op)->second.begin(),
-                                           Before.find(&Op)->second.end());
-  while (!Stack.empty()) {
-    const Operation *Current = Stack.pop_back_val();
-    if (Seen.insert(Current).second)
-      append_range(Stack, Before.find(Current)->second);
+    unsigned Current = Stack.pop_back_val();
+    if (!Seen.test(Current)) {
+      Seen.set(Current);
+      append_range(Stack, Before[Current]);
+    }
   }
   return Seen;
 }
 
 // The operations of the block that read V, by their place in it: a use list
 // holds the order its uses were made in, which says nothing.
-SmallVector<Operation *, 4> BlockScheduler::readers(const Value &V) const {
-  SmallVector<Operation *, 4> Result;
+SmallVector<unsigned, 4> BlockScheduler::readers(const Value &V) const {
+  SmallVector<unsigned, 4> Result;
   for (Operand &Use : V.uses())
-    if (Operation *Op = Use.getOperation())
-      if (Index.count(Op) && !is_contained(Result, Op))
-        Result.push_back(Op);
-  sort(Result, [&](const Operation *A, const Operation *C) {
-    return Index.lookup(A) < Index.lookup(C);
-  });
+    if (!isOutside(Use.getOperation()))
+      Result.push_back(Pos[*Use.getOperation()]);
+  sort(Result);
+  Result.erase(llvm::unique(Result), Result.end());
   return Result;
 }
 
 // Whether Reader of an old value may go in front of Definition of the new.
-bool BlockScheduler::readsFirst(const Operation &Reader,
-                                const Operation &Definition) const {
-  return &Reader != &Definition && !Reader.hasTrait(Trait::Terminator) &&
-         !is_contained(Before.find(&Definition)->second, &Reader) &&
-         !dependsOn(Reader, Definition);
+bool BlockScheduler::readsFirst(unsigned Reader, unsigned Definition) const {
+  return Reader != Definition &&
+         !Operations[Reader]->hasTrait(Trait::Terminator) &&
+         !is_contained(Before[Definition], Reader) &&
+         !reached(Reader).test(Definition);
 }
 
 // Whether to leave Reader of the old value where the walk puts it: one of a
 // register value that the next value depends on already and that, put first,
 // would compute more values for later readers than a bank holds.
-bool BlockScheduler::skipReached(const Value &Old, const Operation &Reader,
-                                 const Operation &Definition) {
+bool BlockScheduler::skipReached(const Value &Old, unsigned Reader,
+                                 unsigned Definition) {
   if (Banks.empty() || Old.Type.isState())
     return false;
-  auto It = ReachedCache.find(&Definition);
-  if (It == ReachedCache.end())
-    It = ReachedCache.try_emplace(&Definition, reached(Definition)).first;
-  if (!It->second.count(&Reader))
+  auto [It, New] = ReachedCache.try_emplace(Definition);
+  if (New)
+    It->second = reached(Definition);
+  if (!It->second.test(Reader))
     return false;
   // The register values that computing Reader and what it needs leaves for
   // operations of the block, or its edges, that come later.
-  DenseSet<const Operation *> Inside = reached(Reader);
-  Inside.insert(&Reader);
+  BitVector Needed = reached(Reader);
   const RegisterTable &Regs = Set.getRegisters();
   SmallVector<unsigned, 4> Waiting(Banks.size(), 0);
-  for (const Operation *Op : Inside) {
-    if (Op == &Reader)
-      continue;
-    for (const Value *R : Op->Results) {
+  for (unsigned Op : Needed.set_bits())
+    for (const Value *R : Operations[Op]->Results) {
       if (!holdsRegister(*R) || none_of(R->uses(), [&](const Operand &Use) {
             const Operation *User = Use.getOperation();
-            return !User || (User->Parent == &B && !Inside.count(User));
+            return !User || (User->Parent == &B && Pos[*User] != Reader &&
+                             !Needed.test(Pos[*User]));
           }))
         continue;
       for (unsigned I = 0, E = Banks.size(); I != E; ++I)
         Waiting[I] += Banks[I].domain(Regs, R->Type) != 0;
     }
-  }
   for (unsigned I = 0, E = Banks.size(); I != E; ++I)
     if (Waiting[I] > Banks[I].Registers.size())
       return true;
@@ -810,13 +800,10 @@ bool BlockScheduler::skipReached(const Value &Old, const Operation &Reader,
 
 // Put the readers of Old in front of Definition, which computes its next
 // value, where that makes no cycle.
-void BlockScheduler::putFirst(const Value &Old, const Operation &Definition) {
-  for (Operation *Reader : readers(Old))
-    if (readsFirst(*Reader, Definition) &&
-        !skipReached(Old, *Reader, Definition)) {
-      SmallVector<Operation *, 4> &List = Before[&Definition];
-      List.insert(List.begin(), Reader);
-    }
+void BlockScheduler::putFirst(const Value &Old, unsigned Definition) {
+  for (unsigned Reader : readers(Old))
+    if (readsFirst(Reader, Definition) && !skipReached(Old, Reader, Definition))
+      Before[Definition].insert(Before[Definition].begin(), Reader);
 }
 
 // The value that the result of Op overwrites in place: the first operand
@@ -833,23 +820,21 @@ static Value *tiedInput(const Operation &Op) {
 // reads the input of a link and overwrites it as well, it goes before the
 // link: behind it, the input lives on, the link takes a copy, and the chain
 // moves to another register. At most 64 links are followed.
-void BlockScheduler::addTiedChainOrder(Operation &Definition,
+void BlockScheduler::addTiedChainOrder(unsigned Definition,
                                        const Value &Argument) {
-  Operation *Link = &Definition;
+  unsigned Link = Definition;
   for (unsigned I = 0; I != 64; ++I) {
-    Value *V = tiedInput(*Link);
+    Value *V = tiedInput(*Operations[Link]);
     if (!V || V == &Argument)
       return;
-    for (Operation *Reader : readers(*V))
-      if (tiedInput(*Reader) == V && Reader != Link &&
-          readsFirst(*Reader, *Link) && !skipReached(*V, *Reader, *Link)) {
-        SmallVector<Operation *, 4> &List = Before[Link];
-        List.insert(List.begin(), Reader);
-      }
+    for (unsigned Reader : readers(*V))
+      if (tiedInput(*Operations[Reader]) == V && readsFirst(Reader, Link) &&
+          !skipReached(*V, Reader, Link))
+        Before[Link].insert(Before[Link].begin(), Reader);
     Operation *Def = V->getDefiningOperation();
-    if (!Def || Def->Parent != &B)
+    if (isOutside(Def))
       return;
-    Link = Def;
+    Link = Pos[*Def];
   }
 }
 
@@ -867,16 +852,16 @@ void BlockScheduler::addLoopCarriedOrder() {
   for (BlockEdge *Edge : Edges)
     for (Operand *O : Edge->Operands) {
       Operation *Definition = O->get()->getDefiningOperation();
-      if (!Definition || Definition->Parent != &B)
+      if (isOutside(Definition))
         continue;
       const Value &Argument = *Edge->Dest->Arguments[O->Number];
-      putFirst(Argument, *Definition);
-      addTiedChainOrder(*Definition, Argument);
+      putFirst(Argument, Pos[*Definition]);
+      addTiedChainOrder(Pos[*Definition], Argument);
     }
 
   // An update may reach the argument it reads through several joins: follow
   // the results along edges into arguments, at most 64 values.
-  for (Operation *Definition : B.Operations) {
+  for (Operation *Definition : Operations) {
     SmallPtrSet<const Value *, 4> Arguments;
     for (Operand *O : Definition->Operands)
       if (O->get() && O->get()->Owner == &B)
@@ -894,7 +879,7 @@ void BlockScheduler::addLoopCarriedOrder() {
           continue;
         const Value *Argument = Edge->Dest->Arguments[Use.Number];
         if (Arguments.count(Argument))
-          putFirst(*Argument, *Definition);
+          putFirst(*Argument, Pos[*Definition]);
         if (Seen.insert(Argument).second)
           Work.push_back(Argument);
       }
@@ -906,7 +891,7 @@ void BlockScheduler::addLoopCarriedOrder() {
 Operation *BlockScheduler::flagInput(const Operation &Op) const {
   for (Operand *O : Op.Operands) {
     Operation *Def = O->get() ? O->get()->getDefiningOperation() : nullptr;
-    if (Def && Def->Parent == &B && Set.holds(O->get()->Type))
+    if (!isOutside(Def) && Set.holds(O->get()->Type))
       return Def;
   }
   return nullptr;
@@ -928,7 +913,7 @@ void BlockScheduler::splitFlagChains() {
       SmallVector<Operand *, 4> Links;
       for (Operand &Use : Result->uses()) {
         Operation *User = Use.getOperation();
-        if (User && User->Parent == &B &&
+        if (!isOutside(User) &&
             any_of(User->Results, [&](const Value *R) {
               return R->hasUses() && Set.holds(R->Type);
             }))
@@ -942,9 +927,9 @@ void BlockScheduler::splitFlagChains() {
       if (!all_of(Shared,
                   [](Operation *Link) { return isRepeatableLink(*Link); }))
         continue;
-      Positions Pos = positions(B);
+      Pos.setBlock(B);
       stable_sort(Links, [&](const Operand *A, const Operand *C) {
-        return Pos.lookup(A->getOperation()) < Pos.lookup(C->getOperation());
+        return Pos[*A->getOperation()] < Pos[*C->getOperation()];
       });
       for (Operand *Use : drop_begin(Links)) {
         Operand *Reader = Use;
@@ -970,7 +955,7 @@ void BlockScheduler::splitFlagChains() {
 void BlockScheduler::addFlagChainOrder() {
   MapVector<Operation *, SmallVector<Operation *, 2>> Readers;
   SmallVector<Operation *, 8> Carrying;
-  for (Operation *Op : B.Operations) {
+  for (Operation *Op : Operations) {
     Operation *Producer = flagInput(*Op);
     if (!Producer)
       continue;
@@ -1005,50 +990,87 @@ void BlockScheduler::addFlagChainOrder() {
           continue;
         for (Operand &Use : R->uses()) {
           Operation *Reader = Use.getOperation();
-          if (!Reader || Reader->Parent != &B ||
-              is_contained(Members, Reader) ||
+          if (isOutside(Reader) || is_contained(Members, Reader) ||
               Reader->hasTrait(Trait::Terminator))
             continue;
           for (Operation *End : Ends) {
-            SmallVector<Operation *, 4> &List = Before[Reader];
-            if (!is_contained(List, End) && !dependsOn(*End, *Reader))
-              List.insert(List.begin(), End);
+            SmallVector<unsigned, 4> &List = Before[Pos[*Reader]];
+            if (!is_contained(List, Pos[*End]) &&
+                !reached(Pos[*End]).test(Pos[*Reader]))
+              List.insert(List.begin(), Pos[*End]);
           }
         }
       }
   }
 }
 
-// The operations reachable from Roots along Successors, each behind what it
-// leads to.
-template <typename SuccessorsT>
-static std::vector<Operation *> postOrder(ArrayRef<Operation *> Roots,
-                                          SuccessorsT Successors) {
-  std::vector<Operation *> Order;
-  DenseSet<const Operation *> Seen;
-  SmallVector<std::pair<Operation *, unsigned>, 16> Stack;
-  for (Operation *Root : Roots) {
-    if (!Seen.insert(Root).second)
+// The operations that Roots lead to, each behind what it waits for.
+std::vector<unsigned>
+BlockScheduler::postOrder(ArrayRef<unsigned> Roots) const {
+  std::vector<unsigned> Order;
+  Order.reserve(Operations.size());
+  BitVector Seen(Operations.size());
+  SmallVector<std::pair<unsigned, unsigned>, 16> Stack;
+  for (unsigned Root : Roots) {
+    if (Seen.test(Root))
       continue;
+    Seen.set(Root);
     Stack.push_back({Root, 0});
     while (!Stack.empty()) {
-      Operation *Op = Stack.back().first;
-      ArrayRef<Operation *> Next = Successors(Op);
-      Operation *Found = nullptr;
-      while (Stack.back().second != Next.size() && !Found) {
-        Operation *Candidate = Next[Stack.back().second++];
-        if (Seen.insert(Candidate).second)
-          Found = Candidate;
-      }
-      if (Found) {
-        Stack.push_back({Found, 0});
+      auto &[Op, Next] = Stack.back();
+      if (Next == Before[Op].size()) {
+        Order.push_back(Op);
+        Stack.pop_back();
         continue;
       }
-      Order.push_back(Op);
-      Stack.pop_back();
+      unsigned Found = Before[Op][Next++];
+      if (!Seen.test(Found)) {
+        Seen.set(Found);
+        Stack.push_back({Found, 0});
+      }
     }
   }
   return Order;
+}
+
+// Put what the operation at Index reads into the order to compute it in: what
+// needs the most registers first.
+void BlockScheduler::orderDefinitions(unsigned Index, ArrayRef<unsigned> Need) {
+  SmallVector<unsigned, 4> &Definitions = Before[Index];
+  if (Definitions.size() < 2)
+    return;
+  const Operation &Op = *Operations[Index];
+  bool IsCall = Op.hasTrait(Trait::Call);
+  struct Entry {
+    unsigned Definition;
+    // The definition of an unspillable register goes last, right in front of
+    // its reader, so that nothing writes the register in between.
+    bool IsUnspillable;
+    // Ties go by the place in the block. For a call, definitions that feed
+    // fixed-register operands follow the operand order first, which puts
+    // independently computed arguments directly into their registers.
+    unsigned Tie;
+  };
+  SmallVector<Entry, 8> Entries;
+  for (unsigned Definition : Definitions) {
+    Entry New = {Definition, false,
+                 (IsCall ? Op.Operands.size() : 0) + Definition};
+    for (Operand *O : Op.Operands) {
+      if (!O->get() ||
+          O->get()->getDefiningOperation() != Operations[Definition])
+        continue;
+      New.IsUnspillable |= Set.holds(O->get()->Type);
+      if (IsCall && O->C.Kind == Constraint::FixedReg)
+        New.Tie = std::min(New.Tie, O->Number);
+    }
+    Entries.push_back(New);
+  }
+  sort(Entries, [&](const Entry &A, const Entry &C) {
+    return std::make_tuple(A.IsUnspillable, Need[C.Definition], A.Tie) <
+           std::make_tuple(C.IsUnspillable, Need[A.Definition], C.Tie);
+  });
+  for (unsigned I = 0, E = Entries.size(); I != E; ++I)
+    Definitions[I] = Entries[I].Definition;
 }
 
 void BlockScheduler::run() {
@@ -1056,88 +1078,54 @@ void BlockScheduler::run() {
     return;
   if (any_of(B.Outs, [](const BlockEdge *E) { return !E->Operands.empty(); }))
     terminator(B);
-  std::vector<Operation *> Operations(B.Operations.begin(), B.Operations.end());
-  Index = positions(B);
-  OperationLists Definitions;
+  Operations.assign(B.Operations.begin(), B.Operations.end());
+  Pos.setBlock(B);
+  unsigned Size = Operations.size();
+  Before.reserve(Size);
   for (Operation *Op : Operations)
-    Definitions[Op] = localDefinitions(*Op);
-
-  DenseMap<const Operation *, unsigned> Need;
-  for (Operation *Op : postOrder(Operations, [&](Operation *Op) {
-         return ArrayRef<Operation *>(Definitions[Op]);
-       }))
-    Need[Op] = registerNeed(*Op, Definitions[Op], Need);
-
-  for (Operation *Op : Operations) {
-    ArrayRef<Operation *> Local = Definitions[Op];
-    // Ties go by the place in the block. For a call, definitions that feed
-    // fixed-register operands follow the operand order first, which puts
-    // independently computed arguments directly into their registers.
-    DenseMap<const Operation *, unsigned> TieOrder;
-    bool IsCall = Op->hasTrait(Trait::Call);
-    for (Operation *Def : Local)
-      TieOrder[Def] = (IsCall ? Op->Operands.size() : 0) + Index.lookup(Def);
-    if (IsCall)
-      for (Operand *O : Op->Operands) {
-        Operation *Def = O->get()->getDefiningOperation();
-        if (O->C.Kind == Constraint::FixedReg && Def &&
-            is_contained(Local, Def))
-          TieOrder[Def] = std::min(TieOrder[Def], O->Number);
-      }
-    // The definition of an unspillable register goes last, right in front of
-    // its reader, so that nothing writes the register in between.
-    SmallPtrSet<const Operation *, 2> Unspillable;
-    for (Operand *O : Op->Operands)
-      if (O->get() && Set.holds(O->get()->Type))
-        if (Operation *Def = O->get()->getDefiningOperation())
-          Unspillable.insert(Def);
-    SmallVector<Operation *, 4> Order(Local.begin(), Local.end());
-    stable_sort(Order, [&](const Operation *A, const Operation *C) {
-      bool LastA = Unspillable.count(A), LastC = Unspillable.count(C);
-      if (LastA != LastC)
-        return LastC;
-      unsigned NeedA = Need.lookup(A), NeedC = Need.lookup(C);
-      if (NeedA != NeedC)
-        return NeedA > NeedC;
-      return TieOrder.lookup(A) < TieOrder.lookup(C);
-    });
-    Before[Op] = std::move(Order);
-  }
+    Before.push_back(localDefinitions(*Op));
+  std::vector<unsigned> All(Size), Need(Size);
+  std::iota(All.begin(), All.end(), 0);
+  for (unsigned Op : postOrder(All))
+    Need[Op] = registerNeed(*Operations[Op], Need);
+  for (unsigned Op : All)
+    orderDefinitions(Op, Need);
   addLoopCarriedOrder();
   if (!Set.empty())
     addFlagChainOrder();
 
   // The roots are the operations nothing waits for: the terminator last, and
   // those whose results leave the block behind those without any.
-  DenseSet<const Operation *> Used;
-  for (auto &Entry : Before)
-    Used.insert(Entry.second.begin(), Entry.second.end());
-  std::vector<Operation *> Roots;
-  for (Operation *Op : Operations)
-    if (!Used.count(Op))
+  BitVector Used(Size);
+  for (ArrayRef<unsigned> List : Before)
+    for (unsigned Op : List)
+      Used.set(Op);
+  std::vector<unsigned> Roots;
+  for (unsigned Op : All)
+    if (!Used.test(Op))
       Roots.push_back(Op);
-  auto RootRank = [&](const Operation *Op) {
-    return (Op->hasTrait(Trait::Terminator) ? 2 : 0) +
-           any_of(Op->Results,
+  auto RootRank = [&](unsigned Op) {
+    return (Operations[Op]->hasTrait(Trait::Terminator) ? 2 : 0) +
+           any_of(Operations[Op]->Results,
                   [&](const Value *R) { return holdsRegister(*R); });
   };
-  stable_sort(Roots, [&](const Operation *A, const Operation *C) {
+  stable_sort(Roots, [&](unsigned A, unsigned C) {
     return RootRank(A) < RootRank(C);
   });
-  append_range(Roots, Operations);
-  std::vector<Operation *> Schedule = postOrder(
-      Roots, [&](Operation *Op) { return ArrayRef<Operation *>(Before[Op]); });
-  stable_partition(Schedule.begin(), Schedule.end(), [](const Operation *Op) {
-    return Op->hasTrait(Trait::Unscheduled);
+  append_range(Roots, All);
+  std::vector<unsigned> Schedule = postOrder(Roots);
+  stable_partition(Schedule.begin(), Schedule.end(), [&](unsigned Op) {
+    return Operations[Op]->hasTrait(Trait::Unscheduled);
   });
   // Values that live through the block need not lead to the terminator.
-  auto Terminator = find_if(Schedule, [](const Operation *Op) {
-    return Op->hasTrait(Trait::Terminator);
+  auto Terminator = find_if(Schedule, [&](unsigned Op) {
+    return Operations[Op]->hasTrait(Trait::Terminator);
   });
   if (Terminator != Schedule.end())
     std::rotate(Terminator, Terminator + 1, Schedule.end());
-  assert(Schedule.size() == B.Operations.size());
-  std::copy(Schedule.begin(), Schedule.end(), B.Operations.begin());
+  assert(Schedule.size() == Size);
+  for (unsigned I = 0; I != Size; ++I)
+    B.Operations[I] = Operations[Schedule[I]];
 }
 
 std::string lindwurm::scheduleFunction(MIFunction &F,
@@ -1148,17 +1136,18 @@ std::string lindwurm::scheduleFunction(MIFunction &F,
   // Ties go by the place in the definition order of the function: where a
   // pass left an operation in its block says nothing.
   sortIntoDefinitionOrder(F);
+  Positions Pos(F);
   for (Block *B : F.Blocks) {
-    BlockScheduler Scheduler(*B, Unspillable, Options.CarriedReaderBanks);
+    BlockScheduler Scheduler(*B, Unspillable, Options.CarriedReaderBanks, Pos);
     if (!Unspillable.empty())
       Scheduler.splitFlagChains();
     Scheduler.run();
-    fixRanges(*B, Unspillable);
-    fixRanges(*B, Single);
-    checkRanges(*B, Single);
+    fixRanges(*B, Unspillable, Pos);
+    fixRanges(*B, Single, Pos);
+    checkRanges(*B, Single, Pos);
   }
   if (!Unspillable.empty() && !F.Blocks.empty()) {
-    if (std::string Problem = FlagRepair(F, Unspillable, Options).run();
+    if (std::string Problem = FlagRepair(F, Unspillable, Options, Pos).run();
         !Problem.empty())
       return Problem;
     checkUnspillableLifetimes(F, Options.Unspillable, Options.AcrossEdges);
