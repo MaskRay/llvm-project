@@ -52,6 +52,8 @@ enum : unsigned {
   SideEffects = 1 << 9,
   MayLoad = 1 << 10,
   MayStore = 1 << 11,
+  // Takes longer to repeat than its result does to reload.
+  SlowerThanReload = 1 << 12,
 };
 } // namespace Trait
 

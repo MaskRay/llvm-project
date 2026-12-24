@@ -107,11 +107,11 @@ func @boyer_moore scheduled {
 //     %24:state = x.MOV64mr [stack.4] %13:state, %9:x.gr64
 //     %25:state = x.MOV64mr [stack.5] %13:state, %8:x.gr64
 //     %26:state = x.MOV64mr [stack.6] %13:state, %3:x.gr64
-//     %27:x.gr64<sub_32bit>[x.r12] = x.MOV32ri [0]
+//     %27:x.gr64<sub_32bit>[x.r13] = x.MOV32ri [0]
 //     %28:x.gr64<sub_32bit>[x.rbx] = x.MOV32rr %2:x.gr64<sub_32bit>
-//     %29:x.gr64[x.r15] = x.MOV64rr %1:x.gr64
-//     %30:x.gr64<sub_32bit>[x.rbp] = x.MOV32rr %4:x.gr64<sub_32bit>
-//     %31:x.gr64[x.r13] = x.MOV64rr %5:x.gr64
+//     %29:x.gr64[x.rbp] = x.MOV64rr %1:x.gr64
+//     %30:x.gr64<sub_32bit>[x.r15] = x.MOV32rr %4:x.gr64<sub_32bit>
+//     %31:x.gr64[x.r12] = x.MOV64rr %5:x.gr64
 //     x.JMP_1
 //     > ^bb2 %16, %27, %4, %28, %29, %30, %31
 //   ^bb5.cond.split(%32:state):
@@ -133,7 +133,7 @@ func @boyer_moore scheduled {
 //     x.RET64
 //     > ^exit %32, %34, %6, %36, %38, %40, %42, %44, %46
 //   ^bb6(%47:state):
-//     %48:state, %49:x.gr64<sub_32bit>[x.r12], %50:x.eflags = x.ADD32rm [stack.1] %13:state, %79:x.gr64<sub_32bit>
+//     %48:state, %49:x.gr64<sub_32bit>[x.r13], %50:x.eflags = x.ADD32rm [stack.1] %13:state, %79:x.gr64<sub_32bit>
 //     %51:x.gr64<sub_32bit>[x.rcx] = x.LEA64_32r [(#0,#1)] %49:x.gr64, %83:x.gr64
 //     %52:x.eflags = x.CMP32rr %51:x.gr64<sub_32bit>, %81:x.gr64<sub_32bit>
 //     x.JCC_1 [$x.greater, probabilities=(0x04000000, 0x7c000000)] %52:x.eflags
@@ -152,7 +152,7 @@ func @boyer_moore scheduled {
 //     %64:state, %65:x.gr64[x.r15] = x.MOV64rm [stack.2] %13:state
 //     x.RET64
 //     > ^exit %47, %53, %6, %55, %57, %59, %61, %63, %65
-//   ^bb4(%66:state, %67:x.gr64[x.r12], %68:x.gr64<sub_32bit>[x.rcx]):
+//   ^bb4(%66:state, %67:x.gr64[x.r13], %68:x.gr64<sub_32bit>[x.rcx]):
 //     x.JMP_1
 //     > ^bb2 %66, %67, %68, %81, %82, %83, %84
 //   ^bb5(%69:state):
@@ -168,7 +168,7 @@ func @boyer_moore scheduled {
 //   ^bb5_bb6:
 //     x.JMP_1
 //     > ^bb6 %75
-//   ^bb2(%78:state, %79:x.gr64[x.r12], %80:x.gr64<sub_32bit>[x.rcx], %81:x.gr64<sub_32bit>[x.rbx], %82:x.gr64[x.r15], %83:x.gr64<sub_32bit>[x.rbp], %84:x.gr64[x.r13]):
+//   ^bb2(%78:state, %79:x.gr64[x.r13], %80:x.gr64<sub_32bit>[x.rcx], %81:x.gr64<sub_32bit>[x.rbx], %82:x.gr64[x.rbp], %83:x.gr64<sub_32bit>[x.r15], %84:x.gr64[x.r12]):
 //     %85:x.gr64[x.rcx] = x.MOVSX64rr32 %80:x.gr64<sub_32bit>
 //     %86:state, %87:x.gr64<sub_32bit>[x.rcx] = x.MOVZX32rm8 [-1(#1,#2)] %78:state, %82:x.gr64, %85:x.gr64
 //     %88:state, %89:x.gr64<sub_32bit>[x.rcx] = x.MOV32rm [(#1,#2,4)] %78:state, %84:x.gr64, %87:x.gr64
@@ -188,7 +188,7 @@ func @boyer_moore scheduled {
 //     > ^bb3_bb5
 //     > ^bb3_bb4
 //   ^bb3_bb4:
-//     %96:x.gr64<sub_32bit>[x.r12] = x.MOV32rr %93:x.gr64<sub_32bit>
+//     %96:x.gr64<sub_32bit>[x.r13] = x.MOV32rr %93:x.gr64<sub_32bit>
 //     %97:x.gr64<sub_32bit>[x.rcx] = x.MOV32rr %94:x.gr64<sub_32bit>
 //     x.JMP_1
 //     > ^bb4 %92, %96, %97

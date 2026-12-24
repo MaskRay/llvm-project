@@ -50,21 +50,21 @@ func @loop_call_args scheduled {
 //     %11:state = g.frame_setup %0:state
 //     %12:state = g.arbitrary_state
 //     %13:x.vr128[x.xmm3] = x.V_SET0
-//     %14:state = x.MOV64mr [stack] %11:state, %10:x.gr64
-//     %15:state = x.MOV64mr [stack.0] %11:state, %9:x.gr64
+//     %14:state = x.MOV64mr [stack] %11:state, %6:x.gr64
+//     %15:state = x.MOV64mr [stack.0] %11:state, %5:x.gr64
 //     %16:state = x.MOVSDmr [stack.1] %11:state, %2:x.vr128
 //     %17:state = x.MOVSDmr [stack.2] %11:state, %1:x.vr128
-//     %18:x.gr64<sub_32bit>[x.r15] = x.MOV32ri [1]
+//     %18:x.gr64<sub_32bit>[x.rbx] = x.MOV32ri [1]
 //     %19:x.vr128[x.xmm0] = x.V_SET0
-//     %20:x.gr64<sub_32bit>[x.r14] = x.MOV32rr %3:x.gr64<sub_32bit>
+//     %20:x.gr64<sub_32bit>[x.rbp] = x.MOV32rr %3:x.gr64<sub_32bit>
 //     x.JMP_1
 //     > ^loop %0, %18, %19, %13, %20
 //   ^exit.0(%21:state):
-//     %22:state, %23:x.gr64[x.r14] = x.MOV64rm [stack.0] %11:state
-//     %24:state, %25:x.gr64[x.r15] = x.MOV64rm [stack] %11:state
+//     %22:state, %23:x.gr64[x.rbx] = x.MOV64rm [stack.0] %11:state
+//     %24:state, %25:x.gr64[x.rbp] = x.MOV64rm [stack] %11:state
 //     x.RET64
-//     > ^exit %21, %47, %4, %5, %6, %7, %8, %23, %25
-//   ^loop(%26:state, %27:x.gr64<sub_32bit>[x.r15], %28:x.vr128[x.xmm0], %29:x.vr128[x.xmm3], %30:x.gr64<sub_32bit>[x.r14]):
+//     > ^exit %21, %47, %4, %23, %25, %7, %8, %9, %10
+//   ^loop(%26:state, %27:x.gr64<sub_32bit>[x.rbx], %28:x.vr128[x.xmm0], %29:x.vr128[x.xmm3], %30:x.gr64<sub_32bit>[x.rbp]):
 //     %31:x.vr128[x.xmm1] = x.MOVAPSrr %28:x.vr128
 //     %32:x.vr128[x.xmm1] = x.MULSDrr %31:x.vr128, %28:x.vr128
 //     %33:x.vr128[x.xmm0] = x.MULSDrr %28:x.vr128, %29:x.vr128
@@ -95,7 +95,7 @@ func @loop_call_args scheduled {
 //     x.JMP_1
 //     > ^exit.0 %51
 //   ^loop.cond.split_loop:
-//     %53:x.gr64<sub_32bit>[x.r15] = x.LEA64_32r [1(#0)] %27:x.gr64
+//     %53:x.gr64<sub_32bit>[x.rbx] = x.LEA64_32r [1(#0)] %27:x.gr64
 //     %54:state, %55:x.vr128[x.xmm0] = x.MOVSDrm_alt [stack.4] %11:state
 //     %56:state, %57:x.vr128[x.xmm3] = x.MOVSDrm_alt [stack.3] %11:state
 //     x.JMP_1

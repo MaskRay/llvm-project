@@ -344,6 +344,17 @@ public:
   // Per class, a subclass whose registers are cheaper to use and how many of
   // them to keep free for the values that need them.
   DenseMap<unsigned, std::pair<unsigned, unsigned>> CheaperRegisters;
+  // How many callee-saved registers of a bank one instruction saves.
+  unsigned CallerValuesPerSave = 1;
+  // Where each callee-saved register can only share its save with a certain
+  // one, or is saved along with that anyway, the other register of the pair.
+  DenseMap<unsigned, unsigned> SavedTogether;
+  // What a copy between registers costs, in loads from the stack.
+  double CopyCost = 1.0;
+  // Whether a value that lives across a call may take a register from a value
+  // of the caller where it is defined, rather than by a copy at the call. That
+  // saves the copy, but the register is also saved on the way to no call.
+  bool DefineInCallerRegisters = false;
   // Whether to split the values that live through a loop unread at its
   // header.
   bool CarryLoopInvariants = true;

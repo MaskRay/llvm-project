@@ -60,16 +60,16 @@ done:
 define void @loop(i64 %n) nounwind {
 ; CHECK-LABEL: loop:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    pushq %rbp
-; CHECK-NEXT:    movq %rdi, %rbp
+; CHECK-NEXT:    pushq %rbx
+; CHECK-NEXT:    movq %rdi, %rbx
 ; CHECK-NEXT:    .p2align 4
 ; CHECK-NEXT:  .LBB2_1: # %body
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
 ; CHECK-NEXT:    callq call@PLT
-; CHECK-NEXT:    decq %rbp
+; CHECK-NEXT:    decq %rbx
 ; CHECK-NEXT:    jne .LBB2_1
 ; CHECK-NEXT:  # %bb.2: # %exit
-; CHECK-NEXT:    popq %rbp
+; CHECK-NEXT:    popq %rbx
 ; CHECK-NEXT:    retq
 entry:
   br label %body
@@ -219,7 +219,7 @@ done:
 define i64 @exchange(i1 %c, i64 %x) nounwind {
 ; CHECK-LABEL: exchange:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    pushq %rbp
+; CHECK-NEXT:    pushq %rbx
 ; CHECK-NEXT:    subq $16, %rsp
 ; CHECK-NEXT:    xorl %eax, %eax
 ; CHECK-NEXT:    pxor %xmm0, %xmm0
@@ -245,36 +245,36 @@ define i64 @exchange(i1 %c, i64 %x) nounwind {
 ; CHECK-NEXT:  .LBB6_16:
 ; CHECK-NEXT:    movq %rsi, {{[0-9]+}}(%rsp)
 ; CHECK-NEXT:    movq %rcx, (%rsp)
-; CHECK-NEXT:    movq %rcx, %rbp
+; CHECK-NEXT:    movq %rcx, %rbx
 ; CHECK-NEXT:    jmp .LBB6_17
 ; CHECK-NEXT:  .LBB6_2:
-; CHECK-NEXT:    movq %rsi, %rbp
-; CHECK-NEXT:    cmpq $4, %rbp
+; CHECK-NEXT:    movq %rsi, %rbx
+; CHECK-NEXT:    cmpq $4, %rbx
 ; CHECK-NEXT:    jne .LBB6_10
 ; CHECK-NEXT:  .LBB6_9:
 ; CHECK-NEXT:    movq %rcx, (%rsp)
 ; CHECK-NEXT:    jmp .LBB6_15
 ; CHECK-NEXT:  .LBB6_11: # %b6.preheader.loopexit2
 ; CHECK-NEXT:    movq %rcx, (%rsp)
-; CHECK-NEXT:    movq %rcx, %rbp
+; CHECK-NEXT:    movq %rcx, %rbx
 ; CHECK-NEXT:    jmp .LBB6_12
 ; CHECK-NEXT:  .LBB6_14:
 ; CHECK-NEXT:    movq %rcx, (%rsp)
-; CHECK-NEXT:    movq %rsi, %rbp
+; CHECK-NEXT:    movq %rsi, %rbx
 ; CHECK-NEXT:  .LBB6_15: # %b7
 ; CHECK-NEXT:    xorl %edi, %edi
 ; CHECK-NEXT:    callq get@PLT
-; CHECK-NEXT:    movq %rbp, {{[0-9]+}}(%rsp)
-; CHECK-NEXT:    movq (%rsp), %rbp
+; CHECK-NEXT:    movq %rbx, {{[0-9]+}}(%rsp)
+; CHECK-NEXT:    movq (%rsp), %rbx
 ; CHECK-NEXT:    jmp .LBB6_18
 ; CHECK-NEXT:  .LBB6_7:
-; CHECK-NEXT:    movq %rbp, %rcx
-; CHECK-NEXT:    movq {{[0-9]+}}(%rsp), %rbp
-; CHECK-NEXT:    cmpq $4, %rbp
+; CHECK-NEXT:    movq %rbx, %rcx
+; CHECK-NEXT:    movq {{[0-9]+}}(%rsp), %rbx
+; CHECK-NEXT:    cmpq $4, %rbx
 ; CHECK-NEXT:    je .LBB6_9
 ; CHECK-NEXT:  .LBB6_10: # %b1
 ; CHECK-NEXT:    xorl %eax, %eax
-; CHECK-NEXT:    cmpq $3, %rbp
+; CHECK-NEXT:    cmpq $3, %rbx
 ; CHECK-NEXT:    jne .LBB6_22
 ; CHECK-NEXT:    jmp .LBB6_23
 ; CHECK-NEXT:    .p2align 4
@@ -285,21 +285,21 @@ define i64 @exchange(i1 %c, i64 %x) nounwind {
 ; CHECK-NEXT:    testq %rax, %rax
 ; CHECK-NEXT:    jns .LBB6_13
 ; CHECK-NEXT:  # %bb.21:
-; CHECK-NEXT:    movq %rbp, %rcx
+; CHECK-NEXT:    movq %rbx, %rcx
 ; CHECK-NEXT:  .LBB6_22: # %exit
 ; CHECK-NEXT:    movq %rcx, %rax
 ; CHECK-NEXT:    shlq $5, %rax
 ; CHECK-NEXT:    subq %rcx, %rax
 ; CHECK-NEXT:  .LBB6_23: # %b8
 ; CHECK-NEXT:    addq $16, %rsp
-; CHECK-NEXT:    popq %rbp
+; CHECK-NEXT:    popq %rbx
 ; CHECK-NEXT:    retq
 ; CHECK-NEXT:  .LBB6_17: # %b9
 ; CHECK-NEXT:    pxor %xmm0, %xmm0
 ; CHECK-NEXT:    callq getd@PLT
 ; CHECK-NEXT:  .LBB6_18: # %b10.preheader
 ; CHECK-NEXT:    movl $1, %eax
-; CHECK-NEXT:    movq %rbp, %rcx
+; CHECK-NEXT:    movq %rbx, %rcx
 ; CHECK-NEXT:    andl $1, %ecx
 ; CHECK-NEXT:    movq .LJTI6_3(,%rcx,8), %rdx
 ; CHECK-NEXT:    .p2align 4

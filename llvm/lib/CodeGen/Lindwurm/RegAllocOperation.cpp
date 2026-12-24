@@ -394,6 +394,54 @@ bool Allocator::carriedBack(RegAllocState &S, Value *Result, Value *Dying) {
   return false;
 }
 
+void Allocator::findCarriedHomes(Block &B) {
+  CarriedHomes.clear();
+  if (getLoop(B)->Depth == 0)
+    return;
+  for (Operation *Op : B.Operations)
+    for (Value *Next : Op->Results) {
+      if (Next->Type.Kind != Constraint::RegClass)
+        continue;
+      for (Operand &Use : Next->uses()) {
+        BlockEdge *Edge = Use.getEdge();
+        if (!Edge || !isBackEdge(*Edge))
+          continue;
+        AllocState *Header = entryState(*Edge->Dest);
+        if (unsigned Reg =
+                Header ? Header->getRegister(Edge->Dest->Arguments[Use.Number])
+                       : 0)
+          CarriedHomes.push_back(
+              {Next, std::max<int64_t>(Flow->getPosition(*Op), 0),
+               units(Reg)});
+      }
+    }
+}
+
+// The homes of carried values that Result, which Op defines, would still be in
+// where the next value to go there is defined.
+RegUnits Allocator::homesTakenOver(RegAllocState &S, Operation &Op,
+                                   Value *Result) {
+  RegUnits Homes;
+  if (CarriedHomes.empty())
+    return Homes;
+  auto PositionOf = [&](const Operation &At) {
+    return std::max<int64_t>(Flow->getPosition(At), 0);
+  };
+  int64_t Start = PositionOf(Op), End = Start;
+  for (const Operand &Use : Result->uses()) {
+    const Operation *Reader = Use.getOperation();
+    if (!Reader || Reader->Parent != &S.B) {
+      End = std::numeric_limits<int64_t>::max();
+      break;
+    }
+    End = std::max(End, PositionOf(*Reader));
+  }
+  for (const CarriedHome &Home : CarriedHomes)
+    if (Home.Next != Result && Home.Position > Start && Home.Position < End)
+      Homes |= Home.Units;
+  return Homes;
+}
+
 // Move an old carried value to its home before its successor is defined.
 bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
                                  unsigned Reg) {
@@ -499,24 +547,45 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
       S.NextUses = AtOperation;
     }
     AvoidUnits = fallbackClobbers(S, Result, Type.Class, AvoidUnits);
-    unsigned Reuse = 0;
-    for (auto &[VacatedValue, VacatedReg] : Vacated) {
-      if (Regs.contains(Type.Class, VacatedReg) &&
-          available(S.AssignedUnits, VacatedReg) &&
-          !clobbered(carriedBack(S, Result, VacatedValue)
-                         ? loopLocalClobbers(S, AvoidUnits)
-                         : AvoidUnits,
-                     VacatedReg)) {
-        Reuse = VacatedReg;
-        break;
-      }
-    }
-    unsigned Reg;
+    unsigned Reg = 0;
     if (CanUseDesired && available(S.AssignedUnits, DesiredReg)) {
       Reg = DesiredReg;
-    } else if (Reuse) {
-      Reg = Reuse;
     } else {
+      auto Reuse = [&](const RegUnits &Homes) -> unsigned {
+        for (auto &[VacatedValue, VacatedReg] : Vacated)
+          if (Regs.contains(Type.Class, VacatedReg) &&
+              available(S.AssignedUnits, VacatedReg) &&
+              !clobbered(Homes, VacatedReg) &&
+              !clobbered(carriedBack(S, Result, VacatedValue)
+                             ? loopLocalClobbers(S, AvoidUnits)
+                             : AvoidUnits,
+                         VacatedReg))
+            return VacatedReg;
+        return 0;
+      };
+      // Leave the home of a carried value free for it where another register
+      // does as well.
+      if (RegUnits Homes = homesTakenOver(S, Op, Result); Homes.any()) {
+        Reg = Reuse(Homes);
+        if (!Reg)
+          Reg = availableFromClass(S.AssignedUnits | Homes, Type.Class,
+                                   AvoidUnits, getCheaper(Type.Class));
+        if (Reg && clobbered(AvoidUnits, Reg))
+          Reg = 0;
+      }
+      if (!Reg)
+        Reg = Reuse(RegUnits());
+    }
+    if (!Reg && Target.DefineInCallerRegisters && AvoidUnits.any() &&
+        CallsAhead.contains(&S.B) && !isRematerializable(Result)) {
+      unsigned Free = availableFromClass(S.AssignedUnits, Type.Class,
+                                         AvoidUnits, getCheaper(Type.Class));
+      if (!Free || clobbered(AvoidUnits, Free))
+        Reg = exchangeEntryValue(
+            S, Op, Type.Class, UnallocatableUnits | AvoidUnits,
+            spillStoreCost(S, Result) + laterReloads(S, Result, Op));
+    }
+    if (!Reg) {
       auto Remat = LoopRematerialization.find(Result);
       const Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
                     ? nullptr

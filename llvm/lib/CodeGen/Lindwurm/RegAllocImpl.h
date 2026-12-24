@@ -231,11 +231,15 @@ struct Allocator {
     double ReloadCost;
   };
   IdMap<SmallVector<Read, 2>> Reads;
-  // The position of each call, -1 for any other operation.
-  IdMap<int> CallPositions;
-  // Per value asked for, how often a reload for a read behind the entry of a
-  // block, but in front of any call, runs.
-  DenseMap<Value *, DenseMap<unsigned, double>> EntryReloads;
+  // The position of each operation, -1 for one that allocation added.
+  IdMap<int> Positions;
+  // What the reloads of a value from some place on cost, if it is only in memory
+  // there or also in a register that the next call clobbers.
+  struct FutureReloads {
+    double InMemory = 0.0, InRegister = 0.0;
+  };
+  // Per value asked for, those from the entry of each block on.
+  DenseMap<Value *, DenseMap<unsigned, FutureReloads>> EntryReloads;
   // The blocks by postorder.
   std::vector<Block *> Postorder;
   std::vector<unsigned> PostorderOf;
@@ -292,6 +296,16 @@ struct Allocator {
                 std::vector<std::pair<Value *, unsigned>> &Dying);
   void freeRegister(RegAllocState &S, Value *V, unsigned Reg);
   void markLastUses(Block &B);
+  // The register of a loop header argument that the block being allocated
+  // defines the next value of, and where in the block it does.
+  struct CarriedHome {
+    Value *Next;
+    int64_t Position;
+    RegUnits Units;
+  };
+  SmallVector<CarriedHome, 4> CarriedHomes;
+  void findCarriedHomes(Block &B);
+  RegUnits homesTakenOver(RegAllocState &S, Operation &Op, Value *Result);
   unsigned desiredRegister(RegAllocState &S, Value *Result);
   std::pair<unsigned, double> desire(RegAllocState &S, Value *Result);
   void inheritTiedPreferences(RegAllocState &S);
@@ -348,6 +362,12 @@ struct Allocator {
   // return.
   bool waitsForReturn(const Value *V) const { return CallerValues.contains(V); }
   bool paysForCallerValue(RegAllocState &S, Value *Waiting, double Cost);
+  unsigned countSaves(Value *Added = nullptr) const;
+  // Whether V is a value of the caller that the function saves already, or
+  // that it saves with the same instruction as another one.
+  bool isSavedForFree(Value *V) const {
+    return waitsForReturn(V) && countSaves(V) == countSaves();
+  }
   double callerValueCost(RegAllocState &S, Value *V);
   void noteCallerValueSpill(Block &B, Value *V);
   void noteFrameUse(Block &B);
@@ -370,12 +390,15 @@ struct Allocator {
   double spillRestoreCost(RegAllocState &S, Value *V);
   bool tryPreserve(RegAllocState &S, Value *Original, Operation &Before,
                    unsigned Preferred = 0, unsigned Class = NoClass);
-  unsigned exchangeEntryValue(RegAllocState &S, Value *Original,
-                              Operation &Before, unsigned Class,
-                              const RegUnits &Forbidden);
-  double laterCallReloads(RegAllocState &S, Value *V, Operation &Before);
-  double successorReloads(Block &B, const DenseMap<unsigned, double> &Entries);
-  const DenseMap<unsigned, double> &entryReloads(Value *V);
+  unsigned exchangeEntryValue(RegAllocState &S, Operation &Before,
+                              unsigned Class, const RegUnits &Forbidden,
+                              double Benefit);
+  double laterReloads(RegAllocState &S, Value *V, Operation &Op);
+  double reloadsBehindCalls(Block &B, Value *V, unsigned Position,
+                            const DenseMap<unsigned, FutureReloads> &Entries);
+  double successorReloads(Block &B, bool InRegister,
+                          const DenseMap<unsigned, FutureReloads> &Entries);
+  const DenseMap<unsigned, FutureReloads> &entryReloads(Value *V);
   void findCalls();
   void displaceRegister(RegAllocState &S, unsigned Reg, Operation &Before);
   void maybeFreeUnusedValue(RegAllocState &S, Value *V);

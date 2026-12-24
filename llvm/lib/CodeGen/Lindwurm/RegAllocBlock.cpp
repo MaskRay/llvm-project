@@ -139,6 +139,7 @@ Allocator::registersLivingOn(RegAllocState &S, Operation &Op) {
 void Allocator::allocateBlock(RegAllocState &S, Block &B) {
   markLastUses(B);
   inheritTiedPreferences(S);
+  findCarriedHomes(B);
 
   // An argument nothing reads would hold its register to the end of the
   // block and be spilled across calls on the way.

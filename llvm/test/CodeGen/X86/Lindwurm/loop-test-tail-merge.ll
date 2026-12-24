@@ -14,8 +14,8 @@ define dso_local void @f(i32 %n) nounwind {
 ; CHECK-NEXT:    decl %eax
 ; CHECK-NEXT:    je .LBB0_7
 ; CHECK-NEXT:  # %bb.1: # %loop.preheader
-; CHECK-NEXT:    pushq %rbp
-; CHECK-NEXT:    movl %eax, %ebp
+; CHECK-NEXT:    pushq %rbx
+; CHECK-NEXT:    movl %eax, %ebx
 ; CHECK-NEXT:    jmp .LBB0_2
 ; CHECK-NEXT:    .p2align 4
 ; CHECK-NEXT:  .LBB0_4: # %other
@@ -24,12 +24,12 @@ define dso_local void @f(i32 %n) nounwind {
 ; CHECK-NEXT:  .LBB0_5: # %latch
 ; CHECK-NEXT:    # in Loop: Header=BB0_2 Depth=1
 ; CHECK-NEXT:    callq g
-; CHECK-NEXT:    movl %ebp, count(%rip)
-; CHECK-NEXT:    decl %ebp
+; CHECK-NEXT:    movl %ebx, count(%rip)
+; CHECK-NEXT:    decl %ebx
 ; CHECK-NEXT:    je .LBB0_6
 ; CHECK-NEXT:  .LBB0_2: # %loop
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
-; CHECK-NEXT:    movl %ebp, %edi
+; CHECK-NEXT:    movl %ebx, %edi
 ; CHECK-NEXT:    callq g
 ; CHECK-NEXT:    cmpl $0, count(%rip)
 ; CHECK-NEXT:    jns .LBB0_4
@@ -38,7 +38,7 @@ define dso_local void @f(i32 %n) nounwind {
 ; CHECK-NEXT:    movl $1, %edi
 ; CHECK-NEXT:    jmp .LBB0_5
 ; CHECK-NEXT:  .LBB0_6:
-; CHECK-NEXT:    popq %rbp
+; CHECK-NEXT:    popq %rbx
 ; CHECK-NEXT:  .LBB0_7: # %exit
 ; CHECK-NEXT:    retq
 entry:

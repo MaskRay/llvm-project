@@ -349,7 +349,8 @@ unsigned Allocator::loopEntryRegister(
 // Distance from here: the value used furthest away yields, and only when it
 // is used further away than the one that asks for its register. Among
 // values not needed before the loop is left, one in a register the asker
-// arrives in yields first.
+// arrives in yields first, and among the caller's values, one that is saved
+// along with another.
 std::optional<std::pair<Value *, unsigned>>
 Allocator::displacedLiveIn(AllocState &State, const FlowCursor &NextUses,
                            unsigned Class, const RegUnits &AssignedUnits,
@@ -359,7 +360,7 @@ Allocator::displacedLiveIn(AllocState &State, const FlowCursor &NextUses,
   for (auto &[V, Reg] : State.Register)
     Occupants[Reg] = V;
   std::optional<std::pair<Value *, unsigned>> Victim;
-  std::tuple<bool, int64_t, unsigned> Best;
+  std::tuple<bool, int64_t, bool, int64_t> Best;
   for (MCPhysReg Reg : Regs.getMembers(Class)) {
     if (clobbered(AvoidUnits, Reg))
       continue;
@@ -372,10 +373,11 @@ Allocator::displacedLiveIn(AllocState &State, const FlowCursor &NextUses,
     int64_t ValueDistance = nextUseDistance(NextUses, V);
     if (ValueDistance <= Distance)
       continue;
-    std::tuple<bool, int64_t, unsigned> Key(
+    int64_t Order = ValueOrder.lookup(V);
+    std::tuple<bool, int64_t, bool, int64_t> Key(
         ValueDistance >= FlowInfo::LoopExitPenalty &&
             clobbered(PreferredUnits, Reg),
-        ValueDistance, ValueOrder.lookup(V));
+        ValueDistance, isSavedForFree(V), waitsForReturn(V) ? -Order : Order);
     if (!Victim || Key > Best) {
       Best = Key;
       Victim = {V, Reg};
@@ -433,6 +435,8 @@ double Allocator::argumentMemoryCost(Block &B, Value *Argument,
 // or the recreation of a constant.
 double Allocator::dormantEvictionCost(Block &B, AllocState &State,
                                       const FlowCursor &NextUses, Value *V) {
+  if (isSavedForFree(V))
+    return 0.0;
   FlowSummary Ahead = NextUses.lookahead(*V);
   if (isRematerializable(V))
     return Ahead.UseWeight;
