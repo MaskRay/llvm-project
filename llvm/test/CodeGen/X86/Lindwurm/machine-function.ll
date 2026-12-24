@@ -570,7 +570,6 @@ entry:
 }
 
 ; IMPORT-LABEL: func @memory {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:state, %5:x.gr64 = x.MOV64rm [(#1)] %0:state, %1:x.gr64
 ; IMPORT-NEXT: %6:state, %7:x.gr64, %8:x.eflags = x.ADD64rm [(#2,#3,8)] %0:state, %5:x.gr64, %1:x.gr64, %2:x.gr64
@@ -592,7 +591,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @control {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.eflags = x.TEST32rr %2:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
@@ -612,7 +610,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @conditions {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rdi, %4:x.rsp):
 ; IMPORT-NEXT: %5:x.eflags = x.UCOMISDrr %1:x.vr128, %2:x.vr128
 ; IMPORT-NEXT: %6:x.gr64<sub_32bit>, %7:x.eflags = x.MOV32r0
@@ -635,7 +632,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @table {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:x.eflags = x.CMP32ri [4] %1:x.gr64<sub_32bit>
 ; IMPORT-NEXT: x.JCC_1 [$x.above, probabilities=(0x15555555, 0x6aaaaaab)] %3:x.eflags
@@ -673,7 +669,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @shared_table {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.eflags = x.CMP64ri32 [5] %1:x.gr64
 ; IMPORT-NEXT: x.JCC_1 [$x.equal, probabilities=(0x2aaaaaab, 0x55555555)] %4:x.eflags
@@ -735,7 +730,6 @@ entry:
 ; REPORT: lindwurm: @hoisted_table: LEA64r: jump table of several blocks outside them
 
 ; IMPORT-LABEL: func @ordered {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:state, %4:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
 ; IMPORT-NEXT: %5:state, %6:x.gr64<sub_32bit>, %7:x.eflags = x.ADD32rm [(#2)] %3:state, %4:x.gr64<sub_32bit>, %1:x.gr64
@@ -745,7 +739,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @invoke {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %4:x.gr64 = g.arbitrary [x.gr64]
@@ -780,7 +773,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @pad_phi {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %4:x.gr64 = g.arbitrary [x.gr64]
@@ -819,7 +811,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @preserved {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %6:x.gr64 = g.arbitrary [x.gr64]
@@ -851,7 +842,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @pad_move {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %4:x.gr64 = g.arbitrary [x.gr64]
@@ -892,7 +882,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @varargs {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rsi, %2:x.rdx, %3:x.rcx, %4:x.r8, %5:x.r9, %6:x.rax, %7:x.xmm0, %8:x.xmm1, %9:x.xmm2, %10:x.xmm3, %11:x.xmm4, %12:x.xmm5, %13:x.xmm6, %14:x.xmm7, %15:x.rsp):
 ; IMPORT-NEXT: %16:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %17:state, %18:x.eflags = x.VASTART_SAVE_XMM_REGS [stack] %0:state, %6:x.gr64<sub_8bit>, %7:x.xmm0, %8:x.xmm1, %9:x.xmm2, %10:x.xmm3, %11:x.xmm4, %12:x.xmm5, %13:x.xmm6, %14:x.xmm7, %16:state
@@ -957,7 +946,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @undef_argument {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rsp):
 ; IMPORT-NEXT: %2:state = g.arbitrary_state
 ; IMPORT-NEXT: %3:state, %4:x.gr64 = x.MOV64rm [@five@GOTPCREL] %2:state
@@ -981,7 +969,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @widths {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.ymm0, %2:x.xmm1, %3:x.xmm2, %4:x.rsp):
 ; IMPORT-NEXT: %5:x.vr256<sub_xmm> = x.VADDPSrr %1:x.vr256<sub_xmm>, %2:x.vr128
 ; IMPORT-NEXT: %6:x.vr256 = x.VADDPSYrr %5:x.vr256, %3:x.vr128<in x.vr256>
@@ -991,7 +978,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @width_phi {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.ymm0, %2:x.xmm1, %3:x.rdi, %4:x.rsp):
 ; IMPORT-NEXT: %5:x.eflags = x.TEST8ri [1] %3:x.gr64<sub_8bit>
 ; IMPORT-NEXT: %6:state = g.frame_setup %0:state
@@ -1011,7 +997,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @width_loop {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.ymm0, %2:x.rdi, %3:x.rsp):
 ; IMPORT-NEXT: %4:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %5:x.gr64<sub_32bit>, %6:x.eflags = x.MOV32r0
@@ -1031,7 +1016,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @width_undef {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^bb.0(%0:state, %1:x.xmm0, %2:x.ymm1, %3:x.rdi, %4:x.rsp):
 ; IMPORT-NEXT: %5:x.vr256 = g.arbitrary [x.vr256]
 ; IMPORT-NEXT: %6:x.vr256 = x.VPERM2F128rri [10] %2:x.vr256, %5:x.vr256
@@ -1044,7 +1028,6 @@ entry:
 ; REPORT: lindwurm: @width_refused: VADDSHZrr: operand of class fr16x at another width
 
 ; IMPORT-LABEL: func @flags_refused {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2,+fma" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.xmm0, %6:x.r8, %7:x.rsp):
 ; IMPORT-NEXT: %8:state, %9:x.eflags = x.VPTESTrm [(#2)] %0:state, %5:x.vr128, %6:x.gr64
 ; IMPORT-NEXT: %10:x.gr64<sub_32bit>, %11:x.eflags = x.MOV32r0
@@ -1084,7 +1067,6 @@ entry:
 ; REPORT: lindwurm: @flags_refused: cannot schedule block ^then: cannot restore %8 %9 = VPTESTrm for %14 = SETCC32r after %10 %11 = MOV32r0: clobber requires an unsupported rematerialization
 
 ; IMPORT-LABEL: func @high_byte {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+movbe" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.r8, %4:x.rsp):
 ; IMPORT-NEXT: %5:state = x.MOV8mr [(#2)] %0:state, %2:x.gr64<sub_8bit>, %3:x.gr64
 ; IMPORT-NEXT: %6:x.gr64 = x.MOV64rr %2:x.gr64
@@ -1099,7 +1081,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @high_and_low {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^bb.0(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:x.gr64<sub_32bit>, %4:x.eflags = x.MOV32r0
 ; IMPORT-NEXT: %5:x.gr64<sub_32bit>, %6:x.eflags = x.SHR32ri [16] %1:x.gr64<sub_32bit>
@@ -1113,7 +1094,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @pool_offset {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2,+avx2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.ymm0, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = g.arbitrary_state
 ; IMPORT-NEXT: %4:x.vr128 = x.VEXTRACTI128rri [1] %1:x.vr256
@@ -1125,7 +1105,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @byval {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.gr64<sub_32bit> = x.MOV32ri [18]
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
@@ -1145,7 +1124,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @lea {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %6:x.gr64, %7:x.eflags = x.ADD64ri32 [5] %1:x.gr64
@@ -1160,8 +1138,7 @@ entry:
 ; IMPORT-NEXT: ^exit(%18:state, %19:x.rax, %20:x.rsp):
 ; IMPORT-NEXT: }
 
-; IMPORT-LABEL: func @dynamic dynamic_stack {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="all"
+; IMPORT-LABEL: func @dynamic frame_pointer {
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.eflags = x.TEST8ri [1] %2:x.gr64<sub_8bit>
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
@@ -1228,7 +1205,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @insert_byte {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:state, %5:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
 ; IMPORT-NEXT: %6:state, %7:x.gr64<sub_8bit> = x.MOV8rm [(#1)] %0:state, %2:x.gr64
@@ -1243,7 +1219,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @two_logs {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rsp):
 ; IMPORT-NEXT: %4:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %5:state, %6:x.xmm0 = x.CALL64pcrel32 [@log@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %1:x.xmm0, %4:state
@@ -1261,7 +1236,6 @@ entry:
 ; REPORT: lindwurm: @strict: strict floating-point semantics
 
 ; IMPORT-LABEL: func @table_in_loop {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:x.gr64, %5:x.eflags = x.DEC64r %1:x.gr64
 ; IMPORT-NEXT: %6:x.gr64 = x.LEA64r [jt(0)@RIPREL]
@@ -1316,7 +1290,6 @@ entry:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @exp {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.xmm0, %2:x.rsp):
 ; IMPORT-NEXT: x.RET [0]
 ; IMPORT-NEXT: > ^exit %0, %1, %2

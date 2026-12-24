@@ -3,10 +3,6 @@
 // a tied operand. The high-byte read narrows it to x.gr64_abcd; after the
 // call the load is repeated in RSI, which the tied result wants, so the
 // repeated load is of x.gr64.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @tied scheduled {
   ^entry(%0:state, %1:x.rsp):
     %2:state = g.frame_setup %0:state

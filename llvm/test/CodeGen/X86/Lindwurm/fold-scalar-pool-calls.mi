@@ -1,28 +1,6 @@
 // RUN: lindwurm-opt --check --run-pass=place %s
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare double @touch(double)
-declare float @touch_float(float)
-@shared_quotient = internal global double 0.000000e+00
-declare double @pool_calls(i32) #0
-declare float @pool_calls_float(i32) #0
-declare double @pool_no_calls(i32) #0
-declare double @pool_shared(i32) #0
-declare double @pool_left_sub(i32) #0
-declare double @pool_local(double) #0
-declare double @pool_sse(i32) #1
-attributes #0 = { "target-features"="+avx" }
-attributes #1 = { "target-features"="-avx" }
-}
-g = import generic
-x = import x86
 func @pool_calls {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_calls.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-    @const.pool_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
@@ -69,11 +47,6 @@ func @pool_calls {
 }
 // ```output
 // func @pool_calls {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_calls.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-//     @const.pool_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
 //     %10:x.vr128 = x.V_SET0
@@ -119,10 +92,7 @@ func @pool_calls {
 // }
 // ```
 func @pool_calls_float {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_calls_float.f32.41000000 = private unnamed_addr constant float 8.000000e+00, align 4
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
@@ -170,10 +140,6 @@ func @pool_calls_float {
 }
 // ```output
 // func @pool_calls_float {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_calls_float.f32.41000000 = private unnamed_addr constant float 8.000000e+00, align 4
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
 //     %10:x.vr128 = x.V_SET0
@@ -219,10 +185,7 @@ func @pool_calls_float {
 // }
 // ```
 func @pool_no_calls {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_no_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state, %10:x.vr128 = x.VMOVSDrm [@const.pool_no_calls.f64.4020000000000000@RIPREL] %11:state
     %11:state = g.arbitrary_state
@@ -255,10 +218,6 @@ func @pool_no_calls {
 }
 // ```output
 // func @pool_no_calls {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_no_calls.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
 //     %10:x.vr128 = x.V_SET0
@@ -290,10 +249,7 @@ func @pool_no_calls {
 // }
 // ```
 func @pool_shared {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_shared.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
@@ -325,10 +281,6 @@ func @pool_shared {
 }
 // ```output
 // func @pool_shared {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_shared.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
 //     %10:x.vr128 = x.V_SET0
@@ -359,10 +311,7 @@ func @pool_shared {
 // }
 // ```
 func @pool_left_sub {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_left_sub.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:state, %11:x.vr128 = x.VMOVSDrm [@const.pool_left_sub.f64.4020000000000000@RIPREL] %12:state
@@ -398,10 +347,6 @@ func @pool_left_sub {
 }
 // ```output
 // func @pool_left_sub {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_left_sub.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [0]
 //     %10:x.vr128 = x.V_SET0
@@ -436,10 +381,7 @@ func @pool_left_sub {
 // }
 // ```
 func @pool_local {
-  attributes "target-features"="+avx"
-  constant_pool {
-    @const.pool_local.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="+avx"
   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state, %10:x.vr128 = x.VDIVSDrm [@const.pool_local.f64.4020000000000000@RIPREL] %11:state, %1:x.vr128
     %11:state = g.arbitrary_state
@@ -449,10 +391,6 @@ func @pool_local {
 }
 // ```output
 // func @pool_local {
-//   attributes "target-features"="+avx"
-//   constant_pool {
-//     @const.pool_local.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:state = g.arbitrary_state
 //     %10:state, %11:x.vr128 = x.VDIVSDrm [@const.pool_local.f64.4020000000000000@RIPREL] %9:state, %1:x.vr128
@@ -462,11 +400,7 @@ func @pool_local {
 // }
 // ```
 func @pool_sse {
-  attributes "target-features"="-avx"
-  constant_pool {
-    @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-    @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="-avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:x.gr64<sub_32bit> = x.MOV32ri [0]
@@ -512,11 +446,6 @@ func @pool_sse {
 }
 // ```output
 // func @pool_sse {
-//   attributes "target-features"="-avx"
-//   constant_pool {
-//     @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-//     @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.gr64<sub_32bit> = x.MOV32ri [1]
 //     %10:x.vr128 = x.V_SET0

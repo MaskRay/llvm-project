@@ -2,12 +2,8 @@
 // The sum reads the YMM register around an XMM value. It still does where the
 // reload of its other operand is folded into it: the reload of the XMM value
 // stays one of an XMM register.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @f scheduled {
-  attributes "target-features"="+avx2"
+  subtarget features="+avx2"
   ^entry(%0:state, %1:x.xmm0, %2:x.ymm1, %3:x.rsp):
     %4:state = g.frame_setup %0:state
     %5:state = x.CALL64pcrel32 [@g@PLT, 0x5e7ffff0fffffffffffffffffffffffffffffe7fffffffffffffe001fffffef9ffffffffffffffc3] %0:state, %4:state
@@ -18,7 +14,6 @@ func @f scheduled {
 }
 // ```output
 // func @f scheduled registers_assigned {
-//   attributes "target-features"="+avx2"
 //   ^entry(%0:state, %1:x.xmm0, %2:x.ymm1, %3:x.rsp):
 //     %4:state = g.frame_setup %0:state
 //     %5:state = x.VMOVUPSYmr [stack] %4:state, %2:x.vr256
@@ -30,8 +25,8 @@ func @f scheduled {
 //     > ^exit %7, %11, %3
 //   ^exit(%12:state, %13:x.ymm0, %14:x.rsp):
 //   frame {
-//     stack: size=32, align=16, does_not_escape=true, model=direct
-//     stack.0: size=16, align=16, does_not_escape=true, model=direct
+//     stack: size=32, align=16
+//     stack.0: size=16, align=16
 //   }
 // }
 // ```

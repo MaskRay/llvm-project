@@ -13,19 +13,6 @@
 // for the call. came_apart: the calls of then_join with a 5 of its own
 // each, which are one constant like any other: one definition in the entry
 // again.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare i32 @work(ptr, i32)
-declare void @note(i32)
-declare i32 @early_exit(ptr, i8)
-declare void @restore(ptr, ptr, i8)
-declare void @then_join(i1)
-declare i32 @two_exits(ptr, i8, i8)
-declare void @came_apart(i1)
-}
-g = import generic
-x = import x86
 func @early_exit {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state

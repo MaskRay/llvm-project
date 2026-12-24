@@ -2,12 +2,8 @@
 // The result of the shift in ^b6 is the third argument of ^b0, which is in
 // RCX, but the count is there already: the shift must not move the count to
 // the register it has in ^b0 and take RCX itself.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @shift_count scheduled {
-  attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  subtarget features="+64bit-mode,-32bit-mode,-16bit-mode,+sse2"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp):
     %6:state = g.frame_setup %0:state
     %7:x.gr64<sub_32bit> = x.MOV32ri [1]
@@ -49,7 +45,6 @@ func @shift_count scheduled {
 }
 // ```output
 // func @shift_count scheduled registers_assigned {
-//   attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx<sub_32bit>, %4:x.rcx<sub_32bit>, %5:x.rsp<sub_32bit>):
 //     %6:state = g.frame_setup %0:state
 //     %7:state = x.MOV32mr [stack] %6:state, %4:x.gr64<sub_32bit>
@@ -117,11 +112,11 @@ func @shift_count scheduled {
 //     > ^b0 %47, %64, %69, %63, %65, %62, %25, %26, %67
 //   ^exit(%70:state, %71:x.rsp):
 //   frame {
-//     stack: size=4, align=4, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=4, align=4
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
+//     stack.2: size=8, align=8
+//     stack.3: size=8, align=8
 //   }
 // }
 // ```

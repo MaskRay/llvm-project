@@ -1,8 +1,4 @@
 // RUN: lindwurm-opt --check --run-pass=hoist-edge-moves %s
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 // Each join has two nops in front of its return, too many for tail duplication
 // to copy it into the edge blocks, which would leave them nothing to save.
 // ^constant would overwrite RCX, which ^copy reads. Once the copy is in front
@@ -308,7 +304,7 @@ func @fused_operand scheduled registers_assigned {
 // ```
 // The same without macro-fusion: the copy goes in front of the branch.
 func @unfused_operand scheduled registers_assigned {
-  attributes "target-features"="-macrofusion"
+  subtarget features="-macrofusion"
   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
     x.JCC_1 [$x.equal] %f:x.eflags
@@ -331,7 +327,6 @@ func @unfused_operand scheduled registers_assigned {
 }
 // ```output
 // func @unfused_operand scheduled registers_assigned {
-//   attributes "target-features"="-macrofusion"
 //   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
 //     %f:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
 //     %c:x.gr64[x.rdi] = x.MOV64rr %b:x.gr64
@@ -402,7 +397,7 @@ func @fused_result scheduled registers_assigned {
 // The result of the ANDN in RDX is unread, but a constant in front of it
 // would be overwritten: the constant goes in front of the branch.
 func @dead_result scheduled registers_assigned {
-  attributes "target-features"="+bmi"
+  subtarget features="+bmi"
   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
     %d:x.gr64<sub_32bit>[x.rdx], %f:x.eflags = x.ANDN32rr %a:x.gr64<sub_32bit>, %b:x.gr64<sub_32bit>
     x.JCC_1 [$x.equal] %f:x.eflags
@@ -425,7 +420,6 @@ func @dead_result scheduled registers_assigned {
 }
 // ```output
 // func @dead_result scheduled registers_assigned {
-//   attributes "target-features"="+bmi"
 //   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
 //     %d:x.gr64<sub_32bit>[x.rdx], %f:x.eflags = x.ANDN32rr %a:x.gr64<sub_32bit>, %b:x.gr64<sub_32bit>
 //     %c:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [1]
@@ -678,8 +672,7 @@ func @passed_on_other_edge scheduled registers_assigned {
 // }
 // ```
 // Zeroing writes the flags that the branch reads, which does not fuse with
-// the bit test; a load reads the state; and the last edge block keeps its
-// moves on purpose: all stay.
+// the bit test, and a load reads the state: all stay.
 func @unmovable scheduled registers_assigned {
   ^entry(%s:state, %a:x.rdi, %b:x.rsi):
     %f:x.eflags = x.BT64rr %a:x.gr64, %b:x.gr64
@@ -694,20 +687,11 @@ func @unmovable scheduled registers_assigned {
     %g:x.eflags = x.TEST64rr %b:x.gr64, %b:x.gr64
     x.JCC_1 [$x.equal] %g:x.eflags
     > ^load %ss
-    > ^third %ss
+    > ^last %ss
   ^load(%ls:state):
     %l:state, %v:x.gr64[x.rax] = x.MOV64rm [(#1)] %ls:state, %a:x.gr64
     x.JMP_1
     > ^join %l, %v
-  ^third(%ts:state):
-    %h:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
-    x.JCC_1 [$x.equal] %h:x.eflags
-    > ^kept %ts
-    > ^last %ts
-  ^kept(%ks:state) no_edge_hoist:
-    %k:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
-    x.JMP_1
-    > ^join %ks, %k
   ^last(%as:state):
     %n:x.gr64<sub_32bit>[x.rax], %nf:x.eflags = x.MOV32r0
     x.JMP_1
@@ -734,20 +718,11 @@ func @unmovable scheduled registers_assigned {
 //     %g:x.eflags = x.TEST64rr %b:x.gr64, %b:x.gr64
 //     x.JCC_1 [$x.equal] %g:x.eflags
 //     > ^load %ss
-//     > ^third %ss
+//     > ^last %ss
 //   ^load(%ls:state):
 //     %l:state, %v:x.gr64[x.rax] = x.MOV64rm [(#1)] %ls:state, %a:x.gr64
 //     x.JMP_1
 //     > ^join %l, %v
-//   ^third(%ts:state):
-//     %h:x.eflags = x.CMP64rr %a:x.gr64, %b:x.gr64
-//     x.JCC_1 [$x.equal] %h:x.eflags
-//     > ^kept %ts
-//     > ^last %ts
-//   ^kept(%ks:state) no_edge_hoist:
-//     %k:x.gr64[x.rax] = x.MOV64rr %a:x.gr64
-//     x.JMP_1
-//     > ^join %ks, %k
 //   ^last(%as:state):
 //     %n:x.gr64<sub_32bit>[x.rax], %nf:x.eflags = x.MOV32r0
 //     x.JMP_1

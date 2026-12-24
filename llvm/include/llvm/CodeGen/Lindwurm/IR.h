@@ -40,7 +40,6 @@ namespace llvm::lindwurm {
 
 class Block;
 class BlockEdge;
-struct LandingPadActions;
 class MIFunction;
 class Operand;
 class Operation;
@@ -114,7 +113,6 @@ struct Constraint {
     State,
     RegClass,
     FixedReg,
-    StackContents,
   };
   KindTy Kind = None;
   bool EarlyClobber = false;
@@ -127,8 +125,6 @@ struct Constraint {
   uint16_t OuterClass = NoClass;
   // The assigned, fixed or expected register, 0 for none.
   uint16_t Reg = 0;
-  // Of stack contents.
-  StackObject *Slot = nullptr;
 
   Constraint() = default;
   static Constraint state() {
@@ -148,12 +144,6 @@ struct Constraint {
     C.Kind = FixedReg;
     C.Reg = Reg;
     C.SubReg = SubReg;
-    return C;
-  }
-  static Constraint contents(StackObject *Slot) {
-    Constraint C;
-    C.Kind = StackContents;
-    C.Slot = Slot;
     return C;
   }
 
@@ -278,24 +268,9 @@ public:
 
 // What MIR records about a block as a whole.
 struct BlockProperties {
-  // Bytes the first instruction is aligned to.
-  unsigned Alignment = 1;
-  // The number of blocks, this one first, of a loop that emission keeps within
-  // as few cache lines as its bytes need; 0 for none.
-  unsigned LineRun = 0;
   bool LandingPad = false;
-  bool NoEdgeHoist = false;
-  // Entered with every register clobbered.
-  bool AbnormalEntry = false;
-  bool HasBlockAddress = false;
   bool HasProbabilities = false;
-  // The probabilities are the branch's own profile weights.
-  bool ProfiledProbabilities = false;
   bool HasJumpTable = false;
-  // What the landing pad catches, or null where nothing says.
-  const LandingPadActions *Actions = nullptr;
-  // The label of the blockaddress an indirect branch lands here for.
-  StringRef BlockAddress;
   // One numerator over 2^31 per outgoing edge.
   ArrayRef<uint32_t> Probabilities;
   // Outgoing edge indices, by table position.

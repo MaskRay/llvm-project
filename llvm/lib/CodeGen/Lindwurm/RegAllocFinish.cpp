@@ -19,17 +19,6 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-// Whether only the edge of an endless loop that is never taken leads to B.
-static bool neverReached(Block &B) {
-  if (B.Ins.size() != 1)
-    return false;
-  BlockEdge *Edge = B.Ins[0];
-  Block &Source = *Edge->Source;
-  return !Source.Operations.empty() &&
-         Source.Operations.back()->Name == &GenericOp::LoopInfinite &&
-         Source.Outs[1] == Edge;
-}
-
 namespace {
 // Drops the register obligations of spilled values that a loop does not
 // read. Allocation may have reserved their registers, but no instruction of
@@ -110,31 +99,12 @@ struct UnusedLoopValues {
     Value *Parameter = A.BoundaryParameters[B.Number].lookup(V);
     if (!Reg || !Parameter)
       return;
-    auto Forget = [&] {
-      Entry.Register.erase(V);
-      Entry.InMemory.insert(V);
-      Entry.Current.erase(V);
-    };
-    if (neverReached(B) && A.SpillInfos.contains(V)) {
-      // The trap reads this value only to keep its home live for unwinding:
-      // it names the slot, without code.
-      Operation *Terminator = B.getTerminator();
-      StackObject *Slot = A.SpillInfos.find(V)->second;
-      while (Parameter->hasUses()) {
-        Operand &Use = *Parameter->uses().begin();
-        assert(Use.getOperation() == Terminator);
-        DenseMap<unsigned, unsigned> Moved;
-        Terminator =
-            A.Target.foldReload(*Terminator, Use.Number, *Slot, {}, {}, Moved);
-        assert(Terminator);
-      }
-      Forget();
-      return;
-    }
     Value *Reloaded = A.emitRestore(topOf(B), V, Reg);
     A.standIn(Reloaded, V);
     Parameter->replaceAllUsesWith(*Reloaded);
-    Forget();
+    Entry.Register.erase(V);
+    Entry.InMemory.insert(V);
+    Entry.Current.erase(V);
     if (!Users)
       indexUsers();
     auto It = Users->find({V, Parameter});
@@ -521,7 +491,7 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
 }
 
 Allocator::Allocator(MIFunction &F, RegAllocTarget &Target)
-    : F(F), Target(Target), Regs(F.Module->Tgt.getRegisters()),
+    : F(F), Target(Target), Regs(F.Tgt.getRegisters()),
       UnallocatableUnits(Target.Unallocatable),
       UnallocatableModeled(Target.UnallocatableModeled) {}
 

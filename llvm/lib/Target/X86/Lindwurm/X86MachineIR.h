@@ -34,8 +34,7 @@ namespace lindwurm {
 
 // An MIFunction made of a MachineFunction, and what leads back.
 struct X86ImportedFunction {
-  std::unique_ptr<MIModule> Module;
-  MIFunction *F = nullptr;
+  std::unique_ptr<MIFunction> F;
   // The frame index of each slot the MachineFunction has.
   DenseMap<const StackObject *, int> FrameIndices;
   // The operand that names each symbol, without its offset.

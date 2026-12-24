@@ -2244,10 +2244,8 @@ std::string Importer::run() {
     return "unreachable block";
   if (!fillEdges() || !matchVectorWidths())
     return Refusal;
-  if (DynamicStack) {
+  if (DynamicStack)
     removeEqualStackArguments();
-    F.Properties |= FunctionProperty::DynamicStack;
-  }
   F.Blocks.push_back(Exit);
   sortIntoDefinitionOrder(F);
   return std::string();
@@ -2257,22 +2255,12 @@ std::string Importer::run() {
 std::string lindwurm::importX86MachineFunction(MachineFunction &MF,
                                                const X86Target &Tgt,
                                                X86ImportedFunction &Result) {
-  Result.Module = std::make_unique<MIModule>(Tgt);
-  MIModule &M = *Result.Module;
-  const Module &IRModule = *MF.getFunction().getParent();
-  M.Triple = IRModule.getTargetTriple().str();
-  M.DataLayout = IRModule.getDataLayoutStr();
-  M.Functions.push_back(std::make_unique<MIFunction>());
-  MIFunction &F = *M.Functions.back();
-  Result.F = &F;
-  F.Module = &M;
-  F.Name = MF.getName().str();
   const MCSubtargetInfo &STI = MF.getSubtarget();
-  F.Attributes =
-      ("\"target-cpu\"=\"" + STI.getCPU() + "\" \"tune-cpu\"=\"" +
-       STI.getTuneCPU() + "\" \"target-features\"=\"" + STI.getFeatureString() +
-       "\" \"frame-pointer\"=\"" +
-       (MF.getRegInfo().isReserved(X86::RBP) ? "all" : "none") + "\"")
-          .str();
+  Result.F = std::make_unique<MIFunction>(
+      Tgt, Tgt.getSubtargetInfo(STI.getCPU(), STI.getTuneCPU(),
+                                STI.getFeatureString()));
+  Result.F->Name = MF.getName().str();
+  if (MF.getRegInfo().isReserved(X86::RBP))
+    Result.F->Properties |= FunctionProperty::FramePointer;
   return Importer(MF, Tgt, Result).run();
 }

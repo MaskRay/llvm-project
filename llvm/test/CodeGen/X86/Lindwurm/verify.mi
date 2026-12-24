@@ -3,11 +3,6 @@
 // What the verifier reports of each function, which is the first thing wrong
 // with it.
 
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
-
 // CHECK: error: {{.*}}: @tied_registers as read: block ^entry: {{.*}}registers on tied operands do not match: rsi, rax
 func @tied_registers scheduled registers_assigned {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi):
@@ -149,21 +144,6 @@ func @state_join {
   ^exit(%3:state):
 }
 
-// CHECK: error: {{.*}}: @stack_contents as read: block ^entry: {{.*}}stack contents operand must refer to the same stack object
-func @stack_contents scheduled {
-  ^entry(%0:state, %1:x.rdi):
-    %2:state = g.frame_setup %0:state
-    %3:state, %4:contents(a) = x.MOV64mr [a] %0:state, %1:x.gr64, %2:state
-    %5:state, %6:x.gr64 = x.MOV64rm [b] %3:state, %2:state, %4:contents(b)
-    x.RET64
-    > ^exit %5, %6
-  ^exit(%7:state, %8:x.rax):
-  frame {
-    a: size=8, align=8, model=ssa
-    b: size=8, align=8, model=ssa
-  }
-}
-
 // CHECK: error: {{.*}}: @unassigned as read: block ^entry: {{.*}}no register assigned
 func @unassigned scheduled registers_assigned {
   ^entry(%0:state, %1:x.rdi):
@@ -213,7 +193,7 @@ func @before_invoke {
   ^done(%7:state):
     x.RET64
     > ^exit %7, %4, %2
-  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+  ^pad(%8:state, %9:x.rax) landing_pad:
     x.RET64
     > ^exit %8, %9, %2
   ^exit(%10:state, %11:x.rax, %12:x.rsp):
@@ -229,7 +209,7 @@ func @invoke_result_on_pad {
   ^done(%7:state):
     x.RET64
     > ^exit %7, %6, %2
-  ^pad(%8:state, %9:x.rax) landing_pad(cleanup):
+  ^pad(%8:state, %9:x.rax) landing_pad:
     %4:x.gr64 = x.LEA64r [1(#0)] %6:x.gr64
     x.RET64
     > ^exit %8, %4, %2
@@ -278,13 +258,11 @@ func @clobbered scheduled registers_assigned {
   ^exit(%5:state):
 }
 
-// CHECK: error: {{.*}}: @early_clobber as read: block ^entry: `{{.*}}DIV64r_GUARDED{{.*}}`: early-clobber result in $rdx shares a register with operand 2
+// CHECK: error: {{.*}}: @early_clobber as read: block ^entry: `{{.*}}VFMULCPHZ128rr{{.*}}`: early-clobber result in $xmm1 shares a register with operand 1
 func @early_clobber scheduled registers_assigned {
-  ^entry(%0:state, %1:x.rdi, %2:x.rsi):
-    %3:x.rax = x.MOV64rr %1:x.gr64
-    %4:x.gr64[x.rdx] = x.MOV64rr %2:x.gr64
-    %5:state, %6:x.rax, %7:x.rdx<early_clobber>, %8:x.eflags = x.DIV64r_GUARDED %0:state, %3:x.rax, %4:x.gr64
+  ^entry(%0:state, %1:x.xmm0, %2:x.xmm1):
+    %3:x.vr128x<early_clobber>[x.xmm1] = x.VFMULCPHZ128rr %1:x.vr128x, %2:x.vr128x
     x.RET64
-    > ^exit %5
-  ^exit(%9:state):
+    > ^exit %0, %3
+  ^exit(%4:state, %5:x.xmm1):
 }

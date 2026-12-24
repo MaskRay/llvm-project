@@ -3,10 +3,6 @@
 // it computes the next one: the exit test reads the next counter, so it
 // cannot sink into the back edge, but the counter increments in place after
 // the last read of the old one.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @_zext_loop {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.gr64<sub_32bit> = x.MOV32ri [0]

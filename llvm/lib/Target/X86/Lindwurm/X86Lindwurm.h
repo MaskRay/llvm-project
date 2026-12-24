@@ -34,19 +34,12 @@ public:
   const OperationName *lookupOperation(StringRef Name) const override;
   StringRef getConditionCodeName(unsigned CC) const override;
   bool lookupConditionCode(StringRef Name, unsigned &CC) const override;
-  std::string finishOperation(Operation &Op) const override;
+  const MCSubtargetInfo &getSubtargetInfo(StringRef CPU, StringRef TuneCPU,
+                                          StringRef Features) const override;
 
   const MCInstrInfo &getMCInstrInfo() const;
   // The operation of an LLVM opcode; null if MIR does not model it.
   const OperationName *getOperation(unsigned MCOpcode) const;
-  // The subtarget that a function's `attributes` entry selects, made once.
-  const MCSubtargetInfo &getSubtargetInfo(StringRef FunctionAttributes) const;
-
-  // Whether RBP keeps the caller's value or a frame record in F, and so stays
-  // out of allocation, by its "frame-pointer" attribute: always with a
-  // dynamic stack or a read of the frame address, and for the kinds that keep
-  // a record only in functions that call out, by whether F does.
-  bool reservesFramePointer(const MIFunction &F) const;
 };
 
 // Condition codes: the low four bits are the condition an instruction
@@ -247,11 +240,6 @@ Operation *foldX86Lea(const X86Target &Tgt, Operation &Op, unsigned Index,
                       const ConstantAddress &Address, Value &State,
                       ArrayRef<unsigned> Dying, bool FlagsLiveOn,
                       DenseMap<unsigned, unsigned> &Moved);
-// Have Op, a trap that keeps the caller's values of the callee-saved registers
-// alive, read Slot in place of its operand Index, which then reads nothing.
-Operation &foldX86Trap(Operation &Op, unsigned Index, StackObject &Slot,
-                       DenseMap<unsigned, unsigned> &Moved);
-
 // A comparison of two integer registers.
 bool isX86IntegerComparison(unsigned Opcode);
 // The spill slot that the memory operand of Op addresses, if it is nothing

@@ -258,12 +258,7 @@ bool lindwurm::carryLoopInvariants(
     const BlockFrequencies &Frequencies, RegAllocTarget &Target,
     function_ref<bool(const Value &)> IsRematerializable,
     MapVector<Value *, CarriedValue> &Carried) {
-  // A stand-in could flow along an abnormal edge into a block that is entered
-  // with every register clobbered.
-  for (const Block *B : F.Blocks)
-    if (isDispatchBlock(*B))
-      return false;
-  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   ArrayRef<PressureBank> Banks = Pressure.Banks;
   MemberCache Cache;
   DenseMap<const Value *, unsigned> Order;

@@ -1134,38 +1134,6 @@ Operation *lindwurm::foldX86Lea(const X86Target &Tgt, Operation &Op,
   return &New;
 }
 
-Operation &lindwurm::foldX86Trap(Operation &Op, unsigned Index,
-                                 StackObject &Slot,
-                                 DenseMap<unsigned, unsigned> &Moved) {
-  MIFunction &F = Op.getFunction();
-  Operation &New = F.createOperation(*Op.Name);
-  SmallVector<std::pair<unsigned, StackObject *>, 6> Kept(
-      Op.Props[0].Slots.begin(), Op.Props[0].Slots.end());
-  Kept.push_back({Index, &Slot});
-  New.Props[0].Slots = F.copyArray<std::pair<unsigned, StackObject *>>(Kept);
-  for (Operand *O : Op.Operands) {
-    Value *V = O->get();
-    if (O->Number == Index) {
-      // The operand reads nothing; the slot is read in its place.
-      Operation &Arbitrary = F.createOperation(GenericOp::Arbitrary);
-      Arbitrary.Props[0].RegClass = X86::GR64RegClassID;
-      V = &Arbitrary.addResult(Constraint::regClass(X86::GR64RegClassID));
-      insertBefore(Op, Arbitrary);
-    } else {
-      Moved[O->Number] = O->Number;
-    }
-    New.addOperand(O->C, V);
-  }
-  for (Value *R : Op.Results) {
-    R->Owner = &New;
-    R->Number = New.Results.size();
-    New.Results.push_back(F.Alloc, R);
-  }
-  insertBefore(Op, New);
-  Op.Results.clear();
-  removeOperation(Op);
-  return New;
-}
 
 bool lindwurm::isX86IntegerComparison(unsigned Opcode) {
   switch (Opcode) {

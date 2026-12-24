@@ -61,7 +61,7 @@ struct Placement {
   Placement(MIFunction &F, const RegUnits &Unspillable,
             function_ref<bool(const Operation &)> Reconsider,
             function_ref<bool(const Operation &)> LongLatency)
-      : F(F), Regs(F.Module->Tgt.getRegisters()), Unspillable(Unspillable),
+      : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable),
         Reconsider(Reconsider), LongLatency(LongLatency) {}
 
   bool isReachable(const Block *B) const { return DT.getNode(B); }
@@ -907,11 +907,9 @@ lindwurm::equalArguments(MIFunction &F,
   return {};
 }
 
-// Whether B takes the results of the function, or what the unwinder or a
-// second return passes.
+// Whether B takes the results of the function, or what the unwinder passes.
 static bool hasFixedArguments(const Block &B) {
-  return &B == &B.getFunction().getExit() || B.Props.LandingPad ||
-         B.Props.AbnormalEntry;
+  return &B == &B.getFunction().getExit() || B.Props.LandingPad;
 }
 
 // Whether two arguments of a block can be one: every edge passes both the same
@@ -1024,13 +1022,6 @@ void lindwurm::placeOperations(
   LoopTree LT(F);
   P.Frequencies =
       std::make_unique<BlockFrequencies>(LT, BranchProbabilities(LT));
-  // Nothing is emitted for the dispatch block of abnormal edges, so it is
-  // never the place for code, as rarely as it runs.
-  for (Block *B : F.Blocks)
-    if (isDispatchBlock(*B)) {
-      P.Frequencies->set(*B, std::numeric_limits<double>::infinity());
-      break;
-    }
   // Code in a block that only passes on a critical edge runs its jump too,
   // which costs nothing while the block stays empty. Not for the one way into
   // a loop from outside, which layout puts in front of the loop.

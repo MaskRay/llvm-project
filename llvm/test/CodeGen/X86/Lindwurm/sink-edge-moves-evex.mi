@@ -2,12 +2,8 @@
 // The loop makes the copies of its back edge, and the entry copies XMM0, a
 // value of the class without XMM16 to XMM31, to XMM17 for it: a VEX move with
 // the classes of its EVEX form.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @wider_copy scheduled registers_assigned {
-  attributes "target-cpu"="skylake-avx512" "tune-cpu"="skylake-avx512" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  subtarget cpu="skylake-avx512", tune="skylake-avx512", features="+64bit-mode,-32bit-mode,-16bit-mode,+sse2"
   ^entry(%0:state, %1:x.xmm0, %2:x.rdi<sub_32bit>, %3:x.rsp):
     %4:state = g.arbitrary_state
     %5:state, %6:x.vr128x[x.xmm2] = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state
@@ -37,7 +33,6 @@ func @wider_copy scheduled registers_assigned {
 }
 // ```output
 // func @wider_copy scheduled registers_assigned {
-//   attributes "target-cpu"="skylake-avx512" "tune-cpu"="skylake-avx512" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 //   ^entry(%0:state, %1:x.xmm0, %2:x.rdi<sub_32bit>, %3:x.rsp):
 //     %4:state = g.arbitrary_state
 //     %5:state, %6:x.vr128x[x.xmm2] = x.VMOVSDZrm_alt [@.LCPI0_0@RIPREL] %4:state

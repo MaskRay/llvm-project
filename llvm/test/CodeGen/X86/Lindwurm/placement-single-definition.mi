@@ -2,9 +2,6 @@
 // Default placement keeps one definition of 3*a while preserving conditional
 // stores and needed ? 3*a : a returns. duplicate_loop carries the definition
 // and both branch inputs across its loop and subsequent join.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-x = import x86
 // Two alternative demanded paths and two clean paths. A use before the join
 // prevents the computation from simply sinking into the join block.
 func @duplicate_join {

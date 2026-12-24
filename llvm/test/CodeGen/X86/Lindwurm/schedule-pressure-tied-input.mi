@@ -4,19 +4,8 @@
 // front of the FMA that overwrites it (%31), so x needs no copy. Without the
 // charge the FMA moved first. Misc/flops-7's loop with one copy of its body
 //.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare double @tied_input_read_later(i64, double, <2 x double>, <2 x double>) #0
-attributes #0 = { "target-cpu"="x86-64-v3" }
-}
-g = import generic
-x = import x86
 func @tied_input_read_later {
-  attributes "target-cpu"="x86-64-v3"
-  constant_pool {
-    @const.tied_input_read_later.f64.3ea5f9c4ff20f589 = private unnamed_addr constant double 0x3EA5F9C4FF20F589, align 8
-  }
+  subtarget cpu="x86-64-v3"
   ^entry(%0:state, %1:x.rdi, %2:x.xmm0, %3:x.xmm1, %4:x.xmm2, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
     %12:state = g.arbitrary_state
     %13:x.vr128 = x.V_SET0
@@ -53,10 +42,6 @@ func @tied_input_read_later {
 }
 // ```output
 // func @tied_input_read_later scheduled {
-//   attributes "target-cpu"="x86-64-v3"
-//   constant_pool {
-//     @const.tied_input_read_later.f64.3ea5f9c4ff20f589 = private unnamed_addr constant double 0x3EA5F9C4FF20F589, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.xmm0, %3:x.xmm1, %4:x.xmm2, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
 //     %12:state = g.arbitrary_state
 //     %13:x.vr128 = x.V_SET0

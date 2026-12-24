@@ -92,29 +92,15 @@ static Property *getStackAddress(Operation &Op) {
   return nullptr;
 }
 
-// Number the slots that allocation made. One in the list of a trap stays as it
-// is.
+// Number the slots that allocation made.
 void SpillSlots::find() {
-  SmallPtrSet<const StackObject *, 8> Listed;
   for (Block *B : F.Blocks)
-    for (Operation *Op : B->Operations) {
-      for (const Property &P :
-           ArrayRef<Property>(Op->Props, Op->Name->Fields.size()))
-        for (auto [Index, Slot] : P.Slots)
-          Listed.insert(Slot);
+    for (Operation *Op : B->Operations)
       if (const Property *P = getStackAddress(*Op))
         if (StackObject *Slot = P->Address.Address.Object;
             Slot && Slot->IsSpillSlot &&
             Numbers.try_emplace(Slot, Slots.size()).second)
           Slots.push_back(Slot);
-    }
-  if (Listed.empty())
-    return;
-  erase_if(Slots,
-           [&](const StackObject *Slot) { return Listed.contains(Slot); });
-  Numbers.clear();
-  for (auto [I, Slot] : enumerate(Slots))
-    Numbers[Slot] = I;
 }
 
 void SpillSlots::collect() {

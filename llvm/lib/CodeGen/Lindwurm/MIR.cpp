@@ -53,14 +53,9 @@ constexpr OperationName GenericOp::StateJoin =
 constexpr OperationName GenericOp::FrameSetup =
     genericOp("frame_setup", Trait::Unscheduled | Trait::Keep,
               ControlFlow::None, FrameSetupSpecs);
-constexpr OperationName GenericOp::LoopInfinite =
-    genericOp("loop_infinite", Trait::Terminator, ControlFlow::Always);
-constexpr OperationName GenericOp::AbnormalDispatch =
-    genericOp("abnormal_dispatch", Trait::Terminator, ControlFlow::Dispatch);
-
 static const StringLiteral RelocationNames[] = {
-    "ABSOLUTE", "RIPREL",   "GOTPCREL", "STACK_ADDRESS", "PLT",  "TPOFF",
-    "DTPOFF",   "GOTTPOFF", "TLSGD",    "TLSLD",         "TLVP", "TLSDESC"};
+    "ABSOLUTE", "RIPREL", "GOTPCREL", "STACK_ADDRESS",
+    "PLT",      "TPOFF",  "GOTTPOFF"};
 
 StringRef lindwurm::relocationName(Relocation R) {
   return RelocationNames[unsigned(R)];
@@ -216,11 +211,6 @@ RegUnits lindwurm::getClobberMask(const Operation &Op) {
   return Units;
 }
 
-bool lindwurm::isDispatchBlock(const Block &B) {
-  return !B.Operations.empty() &&
-         B.Operations.back()->Name == &GenericOp::AbnormalDispatch;
-}
-
 namespace {
 // Walks what an operation reads, states first; a terminator also reads what
 // its block hands to the edges.
@@ -367,15 +357,6 @@ Block &lindwurm::splitEdge(MIFunction &F, BlockEdge &Edge) {
                             Source.Operations.begin());
     New.Operations.insert(F.Alloc, 0, Def);
     Def->Parent = &New;
-  }
-  // The indirect branch lands in the new block now.
-  if (Dest.Props.HasBlockAddress && !Source.Operations.empty() &&
-      Source.getTerminator()->Name->Shape == ControlFlow::Indirect &&
-      !Source.Props.HasJumpTable) {
-    New.Props.HasBlockAddress = true;
-    New.Props.BlockAddress = Dest.Props.BlockAddress;
-    Dest.Props.HasBlockAddress = false;
-    Dest.Props.BlockAddress = StringRef();
   }
   return New;
 }

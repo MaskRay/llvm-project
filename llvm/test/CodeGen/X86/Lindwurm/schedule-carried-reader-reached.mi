@@ -6,16 +6,8 @@
 // are registers. So the walk leaves it and takes the rounds by register
 // need, computing each message word just before its round: the first
 // `RORX32ri [31]` after 16 `RORX32ri [27]`.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare void @sha1_like(ptr, ptr, i64) #0
-attributes #0 = { nounwind "target-cpu"="x86-64-v3" }
-}
-g = import generic
-x = import x86
 func @sha1_like {
-  attributes nounwind "target-cpu"="x86-64-v3"
+  subtarget cpu="x86-64-v3"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:state, %12:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64
     %13:state, %14:x.gr64<sub_32bit> = x.MOV32rm [4(#1)] %0:state, %1:x.gr64
@@ -341,7 +333,6 @@ func @sha1_like {
 }
 // ```output
 // func @sha1_like scheduled {
-//   attributes nounwind "target-cpu"="x86-64-v3"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:state = g.arbitrary_state
 //     %12:state, %13:x.gr64<sub_32bit> = x.MOV32rm [(#1)] %0:state, %1:x.gr64

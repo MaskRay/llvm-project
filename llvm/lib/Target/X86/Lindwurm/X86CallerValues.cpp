@@ -33,7 +33,7 @@ void lindwurm::addX86CallerValues(MIFunction &F, const X86Target &Tgt,
   if (Exit.Ins.empty())
     return;
   RegUnits Taken = Regs.getUnits(X86::RSP);
-  if (Tgt.reservesFramePointer(F))
+  if (F.hasProperty(FunctionProperty::FramePointer))
     Taken |= Regs.getUnits(X86::RBP);
   for (const Block *B : {&Entry, &Exit})
     for (const Value *V : B->Arguments)

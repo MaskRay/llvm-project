@@ -3,9 +3,6 @@
 // into one definition above both uses. loop puts the global address outside
 // the loop but below the bypass branch. guarded keeps trapping division
 // ordered against state in its original conditional block.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-x = import x86
 // %x is computed in the entry block but wanted on one side only.
 func @sink {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):

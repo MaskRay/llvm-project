@@ -4,21 +4,14 @@
 // last in x.gr64_abcd, for which it is copied into RAX. The earlier operand
 // still reads R8, so the word dies there once both are in place; a register
 // that held it to the block's end would fail the allocator's check.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare void @copied_last(ptr, ptr)
-}
-g = import generic
-x = import x86
 func @copied_last scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state, %11:x.gr64<sub_32bit> = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
-    %12:state = x.INLINEASM ["", (), 0xb4000000000000000000000000000000000000000000000000000000000002d08008000260000cf] %10:state
-    %13:state = x.INLINEASM ["", ("o1:64"), 0x800800002000000] %12:state, %11:x.r8
-    %14:state = x.INLINEASM ["", ("o1:32", "o2:32"), 0x800800002000000] %13:state, %11:x.gr64<sub_32bit>, %11:x.gr64_abcd<sub_32bit>
+    %12:state = x.CALL64pcrel32 [@first@PLT, 0xb4000000000000000000000000000000000000000000000000000000000002d08008000260000cf] %10:state
+    %13:state = x.CALL64pcrel32 [@second@PLT, 0x800800002000000] %12:state, %11:x.r8
+    %14:x.eflags = x.TEST32rr %11:x.gr64<sub_32bit>, %11:x.gr64_abcd<sub_32bit>
     x.RET64
-    > ^exit %14, %3, %4, %5, %6, %7, %8, %9
+    > ^exit %13, %3, %4, %5, %6, %7, %8, %9
   ^exit(%16:state, %17:x.rsp, %18:x.rbx, %19:x.rbp, %20:x.r12, %21:x.r13, %22:x.r14, %23:x.r15):
 }
 // ```output
@@ -28,18 +21,16 @@ func @copied_last scheduled {
 //     %11:state, %12:x.gr64_abcd<sub_32bit>[x.rax] = x.MOVZX32rm16 [(#1)] %0:state, %1:x.gr64
 //     %13:state = x.MOV32mr [stack] %10:state, %12:x.gr64<sub_32bit>
 //     %14:state = x.MOV64mr [stack.0] %10:state, %4:x.gr64
-//     %15:state = x.INLINEASM ["", (), 0xb4000000000000000000000000000000000000000000000000000000000002d08008000260000cf] %11:state
+//     %15:state = x.CALL64pcrel32 [@first@PLT, 0xb4000000000000000000000000000000000000000000000000000000000002d08008000260000cf] %11:state
 //     %16:state, %17:x.gr64<sub_32bit>[x.r8] = x.MOV32rm [stack] %10:state
-//     %18:state = x.INLINEASM ["", ("o1"), 0x800800002000000] %15:state, %17:x.r8
-//     %19:x.gr64_abcd<sub_32bit>[x.rax] = x.MOV32rr %17:x.gr64<sub_32bit>
-//     %20:state = x.INLINEASM ["", ("o1", "o2"), 0x800800002000000] %18:state, %17:x.gr64<sub_32bit>, %19:x.gr64_abcd<sub_32bit>
-//     %21:state, %22:x.gr64[x.rbx] = x.MOV64rm [stack.0] %10:state
+//     %18:state = x.CALL64pcrel32 [@second@PLT, 0x800800002000000] %15:state, %17:x.r8
+//     %19:state, %20:x.gr64[x.rbx] = x.MOV64rm [stack.0] %10:state
 //     x.RET64
-//     > ^exit %20, %3, %22, %5, %6, %7, %8, %9
-//   ^exit(%23:state, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
+//     > ^exit %18, %3, %20, %5, %6, %7, %8, %9
+//   ^exit(%21:state, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
 //   frame {
-//     stack: size=4, align=4, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=4, align=4
+//     stack.0: size=8, align=8
 //   }
 // }
 // ```

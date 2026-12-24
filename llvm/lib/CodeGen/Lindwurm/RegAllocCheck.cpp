@@ -852,15 +852,8 @@ struct Checker {
   void checkOperation(Operation &Op, ArrayRef<Value *> Expected,
                       FlowState &State) {
     std::string Where = (Op.Parent->Name + ": " + describe(Op)).str();
-    // Dependencies on stack contents may follow the operands of the
-    // instruction.
     unsigned NumOperands = Op.Operands.size();
-    if (NumOperands < Expected.size() ||
-        any_of(
-            drop_begin(Op.Operands, Expected.size()),
-            [](Operand *O) {
-              return O->get()->Type.Kind != Constraint::StackContents;
-            })) {
+    if (NumOperands != Expected.size()) {
       Errors.push_back(Where + " has " + utostr(NumOperands) + " operands, " +
                        utostr(Expected.size()) + " before allocation");
       return;

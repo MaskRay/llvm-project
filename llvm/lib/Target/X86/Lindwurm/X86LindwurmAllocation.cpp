@@ -76,7 +76,7 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
     return Refuse(Why);
   MIFunction &F = *Imported.F;
   if (Options.lindwurm_print)
-    printModule(errs(), *Imported.Module);
+    printFunction(errs(), F);
 
   // MF is as it was until the export, so whatever is wrong with the result
   // leaves the function to the allocator of LLVM. Which stage made it so is of

@@ -1,45 +1,6 @@
 // RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Small functions chosen for how many branches of the allocator the
 // registers, moves and slots of each depend on.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare i64 @g(i64)
-declare i64 @pushes(i64, i64)
-declare i32 @commuted_step(i32, i32)
-declare double @touch(double)
-declare double @pool_sse(i32) #1
-declare { i64, i64 } @pair()
-declare { i64, i64 } @pair_return()
-declare i16 @foundation_only(i16) "target-cpu"="knl"
-@bbuf = global [5 x ptr] zeroinitializer, align 16
-declare void @bjump() #0
-declare noundef i32 @builtin(i32 noundef) #4
-declare i64 @join_with_call(i1, i64, i64)
-declare ptr @index32_constant(ptr)
-@seeds = private constant [16 x i64] [i64 0, i64 1, i64 -1, i64 2, i64 -2, i64 127, i64 -128, i64 32767, i64 -32768, i64 2147483647, i64 -2147483648, i64 9223372036854775807, i64 -9223372036854775808, i64 4611686018427387904, i64 12345, i64 -98765]
-declare internal void @check_pair(ptr, ptr, i64, i64, i64, i1)
-declare internal void @edges(ptr, ptr, i64, i1)
-declare <8 x float> @lower_half_read(<16 x float>, <8 x float>) #0
-declare i32 @weigh(i32, i32, i32, i32)
-declare i32 @class_beside_clobber(i32, i32)
-declare { ptr, i32 } @best(ptr, i32)
-declare { ptr, i32 } @better(ptr, ptr, i32)
-declare void @clobber()
-declare void @tie_reload(ptr, ptr) #0
-declare fastcc void @f(i64, ptr, i64, i8, ptr)
-declare i32 @joined(ptr, i32)
-declare void @report(i32)
-declare i32 @high_early(i64, i64)
-declare i128 @single_lane(i128)
-declare void @use(ptr)
-declare void @other()
-declare i32 @elsewhere(i64, i1)
-declare i64 @digit_loop(i64, i8, ptr)
-declare void @square_plus_offset(ptr, ptr, ptr, ptr, i64)
-}
-g = import generic
-x = import x86
 func @pushes scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
@@ -76,9 +37,9 @@ func @pushes scheduled {
 //     > ^exit %28, %30, %3, %32, %5, %6, %7, %8, %9
 //   ^exit(%33:state, %34:x.rax, %35:x.rsp, %36:x.rbx, %37:x.rbp, %38:x.r12, %39:x.r13, %40:x.r14, %41:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
 //   }
 // }
 // ```
@@ -122,11 +83,7 @@ func @commuted_step scheduled {
 // }
 // ```
 func @pool_sse scheduled {
-  attributes "target-features"="-avx"
-  constant_pool {
-    @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-    @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-  }
+  subtarget features="-avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.frame_setup %0:state
     %10:state = g.arbitrary_state
@@ -171,11 +128,6 @@ func @pool_sse scheduled {
 }
 // ```output
 // func @pool_sse scheduled registers_assigned {
-//   attributes "target-features"="-avx"
-//   constant_pool {
-//     @const.pool_sse.f64.3ff0000000000000 = private unnamed_addr constant double 1.000000e+00, align 8
-//     @const.pool_sse.f64.4020000000000000 = private unnamed_addr constant double 8.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi<sub_32bit>, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:state = g.frame_setup %0:state
 //     %10:state = g.arbitrary_state
@@ -235,12 +187,12 @@ func @pool_sse scheduled {
 //     > ^inner %54, %64, %58
 //   ^exit(%65:state, %66:x.xmm0, %67:x.rsp, %68:x.rbx, %69:x.rbp, %70:x.r12, %71:x.r13, %72:x.r14, %73:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
-//     stack.4: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
+//     stack.2: size=8, align=8
+//     stack.3: size=8, align=8
+//     stack.4: size=8, align=8
 //   }
 // }
 // ```
@@ -264,134 +216,25 @@ func @pair_return scheduled {
 // }
 // ```
 func @foundation_only scheduled {
-  attributes "target-cpu"="knl"
+  subtarget cpu="knl"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:x.vk16 = x.KMOVWkr %1:x.gr64<sub_32bit>
-    %10:state, %11:x.vk16wm = x.INLINEASM ["kandw $1, $2, $0", ("r1", "o1", "o2"), 0x0] %0:state, %9:x.k1, %9:x.k2
+    %11:x.vk16 = x.KANDWkk %9:x.k1, %9:x.k2
     %12:x.gr64<sub_32bit> = x.KMOVWrk %11:x.vk16
     x.RET64
-    > ^exit %10, %12, %2, %3, %4, %5, %6, %7, %8
+    > ^exit %0, %12, %2, %3, %4, %5, %6, %7, %8
   ^exit(%13:state, %14:x.rax, %15:x.rsp, %16:x.rbx, %17:x.rbp, %18:x.r12, %19:x.r13, %20:x.r14, %21:x.r15):
 }
 // ```output
 // func @foundation_only scheduled registers_assigned {
-//   attributes "target-cpu"="knl"
 //   ^entry(%0:state, %1:x.rdi<sub_32bit>, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.vk16[x.k1] = x.KMOVWkr %1:x.gr64<sub_32bit>
 //     %10:x.vk16[x.k2] = x.KMOVWkk %9:x.vk16
-//     %11:state, %12:x.vk16wm[x.k1] = x.INLINEASM ["kandw $1, $2, $0", ("r1", "o1", "o2"), 0x0] %0:state, %9:x.k1, %10:x.k2
-//     %13:x.gr64<sub_32bit>[x.rax] = x.KMOVWrk %12:x.vk16
+//     %11:x.vk16[x.k1] = x.KANDWkk %9:x.k1, %10:x.k2
+//     %12:x.gr64<sub_32bit>[x.rax] = x.KMOVWrk %11:x.vk16
 //     x.RET64
-//     > ^exit %11, %13, %2, %3, %4, %5, %6, %7, %8
-//   ^exit(%14:state, %15:x.rax, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
-// }
-// ```
-func @builtin scheduled frame_address_taken {
-  attributes nounwind
-  block_addresses ["bb.receiver"]
-  ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
-    %9:state = g.frame_setup %0:state
-    %10:state = g.arbitrary_state
-    %11:state, %12:x.gr64 = x.MOV64rm [@bbuf@GOTPCREL] %10:state
-    %13:x.gr64 = x.MOV64rr %4:x.gr64
-    %14:state = x.MOV64mr [(#2)] %0:state, %13:x.gr64, %12:x.gr64
-    %15:x.gr64, %16:state = x.MOV64rr %2:x.gr64, %14:state
-    %17:state = x.MOV64mr [16(#2)] %16:state, %15:x.gr64, %12:x.gr64
-    %18:x.gr64 = x.LEA64r [@"blockaddress(@builtin, %bb.receiver)"@RIPREL]
-    %19:state = x.MOV64mr [8(#2)] %17:state, %18:x.gr64, %12:x.gr64
-    %20:x.gr64<sub_32bit> = x.MOV32ri [0]
-    x.JMP_1
-    > ^bb.arrival %19, %20
-  ^bb3(%21:state):
-    %22:x.gr64<sub_32bit> = x.LEA64_32r [1(#0,#1,4)] %1:x.gr64, %1:x.gr64
-    x.RET64
-    > ^exit %21, %22, %2, %3, %4, %5, %6, %7, %8
-  ^bb4.resume(%23:state):
-    %24:state = x.UNREACHABLE %23:state
-  ^bb.arrival(%25:state, %26:x.gr64):
-    %27:x.eflags = x.TEST32rr %26:x.gr64<sub_32bit>, %26:x.gr64<sub_32bit>
-    x.JCC_1 [$x.equal, probabilities=(0x00000800, 0x7ffff800)] %27:x.eflags
-    > ^bb4 %25
-    > ^bb3 %25
-  ^bb4(%28:state):
-    %29:state = x.CALL64pcrel32_INVOKE [@bjump@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3, probabilities=(0x7fffffff, 0x00000001)] %28:state, %9:state
-    > ^bb4_bb4.resume
-    > ^dispatch %29
-  ^bb4_bb4.resume:
-    x.JMP_1
-    > ^bb4.resume %29
-  ^dispatch(%30:state) abnormal_entry:
-    g.abnormal_dispatch
-    > ^bb.receiver %30
-  ^bb.receiver(%31:state) abnormal_entry block_address="bb.receiver":
-    %32:x.gr64<sub_32bit> = x.MOV32ri [1]
-    x.JMP_1
-    > ^bb.arrival %31, %32
-  ^exit(%33:state, %34:x.rax, %35:x.rsp, %36:x.rbx, %37:x.rbp, %38:x.r12, %39:x.r13, %40:x.r14, %41:x.r15):
-}
-// ```output
-// func @builtin scheduled registers_assigned frame_address_taken {
-//   attributes nounwind
-//   block_addresses ["bb.receiver"]
-//   ^entry(%0:state, %1:x.rdi<sub_32bit>, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
-//     %9:state = g.frame_setup %0:state
-//     %10:state = g.arbitrary_state
-//     %11:state, %12:x.gr64[x.rax] = x.MOV64rm [@bbuf@GOTPCREL] %10:state
-//     %13:x.gr64[x.rcx] = x.MOV64rr %4:x.gr64
-//     %14:state = x.MOV64mr [(#2)] %0:state, %13:x.gr64, %12:x.gr64
-//     %15:x.gr64[x.rcx], %16:state = x.MOV64rr %2:x.gr64, %14:state
-//     %17:state = x.MOV64mr [16(#2)] %16:state, %15:x.gr64, %12:x.gr64
-//     %18:x.gr64[x.rcx] = x.LEA64r [@"blockaddress(@builtin, %bb.receiver)"@RIPREL]
-//     %19:state = x.MOV64mr [8(#2)] %17:state, %18:x.gr64, %12:x.gr64
-//     %20:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
-//     %21:state = x.MOV64mr [stack] %9:state, %8:x.gr64
-//     %22:state = x.MOV64mr [stack.0] %9:state, %7:x.gr64
-//     %23:state = x.MOV64mr [stack.1] %9:state, %6:x.gr64
-//     %24:state = x.MOV64mr [stack.2] %9:state, %5:x.gr64
-//     %25:state = x.MOV64mr [stack.3] %9:state, %3:x.gr64
-//     x.JMP_1
-//     > ^bb.arrival %19, %20, %1
-//   ^bb3(%26:state):
-//     %27:state, %28:x.gr64[x.rbx] = x.MOV64rm [stack.3] %9:state
-//     %29:state, %30:x.gr64[x.r12] = x.MOV64rm [stack.2] %9:state
-//     %31:state, %32:x.gr64[x.r13] = x.MOV64rm [stack.1] %9:state
-//     %33:state, %34:x.gr64[x.r14] = x.MOV64rm [stack.0] %9:state
-//     %35:state, %36:x.gr64[x.r15] = x.MOV64rm [stack] %9:state
-//     %37:x.gr64<sub_32bit>[x.rax] = x.LEA64_32r [1(#0,#1,4)] %42:x.gr64, %42:x.gr64
-//     x.RET64
-//     > ^exit %26, %37, %2, %28, %4, %30, %32, %34, %36
-//   ^bb4.resume(%38:state):
-//     %39:state = x.UNREACHABLE %38:state
-//   ^bb.arrival(%40:state, %41:x.gr64<sub_32bit>[x.rax], %42:x.gr64<sub_32bit>[x.rdi]):
-//     %43:x.eflags = x.TEST32rr %41:x.gr64<sub_32bit>, %41:x.gr64<sub_32bit>
-//     x.JCC_1 [$x.equal, probabilities=(0x00000800, 0x7ffff800)] %43:x.eflags
-//     > ^bb4 %40
-//     > ^bb3 %40
-//   ^bb4(%44:state):
-//     %45:state = x.MOV32mr [stack.4] %9:state, %42:x.gr64<sub_32bit>
-//     %46:state = x.CALL64pcrel32_INVOKE [@bjump@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3, probabilities=(0x7fffffff, 0x00000001)] %44:state, %9:state
-//     > ^bb4_bb4.resume
-//     > ^dispatch %46
-//   ^bb4_bb4.resume:
-//     x.JMP_1
-//     > ^bb4.resume %46
-//   ^dispatch(%47:state) abnormal_entry:
-//     g.abnormal_dispatch
-//     > ^bb.receiver %47
-//   ^bb.receiver(%48:state) abnormal_entry block_address="bb.receiver":
-//     %49:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [1]
-//     %50:state, %51:x.gr64<sub_32bit>[x.rdi] = x.MOV32rm [stack.4] %9:state
-//     x.JMP_1
-//     > ^bb.arrival %48, %49, %51
-//   ^exit(%52:state, %53:x.rax, %54:x.rsp, %55:x.rbx, %56:x.rbp, %57:x.r12, %58:x.r13, %59:x.r14, %60:x.r15):
-//   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
-//     stack.4: size=4, align=4, does_not_escape=true, model=direct
-//   }
+//     > ^exit %0, %12, %2, %3, %4, %5, %6, %7, %8
+//   ^exit(%13:state, %14:x.rax, %15:x.rsp, %16:x.rbx, %17:x.rbp, %18:x.r12, %19:x.r13, %20:x.r14, %21:x.r15):
 // }
 // ```
 func @join_with_call scheduled {
@@ -443,13 +286,13 @@ func @join_with_call scheduled {
 //     > ^done %24, %26
 //   ^exit(%27:state, %28:x.rax, %29:x.rsp, %30:x.rbx, %31:x.rbp, %32:x.r12, %33:x.r13, %34:x.r14, %35:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
 //   }
 // }
 // ```
 func @index32_constant scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
-    %9:x.gr64 = x.MOV64ri [18446744069414584320]
+    %9:x.gr64 = x.MOV64ri [-4294967296]
     %10:x.gr64, %11:x.eflags = x.AND64rr %1:x.gr64, %9:x.gr64
     %12:x.gr64<sub_32bit> = x.LEA64_32r [-1(#0)] %1:x.gr64
     %13:x.gr64 = x.LEA64r [(#0,#1)] %10:x.gr64, %12:x.gr64
@@ -460,7 +303,7 @@ func @index32_constant scheduled {
 // ```output
 // func @index32_constant scheduled registers_assigned {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
-//     %9:x.gr64[x.rax] = x.MOV64ri [18446744069414584320]
+//     %9:x.gr64[x.rax] = x.MOV64ri [-4294967296]
 //     %10:x.gr64[x.rax], %11:x.eflags = x.AND64rr %9:x.gr64, %1:x.gr64
 //     %12:x.gr64<sub_32bit>[x.rdi] = x.LEA64_32r [-1(#0)] %1:x.gr64
 //     %13:x.gr64[x.rax] = x.LEA64r [(#0,#1)] %10:x.gr64, %12:x.gr64
@@ -571,19 +414,19 @@ func @edges scheduled {
 //     > ^inner %67, %72, %58, %59
 //   ^exit(%74:state, %75:x.rsp, %76:x.rbx, %77:x.rbp, %78:x.r12, %79:x.r13, %80:x.r14, %81:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
-//     stack.4: size=8, align=8, does_not_escape=true, model=direct
-//     stack.5: size=8, align=8, does_not_escape=true, model=direct
-//     stack.6: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
+//     stack.2: size=8, align=8
+//     stack.3: size=8, align=8
+//     stack.4: size=8, align=8
+//     stack.5: size=8, align=8
+//     stack.6: size=8, align=8
 //   }
 // }
 // ```
 func @lower_half_read scheduled {
-  attributes nounwind "target-features"="+avx512f,+avx512bw,+avx512dq,+avx512vl"
+  subtarget features="+avx512f,+avx512bw,+avx512dq,+avx512vl"
   ^entry(%0:state, %1:x.zmm0, %2:x.ymm1, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.vk16 = x.VFPCLASSPSZri [64] %1:x.vr512
     %11:x.vr256x = x.VGETEXPPSZ256rk %2:x.vr256x, %10:x.vk8wm, %2:x.vr256x
@@ -593,7 +436,6 @@ func @lower_half_read scheduled {
 }
 // ```output
 // func @lower_half_read scheduled registers_assigned {
-//   attributes nounwind "target-features"="+avx512f,+avx512bw,+avx512dq,+avx512vl"
 //   ^entry(%0:state, %1:x.zmm0, %2:x.ymm1, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:x.vk8wm[x.k1] = x.VFPCLASSPSZri [64] %1:x.vr512
 //     %11:x.vr256[x.ymm0] = x.VMOVAPSYrr %2:x.vr256
@@ -601,27 +443,6 @@ func @lower_half_read scheduled {
 //     x.RET64
 //     > ^exit %0, %12, %3, %4, %5, %6, %7, %8, %9
 //   ^exit(%13:state, %14:x.ymm0, %15:x.rsp, %16:x.rbx, %17:x.rbp, %18:x.r12, %19:x.r13, %20:x.r14, %21:x.r15):
-// }
-// ```
-func @class_beside_clobber scheduled {
-  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
-    %10:state, %11:x.gr64<sub_32bit> = x.INLINEASM ["leal 1($1), $0\n\tmovl $$11, %edx", ("r1", "o1"), 0x200000000024000000] %0:state, %1:x.gr64<sub_32bit>
-    %12:state, %13:x.rax = x.TAILJMPd64 [@weigh@PLT] %10:state, %2:x.rdi, %1:x.rsi, %11:x.rdx, %1:x.rcx
-    > ^exit %12, %13, %3, %4, %5, %6, %7, %8, %9
-  ^exit(%14:state, %15:x.rax, %16:x.rsp, %17:x.rbx, %18:x.rbp, %19:x.r12, %20:x.r13, %21:x.r14, %22:x.r15):
-}
-// ```output
-// func @class_beside_clobber scheduled registers_assigned {
-//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
-//     %10:state, %11:x.gr64<sub_32bit>[x.rax] = x.INLINEASM ["leal 1($1), $0\n\tmovl $$11, %edx", ("r1", "o1"), 0x200000000024000000] %0:state, %1:x.gr64<sub_32bit>
-//     %12:x.gr64<sub_32bit>[x.rdx] = x.MOV32rr %11:x.gr64<sub_32bit>
-//     %13:x.gr64[x.rcx] = x.MOV64rr %1:x.gr64
-//     %14:x.gr64[x.r8] = x.MOV64rr %1:x.gr64
-//     %15:x.gr64[x.rdi] = x.MOV64rr %2:x.gr64
-//     %16:x.gr64[x.rsi] = x.MOV64rr %14:x.gr64
-//     %17:state, %18:x.rax = x.TAILJMPd64 [@weigh@PLT] %10:state, %15:x.rdi, %16:x.rsi, %12:x.rdx, %13:x.rcx
-//     > ^exit %17, %18, %3, %4, %5, %6, %7, %8, %9
-//   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
 // }
 // ```
 func @better scheduled {
@@ -657,15 +478,15 @@ func @better scheduled {
 //     > ^exit %24, %31, %32, %4, %5, %6, %7, %8, %9, %10
 //   ^exit(%33:state, %34:x.rax, %35:x.rdx, %36:x.rsp, %37:x.rbx, %38:x.rbp, %39:x.r12, %40:x.r13, %41:x.r14, %42:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=4, align=4, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=4, align=4
+//     stack.2: size=8, align=8
 //   }
 // }
 // ```
 func @tie_reload scheduled {
-  attributes "target-features"="+avx2,+fma,+avx512f,+avx512vl,+avx512dq,+avx512bw"
+  subtarget features="+avx2,+fma,+avx512f,+avx512vl,+avx512dq,+avx512bw"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
     %11:state, %12:x.vr256 = x.VMOVUPSYrm [(#1)] %0:state, %2:x.gr64
@@ -711,7 +532,6 @@ func @tie_reload scheduled {
 }
 // ```output
 // func @tie_reload scheduled registers_assigned {
-//   attributes "target-features"="+avx2,+fma,+avx512f,+avx512vl,+avx512dq,+avx512bw"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.frame_setup %0:state
 //     %11:state, %12:x.vr256[x.ymm0] = x.VMOVUPSYrm [(#1)] %0:state, %2:x.gr64
@@ -762,9 +582,9 @@ func @tie_reload scheduled {
 //     > ^exit %75, %3, %4, %5, %6, %7, %8, %9
 //   ^exit(%76:state, %77:x.rsp, %78:x.rbx, %79:x.rbp, %80:x.r12, %81:x.r13, %82:x.r14, %83:x.r15):
 //   frame {
-//     stack: size=32, align=16, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=32, align=16
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
 //   }
 // }
 // ```
@@ -774,15 +594,9 @@ func @f scheduled {
     %14:x.gr64<sub_32bit> = x.MOV32ri [0]
     x.JMP_1
     > ^.prol.loopexit42 %0, %14
-  ^.loopexit.never(%15:state):
-    %16:state = x.UNREACHABLE_KEEP %15:state, %8:x.gr64, %12:x.gr64, %11:x.gr64, %10:x.gr64, %9:x.gr64, %7:x.gr64
   ^.loopexit(%17:state):
     %18:state = x.MOV8mr [()] %17:state, %22:x.gr64<sub_8bit>
     %19:state, %20:x.gr64<sub_32bit> = x.MOVZX32rm8 [(#1,#2)] %18:state, %5:x.gr64, %1:x.gr64
-    g.loop_infinite [probabilities=(0x7ff80000, 0x00080000)]
-    > ^.loopexit_.prol.loopexit42
-    > ^.loopexit.never %19
-  ^.loopexit_.prol.loopexit42:
     x.JMP_1
     > ^.prol.loopexit42 %19, %20
   ^.prol.loopexit42(%21:state, %22:x.gr64):
@@ -814,61 +628,48 @@ func @f scheduled {
 }
 // ```output
 // func @f scheduled registers_assigned {
-//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx<sub_32bit>, %5:x.r8, %6:x.rsp<sub_32bit>, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
-//     %13:state = g.frame_setup %0:state
-//     %14:state = x.MOV64mr [stack] %13:state, %7:x.gr64
-//     %15:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
-//     %16:x.gr64<sub_32bit>[x.r9] = x.MOV32ri [1]
-//     %17:x.gr64<sub_32bit>[x.r10] = x.MOV32ri [0]
+//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx<sub_32bit>, %5:x.r8, %6:x.rsp<sub_32bit>, %7:x.rbx<sub_32bit>, %8:x.rbp<sub_32bit>, %9:x.r12<sub_32bit>, %10:x.r13<sub_32bit>, %11:x.r14<sub_32bit>, %12:x.r15<sub_32bit>):
+//     %13:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     %14:x.gr64<sub_32bit>[x.r9] = x.MOV32ri [1]
+//     %15:x.gr64<sub_32bit>[x.r10] = x.MOV32ri [0]
 //     x.JMP_1
-//     > ^.prol.loopexit42 %0, %15, %3, %4, %2, %1, %5
-//   ^.loopexit.never(%18:state):
-//     %19:x.gr64 = g.arbitrary [x.gr64]
-//     %20:state = x.UNREACHABLE_KEEP [6: stack] %18:state, %8:x.gr64, %12:x.gr64, %11:x.gr64, %10:x.gr64, %9:x.gr64, %19:x.gr64
-//   ^.loopexit(%21:state):
-//     %22:state = x.MOV8mr [()] %21:state, %26:x.gr64<sub_8bit>
-//     %23:state, %24:x.gr64<sub_32bit>[x.rax] = x.MOVZX32rm8 [(#1,#2)] %22:state, %31:x.gr64, %30:x.gr64
-//     g.loop_infinite [probabilities=(0x7ff80000, 0x00080000)]
-//     > ^.loopexit_.prol.loopexit42
-//     > ^.loopexit.never %23
-//   ^.loopexit_.prol.loopexit42:
+//     > ^.prol.loopexit42 %0, %13, %3, %4, %2, %1, %5
+//   ^.loopexit(%16:state):
+//     %17:state = x.MOV8mr [()] %16:state, %21:x.gr64<sub_8bit>
+//     %18:state, %19:x.gr64<sub_32bit>[x.rax] = x.MOVZX32rm8 [(#1,#2)] %17:state, %26:x.gr64, %25:x.gr64
 //     x.JMP_1
-//     > ^.prol.loopexit42 %23, %24, %27, %28, %29, %30, %31
-//   ^.prol.loopexit42(%25:state, %26:x.gr64<sub_32bit>[x.rax], %27:x.gr64[x.rdx], %28:x.gr64<sub_32bit>[x.rcx], %29:x.gr64[x.rsi], %30:x.gr64[x.rdi], %31:x.gr64[x.r8]):
-//     %32:x.eflags = x.TEST8rr %17:x.gr64<sub_8bit>, %17:x.gr64<sub_8bit>
-//     x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %32:x.eflags
+//     > ^.prol.loopexit42 %18, %19, %22, %23, %24, %25, %26
+//   ^.prol.loopexit42(%20:state, %21:x.gr64<sub_32bit>[x.rax], %22:x.gr64[x.rdx], %23:x.gr64<sub_32bit>[x.rcx], %24:x.gr64[x.rsi], %25:x.gr64[x.rdi], %26:x.gr64[x.r8]):
+//     %27:x.eflags = x.TEST8rr %15:x.gr64<sub_8bit>, %15:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal, probabilities=(0x40000000, 0x40000000)] %27:x.eflags
 //     > ^.prol.loopexit42_.loopexit
-//     > ^.new43.preheader %25
+//     > ^.new43.preheader %20
 //   ^.prol.loopexit42_.loopexit:
 //     x.JMP_1
-//     > ^.loopexit %25
-//   ^.new43.preheader(%33:state):
-//     %34:x.gr64<sub_32bit>[x.r11] = x.MOV32ri [0]
+//     > ^.loopexit %20
+//   ^.new43.preheader(%28:state):
+//     %29:x.gr64<sub_32bit>[x.r11] = x.MOV32ri [0]
 //     x.JMP_1
-//     > ^.new43 %33, %34
-//   ^.new43.loopexit(%35:state):
+//     > ^.new43 %28, %29
+//   ^.new43.loopexit(%30:state):
 //     x.JMP_1
-//     > ^.loopexit %35
-//   ^.new43(%36:state, %37:x.gr64[x.r11]):
-//     %38:state, %39:x.gr64<sub_32bit>[x.rbx] = x.MOVZX32rm8 [()] %36:state
-//     %40:state = x.MOV8mr [(#2,#3)] %38:state, %39:x.gr64<sub_8bit>, %37:x.gr64, %27:x.gr64
-//     %41:state = x.MOV8mr [()] %40:state, %28:x.gr64<sub_8bit>
-//     %42:x.eflags = x.TEST8rr %16:x.gr64<sub_8bit>, %16:x.gr64<sub_8bit>
-//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %42:x.eflags
+//     > ^.loopexit %30
+//   ^.new43(%31:state, %32:x.gr64[x.r11]):
+//     %33:state, %34:x.gr64<sub_32bit>[x.rbx] = x.MOVZX32rm8 [()] %31:state
+//     %35:state = x.MOV8mr [(#2,#3)] %33:state, %34:x.gr64<sub_8bit>, %32:x.gr64, %22:x.gr64
+//     %36:state = x.MOV8mr [()] %35:state, %23:x.gr64<sub_8bit>
+//     %37:x.eflags = x.TEST8rr %14:x.gr64<sub_8bit>, %14:x.gr64<sub_8bit>
+//     x.JCC_1 [$x.not_equal, probabilities=(0x7c000000, 0x04000000)] %37:x.eflags
 //     > ^.new43_.new43
-//     > ^.new43.loopexit %41
+//     > ^.new43.loopexit %36
 //   ^.new43_.new43:
-//     %43:x.gr64[x.r11] = x.MOV64rr %29:x.gr64
+//     %38:x.gr64[x.r11] = x.MOV64rr %24:x.gr64
 //     x.JMP_1
-//     > ^.new43 %41, %43
-//   ^exit(%44:state, %45:x.rsp, %46:x.rbx, %47:x.rbp, %48:x.r12, %49:x.r13, %50:x.r14, %51:x.r15):
-//   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//   }
+//     > ^.new43 %36, %38
+//   ^exit(%39:state, %40:x.rsp, %41:x.rbx, %42:x.rbp, %43:x.r12, %44:x.r13, %45:x.r14, %46:x.r15):
 // }
 // ```
-func @joined scheduled cold {
-  profile entry=0 cold=2
+func @joined scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
     %11:x.eflags = x.TEST32rr %2:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
@@ -889,8 +690,7 @@ func @joined scheduled cold {
   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):
 }
 // ```output
-// func @joined scheduled registers_assigned cold {
-//   profile entry=0 cold=2
+// func @joined scheduled registers_assigned {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi<sub_32bit>, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.frame_setup %0:state
 //     %11:x.eflags = x.TEST32rr %2:x.gr64<sub_32bit>, %2:x.gr64<sub_32bit>
@@ -913,28 +713,8 @@ func @joined scheduled cold {
 //     > ^exit %21, %22, %3, %4, %5, %6, %7, %8, %9
 //   ^exit(%23:state, %24:x.rax, %25:x.rsp, %26:x.rbx, %27:x.rbp, %28:x.r12, %29:x.r13, %30:x.r14, %31:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
 //   }
-// }
-// ```
-data {
-declare ptr @memcpy(ptr, ptr, i64)
-}
-func @high_early scheduled {
-  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
-    %10:state, %11:x.rax<early_clobber> = x.INLINEASM ["shrq $$32, ${1:q}; addl ${2:k}, $0", ("r1:32", "o1:32", "o2"), ties=(1: 1), 0x800000000000] %0:state, %1:x.rax, %2:x.gr64
-    x.RET64
-    > ^exit %10, %11, %3, %4, %5, %6, %7, %8, %9
-  ^exit(%12:state, %13:x.rax, %14:x.rsp, %15:x.rbx, %16:x.rbp, %17:x.r12, %18:x.r13, %19:x.r14, %20:x.r15):
-}
-// ```output
-// func @high_early scheduled registers_assigned {
-//   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
-//     %10:x.gr64[x.rax] = x.MOV64rr %1:x.gr64
-//     %11:state, %12:x.rax<early_clobber> = x.INLINEASM ["shrq $$32, ${1:q}; addl ${2:k}, $0", ("r1:32", "o1:32", "o2"), ties=(1: 1), 0x800000000000] %0:state, %10:x.rax, %2:x.gr64
-//     x.RET64
-//     > ^exit %11, %12, %3, %4, %5, %6, %7, %8, %9
-//   ^exit(%13:state, %14:x.rax, %15:x.rsp, %16:x.rbx, %17:x.rbp, %18:x.r12, %19:x.r13, %20:x.r14, %21:x.r15):
 // }
 // ```
 func @single_lane scheduled {
@@ -957,7 +737,7 @@ func @single_lane scheduled {
 //   ^exit(%16:state, %17:x.rax, %18:x.rdx, %19:x.rsp, %20:x.rbx, %21:x.rbp, %22:x.r12, %23:x.r13, %24:x.r14, %25:x.r15):
 // }
 // ```
-func @elsewhere scheduled dynamic_stack {
+func @elsewhere scheduled frame_pointer {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
     %11:x.gr64, %12:state = x.MOV64rr %3:x.gr64, %0:state
@@ -988,7 +768,7 @@ func @elsewhere scheduled dynamic_stack {
   ^exit(%34:state, %35:x.rax, %36:x.rsp, %37:x.rbx, %38:x.rbp, %39:x.r12, %40:x.r13, %41:x.r14, %42:x.r15):
 }
 // ```output
-// func @elsewhere scheduled registers_assigned dynamic_stack {
+// func @elsewhere scheduled registers_assigned frame_pointer {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi<sub_32bit>, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.frame_setup %0:state
 //     %11:state = x.MOV64mr [stack] %10:state, %4:x.gr64
@@ -1025,8 +805,8 @@ func @elsewhere scheduled dynamic_stack {
 //     > ^exit %39, %40, %36, %42, %5, %6, %7, %8, %9
 //   ^exit(%43:state, %44:x.rax, %45:x.rsp, %46:x.rbx, %47:x.rbp, %48:x.r12, %49:x.r13, %50:x.r14, %51:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
 //   }
 // }
 // ```
@@ -1040,7 +820,8 @@ func @digit_loop scheduled {
     x.RET64
     > ^exit %12, %13, %4, %5, %6, %7, %8, %9, %10
   ^loop(%15:state, %16:x.gr64, %17:x.gr64):
-    %18:state, %19:x.rax, %20:x.rdx<early_clobber>, %21:x.eflags = x.DIV64r_FAST32 %15:state, %16:x.rax, %11:x.gr64
+    %34:x.gr64<sub_32bit> = x.MOV32ri [0]
+    %18:state, %19:x.rax, %20:x.rdx, %21:x.eflags = x.DIV64r %15:state, %16:x.rax, %34:x.rdx, %11:x.gr64
     %22:state = x.MOV8mr [(#2)] %18:state, %20:x.gr64<sub_8bit>, %17:x.gr64
     %23:x.gr64 = x.LEA64r [1(#0)] %17:x.gr64
     %24:x.eflags = x.TEST64rr %19:x.gr64, %19:x.gr64
@@ -1062,22 +843,23 @@ func @digit_loop scheduled {
 //     x.JMP_1
 //     > ^loop %0, %13, %14, %11
 //   ^exit.0(%15:state):
-//     %16:x.gr64[x.rax] = x.MOV64rr %28:x.gr64
+//     %16:x.gr64[x.rax] = x.MOV64rr %29:x.gr64
 //     %17:x.gr64[x.rax], %18:x.eflags = x.SUB64rr %16:x.gr64, %12:x.gr64
 //     x.RET64
 //     > ^exit %15, %17, %4, %5, %6, %7, %8, %9, %10
 //   ^loop(%19:state, %20:x.gr64[x.rax], %21:x.gr64[x.rdi], %22:x.gr64<sub_32bit>[x.rsi]):
-//     %23:state, %24:x.rax, %25:x.rdx<early_clobber>, %26:x.eflags = x.DIV64r_FAST32 %19:state, %20:x.rax, %22:x.gr64
-//     %27:state = x.MOV8mr [(#2)] %23:state, %25:x.gr64<sub_8bit>, %21:x.gr64
-//     %28:x.gr64[x.rdi] = x.LEA64r [1(#0)] %21:x.gr64
-//     %29:x.eflags = x.TEST64rr %24:x.gr64, %24:x.gr64
-//     x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %29:x.eflags
-//     > ^exit.0 %27
+//     %23:x.gr64<sub_32bit>[x.rdx] = x.MOV32ri [0]
+//     %24:state, %25:x.rax, %26:x.rdx, %27:x.eflags = x.DIV64r %19:state, %20:x.rax, %23:x.rdx, %22:x.gr64
+//     %28:state = x.MOV8mr [(#2)] %24:state, %26:x.gr64<sub_8bit>, %21:x.gr64
+//     %29:x.gr64[x.rdi] = x.LEA64r [1(#0)] %21:x.gr64
+//     %30:x.eflags = x.TEST64rr %25:x.gr64, %25:x.gr64
+//     x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %30:x.eflags
+//     > ^exit.0 %28
 //     > ^loop_loop
 //   ^loop_loop:
 //     x.JMP_1
-//     > ^loop %27, %24, %28, %22
-//   ^exit(%30:state, %31:x.rax, %32:x.rsp, %33:x.rbx, %34:x.rbp, %35:x.r12, %36:x.r13, %37:x.r14, %38:x.r15):
+//     > ^loop %28, %25, %29, %22
+//   ^exit(%31:state, %32:x.rax, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
 // }
 // ```
 func @square_plus_offset scheduled {

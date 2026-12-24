@@ -27,6 +27,10 @@
 #include <string>
 #include <vector>
 
+namespace llvm {
+class MCSubtargetInfo;
+}
+
 namespace llvm::lindwurm {
 
 namespace Trait {
@@ -48,7 +52,6 @@ enum : unsigned {
   SideEffects = 1 << 9,
   MayLoad = 1 << 10,
   MayStore = 1 << 11,
-  LockPrefix = 1 << 12,
 };
 } // namespace Trait
 
@@ -67,14 +70,8 @@ enum class ControlFlow : uint8_t {
   Exit,
   // No edges: control does not continue.
   NoReturn,
-  // Two edges, the second never taken: the way out of an infinite loop.
-  Always,
-  // Edges no instruction takes, to where a second return arrives.
-  Dispatch,
   // A call that may throw: the return, then the landing pad.
   Invoke,
-  // Inline assembly that may jump to the edges behind the first.
-  AsmGoto,
 };
 
 // One operand or result an opcode declares.
@@ -92,14 +89,10 @@ struct OperandSpec {
     Address,
     BranchTarget,
     CallTarget,
-    // The operands of inline assembly, which its properties describe.
-    AsmOperands,
   };
   KindTy Kind = ReadState;
   bool IsFixedReg = false;
   bool EarlyClobber = false;
-  // The operation may leave this result out.
-  bool Omissible = false;
   // The operand or result index, -1 for a property-only operand.
   int16_t Index = -1;
   // A register class or, with IsFixedReg, a register.
@@ -125,20 +118,6 @@ enum class PropertyKind : uint8_t {
   Clobbers,
   // A register class, or `state`.
   RegClass,
-  String,
-  // What a conditional move keeps of the select it comes from; behind the
-  // other fields, written by name, and no part of the operation's identity.
-  SelectHints,
-  // The operands a trap keeps alive in frame slots instead, and the slots:
-  // `[1: stack, 3: stack.1]`, or nothing while there are none.
-  KeptSlots,
-  // What each `$N` of an inline assembly template stands for, a kind and the
-  // index of a result (`r`), an operand (`o`, memory `m`, an address `a`) or
-  // an edge (`l`), or a number, with a width and a detail where the kind has
-  // one, and the operands tied to results: `("r1", "m1:32"), ties=(2: 1)`.
-  AsmOperands,
-  // The word `intel` for a template in that dialect, else nothing.
-  IntelDialect,
 };
 
 struct PropertyField {
@@ -195,8 +174,6 @@ extern const OperationName Arbitrary;
 extern const OperationName StateJoin;
 // The entry state made the state that stack accesses read.
 extern const OperationName FrameSetup;
-extern const OperationName LoopInfinite;
-extern const OperationName AbnormalDispatch;
 } // namespace GenericOp
 
 enum class Relocation : uint8_t {
@@ -206,44 +183,25 @@ enum class Relocation : uint8_t {
   StackAddress,
   Plt,
   TpOff,
-  DtpOff,
   GotTpOff,
-  TlsGd,
-  TlsLd,
-  Tlvp,
-  TlsDesc,
 };
 StringRef relocationName(Relocation R);
 bool parseRelocation(StringRef Name, Relocation &R);
 
 enum class Segment : uint8_t { None, FS, GS, SS };
 
-enum class StackModel : uint8_t { Opaque, DirectAccesses, ContentsSSA };
-
 // A distinct storage object in the frame.
 struct StackObject {
   uint64_t Size = 0;
   uint64_t Alignment = 1;
   StringRef Name;
-  StackModel Model = StackModel::Opaque;
   bool HasIncomingOffset = false;
   bool HasOutgoingOffset = false;
-  bool HasOffset = false;
-  // The prologue pushes the first store into this slot.
-  bool PushedStore = false;
-  // The stack protector's copy of the guard.
-  bool Protector = false;
-  bool DoesNotEscape = false;
   // Made by register allocation for a value.
   bool IsSpillSlot = false;
-  bool LifetimeScoped = false;
-  // The callee-saved register the prologue pushes into this slot, 0 for none.
-  uint16_t Pushed = 0;
   // Fixed ABI locations, relative to the entry or the body's stack pointer.
   int64_t IncomingOffset = 0;
   int64_t OutgoingOffset = 0;
-  // From the body's stack pointer, assigned by frame layout.
-  int64_t Offset = 0;
 };
 
 struct ConstantAddress {
@@ -269,21 +227,9 @@ struct AddressMode {
   Segment Seg = Segment::None;
 };
 
-// The probabilities of a conditional move taking its second source and keeping
-// its first, whether they are profile weights, and whether the condition
-// follows no pattern a predictor learns.
-struct SelectHints {
-  bool HasProbabilities = false;
-  bool Profiled = false;
-  bool Unpredictable = false;
-  uint32_t Probabilities[2] = {0, 0};
-};
-
 // The value of one properties field.
 struct Property {
   int64_t Int = 0;
-  // Int is a number above INT64_MAX, and written so.
-  bool IntIsUnsigned = false;
   // An IntOrConstantAddress field holds an address.
   bool IsAddress = false;
   // Also holds the ConstantAddress of that kind of field.
@@ -292,42 +238,18 @@ struct Property {
   RegUnits Units;
   // NoClass for `state`.
   unsigned RegClass = NoClass;
-  StringRef String;
-  SelectHints Hints;
-  ArrayRef<std::pair<unsigned, StackObject *>> Slots;
-  ArrayRef<StringRef> AsmOperands;
-  // An operand and the result it shares a register with.
-  ArrayRef<std::pair<unsigned, unsigned>> AsmTies;
-  bool Flag = false;
-};
-
-struct LandingPadClause {
-  bool IsFilter;
-  // Type info symbols; an empty data pointer stands for null.
-  ArrayRef<StringRef> TypeInfos;
-};
-
-struct LandingPadActions {
-  bool Cleanup = false;
-  ArrayRef<LandingPadClause> Clauses;
 };
 
 namespace FunctionProperty {
 enum : unsigned {
   Scheduled = 1 << 0,
   RegistersAssigned = 1 << 1,
-  FrameLayouted = 1 << 2,
-  FrameLowered = 1 << 3,
-  BlocksLayouted = 1 << 4,
-  DynamicStack = 1 << 5,
-  FrameAddressTaken = 1 << 6,
-  Profiled = 1 << 7,
-  HotEntry = 1 << 8,
-  Cold = 1 << 9,
+  // The frame pointer keeps the caller's value or a frame record.
+  FramePointer = 1 << 2,
 };
 } // namespace FunctionProperty
 
-class MIModule;
+class Target;
 
 class MIFunction {
   struct ValueName {
@@ -344,7 +266,9 @@ class MIFunction {
 public:
   BumpPtrAllocator Alloc;
   StringSaver Strings{Alloc};
-  MIModule *Module = nullptr;
+  const Target &Tgt;
+  // What the function is compiled for.
+  const MCSubtargetInfo *STI;
   std::string Name;
   unsigned Properties = 0;
   // Entry first, exit last.
@@ -354,27 +278,10 @@ public:
   StringSet<> BlockNames;
   // The slots that have a name, in naming order.
   std::vector<StackObject *> StackObjects;
-  // Bytes the prologue subtracts from the stack pointer.
-  uint64_t FrameSize = 0;
 
-  // Entries in LLVM syntax, as written.
-  std::string Attributes;
-  std::string Personality;
-  std::string ConstantPool;
-  bool HasConstantPool = false;
-  bool HasSectionPrefix = false;
-  std::string SectionPrefix;
-  bool HasProfile = false;
-  uint64_t ProfileEntry = 0;
-  uint64_t ProfileCold = 0;
-  bool HasTypeInfos = false;
-  // An empty data pointer stands for null.
-  std::vector<StringRef> TypeInfos;
-  std::vector<StringRef> BlockAddresses;
-  // `debug` and what follows it on its line.
-  std::string Debug;
 
-  MIFunction() = default;
+  MIFunction(const Target &Tgt, const MCSubtargetInfo &STI)
+      : Tgt(Tgt), STI(&STI) {}
   MIFunction(const MIFunction &) = delete;
 
   bool hasProperty(unsigned P) const { return Properties & P; }
@@ -415,22 +322,6 @@ public:
   void registerStackObject(StackObject &Slot, StringRef Name);
 };
 
-class Target;
-
-class MIModule {
-public:
-  const Target &Tgt;
-  std::string Triple;
-  std::string DataLayout;
-  bool HasAddrsig = false;
-  std::vector<std::string> Addrsig;
-  // The text of the data blocks, in LLVM syntax.
-  std::string Data;
-  std::vector<std::unique_ptr<MIFunction>> Functions;
-
-  explicit MIModule(const Target &Tgt) : Tgt(Tgt) {}
-};
-
 // Whether reading V needs nothing of it: the ArbitraryState, or an Arbitrary
 // with at most one reader, in its own block, and no register, which is never
 // live and whose read takes any bits.
@@ -439,10 +330,6 @@ bool isArbitrary(const Value *V);
 // Whether V is the state that FrameSetup defines. Reading it only says that
 // the frame exists: it confines an operation to no block.
 bool isFrameReady(const Value *V);
-
-// Whether B is the block that the abnormal edges of calls that return twice
-// lead to. Nothing is emitted for it.
-bool isDispatchBlock(const Block &B);
 
 // The register units Op overwrites: its fixed results and what it clobbers.
 RegUnits getClobberedUnits(const Operation &Op, const RegisterTable &Regs);
@@ -467,8 +354,7 @@ void sortIncomingEdges(MIFunction &F);
 // then leaves the new block, with its operands and its place among the
 // incoming edges of its destination, and a new edge has its place among the
 // outgoing edges of the source. An uncommitted arbitrary value that only Edge
-// reads moves into the new block, and so does the label of a blockaddress that
-// the source jumps to. The caller adds the terminator.
+// reads moves into the new block. The caller adds the terminator.
 Block &splitEdge(MIFunction &F, BlockEdge &Edge);
 
 // What MIR needs to know of a target.
@@ -480,9 +366,10 @@ public:
   virtual const OperationName *lookupOperation(StringRef Name) const = 0;
   virtual StringRef getConditionCodeName(unsigned CC) const = 0;
   virtual bool lookupConditionCode(StringRef Name, unsigned &CC) const = 0;
-  // Complete an operation read from text with what the text does not spell
-  // out. Returns what is wrong with it, or an empty string.
-  virtual std::string finishOperation(Operation &Op) const = 0;
+  // Made once per combination; empty strings are the defaults.
+  virtual const MCSubtargetInfo &
+  getSubtargetInfo(StringRef CPU, StringRef TuneCPU,
+                   StringRef Features) const = 0;
 };
 
 } // namespace llvm::lindwurm

@@ -3,13 +3,6 @@
 // scheduler repeats the subtraction. The copy reads the same ARBITRARY
 // instance %u as the original: both must see the same bits, and %u, now read
 // twice, is committed.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare i32 @repeated(i32)
-}
-g = import generic
-x = import x86
 func @repeated {
   ^entry(%s:state, %p:x.rdi, %sp:x.rsp, %bx:x.rbx, %bp:x.rbp, %r12:x.r12, %r13:x.r13, %r14:x.r14, %r15:x.r15):
     %u:x.gr64 = g.arbitrary [x.gr64]

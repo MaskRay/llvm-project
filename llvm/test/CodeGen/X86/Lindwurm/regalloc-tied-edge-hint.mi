@@ -1,12 +1,9 @@
 // RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Teach the rotate the dying XOR/header operand register before assignment,
 // so its result feeds the tied use without two avoidable backedge copies.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-x = import x86
 // Teach the rotate the dying XOR/header operand register before assignment,
 func @tied_edge_hint scheduled {
-  attributes "target-features"="+bmi2"
+  subtarget features="+bmi2"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
     x.JMP_1
     > ^loop %0, %1, %2, %5
@@ -29,7 +26,6 @@ func @tied_edge_hint scheduled {
 }
 // ```output
 // func @tied_edge_hint scheduled registers_assigned {
-//   attributes "target-features"="+bmi2"
 //   ^entry(%0:state, %1:x.rdi<sub_32bit>, %2:x.rsi<sub_32bit>, %3:x.rdx<sub_32bit>, %4:x.rcx, %5:x.r8<sub_32bit>, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
 //     %13:x.gr64<sub_32bit>[x.rax] = x.MOV32rr %2:x.gr64<sub_32bit>
 //     x.JMP_1

@@ -9,23 +9,8 @@
 // * shared_inner: without AVX-512 DQ the logic of floating-point vectors has no EVEX form
 // * vpdpbusd_128_both: an instruction whose EVEX form takes another feature stays in xmm0 to xmm15
 // * t_gather3div4_sf: a block argument may be in xmm16 to xmm31
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare <2 x i32> @xmm_qwords_to_dwords(<2 x i64>) #0
-declare <32 x i16> @insert1_i16(<32 x i16>, i16) #0
-declare void @compressstore_b(ptr, ptr, i64) #0
-declare i32 @volatile_byte(ptr)
-declare void @to_half(ptr, ptr, i16, ptr) #0
-declare i64 @_zext_add32(i32, i32)
-declare void @shared_inner(ptr, ptr, ptr, ptr) "target-features"="+avx512f,+avx512vl"
-declare <4 x i32> @vpdpbusd_128_both(<4 x i32>, <16 x i8>, <16 x i8>) #3
-declare void @t_gather3div4_sf(ptr, ptr) #0
-}
-g = import generic
-x = import x86
 func @xmm_qwords_to_dwords scheduled {
-  attributes "target-cpu"="znver5"
+  subtarget cpu="znver5"
   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:x.vr128 = x.VPSHUFDri [136] %1:x.vr128
     x.RET64
@@ -34,7 +19,6 @@ func @xmm_qwords_to_dwords scheduled {
 }
 // ```output
 // func @xmm_qwords_to_dwords scheduled {
-//   attributes "target-cpu"="znver5"
 //   ^entry(%0:state, %1:x.xmm0, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:x.vr128x = x.VPSHUFDri [136] %1:x.vr128x
 //     x.RET64
@@ -43,7 +27,7 @@ func @xmm_qwords_to_dwords scheduled {
 // }
 // ```
 func @insert1_i16 scheduled {
-  attributes "target-cpu"="znver4"
+  subtarget cpu="znver4"
   ^entry(%0:state, %1:x.zmm0, %2:x.rdi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.vr128 = x.VPINSRWrri [1] %1:x.vr512_0_15<sub_xmm>, %2:x.gr64<sub_32bit>
     %11:x.vr512 = x.VINSERTI32X4Zrri [0] %1:x.vr512, %10:x.vr128x
@@ -53,7 +37,6 @@ func @insert1_i16 scheduled {
 }
 // ```output
 // func @insert1_i16 scheduled {
-//   attributes "target-cpu"="znver4"
 //   ^entry(%0:state, %1:x.zmm0, %2:x.rdi<sub_32bit>, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:x.vr128x = x.VPINSRWrri [1] %1:x.vr512<sub_xmm>, %2:x.gr64<sub_32bit>
 //     %11:x.vr512 = x.VINSERTI32X4Zrri [0] %1:x.vr512, %10:x.vr128x
@@ -63,7 +46,7 @@ func @insert1_i16 scheduled {
 // }
 // ```
 func @compressstore_b scheduled {
-  attributes nounwind "min-legal-vector-width"="512" "target-cpu"="haswell" "target-features"="+avx,+avx2,+avx512bw,+avx512dq,+avx512f,+avx512vbmi2,+avx512vl,+bmi,+bmi2,+evex512"
+  subtarget cpu="haswell", features="+avx,+avx2,+avx512bw,+avx512dq,+avx512f,+avx512vbmi2,+avx512vl,+bmi,+bmi2,+evex512"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:state, %12:x.vr512 = x.VMOVUPSZrm [(#1)] %0:state, %2:x.gr64
     %13:x.vk64 = x.KMOVQkr %3:x.gr64
@@ -74,7 +57,6 @@ func @compressstore_b scheduled {
 }
 // ```output
 // func @compressstore_b scheduled {
-//   attributes nounwind "min-legal-vector-width"="512" "target-cpu"="haswell" "target-features"="+avx,+avx2,+avx512bw,+avx512dq,+avx512f,+avx512vbmi2,+avx512vl,+bmi,+bmi2,+evex512"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:state, %12:x.vr512 = x.VMOVUPSZrm [(#1)] %0:state, %2:x.gr64
 //     %13:x.vk64wm = x.KMOVQkr %3:x.gr64
@@ -103,7 +85,7 @@ func @volatile_byte scheduled {
 // }
 // ```
 func @to_half scheduled {
-  attributes "target-features"="+avx512f"
+  subtarget features="+avx512f"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
     %12:state, %13:x.vr512 = x.VMOVUPSZrm [(#1)] %0:state, %1:x.gr64
     %14:state, %15:x.vr256 = x.VMOVUPSYrm [(#1)] %0:state, %2:x.gr64
@@ -117,7 +99,6 @@ func @to_half scheduled {
 }
 // ```output
 // func @to_half scheduled {
-//   attributes "target-features"="+avx512f"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx<sub_32bit>, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
 //     %12:state, %13:x.vr512 = x.VMOVUPSZrm [(#1)] %0:state, %1:x.gr64
 //     %14:state, %15:x.vr256 = x.VMOVUPSYrm [(#1)] %0:state, %2:x.gr64
@@ -147,7 +128,7 @@ func @_zext_add32 scheduled {
 // }
 // ```
 func @shared_inner scheduled {
-  attributes "target-features"="+avx512f,+avx512vl"
+  subtarget features="+avx512f,+avx512vl"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
     %12:state, %13:x.vr128 = x.VMOVUPSrm [(#1)] %0:state, %1:x.gr64
     %14:state, %15:x.vr128 = x.VANDPSrm [(#2)] %0:state, %13:x.vr128, %2:x.gr64
@@ -161,7 +142,6 @@ func @shared_inner scheduled {
 }
 // ```output
 // func @shared_inner scheduled {
-//   attributes "target-features"="+avx512f,+avx512vl"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
 //     %12:state, %13:x.vr128 = x.VMOVUPSrm [(#1)] %0:state, %1:x.gr64
 //     %14:state, %15:x.vr128 = x.VANDPSrm [(#2)] %0:state, %13:x.vr128, %2:x.gr64
@@ -175,7 +155,7 @@ func @shared_inner scheduled {
 // }
 // ```
 func @vpdpbusd_128_both scheduled {
-  attributes "target-features"="+avx512f,+avx512vl,+avx512vnni,+avxvnni"
+  subtarget features="+avx512f,+avx512vl,+avx512vnni,+avxvnni"
   ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.xmm2, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:x.vr128 = x.VPDPBUSDrr %1:x.vr128, %2:x.vr128, %3:x.vr128
     x.RET64
@@ -184,7 +164,6 @@ func @vpdpbusd_128_both scheduled {
 }
 // ```output
 // func @vpdpbusd_128_both scheduled {
-//   attributes "target-features"="+avx512f,+avx512vl,+avx512vnni,+avxvnni"
 //   ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.xmm2, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:x.vr128 = x.VPDPBUSDrr %1:x.vr128, %2:x.vr128, %3:x.vr128
 //     x.RET64
@@ -193,10 +172,7 @@ func @vpdpbusd_128_both scheduled {
 // }
 // ```
 func @t_gather3div4_sf scheduled {
-  attributes nounwind "target-features"="+avx512f,+avx512bw,+avx512dq,+avx512vl,+gfni,+avx,+avx2"
-  constant_pool {
-    @const.t_gather3div4_sf.v128.000000000000003f000000000000003f = private unnamed_addr constant <2 x i64> <i64 63, i64 63>, align 16
-  }
+  subtarget features="+avx512f,+avx512bw,+avx512dq,+avx512vl,+gfni,+avx,+avx2"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.arbitrary_state
     %11:state, %12:x.eflags = x.CMP32mi [128(#1), 0] %0:state, %1:x.gr64
@@ -247,10 +223,6 @@ func @t_gather3div4_sf scheduled {
 }
 // ```output
 // func @t_gather3div4_sf scheduled {
-//   attributes nounwind "target-features"="+avx512f,+avx512bw,+avx512dq,+avx512vl,+gfni,+avx,+avx2"
-//   constant_pool {
-//     @const.t_gather3div4_sf.v128.000000000000003f000000000000003f = private unnamed_addr constant <2 x i64> <i64 63, i64 63>, align 16
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.arbitrary_state
 //     %11:state, %12:x.eflags = x.CMP32mi [128(#1), 0] %0:state, %1:x.gr64

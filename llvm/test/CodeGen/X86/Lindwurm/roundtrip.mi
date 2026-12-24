@@ -2,31 +2,19 @@
 
 // Reading a file and writing it back gives its functions in a fixed form:
 // the operations of a function that is not scheduled behind what they read,
-// the values without a name numbered in that order, properties as they are
-// written by default, and of the data what the functions refer to.
-
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-@table = private constant [2 x ptr] [ptr @callee, ptr null]
-@unused = global i64 1
-declare void @callee(i64)
-declare void @other()
-declare i32 @__gxx_personality_v0(...)
-}
-g = import generic
-x = import x86
+// the values without a name numbered in that order, and properties as they
+// are written by default. The subtarget is not written.
 
 func @unscheduled {
-  attributes "target-cpu"="haswell"
+  subtarget cpu="haswell"
   ^entry(%s:state, %a:x.rdi, %7:x.rsi, %sp:x.rsp):
     %sum:x.gr64, %f:x.eflags = x.ADD64rr %big:x.gr64, %scaled:x.gr64
     %scaled:x.gr64 = x.LEA64r [-8(#0,#1,1)] %a:x.gr64, %7:x.gr64
-    %big:x.gr64 = x.MOV64ri [18446744073709551615]
+    %big:x.gr64 = x.MOV64ri [0x7fffffffffffffff]
     %sym:x.gr64 = x.MOV64ri [@table@GOTPCREL +8]
     %s1:state, %l:x.gr64 = x.MOV64rm [$x.segment.fs:@table@RIPREL(,#1,8)] %s:state, %sym:x.gr64
     %cmp:x.eflags = x.CMP64rr %l:x.gr64, %sum:x.gr64
-    %pick:x.gr64 = x.CMOV64rr [$x.below, probabilities=(0x60000000, 0x20000000), profiled=true, unpredictable=true] %cmp:x.eflags, %l:x.gr64, %sum:x.gr64
+    %pick:x.gr64 = x.CMOV64rr [$x.below] %cmp:x.eflags, %l:x.gr64, %sum:x.gr64
     x.JCC_1 [$x.float_not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
     > ^taken %s1, %pick
     > ^return %s1, %sum
@@ -39,11 +27,10 @@ func @unscheduled {
   ^exit(%3:state, %r:x.rax, %2:x.rsp):
 }
 
-func @frame scheduled registers_assigned {
-  block_addresses ["target"]
+func @frame scheduled registers_assigned frame_pointer {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp):
     %3:state = g.frame_setup %0:state
-    %4:state, %5:contents("slot-dash") = x.MOV64mr ["slot-dash"] %0:state, %1:x.gr64, %3:state
+    %4:state = x.MOV64mr ["slot-dash"] %0:state, %1:x.gr64, %3:state
     %6:x.vr128 = g.arbitrary [x.vr128]
     %7:x.vr128[x.xmm1] = x.VCVTSI642SDrr %6:x.vr128, %1:x.gr64
     %8:state, %9:x.gr64[x.rax] = x.MOV64rm [jt(0)@RIPREL(,#1,8)] %4:state, %1:x.gr64
@@ -51,59 +38,46 @@ func @frame scheduled registers_assigned {
     x.JMP64r %9:x.gr64
     > ^target %10
     > ^return %10
-  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target":
-    %16:x.gr64 = g.arbitrary [x.gr64]
-    %12:state = x.TRAP_KEEP [1: "slot-dash"] %11:state, %16:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %5:contents("slot-dash"), %3:state
+  ^target(%11:state):
+    %12:state = x.TRAP %11:state
   ^return(%17:state):
     x.RET64
     > ^exit %17, %9, %2
   ^exit(%13:state, %14:x.rax, %15:x.rsp):
   frame {
-    "slot-dash": size=8, align=8, does_not_escape=true, model=ssa, offset=0
-    size=8
+    "slot-dash": size=8, align=8
+    argument: size=8, align=16, incoming=16
   }
   jump_tables {
     0: ^entry, 1, 0
   }
 }
 
-func @asm scheduled {
-  personality ptr @__gxx_personality_v0
-  type_infos [@_ZTIi, null]
+func @invoke scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp):
-    %3:state, %4:x.gr64<sub_32bit>, %5:x.gr64<early_clobber> = x.INLINEASM ["mov $1, $0\nxchg $2, $3", ("r1:32", "o1:32", "r2:64", "o2"), ties=(2: 2), intel, 0x800000000000] %0:state, %1:x.gr64<sub_32bit>, %1:x.gr64
+    %3:x.vr128x = g.arbitrary [x.vr128x]
+    %4:x.vr128x<early_clobber> = x.VFMULCPHZ128rr %3:x.vr128x, %3:x.vr128x
     %14:x.gr64 = g.arbitrary [x.gr64]
-    %6:state = x.CALL64pcrel32_INVOKE [@other@PLT, 0x3] %3:state
+    %6:state = x.CALL64pcrel32_INVOKE [@other@PLT, 0x3] %0:state
     > ^return %6
     > ^pad %6, %14
-  ^pad(%7:state, %8:x.rdx) landing_pad(cleanup, catch @_ZTIi, filter [@_ZTIi, null]) abnormal_entry:
+  ^pad(%7:state, %8:x.rdx) landing_pad:
     %9:state = x.UNREACHABLE %7:state
   ^return(%13:state):
     x.RET64
-    > ^exit %13, %4, %2
+    > ^exit %13, %1, %2
   ^exit(%10:state, %11:x.rax, %12:x.rsp):
 }
 
-//      CHECK:target triple = "x86_64-unknown-linux-gnu"
-// CHECK-NEXT:target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-// CHECK-NEXT:data {
-// CHECK-NEXT:@table = private constant [2 x ptr] [ptr @callee, ptr null]
-// CHECK-NEXT:declare void @callee(i64)
-// CHECK-NEXT:declare void @other()
-// CHECK-NEXT:declare i32 @__gxx_personality_v0(...)
-// CHECK-NEXT:}
-// CHECK-NEXT:g = import generic
-// CHECK-NEXT:x = import x86
-// CHECK-NEXT:func @unscheduled {
-// CHECK-NEXT:  attributes "target-cpu"="haswell"
+//      CHECK:func @unscheduled {
 // CHECK-NEXT:  ^entry(%s:state, %a:x.rdi, %0:x.rsi, %sp:x.rsp):
 // CHECK-NEXT:    %sym:x.gr64 = x.MOV64ri [@table@GOTPCREL +8]
 // CHECK-NEXT:    %s1:state, %l:x.gr64 = x.MOV64rm [$x.segment.fs:@table@RIPREL(,#1,8)] %s:state, %sym:x.gr64
-// CHECK-NEXT:    %big:x.gr64 = x.MOV64ri [18446744073709551615]
+// CHECK-NEXT:    %big:x.gr64 = x.MOV64ri [9223372036854775807]
 // CHECK-NEXT:    %scaled:x.gr64 = x.LEA64r [-8(#0,#1)] %a:x.gr64, %0:x.gr64
 // CHECK-NEXT:    %sum:x.gr64, %f:x.eflags = x.ADD64rr %big:x.gr64, %scaled:x.gr64
 // CHECK-NEXT:    %cmp:x.eflags = x.CMP64rr %l:x.gr64, %sum:x.gr64
-// CHECK-NEXT:    %pick:x.gr64 = x.CMOV64rr [$x.below, probabilities=(0x60000000, 0x20000000), profiled=true, unpredictable=true] %cmp:x.eflags, %l:x.gr64, %sum:x.gr64
+// CHECK-NEXT:    %pick:x.gr64 = x.CMOV64rr [$x.below] %cmp:x.eflags, %l:x.gr64, %sum:x.gr64
 // CHECK-NEXT:    x.JCC_1 [$x.float_not_equal, probabilities=(0x7c000000, 0x04000000)] %f:x.eflags
 // CHECK-NEXT:    > ^taken %s1, %pick
 // CHECK-NEXT:    > ^return %s1, %sum
@@ -115,46 +89,43 @@ func @asm scheduled {
 // CHECK-NEXT:    > ^exit %s3, %2, %sp
 // CHECK-NEXT:  ^exit(%3:state, %r:x.rax, %4:x.rsp):
 // CHECK-NEXT:}
-// CHECK-NEXT:func @frame scheduled registers_assigned {
-// CHECK-NEXT:  block_addresses ["target"]
+// CHECK-NEXT:func @frame scheduled registers_assigned frame_pointer {
 // CHECK-NEXT:  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 // CHECK-NEXT:    %3:state = g.frame_setup %0:state
-// CHECK-NEXT:    %4:state, %5:contents("slot-dash") = x.MOV64mr ["slot-dash"] %0:state, %1:x.gr64, %3:state
-// CHECK-NEXT:    %6:x.vr128 = g.arbitrary [x.vr128]
-// CHECK-NEXT:    %7:x.vr128[x.xmm1] = x.VCVTSI642SDrr %6:x.vr128, %1:x.gr64
-// CHECK-NEXT:    %8:state, %9:x.gr64[x.rax] = x.MOV64rm [jt(0)@RIPREL(,#1,8)] %4:state, %1:x.gr64
-// CHECK-NEXT:    %10:state = x.CALL64pcrel32 [@callee@PLT, 0x0] %8:state, %1:x.rdi, %3:state
-// CHECK-NEXT:    x.JMP64r %9:x.gr64
-// CHECK-NEXT:    > ^target %10
-// CHECK-NEXT:    > ^return %10
-// CHECK-NEXT:  ^target(%11:state) align=16 line_run=1 no_edge_hoist block_address="target":
-// CHECK-NEXT:    %12:x.gr64 = g.arbitrary [x.gr64]
-// CHECK-NEXT:    %13:state = x.TRAP_KEEP [1: "slot-dash"] %11:state, %12:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %2:x.gr64, %5:contents("slot-dash"), %3:state
-// CHECK-NEXT:  ^return(%14:state):
+// CHECK-NEXT:    %4:state = x.MOV64mr ["slot-dash"] %0:state, %1:x.gr64, %3:state
+// CHECK-NEXT:    %5:x.vr128 = g.arbitrary [x.vr128]
+// CHECK-NEXT:    %6:x.vr128[x.xmm1] = x.VCVTSI642SDrr %5:x.vr128, %1:x.gr64
+// CHECK-NEXT:    %7:state, %8:x.gr64[x.rax] = x.MOV64rm [jt(0)@RIPREL(,#1,8)] %4:state, %1:x.gr64
+// CHECK-NEXT:    %9:state = x.CALL64pcrel32 [@callee@PLT, 0x0] %7:state, %1:x.rdi, %3:state
+// CHECK-NEXT:    x.JMP64r %8:x.gr64
+// CHECK-NEXT:    > ^target %9
+// CHECK-NEXT:    > ^return %9
+// CHECK-NEXT:  ^target(%10:state):
+// CHECK-NEXT:    %11:state = x.TRAP %10:state
+// CHECK-NEXT:  ^return(%12:state):
 // CHECK-NEXT:    x.RET64
-// CHECK-NEXT:    > ^exit %14, %9, %2
-// CHECK-NEXT:  ^exit(%15:state, %16:x.rax, %17:x.rsp):
+// CHECK-NEXT:    > ^exit %12, %8, %2
+// CHECK-NEXT:  ^exit(%13:state, %14:x.rax, %15:x.rsp):
 // CHECK-NEXT:  frame {
-// CHECK-NEXT:    "slot-dash": size=8, align=8, does_not_escape=true, model=ssa, offset=0
-// CHECK-NEXT:    size=8
+// CHECK-NEXT:    "slot-dash": size=8, align=8
+// CHECK-NEXT:    argument: size=8, align=16, incoming=16
 // CHECK-NEXT:  }
 // CHECK-NEXT:  jump_tables {
 // CHECK-NEXT:    0: ^entry, 1, 0
 // CHECK-NEXT:  }
 // CHECK-NEXT:}
-// CHECK-NEXT:func @asm scheduled {
-// CHECK-NEXT:  personality ptr @__gxx_personality_v0
-// CHECK-NEXT:  type_infos [@_ZTIi, null]
+// CHECK-NEXT:func @invoke scheduled {
 // CHECK-NEXT:  ^entry(%0:state, %1:x.rdi, %2:x.rsp):
-// CHECK-NEXT:    %3:state, %4:x.gr64<sub_32bit>, %5:x.gr64<early_clobber> = x.INLINEASM ["mov $1, $0\nxchg $2, $3", ("r1", "o1", "r2", "o2"), ties=(2: 2), intel, 0x800000000000] %0:state, %1:x.gr64<sub_32bit>, %1:x.gr64
-// CHECK-NEXT:    %6:x.gr64 = g.arbitrary [x.gr64]
-// CHECK-NEXT:    %7:state = x.CALL64pcrel32_INVOKE [@other@PLT, 0x3] %3:state
-// CHECK-NEXT:    > ^return %7
-// CHECK-NEXT:    > ^pad %7, %6
-// CHECK-NEXT:  ^pad(%8:state, %9:x.rdx) landing_pad(cleanup, catch @_ZTIi, filter [@_ZTIi, null]) abnormal_entry:
-// CHECK-NEXT:    %10:state = x.UNREACHABLE %8:state
-// CHECK-NEXT:  ^return(%11:state):
+// CHECK-NEXT:    %3:x.vr128x = g.arbitrary [x.vr128x]
+// CHECK-NEXT:    %4:x.vr128x<early_clobber> = x.VFMULCPHZ128rr %3:x.vr128x, %3:x.vr128x
+// CHECK-NEXT:    %5:x.gr64 = g.arbitrary [x.gr64]
+// CHECK-NEXT:    %6:state = x.CALL64pcrel32_INVOKE [@other@PLT, 0x3] %0:state
+// CHECK-NEXT:    > ^return %6
+// CHECK-NEXT:    > ^pad %6, %5
+// CHECK-NEXT:  ^pad(%7:state, %8:x.rdx) landing_pad:
+// CHECK-NEXT:    %9:state = x.UNREACHABLE %7:state
+// CHECK-NEXT:  ^return(%10:state):
 // CHECK-NEXT:    x.RET64
-// CHECK-NEXT:    > ^exit %11, %4, %2
-// CHECK-NEXT:  ^exit(%12:state, %13:x.rax, %14:x.rsp):
+// CHECK-NEXT:    > ^exit %10, %1, %2
+// CHECK-NEXT:  ^exit(%11:state, %12:x.rax, %13:x.rsp):
 // CHECK-NEXT:}

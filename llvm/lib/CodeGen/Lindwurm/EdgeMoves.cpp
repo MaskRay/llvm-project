@@ -65,7 +65,7 @@ static Block *getConditionalSource(const Block &B) {
 // spill slot, and writes registers only.
 static bool isMovable(const Block &B,
                       function_ref<bool(const Operation &)> IsReload) {
-  if (B.Operations.size() < 2 || B.Props.NoEdgeHoist ||
+  if (B.Operations.size() < 2 ||
       B.getTerminator()->Name->Shape != ControlFlow::Jump)
     return false;
   for (Operation *Op : ArrayRef<Operation *>(B.Operations).drop_back()) {
@@ -216,7 +216,7 @@ class EdgeMoveMotion {
 public:
   EdgeMoveMotion(MIFunction &F, ShouldScheduleAdjacent Policy,
                  const RegUnits &CalleeSaved, const RegisterCopies &Copying)
-      : F(F), Regs(F.Module->Tgt.getRegisters()), Policy(Policy),
+      : F(F), Regs(F.Tgt.getRegisters()), Policy(Policy),
         CalleeSaved(CalleeSaved), Copying(Copying), Loops(F),
         Frequencies(Loops, BranchProbabilities(Loops)) {}
   void run();

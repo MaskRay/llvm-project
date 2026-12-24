@@ -4,10 +4,6 @@
 // This works for either LLVM instruction order,
 // and for equality, unsigned and signed comparisons at both widths; the
 // address matcher keeps such a subtraction a SUB (shared_flags).
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @shared_flags {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.gr64 = x.LEA64r [(#0,#1)] %12:x.gr64, %2:x.gr64

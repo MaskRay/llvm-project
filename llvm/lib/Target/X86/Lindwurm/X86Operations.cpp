@@ -87,11 +87,6 @@ static const std::pair<unsigned, StringLiteral> ConditionCodeNames[] = {
 };
 
 namespace {
-// What an opcode is made from: an LLVM instruction as it is, as the terminator
-// an invoke is, or VZEROUPPER as the program's own, which clobbers what it
-// zeroes per instance.
-enum class Variant { Plain, Invoke, VZeroUpperIntrinsic };
-
 struct OperationBuilder {
   SmallVector<OperandSpec, 8> Specs;
   SmallVector<PropertyField, 4> Fields;
@@ -167,11 +162,12 @@ struct X86Target::Implementation {
     Op->Fields = ArrayRef(Fields, B.Fields.size());
     return Op;
   }
-  const OperationName *derive(unsigned Opcode, Variant V) const;
+  // As the terminator an invoke is if IsInvoke.
+  const OperationName *derive(unsigned Opcode, bool IsInvoke) const;
   const OperationName *getOperation(unsigned Opcode) const {
     if (!Derived[Opcode]) {
       Derived[Opcode] = true;
-      Operations[Opcode] = derive(Opcode, Variant::Plain);
+      Operations[Opcode] = derive(Opcode, /*IsInvoke=*/false);
     }
     return Operations[Opcode];
   }
@@ -192,7 +188,7 @@ static bool isRoundingConversion(StringRef Name) {
 }
 
 const OperationName *X86Target::Implementation::derive(unsigned Opcode,
-                                                       Variant V) const {
+                                                       bool IsInvoke) const {
   if (Opcode <= TargetOpcode::GENERIC_OP_END)
     return nullptr;
   const MCInstrDesc &Desc = MII->get(Opcode);
@@ -211,11 +207,9 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
   erase(Defs, X86::MXCSR);
 
   // Returns end the function, and the branches on RCX and into a transaction
-  // are ordered by the control flow. The high half of MULX is arithmetic, and
-  // VZEROUPPER goes in after allocation, where nothing moves any more.
+  // are ordered by the control flow. The high half of MULX is arithmetic.
   if (isOneOf(Name, {"RET16", "RET32", "RET64", "LOOP", "LOOPE", "LOOPNE",
-                     "XBEGIN_2", "XBEGIN_4", "MULX64Hrr"}) ||
-      (Name == "VZEROUPPER" && V == Variant::Plain)) {
+                     "XBEGIN_2", "XBEGIN_4", "MULX64Hrr"})) {
     MayLoad = MayStore = SideEffects = false;
   } else if (Name == "MULX64Hrm") {
     MayStore = SideEffects = false;
@@ -272,12 +266,8 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
   // The low byte of a byte product is part of the product in AX.
   if (is_contained(Defs, X86::AL) && is_contained(Defs, X86::AX))
     erase(Defs, X86::AL);
-  if (V == Variant::Invoke) {
+  if (IsInvoke)
     IsTerminator = true;
-  } else if (V == Variant::VZeroUpperIntrinsic) {
-    SideEffects = HasClobbers = true;
-    Defs.clear();
-  }
 
   OperationBuilder B;
   if (MayLoad || MayStore || SideEffects)
@@ -393,19 +383,13 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
       if (Desc.getOperandConstraint(Use, MCOI::TIED_TO) == int(I))
         S.TiedTo = OperandOfMCOperand[Use];
   }
-  for (MCPhysReg Reg : Defs) {
-    OperandSpec &S = B.writeRegister(Reg, /*IsFixedReg=*/true);
-    // Inserted where no upper half is live, so clearing them changes nothing
-    // that MIR describes.
-    S.Omissible = Name == "VZEROUPPER" && V == Variant::Plain;
-  }
+  for (MCPhysReg Reg : Defs)
+    B.writeRegister(Reg, /*IsFixedReg=*/true);
   if (HasClobbers)
     B.Fields.push_back({PropertyKind::Clobbers});
-  if (isOneOf(Name, {"CMOV16rr", "CMOV32rr", "CMOV64rr"}))
-    B.Fields.push_back({PropertyKind::SelectHints});
 
   ControlFlow Shape = ControlFlow::None;
-  if (V == Variant::Invoke) {
+  if (IsInvoke) {
     Shape = ControlFlow::Invoke;
   } else if (IsTerminator) {
     if (Name == "JMP64r" || Name == "JMP64m")
@@ -436,50 +420,16 @@ const OperationName *X86Target::Implementation::derive(unsigned Opcode,
   AddTrait(IsCall, Trait::Call);
   AddTrait(Desc.isRematerializable(), Trait::Rematerializable);
   AddTrait(Desc.isAsCheapAsAMove(), Trait::AsCheapAsMove);
-  AddTrait(Desc.TSFlags & X86II::LOCK, Trait::LockPrefix);
 
-  if (V == Variant::Invoke)
+  if (IsInvoke)
     return create(StringSaver(Alloc).save(Name + "_INVOKE"), B, Traits, Shape);
-  if (V == Variant::VZeroUpperIntrinsic)
-    return create("VZEROUPPER_INTRINSIC", B, Traits, Shape);
   return create(Name, B, Traits, Shape, Opcode);
 }
 
 void X86Target::Implementation::addOtherOperations() {
   auto Add = [&](const OperationName *Op) { OtherOperations[Op->Name] = Op; };
   for (unsigned Call : {X86::CALL64pcrel32, X86::CALL64m, X86::CALL64r})
-    Add(derive(Call, Variant::Invoke));
-  Add(derive(X86::VZEROUPPER, Variant::VZeroUpperIntrinsic));
-
-  // The zeros of a YMM and a ZMM register, which LLVM had as opcodes until 24.
-  for (auto [Name, Class] :
-       {std::pair<StringRef, unsigned>("AVX_SET0", X86::VR256RegClassID),
-        {"AVX512_256_SET0", X86::VR256XRegClassID},
-        {"AVX512_512_SET0", X86::VR512RegClassID}}) {
-    OperationBuilder B;
-    B.writeRegister(Class, false);
-    Add(create(Name, B, Trait::Rematerializable | Trait::AsCheapAsMove,
-               ControlFlow::None));
-  }
-
-  // A 64-bit division that takes the 32-bit one where its operands fit. The
-  // width test writes RDX before the divisor is read, except where the
-  // dividend is known to be short and RDX comes in as zero.
-  for (StringRef Name : {"DIV64r_FAST32", "DIV64r_GUARDED",
-                         "DIV64r_SHORT_DIVIDEND", "IDIV64r_GUARDED"}) {
-    bool ReadsHigh = Name == "DIV64r_SHORT_DIVIDEND";
-    OperationBuilder B;
-    B.readState();
-    B.readRegister(X86::RAX, true);
-    if (ReadsHigh)
-      B.readRegister(X86::RDX, true);
-    B.readRegister(X86::GR64RegClassID, false);
-    B.writeState();
-    B.writeRegister(X86::RAX, true);
-    B.writeRegister(X86::RDX, true).EarlyClobber = !ReadsHigh;
-    B.writeRegister(X86::EFLAGS, true);
-    Add(create(Name, B, 0, ControlFlow::None));
-  }
+    Add(derive(Call, /*IsInvoke=*/true));
 
   // The byte of a condition in a register whose other bits are zero: the
   // result is tied to a zeroed input.
@@ -492,77 +442,15 @@ void X86Target::Implementation::addOtherOperations() {
     Add(create("SETCC32r", B, 0, ControlFlow::None));
   }
 
-  // Traps and ends of blocks that control never leaves. The keeping ones read
-  // the caller's values of the callee-saved registers, in the order the
-  // prologue pushes them, so that an unwinder can recover them.
-  unsigned TrapTraits = getOperation(X86::TRAP)->Traits;
-  for (StringRef Name : {"TRAP_KEEP", "UNREACHABLE_KEEP", "UNREACHABLE"}) {
+  // The end of a block that control never reaches.
+  {
     OperationBuilder B;
     B.readState();
-    if (Name != "UNREACHABLE") {
-      for (unsigned I = 0; I != 6; ++I)
-        B.readRegister(X86::GR64RegClassID, false);
-      B.Fields.push_back({PropertyKind::KeptSlots});
-    }
     B.writeState();
-    Add(create(Name, B, TrapTraits | (Name == "TRAP_KEEP" ? 0 : Trait::NoCode),
+    Add(create("UNREACHABLE", B,
+               getOperation(X86::TRAP)->Traits | Trait::NoCode,
                ControlFlow::NoReturn));
   }
-
-  // Probes of the pages of a frame, step by step. The properties are the step
-  // and the size, which is 0 where a register holds it.
-  for (bool Dynamic : {false, true}) {
-    OperationBuilder B;
-    B.readRegister(X86::RSP, true);
-    if (Dynamic)
-      B.readRegister(X86::GR64_NOSPRegClassID, false);
-    B.readState();
-    B.property(OperandSpec::Immediate, PropertyKind::Int);
-    B.property(OperandSpec::Immediate, PropertyKind::Int);
-    B.writeRegister(X86::RSP, true);
-    if (Dynamic)
-      B.writeRegister(X86::GR64_NOSPRegClassID, false).EarlyClobber = true;
-    else
-      B.writeRegister(X86::R11, true);
-    B.writeRegister(X86::EFLAGS, true);
-    B.writeState();
-    Add(create(Dynamic ? "STACK_PROBE_DYNAMIC" : "STACK_PROBE_FIXED", B,
-               Trait::MayStore | (Dynamic ? Trait::MayLoad : 0),
-               ControlFlow::None));
-  }
-
-  // Inline assembly, whose text goes into the output with its operands filled
-  // in; as a terminator it may jump to the edges behind the first. Operands
-  // and results are the registers of the assembly's operands. The properties
-  // are the template, what each `$N` of it stands for, its dialect and the
-  // registers it clobbers.
-  for (bool Branches : {false, true}) {
-    OperationBuilder B;
-    B.readState();
-    B.Specs.emplace_back().Kind = OperandSpec::AsmOperands;
-    B.writeState();
-    for (PropertyKind Kind :
-         {PropertyKind::String, PropertyKind::AsmOperands,
-          PropertyKind::IntelDialect, PropertyKind::Clobbers})
-      B.Fields.push_back({Kind});
-    Add(create(Branches ? "INLINEASM_BR" : "INLINEASM", B,
-               Trait::Clobbers | (Branches ? Trait::Terminator : 0),
-               Branches ? ControlFlow::AsmGoto : ControlFlow::None));
-  }
-
-  // Where the lifetime of a frame slot starts and ends, and a value that
-  // stands for its contents in between.
-  for (StringRef Name : {"LIFETIME_START", "LIFETIME_END"}) {
-    OperationBuilder B;
-    B.readState();
-    B.property(OperandSpec::Address, PropertyKind::Address);
-    B.Fields.back().BaseClass = B.Fields.back().IndexClass =
-        X86::GR64RegClassID;
-    B.writeState();
-    Add(create(Name, B, Trait::NoCode, ControlFlow::None));
-  }
-  Add(create("LIFETIME_CONTENTS", OperationBuilder(), Trait::NoCode,
-             ControlFlow::None));
 }
 
 // A fixed register as the register model has it: the low 8, 16 and 32 bits of
@@ -761,74 +649,6 @@ const OperationName *X86Target::lookupOperation(StringRef Name) const {
                                          : Impl->getOperation(It->second);
 }
 
-// Tie what the properties of inline assembly tie. An entry of a register
-// operand or result may name a narrower part of it, as `r1:32`; drop the part
-// where the register's constraint says the same.
-std::string X86Target::finishOperation(Operation &Op) const {
-  StringRef Name = Op.Name->Name;
-  if (Op.Name->Namespace != OperationName::X86 ||
-      (Name != "INLINEASM" && Name != "INLINEASM_BR"))
-    return std::string();
-  Property &P = Op.Props[1];
-  for (auto &[Operand, Result] : P.AsmTies) {
-    if (Operand >= Op.Operands.size() || Result >= Op.Results.size())
-      return "INLINEASM ties a missing operand or result";
-    Constraint &Tied = Op.Operands[Operand]->C;
-    Constraint &Type = Op.Results[Result]->Type;
-    if (Tied.Kind == Constraint::FixedReg &&
-        Type.Kind == Constraint::FixedReg && Type.EarlyClobber &&
-        Tied.Reg == Type.Reg) {
-      Type.TiedTo = Operand;
-      continue;
-    }
-    if (Tied.Kind != Constraint::RegClass || Type.Kind != Constraint::RegClass)
-      return "INLINEASM: a tied operand needs a register class";
-    Tied.TiedTo = Result;
-    Type.TiedTo = Operand;
-  }
-
-  // A kind and a number, then a width and a detail where the kind has them.
-  MIFunction &F = Op.getFunction();
-  SmallVector<StringRef, 8> Entries(P.AsmOperands);
-  for (StringRef &Entry : Entries) {
-    auto [Key, Rest] = Entry.split(':');
-    auto [Width, Detail] = Rest.split(':');
-    int64_t Index;
-    unsigned Bits = 0;
-    bool IsRegister = Key.starts_with("r") || Key.starts_with("o");
-    if (Key.empty() || !StringRef("romifasl").contains(Key[0]) ||
-        Key.drop_front().getAsInteger(10, Index) ||
-        (Width.empty() ? !IsRegister || Entry.contains(':')
-                       : Width.getAsInteger(10, Bits)) ||
-        (IsRegister && Rest.contains(':')))
-      return ("malformed inline asm operand '" + Entry + "'").str();
-    if (!IsRegister)
-      continue;
-    unsigned Part = Bits == 8    ? X86::sub_8bit
-                    : Bits == 16 ? X86::sub_16bit
-                    : Bits == 32 ? X86::sub_32bit
-                                 : X86::NoSubRegister;
-    const Constraint *Binding = nullptr;
-    if (Key[0] == 'r' && uint64_t(Index) < Op.Results.size())
-      Binding = &Op.Results[Index]->Type;
-    else if (Key[0] == 'o' && uint64_t(Index) < Op.Operands.size())
-      Binding = &Op.Operands[Index]->C;
-    if (Binding && !Binding->isRegister())
-      Binding = nullptr;
-    bool IsGPR = Binding &&
-                 (Binding->Kind == Constraint::FixedReg
-                      ? Impl->Regs->contains(X86::GR64RegClassID, Binding->Reg)
-                      : Binding->Class == X86::GR64RegClassID);
-    if (!Part || (Binding && (!IsGPR || Binding->SubReg == Part ||
-                              Binding->SubReg == X86::sub_8bit_hi)))
-      Width = StringRef();
-    Entry = F.Strings.save(Twine(Key.take_front(1)) + Twine(Index) +
-                           (Width.empty() ? "" : ":") + Width);
-  }
-  P.AsmOperands = F.copyArray<StringRef>(Entries);
-  return std::string();
-}
-
 StringRef X86Target::getConditionCodeName(unsigned CC) const {
   for (auto &[Value, Name] : ConditionCodeNames)
     if (Value == CC)
@@ -846,58 +666,11 @@ bool X86Target::lookupConditionCode(StringRef Name, unsigned &CC) const {
   return false;
 }
 
-// The value of the string attribute Key in a list of LLVM function
-// attributes, as `"target-cpu"="haswell" uwtable`; empty if it has none.
-static StringRef findAttribute(StringRef Attributes, StringRef Key) {
-  auto Quoted = [&](StringRef &Text) {
-    Attributes = Attributes.ltrim();
-    if (!Attributes.consume_front("\""))
-      return false;
-    Text = Attributes.take_until([](char C) { return C == '"'; });
-    Attributes = Attributes.drop_front(Text.size());
-    Attributes.consume_front("\"");
-    return true;
-  };
-  while (!Attributes.ltrim().empty()) {
-    StringRef Name, Value;
-    if (!Quoted(Name)) {
-      Attributes = Attributes.ltrim().drop_while(
-          [](char C) { return C != ' ' && C != '"'; });
-      continue;
-    }
-    Attributes = Attributes.ltrim();
-    if (Attributes.consume_front("=") && Quoted(Value) && Name == Key)
-      return Value;
-  }
-  return StringRef();
-}
-
-bool X86Target::reservesFramePointer(const MIFunction &F) const {
-  StringRef Kind = findAttribute(F.Attributes, "frame-pointer");
-  if (!Kind.empty() && Kind != "none" && Kind != "reserved" &&
-      Kind != "non-leaf" && Kind != "non-leaf-no-reserve" && Kind != "all")
-    report_fatal_error("@" + Twine(F.Name) +
-                       ": unsupported \"frame-pointer\"=\"" + Kind + "\"");
-  if (F.hasProperty(FunctionProperty::DynamicStack |
-                    FunctionProperty::FrameAddressTaken))
-    return true;
-  if (Kind != "non-leaf-no-reserve")
-    return !Kind.empty() && Kind != "none";
-  // A tail jump is no call.
-  return any_of(F.Blocks, [](const Block *B) {
-    return any_of(B->Operations, [](const Operation *Op) {
-      return Op->hasTrait(Trait::Call);
-    });
-  });
-}
-
 // As X86TargetMachine makes it: "x86-64", the default of many front ends,
 // asks for generic tuning unless a tune-cpu says otherwise.
 const MCSubtargetInfo &
-X86Target::getSubtargetInfo(StringRef FunctionAttributes) const {
-  StringRef CPU = findAttribute(FunctionAttributes, "target-cpu");
-  StringRef TuneCPU = findAttribute(FunctionAttributes, "tune-cpu");
-  StringRef Features = findAttribute(FunctionAttributes, "target-features");
+X86Target::getSubtargetInfo(StringRef CPU, StringRef TuneCPU,
+                            StringRef Features) const {
   if (CPU.empty())
     CPU = "x86-64";
   if (TuneCPU.empty())

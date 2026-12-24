@@ -4,15 +4,6 @@
 // merged division in the entry would run on the path that fails neither
 // check, so each keeps its own. either divides on both sides of one branch:
 // one division in the entry runs on no path without a use, and is shared.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare void @report(i32, i32)
-declare i32 @checks(i32, i32, i8)
-declare i32 @either(i32, i1)
-}
-g = import generic
-x = import x86
 func @checks {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:state = g.frame_setup %0:state

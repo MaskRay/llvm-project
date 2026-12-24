@@ -36,7 +36,7 @@ class Verifier {
 
 public:
   explicit Verifier(const MIFunction &F)
-      : F(F), Regs(F.Module->Tgt.getRegisters()),
+      : F(F), Regs(F.Tgt.getRegisters()),
         RegistersAssigned(F.hasProperty(FunctionProperty::RegistersAssigned)) {}
   std::string run();
 
@@ -105,10 +105,6 @@ void Verifier::checkValueType(const Value &V) {
     break;
   case Constraint::State:
     break;
-  case Constraint::StackContents:
-    if (Type.Slot->Model != StackModel::ContentsSSA)
-      error("stack contents value requires contents-SSA object model");
-    break;
   case Constraint::FixedReg:
     checkSubRegister(Type.Reg, Type.SubReg);
     break;
@@ -146,10 +142,6 @@ void Verifier::checkOperandConstraint(const Operand &O) {
   case Constraint::State:
     if (!Type.isState())
       error("expected a state value for operand " + Twine(O.Number));
-    break;
-  case Constraint::StackContents:
-    if (Type.Kind != Constraint::StackContents || Type.Slot != C.Slot)
-      error("stack contents operand must refer to the same stack object");
     break;
   case Constraint::FixedReg:
     checkSubRegister(C.Reg, C.SubReg);
@@ -202,7 +194,7 @@ void Verifier::checkSpecConstraint(const Twine &What, const Constraint &C,
 // Each operand the opcode describes, and each result of it that the operation
 // has, is of the kind described. So are the base and index of an address.
 // Any other operand, as an argument of a call, is in a fixed register, or is a
-// state or stack contents.
+// state.
 void Verifier::checkSpecs(const Operation &Op) {
   SmallVector<bool, 16> Described(Op.Operands.size());
   auto SpecUnits = [&](const OperandSpec &Spec) -> const RegUnits & {
@@ -229,8 +221,7 @@ void Verifier::checkSpecs(const Operation &Op) {
     case OperandSpec::AntiDependencyState:
     case OperandSpec::WriteRegister: {
       if (Index >= Op.Results.size()) {
-        if (!Spec.Omissible)
-          error("missing result " + Twine(Index));
+        error("missing result " + Twine(Index));
         break;
       }
       const Constraint &Type = Op.Results[Index]->Type;
@@ -265,28 +256,6 @@ void Verifier::checkSpecs(const Operation &Op) {
       }
       break;
     }
-    case OperandSpec::AsmOperands:
-      for (const PropertyField &Field : Op.Name->Fields) {
-        if (Field.Kind != PropertyKind::AsmOperands)
-          continue;
-        const Property &P = Op.Props[&Field - Op.Name->Fields.begin()];
-        auto Describe = [&](unsigned Operand) {
-          if (Operand < Described.size())
-            Described[Operand] = true;
-          else
-            error("inline asm refers to operand " + Twine(Operand) +
-                  ", which the operation does not have");
-        };
-        for (StringRef Entry : P.AsmOperands) {
-          unsigned Operand;
-          if (!Entry.empty() && StringRef("oma").contains(Entry[0]) &&
-              !Entry.drop_front().split(':').first.getAsInteger(10, Operand))
-            Describe(Operand);
-        }
-        for (auto &[Operand, Result] : P.AsmTies)
-          Describe(Operand);
-      }
-      break;
     default:
       break;
     }
@@ -371,16 +340,9 @@ void Verifier::checkOperation(const Block &B, const Operation &Op,
 // argument takes what its register holds.
 void Verifier::checkEdgeOperand(const Value &Argument, const Value &V) {
   const Constraint &Type = Argument.Type;
-  if (Type.Kind == Constraint::StackContents) {
-    if (V.Type.Kind != Constraint::StackContents || V.Type.Slot != Type.Slot)
-      error("an edge passes argument " + Twine(Argument.Number) +
-            " the contents of another stack object");
-    return;
-  }
   if (isArbitrary(&V))
     return;
-  if (Type.isState() != V.Type.isState() ||
-      !Type.isRegister() != !V.Type.isRegister())
+  if (Type.isState() != V.Type.isState())
     return error("an edge passes argument " + Twine(Argument.Number) +
                  " a value of another kind");
   if (!Type.isRegister())
@@ -416,7 +378,7 @@ void Verifier::checkLandingPad(const Block &B) {
     return error("a landing pad has exactly one predecessor, its invoke");
   const BlockEdge &Edge = *B.Ins[0];
   ArrayRef<BlockEdge *> Outs = Edge.Source->Outs;
-  if ((Outs.size() != 2 && Outs.size() != 3) || Outs[1] != &Edge)
+  if (Outs.size() != 2 || Outs[1] != &Edge)
     return error("a landing pad is entered by the second edge of its invoke");
   for (unsigned I = 0, E = std::min(B.Arguments.size(), Edge.Operands.size());
        I != E; ++I)
@@ -468,11 +430,6 @@ void Verifier::checkEdges(const Block &B) {
   }
 }
 
-static bool isDispatch(const Block &B) {
-  return !B.Operations.empty() &&
-         B.Operations.back()->Name == &GenericOp::AbnormalDispatch;
-}
-
 void Verifier::checkControlFlow(const Block &B) {
   CurrentOperation = B.getTerminator();
   ControlFlow Shape = CurrentOperation->Name->Shape;
@@ -484,10 +441,10 @@ void Verifier::checkControlFlow(const Block &B) {
     return NumEdges == Expected;
   };
   const Block *Exit = &F.getExit();
-  auto NoEdgeTo = [&](function_ref<bool(const Block &)> Is, const Twine &What,
-                      unsigned First = 0) {
-    for (unsigned I = First; I < NumEdges; ++I)
-      if (Is(*B.Outs[I]->Dest))
+  auto NoEdgeTo = [&](function_ref<bool(const Block &)> Is,
+                      const Twine &What) {
+    for (const Block *Dest : B.successors())
+      if (Is(*Dest))
         error("an edge of the terminator must not lead to " + What);
   };
   auto IsExit = [&](const Block &Dest) { return &Dest == Exit; };
@@ -502,66 +459,25 @@ void Verifier::checkControlFlow(const Block &B) {
   case ControlFlow::NoReturn:
     ExpectEdges(0);
     break;
-  case ControlFlow::Dispatch:
-    // Entered only by the last edges of invokes, left only to where a second
-    // return arrives; emission leaves the block out.
-    if (!B.Props.AbnormalEntry)
-      error("the dispatch block must be abnormal_entry");
-    if (!NumEdges)
-      error("DISPATCH requires at least one outgoing edge");
-    for (BlockEdge *Edge : B.Ins) {
-      ArrayRef<BlockEdge *> Outs = Edge->Source->Outs;
-      if ((Outs.size() != 2 && Outs.size() != 3) || Outs.back() != Edge)
-        error("the dispatch block is entered by the last edge of invokes");
-    }
-    for (Operation *Op : B.Operations)
-      if (!Op->hasTrait(Trait::Terminator | Trait::Unscheduled) &&
-          Op->Name != &GenericOp::Arbitrary)
-        error("the dispatch block holds code, which is never emitted");
-    for (BlockEdge *Edge : B.Outs)
-      if (!Edge->Dest->Props.AbnormalEntry || isDispatch(*Edge->Dest))
-        error("a DISPATCH edge must lead to an abnormal_entry arrival");
-    break;
-  case ControlFlow::Invoke: {
-    // A normal successor, then a landing pad, the dispatch block or both.
-    bool Abnormal = NumEdges == 3 && isDispatch(*B.Outs[2]->Dest);
-    if (!Abnormal && !ExpectEdges(2))
+  case ControlFlow::Invoke:
+    if (!ExpectEdges(2))
       break;
     NoEdgeTo(IsExit, "the function's exit block");
-    const Block &Second = *B.Outs[1]->Dest;
-    if (IsLandingPad(*B.Outs[0]->Dest) || isDispatch(*B.Outs[0]->Dest) ||
-        !(IsLandingPad(Second) || (!Abnormal && isDispatch(Second))))
+    if (IsLandingPad(*B.Outs[0]->Dest) || !IsLandingPad(*B.Outs[1]->Dest))
       error("INVOKE needs a normal successor, then a landing pad");
     break;
-  }
   case ControlFlow::Jump:
   case ControlFlow::Conditional:
   case ControlFlow::ConditionalFixed:
-  case ControlFlow::Always:
   case ControlFlow::Indirect:
-  case ControlFlow::AsmGoto:
-    if (Shape == ControlFlow::Indirect || Shape == ControlFlow::AsmGoto) {
+    if (Shape == ControlFlow::Indirect) {
       if (!NumEdges)
         error("the terminator requires at least one outgoing edge");
     } else if (!ExpectEdges(Shape == ControlFlow::Jump ? 1 : 2)) {
       break;
     }
     NoEdgeTo(IsExit, "the function's exit block");
-    NoEdgeTo(isDispatch, "the dispatch block");
     NoEdgeTo(IsLandingPad, "a landing pad");
-    if (Shape == ControlFlow::Always) {
-      // Nothing may move to where the never-taken edge leads, as it never
-      // runs: a block of its own that holds a trap and nothing else.
-      const Block &Never = *B.Outs[1]->Dest;
-      unsigned NumOperations =
-          count_if(Never.Operations, [](const Operation *Op) {
-            return !Op->hasTrait(Trait::Unscheduled) &&
-                   Op->Name != &GenericOp::Arbitrary;
-          });
-      if (Never.Ins.size() != 1 || NumOperations != 1 || !Never.Outs.empty())
-        error("the never-taken ALWAYS edge must lead to a block of its own "
-              "that holds a trap and nothing else");
-    }
     break;
   }
   CurrentOperation = nullptr;

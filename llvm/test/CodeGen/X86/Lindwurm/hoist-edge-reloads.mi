@@ -2,10 +2,6 @@
 // The one reload on a back edge goes in front of the branch, and the block of
 // the edge is left empty. Two reloads stay: the way out of a loop that runs
 // twice would pay for both.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @one_reload scheduled registers_assigned {
   ^entry(%s:state, %a:x.rdi, %v0:x.rsi, %v1:x.rdx):
     %fs:state = g.frame_setup %s:state
@@ -30,8 +26,8 @@ func @one_reload scheduled registers_assigned {
     > ^exit %t
   ^exit(%es:state):
   frame {
-    stack.0: size=8, align=8, does_not_escape=true, model=direct
-    stack.1: size=8, align=8, does_not_escape=true, model=direct
+    stack.0: size=8, align=8
+    stack.1: size=8, align=8
   }
 }
 // ```output
@@ -59,8 +55,8 @@ func @one_reload scheduled registers_assigned {
 //     > ^exit %t
 //   ^exit(%es:state):
 //   frame {
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
 //   }
 // }
 // ```
@@ -90,8 +86,8 @@ func @two_reloads scheduled registers_assigned {
     > ^exit %t
   ^exit(%es:state):
   frame {
-    stack.0: size=8, align=8, does_not_escape=true, model=direct
-    stack.1: size=8, align=8, does_not_escape=true, model=direct
+    stack.0: size=8, align=8
+    stack.1: size=8, align=8
   }
 }
 // ```output
@@ -121,8 +117,8 @@ func @two_reloads scheduled registers_assigned {
 //     > ^exit %t
 //   ^exit(%es:state):
 //   frame {
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
 //   }
 // }
 // ```

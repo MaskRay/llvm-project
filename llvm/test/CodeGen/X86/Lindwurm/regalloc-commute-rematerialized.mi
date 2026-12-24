@@ -7,14 +7,10 @@
 // doubleFast hashes; doc/regalloc.md, "Tied operands and commutation").
 // undefined multiplies RBX by an ARBITRARY value, which has no register
 // and nothing to rebuild: RBX is copied (403.gcc).
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @hash scheduled {
   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
     %8:state = g.frame_setup %0:state
-    %9:x.gr64 = x.MOV64ri [14923729446382167139]
+    %9:x.gr64 = x.MOV64ri [-3523014627327384477]
     %10:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %8:state
     %11:x.gr64, %12:x.eflags = x.IMUL64rr %2:x.gr64, %9:x.gr64
     x.RET64
@@ -26,7 +22,7 @@ func @hash scheduled {
 //   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
 //     %8:state = g.frame_setup %0:state
 //     %9:state = x.CALL64pcrel32 [@f@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %8:state
-//     %10:x.gr64[x.rax] = x.MOV64ri [14923729446382167139]
+//     %10:x.gr64[x.rax] = x.MOV64ri [-3523014627327384477]
 //     %11:x.gr64[x.rax], %12:x.eflags = x.IMUL64rr %10:x.gr64, %2:x.gr64
 //     x.RET64
 //     > ^exit %9, %11, %1, %2, %3, %4, %5, %6, %7

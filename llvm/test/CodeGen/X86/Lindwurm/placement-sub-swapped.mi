@@ -2,10 +2,6 @@
 // The comparison has the subtraction's operands the other way round. CSE
 // during placement lets it use the subtraction's flags with the condition
 // turned, b < a being a > b, so one SUB remains.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @_sub_swapped {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.eflags = x.CMP32rr %2:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>

@@ -71,7 +71,6 @@ static void addConstraint(CSEKey &Key, const Constraint &C) {
   Key.add(C.Kind | C.EarlyClobber << 8 | C.SubReg << 16);
   Key.add(uint16_t(C.TiedTo) | C.Class << 16 | uint64_t(C.OuterClass) << 32 |
           uint64_t(C.Reg) << 48);
-  Key.addPointer(C.Slot);
 }
 
 void CSEKey::addOpcodeAndProperties(const Operation &Op) {
@@ -86,8 +85,8 @@ void CSEKey::addProperties(const Operation &Op) {
   for (unsigned I = 0, E = Op.Name->Fields.size(); I != E; ++I) {
     const Property &P = Op.Props[I];
     add(P.Int);
-    add(P.IntIsUnsigned | P.IsAddress << 1 | P.Flag << 2 |
-        P.Address.HasAddress << 3 | unsigned(P.Address.Seg) << 8 |
+    add(P.IsAddress | P.Address.HasAddress << 1 |
+        unsigned(P.Address.Seg) << 8 |
         unsigned(P.Address.Address.Reloc) << 16 |
         unsigned(P.Address.Address.SymbolKind) << 24 |
         uint64_t(P.Address.Scale) << 32);
@@ -99,21 +98,6 @@ void CSEKey::addProperties(const Operation &Op) {
     add(P.ConditionCode | uint64_t(P.RegClass) << 32);
     for (uint64_t Word : P.Units.Words)
       add(Word);
-    addString(P.String);
-    add(P.Hints.HasProbabilities | P.Hints.Profiled << 1 |
-        P.Hints.Unpredictable << 2);
-    add(P.Hints.Probabilities[0] | uint64_t(P.Hints.Probabilities[1]) << 32);
-    add(P.Slots.size());
-    for (auto [Index, Slot] : P.Slots) {
-      add(Index);
-      addPointer(Slot);
-    }
-    add(P.AsmOperands.size());
-    for (StringRef S : P.AsmOperands)
-      addString(S);
-    add(P.AsmTies.size());
-    for (auto [Index, Result] : P.AsmTies)
-      add(Index | uint64_t(Result) << 32);
   }
 }
 

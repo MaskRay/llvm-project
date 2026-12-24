@@ -12,16 +12,12 @@
 // the old counter first, though putting the lea in front would fuse the
 // compare with its branch: a fused pair saves a decode, a copy on the back
 // edge costs an instruction every iteration.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @lanes {
   ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
-    %m1:x.gr64 = x.MOV64ri [11400714785074694791]
-    %m2:x.gr64 = x.MOV64ri [14029467366897019727]
+    %m1:x.gr64 = x.MOV64ri [-7046029288634856825]
+    %m2:x.gr64 = x.MOV64ri [-4417276706812531889]
     %k0:x.gr64 = x.MOV64ri [1609587929392839161]
-    %k1:x.gr64 = x.MOV64ri [9650029242287828579]
+    %k1:x.gr64 = x.MOV64ri [-8796714831421723037]
     %k2:x.gr64 = x.MOV64ri [2870177450012600261]
     x.JMP_1
     > ^loop %0, %p, %a0, %b0
@@ -57,10 +53,10 @@ func @lanes {
 // ```output
 // func @lanes scheduled {
 //   ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
-//     %m2:x.gr64 = x.MOV64ri [14029467366897019727]
-//     %m1:x.gr64 = x.MOV64ri [11400714785074694791]
+//     %m2:x.gr64 = x.MOV64ri [-4417276706812531889]
+//     %m1:x.gr64 = x.MOV64ri [-7046029288634856825]
 //     %k0:x.gr64 = x.MOV64ri [1609587929392839161]
-//     %k1:x.gr64 = x.MOV64ri [9650029242287828579]
+//     %k1:x.gr64 = x.MOV64ri [-8796714831421723037]
 //     %k2:x.gr64 = x.MOV64ri [2870177450012600261]
 //     x.JMP_1
 //     > ^loop %0, %p, %a0, %b0
@@ -97,7 +93,7 @@ func @lanes {
 // }
 // ```
 func @rotated_counter {
-  attributes "target-cpu"="x86-64" "target-features"="+macrofusion"
+  subtarget cpu="x86-64", features="+macrofusion"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
     %5:x.gr64<sub_32bit> = x.MOV32ri [0]
     x.JMP_1
@@ -130,7 +126,6 @@ func @rotated_counter {
 }
 // ```output
 // func @rotated_counter scheduled {
-//   attributes "target-cpu"="x86-64" "target-features"="+macrofusion"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
 //     %5:x.gr64<sub_32bit> = x.MOV32ri [0]
 //     x.JMP_1

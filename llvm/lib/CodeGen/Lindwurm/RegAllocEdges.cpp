@@ -684,12 +684,7 @@ void Allocator::isolateEdgeMoves(ArrayRef<BlockEdge *> Edges) {
   bool Changed = false;
   for (BlockEdge *Edge : Edges) {
     Block &Source = *Edge->Source;
-    if (Source.Outs.size() <= 1 || Edge->Dest->Props.LandingPad ||
-        isDispatchBlock(Source) || isDispatchBlock(*Edge->Dest))
-      continue;
-    // The successor that is never taken stays a block that only traps.
-    if (Source.getTerminator()->Name->Shape == ControlFlow::Always &&
-        Source.Outs[1] == Edge)
+    if (Source.Outs.size() <= 1 || Edge->Dest->Props.LandingPad)
       continue;
     AllocState &Locations = *exitState(Source);
     if (!edgeNeedsPrivateBlock(Locations, *entryState(*Edge->Dest), *Edge))

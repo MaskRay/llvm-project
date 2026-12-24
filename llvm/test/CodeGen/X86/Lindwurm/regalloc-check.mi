@@ -17,8 +17,6 @@
 // OPERAND1-NEXT: entry: x.CALL64pcrel32 operand 1: expected %3, got %14' (x.MOVAPSrr) holding {%2}
 // OPERAND1-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND1-NEXT: atomicrmw.start: x.SUB32rr operand 0: expected %15, got %18' (x.MOV32rr) holding {%1 (low 32 bits)}
-// OPERAND1-NEXT: @never: value flow differs after allocate:
-// OPERAND1-NEXT: entry: x.UNREACHABLE_KEEP operand 2: expected %7, got %3 holding {%3}
 // OPERAND1-NEXT: @after_cse: value flow differs after allocate:
 // OPERAND1-NEXT: entry: x.LEA64r operand 0: expected %1, got %3 holding {%3}
 // OPERAND1-NEXT: @lp: value flow differs after allocate:
@@ -31,8 +29,6 @@
 // OPERAND4-NEXT: @usub_sat_i8: value flow differs after allocate:
 // OPERAND4-NEXT: atomicrmw.start: x.CMP8rr operand 0: expected %15, got %16' (argument of atomicrmw.start) holding {%2}
 // OPERAND4-NEXT: %16' joins at atomicrmw.start: from entry %2 {%2}, from atomicrmw.start_atomicrmw.start %16' {%2}
-// OPERAND4-NEXT: @never: value flow differs after allocate:
-// OPERAND4-NEXT: entry: x.UNREACHABLE_KEEP operand 5: expected %4, got %5 holding {%5}
 // OPERAND4-NEXT: @mid_epilogue: value flow differs after allocate:
 // OPERAND4-NEXT: entry: x.JCC_1 operand 0: expected %12, got %11 holding {%11}
 // OPERAND4-NEXT: @after_cse: value flow differs after allocate:
@@ -88,8 +84,6 @@
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry
 // REMOVE0-NEXT: entry: x.CALL64pcrel32 operand 1: expected %2, got %22' (x.MOVAPSrr) holding nothing known
 // REMOVE0-NEXT: %18': traced above
-// REMOVE0-NEXT: @never: value flow differs after allocate:
-// REMOVE0-NEXT: UNREACHABLE_KEEP, reading registers or ordered by state, was removed
 // REMOVE0-NEXT: @mid_epilogue: value flow differs after allocate:
 // REMOVE0-NEXT: y: x.LEA64r operand 0: expected %1, got %20' (reload by x.MOV64rm) holding nothing known
 // REMOVE0-NEXT: %20' is reloaded in y
@@ -105,8 +99,6 @@
 // REMOVE0-NEXT: %19' is reloaded in join
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> left -> join
 // REMOVE0-NEXT: @lp: value flow differs after allocate:
-// REMOVE0-NEXT: pad: x.UNREACHABLE_KEEP replacing UNREACHABLE_KEEP operand 6: expected %4, read from a slot holding nothing known
-// REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> pad
 // REMOVE0-NEXT: edge cont -> exit argument %26: expected %4, got %19' (reload by x.MOV64rm) holding nothing known
 // REMOVE0-NEXT: %19' is reloaded in cont
 // REMOVE0-NEXT: no store to the slot on the path from its definition in entry: entry -> cont
@@ -115,24 +107,6 @@
 // REMOVE3-NEXT: entry: x.ADDSSrm replacing ADDSSrr operand 1: expected %14, read from a slot holding nothing known
 // REMOVE3-NEXT: no store to the slot on the path from its definition in entry: entry
 
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare half @soft_add_select(i1, half, half)
-declare float @__extendhfsf2(half)
-declare i8 @usub_sat_i8(ptr, i8)
-declare void @never()
-declare i64 @g(i64)
-declare i64 @mid_epilogue(i64)
-declare void @effect()
-declare void @after_cse(ptr, i1, i32)
-declare i32 @may_throw(i32)
-declare i32 @__gxx_personality_v0(...)
-declare i64 @lp(i64, i64)
-declare void @_Unwind_Resume(ptr)
-}
-g = import generic
-x = import x86
 func @soft_add_select scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.xmm0, %3:x.xmm1, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:state = g.arbitrary_state
@@ -172,11 +146,6 @@ func @usub_sat_i8 scheduled {
     x.JMP_1
     > ^atomicrmw.start %20, %21
   ^exit(%23:state, %24:x.rax, %25:x.rsp, %26:x.rbx, %27:x.rbp, %28:x.r12, %29:x.r13, %30:x.r14, %31:x.r15):
-}
-func @never scheduled {
-  ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
-    %8:state = x.UNREACHABLE_KEEP %0:state, %3:x.gr64, %7:x.gr64, %6:x.gr64, %5:x.gr64, %4:x.gr64, %2:x.gr64
-  ^exit(%9:state, %10:x.rsp, %11:x.rbx, %12:x.rbp, %13:x.r12, %14:x.r13, %15:x.r14, %16:x.r15):
 }
 func @mid_epilogue scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
@@ -220,8 +189,6 @@ func @after_cse scheduled {
   ^exit(%21:state, %22:x.rsp, %23:x.rbx, %24:x.rbp, %25:x.r12, %26:x.r13, %27:x.r14, %28:x.r15):
 }
 func @lp scheduled {
-  personality ptr @__gxx_personality_v0
-  type_infos []
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
     %11:x.gr64 = g.arbitrary [x.gr64]
@@ -232,9 +199,9 @@ func @lp scheduled {
   ^cont:
     x.RET64
     > ^exit %12, %13, %3, %4, %5, %6, %7, %8, %9
-  ^pad(%14:state, %15:x.rax, %16:x.gr64) landing_pad(cleanup):
+  ^pad(%14:state, %15:x.rax, %16:x.gr64) landing_pad:
     %17:x.gr64, %18:x.eflags = x.ADD64rr %16:x.gr64, %2:x.gr64
     %19:state = x.CALL64pcrel32 [@_Unwind_Resume@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f803fef9000080003c0000c3] %14:state, %17:x.rdi, %10:state
-    %20:state = x.UNREACHABLE_KEEP %19:state, %5:x.gr64, %9:x.gr64, %8:x.gr64, %7:x.gr64, %6:x.gr64, %4:x.gr64
+    %20:state = x.UNREACHABLE %19:state
   ^exit(%21:state, %22:x.rax, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):
 }

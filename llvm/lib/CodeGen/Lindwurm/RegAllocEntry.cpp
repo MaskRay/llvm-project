@@ -101,15 +101,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
       State.Register[Argument] = Argument->Type.Reg;
     }
   };
-  if (B.Props.AbnormalEntry) {
-    // Entered with every register clobbered: what lives in is in memory,
-    // stored at its definition.
-    for (Value *V : Live->getLiveIn(B))
-      if (V->Owner != &B && tracked(V))
-        yieldRegister(State, V);
-    PlaceFixed();
-    return State;
-  }
   if (B.Ins.empty()) {
     PlaceFixed();
     return State;

@@ -560,7 +560,7 @@ void FlowInfo::record(const BlockInfo &Info) {
 FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
                    const LoopTree &Loops, const BlockFrequencies &Frequencies,
                    function_ref<unsigned(const Value &)> CopyClass)
-    : Regs(F.Module->Tgt.getRegisters()), Loops(Loops),
+    : Regs(F.Tgt.getRegisters()), Loops(Loops),
       Frequencies(Frequencies), Domains(F.getNumValueIds(), nullptr),
       Positions(F.getNumOperationIds(), -1), Blocks(F.getNumBlockNumbers()) {
   // A fixed result fixes its definition, not every later representative:

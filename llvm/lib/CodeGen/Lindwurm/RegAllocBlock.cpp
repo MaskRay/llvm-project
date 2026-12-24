@@ -209,7 +209,6 @@ Operation &Allocator::afterDefinition(Value *V) {
   unsigned Index = indexOf(*Op) + 1;
   if (Index < B.Operations.size())
     return *B.Operations[Index];
-  assert(!(Op->Name->Shape == ControlFlow::AsmGoto && B.Outs.size() > 1));
   Block &Successor = *B.Outs[0]->Dest;
   assert(Successor.Ins.size() == 1);
   return topOf(Successor);

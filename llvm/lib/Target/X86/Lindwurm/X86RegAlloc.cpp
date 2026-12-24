@@ -248,7 +248,7 @@ static bool isEvexConstant(const OperationName &Name) {
   case X86::AVX2_SETALLONES:
     return true;
   default:
-    return Name.Name == "AVX_SET0";
+    return false;
   }
 }
 
@@ -716,7 +716,7 @@ static RegUnits getUnallocatable(const MIFunction &F, const X86Target &Tgt) {
   RegUnits Unallocatable = Regs.getUnits(X86::RSP) | Regs.getUnits(X86::RIP);
   for (unsigned Reg = X86::R16; Reg <= X86::R31; ++Reg)
     Unallocatable |= Regs.getUnits(Reg);
-  if (Tgt.reservesFramePointer(F))
+  if (F.hasProperty(FunctionProperty::FramePointer))
     Unallocatable |= Regs.getUnits(X86::RBP);
   return Unallocatable;
 }
@@ -733,7 +733,7 @@ static void constrainClasses(MIFunction &F, X86Moves &Moves,
 }
 
 void lindwurm::prepareX86Allocation(MIFunction &F, const X86Target &Tgt) {
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   X86Moves Moves(Tgt, F, STI);
   narrowValues(F, Tgt, STI, Moves);
   constrainClasses(F, Moves, getUnallocatable(F, Tgt));
@@ -834,8 +834,6 @@ class X86RegAllocTarget : public RegAllocTarget {
   DenseMap<const StackObject *, unsigned> SlotClasses;
   // The frame-ready state, which the stack accesses read.
   Value *FrameState = nullptr;
-  // The traps that keep the caller's values of the callee-saved registers.
-  const OperationName *TrapKeep, *UnreachableKeep;
 
   Value &getFrameState();
   bool isNarrowMove(const Value &V) const {
@@ -967,12 +965,10 @@ public:
 X86RegAllocTarget::X86RegAllocTarget(const X86Target &Tgt, MIFunction &F,
                                      const MCSubtargetInfo &STI)
     : Tgt(Tgt), Regs(Tgt.getRegisters()), F(F), STI(STI), Moves(Tgt, F, STI),
-      Scalars(findScalars(Moves, F)),
-      TrapKeep(Tgt.lookupOperation("TRAP_KEEP")),
-      UnreachableKeep(Tgt.lookupOperation("UNREACHABLE_KEEP")) {
+      Scalars(findScalars(Moves, F)) {
   Unallocatable = getUnallocatable(F, Tgt);
   UnallocatableModeled.push_back(X86::RSP);
-  if (Tgt.reservesFramePointer(F))
+  if (F.hasProperty(FunctionProperty::FramePointer))
     UnallocatableModeled.push_back(X86::RBP);
 
   bool HasEvex =
@@ -1071,9 +1067,7 @@ StackObject &X86RegAllocTarget::makeSpillSlot(const Value &V) {
   if (!Moves.WideMasks && Moves.isMask(V))
     Size = 2;
   StackObject &Slot = F.createStackObject(Size, std::min<uint64_t>(Size, 16));
-  Slot.DoesNotEscape = true;
   Slot.IsSpillSlot = true;
-  Slot.Model = StackModel::DirectAccesses;
   if (unsigned Class = Moves.getCopyClass(V); Class != NoClass)
     SlotClasses[&Slot] = Class;
   return Slot;
@@ -1186,8 +1180,6 @@ Operation *X86RegAllocTarget::foldReload(Operation &Op, unsigned Index,
                                          ArrayRef<unsigned> Dying,
                                          ArrayRef<unsigned> LivingOn,
                                          DenseMap<unsigned, unsigned> &Moved) {
-  if (Op.Name == TrapKeep || Op.Name == UnreachableKeep)
-    return &foldX86Trap(Op, Index, Slot, Moved);
   // The slot is read at the operation, as a reload in front of it would have.
   ConstantAddress Address = getSlotAddress(Slot).Address;
   Value &State = getFrameState();
@@ -1377,30 +1369,14 @@ static const OperationName *getEvexConstant(const X86Target &Tgt,
   case X86::AVX2_SETALLONES:
     return Tgt.getOperation(X86::AVX512_256_SETALLONES);
   default:
-    return Name.Name == "AVX_SET0" ? Tgt.lookupOperation("AVX512_256_SET0")
-                                   : nullptr;
+    return nullptr;
   }
 }
 
 void X86RegAllocTarget::getReplacementOperands(
     const OperationName &Original, const Operation &Op,
     std::vector<std::vector<OperandSource>> &Mappings) {
-  if (Op.Name != TrapKeep && Op.Name != UnreachableKeep)
-    return getX86ReplacementOperands(Tgt, Original, Op, Mappings);
-  // The trap reads the slots in place of the operands it folded.
-  if (&Original != TrapKeep && &Original != UnreachableKeep)
-    return;
-  std::vector<OperandSource> &Mapping = Mappings.emplace_back();
-  for (const Operand *O : Op.Operands) {
-    OperandSource &Read = Mapping.emplace_back();
-    Read.Kind = OperandSource::Operand;
-    Read.Index = O->Number;
-  }
-  for (auto [Index, Slot] : Op.Props[0].Slots) {
-    Mapping[Index] = OperandSource();
-    Mapping[Index].Kind = OperandSource::SlotRead;
-    Mapping[Index].Slot = Slot;
-  }
+  getX86ReplacementOperands(Tgt, Original, Op, Mappings);
 }
 
 void X86RegAllocTarget::getRecreated(
@@ -1409,9 +1385,8 @@ void X86RegAllocTarget::getRecreated(
   // xmm31.
   for (const OperationName *Vex :
        {Tgt.getOperation(X86::V_SET0), Tgt.getOperation(X86::V_SETALLONES),
-        Tgt.getOperation(X86::AVX2_SETALLONES),
-        Tgt.lookupOperation("AVX_SET0")})
-    if (Vex && getEvexConstant(Tgt, *Vex) == Op.Name)
+        Tgt.getOperation(X86::AVX2_SETALLONES)})
+    if (getEvexConstant(Tgt, *Vex) == Op.Name)
       return Names.push_back(Vex);
   // A constant whose instruction clobbers the flags comes back as
   // `mov $imm`.
@@ -1480,7 +1455,7 @@ static void admitExtendedRegisters(MIFunction &F, const X86Target &Tgt,
 Value &lindwurm::makeX86RegisterCopy(MIFunction &F, const X86Target &Tgt,
                                      Operation &Before, Value &V,
                                      unsigned Reg) {
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   Value &Copy = X86Moves(Tgt, F, STI).makeCopy(Before, V, NoClass);
   Copy.Type.Reg = Reg;
   Operation &Op = *Copy.getDefiningOperation();
@@ -1504,7 +1479,7 @@ void X86RegAllocTarget::prepare() {
 }
 
 void lindwurm::allocateX86Registers(MIFunction &F, const X86Target &Tgt) {
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   X86RegAllocTarget Target(Tgt, F, STI);
   Target.prepare();
   allocateRegisters(F, Target);
@@ -1517,7 +1492,7 @@ void lindwurm::dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,
                                      raw_ostream &OS) {
   prepareX86Allocation(F, Tgt);
   F.numberValues(printedOperations(F));
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   X86Moves Moves(Tgt, F, STI);
   Liveness Live(F);
   LoopTree Loops(F);
@@ -1532,7 +1507,7 @@ struct X86ValueFlowCheck::Impl {
   X86RegAllocTarget Target;
   ValueFlowCheck Check;
   Impl(MIFunction &F, const X86Target &Tgt)
-      : STI(Tgt.getSubtargetInfo(F.Attributes)), Target(Tgt, F, STI),
+      : STI(*F.STI), Target(Tgt, F, STI),
         Check(F, Target) {}
 };
 

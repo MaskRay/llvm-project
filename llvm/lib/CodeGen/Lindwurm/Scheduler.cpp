@@ -300,22 +300,14 @@ static bool isRepeatableLink(const Operation &Op) {
     case PropertyKind::Int:
     case PropertyKind::ConditionCode:
     case PropertyKind::Clobbers:
-    case PropertyKind::String:
-    case PropertyKind::IntelDialect:
       break;
     case PropertyKind::IntOrConstantAddress:
       if (P.IsAddress && P.Address.Address.TableBlock)
         return false;
       break;
-    case PropertyKind::SelectHints:
-      if (P.Hints.HasProbabilities)
-        return false;
-      break;
     case PropertyKind::ConstantAddress:
     case PropertyKind::Address:
     case PropertyKind::RegClass:
-    case PropertyKind::KeptSlots:
-    case PropertyKind::AsmOperands:
       return false;
     }
   }
@@ -618,7 +610,7 @@ std::string FlagRepair::run() {
 void lindwurm::checkUnspillableLifetimes(const MIFunction &F,
                                          ArrayRef<MCPhysReg> Registers,
                                          bool AcrossEdges) {
-  RegisterSet Set(F.Module->Tgt.getRegisters(), Registers);
+  RegisterSet Set(F.Tgt.getRegisters(), Registers);
   Positions Pos(F);
   for (Block *B : F.Blocks) {
     for (const Value *Argument : B->Arguments)
@@ -1130,7 +1122,7 @@ void BlockScheduler::run() {
 
 std::string lindwurm::scheduleFunction(MIFunction &F,
                                        const ScheduleOptions &Options) {
-  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   RegisterSet Unspillable(Regs, Options.Unspillable);
   RegisterSet Single(Regs, Options.SingleRegisters);
   // Ties go by the place in the definition order of the function: where a
@@ -1164,7 +1156,7 @@ static bool hasState(const Operation &Op) {
 
 void lindwurm::hoistFlagProducers(MIFunction &F, ArrayRef<MCPhysReg> Registers,
                                   ShouldScheduleAdjacent Policy) {
-  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   RegUnits Units;
   for (MCPhysReg Reg : Registers)
     Units |= Regs.getUnits(Reg);

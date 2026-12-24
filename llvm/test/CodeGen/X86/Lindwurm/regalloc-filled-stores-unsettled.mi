@@ -1,12 +1,8 @@
 // RUN: lindwurm-opt --check --check-regalloc --run-pass=allocate %s
 // Looking for stores into slots that hold the value already, the numbers of two
 // joins alternate from walk to walk. This has to end.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @unsettled scheduled {
-  attributes "target-cpu"="znver4" "tune-cpu"="znver4" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
+  subtarget cpu="znver4", tune="znver4", features="+64bit-mode,-32bit-mode,-16bit-mode,+sse2"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp):
     %3:state = g.frame_setup %0:state
     %4:state = g.arbitrary_state
@@ -70,7 +66,6 @@ func @unsettled scheduled {
 }
 // ```output
 // func @unsettled scheduled registers_assigned {
-//   attributes "target-cpu"="znver4" "tune-cpu"="znver4" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp<sub_32bit>):
 //     %3:state = g.frame_setup %0:state
 //     %4:state = g.arbitrary_state
@@ -147,8 +142,8 @@ func @unsettled scheduled {
 //     > ^b5 %57
 //   ^exit(%59:state, %60:x.rsp):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
 //   }
 // }
 // ```

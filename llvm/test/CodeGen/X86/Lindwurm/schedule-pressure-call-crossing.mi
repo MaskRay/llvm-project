@@ -6,26 +6,13 @@
 // crosses it rather than both counts. Searching from the bottom, it placed
 // them behind the call before it saw what crossing the call costs.
 // Prolangs-C++/life's grass::next.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-@grass_vtable = dso_local constant [4 x ptr] zeroinitializer, align 8
-@empty_vtable = dso_local constant [4 x ptr] zeroinitializer, align 8
-declare void @sums(ptr, ptr, ptr)
-declare ptr @allocate(i64)
-declare ptr @next(ptr, ptr) #0
-attributes #0 = { "target-cpu"="x86-64-v3" }
-}
-g = import generic
-x = import x86
 func @next {
-  attributes "target-cpu"="x86-64-v3"
+  subtarget cpu="x86-64-v3"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:state = g.frame_setup %0:state
     %11:state, %12:x.rax = x.CALL64pcrel32 [@allocate@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %13:state, %14:x.rdi, %10:state
     %13:state = g.state_join %16:state, %18:state
     %14:x.gr64<sub_32bit> = x.MOV32ri [16]
-    %15:state = x.LIFETIME_END [stack] %20:state, %10:state
     %16:state, %17:x.gr64<sub_32bit> = x.MOV32rm [stack +4] %25:state, %10:state
     %18:state, %19:x.gr64<sub_32bit> = x.MOV32rm [stack +8] %25:state, %10:state
     %20:state = x.MOV64mr [(#2)] %27:state, %22:x.gr64, %12:x.gr64
@@ -33,44 +20,40 @@ func @next {
     %22:x.gr64 = x.CMOV64rr [$x.greater] %21:x.eflags, %23:x.gr64, %24:x.gr64
     %23:x.gr64 = x.LEA64r [@empty_vtable@RIPREL +16]
     %24:x.gr64 = x.LEA64r [@grass_vtable@RIPREL +16]
-    %25:state = x.CALL64pcrel32 [@sums@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %30:state, %1:x.rdi, %2:x.rsi, %26:x.rdx, %10:state
+    %25:state = x.CALL64pcrel32 [@sums@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %1:x.rdi, %2:x.rsi, %26:x.rdx, %10:state
     %26:x.gr64 = x.LEA64r [stack] %10:state
     %27:state = x.VMOVSDmr [8(#2)] %28:state, %29:x.vr128, %12:x.gr64
     %28:state, %29:x.vr128 = x.VMOVSDrm [8(#1)] %11:state, %1:x.gr64
-    %30:state = x.LIFETIME_START [stack] %0:state, %10:state
     x.RET64
-    > ^exit %15, %12, %3, %4, %5, %6, %7, %8, %9
+    > ^exit %20, %12, %3, %4, %5, %6, %7, %8, %9
   ^exit(%31:state, %32:x.rax, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
   frame {
-    stack: size=16, align=16, does_not_escape=true, lifetime_scoped=true
+    stack: size=16, align=16
   }
 }
 // ```output
 // func @next scheduled {
-//   attributes "target-cpu"="x86-64-v3"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
 //     %10:state = g.frame_setup %0:state
 //     %11:x.gr64 = x.LEA64r [stack] %10:state
-//     %12:state = x.LIFETIME_START [stack] %0:state, %10:state
-//     %13:state = x.CALL64pcrel32 [@sums@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %12:state, %1:x.rdi, %2:x.rsi, %11:x.rdx, %10:state
-//     %14:x.gr64<sub_32bit> = x.MOV32ri [16]
-//     %15:state, %16:x.gr64<sub_32bit> = x.MOV32rm [stack +4] %13:state, %10:state
-//     %17:state, %18:x.gr64<sub_32bit> = x.MOV32rm [stack +8] %13:state, %10:state
-//     %19:state = g.state_join %15:state, %17:state
-//     %20:x.eflags = x.CMP32rr %16:x.gr64<sub_32bit>, %18:x.gr64<sub_32bit>
-//     %21:x.gr64 = x.LEA64r [@empty_vtable@RIPREL +16]
-//     %22:x.gr64 = x.LEA64r [@grass_vtable@RIPREL +16]
-//     %23:x.gr64 = x.CMOV64rr [$x.greater] %20:x.eflags, %21:x.gr64, %22:x.gr64
-//     %24:state, %25:x.rax = x.CALL64pcrel32 [@allocate@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %19:state, %14:x.rdi, %10:state
-//     %26:state, %27:x.vr128 = x.VMOVSDrm [8(#1)] %24:state, %1:x.gr64
-//     %28:state = x.VMOVSDmr [8(#2)] %26:state, %27:x.vr128, %25:x.gr64
-//     %29:state = x.MOV64mr [(#2)] %28:state, %23:x.gr64, %25:x.gr64
-//     %30:state = x.LIFETIME_END [stack] %29:state, %10:state
+//     %12:state = x.CALL64pcrel32 [@sums@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %0:state, %1:x.rdi, %2:x.rsi, %11:x.rdx, %10:state
+//     %13:x.gr64<sub_32bit> = x.MOV32ri [16]
+//     %14:state, %15:x.gr64<sub_32bit> = x.MOV32rm [stack +4] %12:state, %10:state
+//     %16:state, %17:x.gr64<sub_32bit> = x.MOV32rm [stack +8] %12:state, %10:state
+//     %18:state = g.state_join %14:state, %16:state
+//     %19:x.eflags = x.CMP32rr %15:x.gr64<sub_32bit>, %17:x.gr64<sub_32bit>
+//     %20:x.gr64 = x.LEA64r [@empty_vtable@RIPREL +16]
+//     %21:x.gr64 = x.LEA64r [@grass_vtable@RIPREL +16]
+//     %22:x.gr64 = x.CMOV64rr [$x.greater] %19:x.eflags, %20:x.gr64, %21:x.gr64
+//     %23:state, %24:x.rax = x.CALL64pcrel32 [@allocate@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %18:state, %13:x.rdi, %10:state
+//     %25:state, %26:x.vr128 = x.VMOVSDrm [8(#1)] %23:state, %1:x.gr64
+//     %27:state = x.VMOVSDmr [8(#2)] %25:state, %26:x.vr128, %24:x.gr64
+//     %28:state = x.MOV64mr [(#2)] %27:state, %22:x.gr64, %24:x.gr64
 //     x.RET64
-//     > ^exit %30, %25, %3, %4, %5, %6, %7, %8, %9
-//   ^exit(%31:state, %32:x.rax, %33:x.rsp, %34:x.rbx, %35:x.rbp, %36:x.r12, %37:x.r13, %38:x.r14, %39:x.r15):
+//     > ^exit %28, %24, %3, %4, %5, %6, %7, %8, %9
+//   ^exit(%29:state, %30:x.rax, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):
 //   frame {
-//     stack: size=16, align=16, does_not_escape=true, lifetime_scoped=true
+//     stack: size=16, align=16
 //   }
 // }
 // ```

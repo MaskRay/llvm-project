@@ -2,13 +2,6 @@
 // Netbench search: a fast loop feeds a header whose slow arm calls bcmp.
 // Keep the length resident and reload the fixed-only pattern pointer at
 // the call, without spilling either value on the fast backedge.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare i32 @bcmp(ptr, ptr, i64)
-}
-g = import generic
-x = import x86
 func @boyer_moore scheduled {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
     %13:state = g.frame_setup %0:state
@@ -203,14 +196,14 @@ func @boyer_moore scheduled {
 //     > ^bb5 %92
 //   ^exit(%97:state, %98:x.rax, %99:x.rsp, %100:x.rbx, %101:x.rbp, %102:x.r12, %103:x.r13, %104:x.r14, %105:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=4, align=4, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
-//     stack.4: size=8, align=8, does_not_escape=true, model=direct
-//     stack.5: size=8, align=8, does_not_escape=true, model=direct
-//     stack.6: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=4, align=4
+//     stack.2: size=8, align=8
+//     stack.3: size=8, align=8
+//     stack.4: size=8, align=8
+//     stack.5: size=8, align=8
+//     stack.6: size=8, align=8
 //   }
 // }
 // ```

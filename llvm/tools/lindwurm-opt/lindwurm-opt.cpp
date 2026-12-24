@@ -34,16 +34,16 @@ static cl::list<std::string>
 static cl::opt<bool>
     Check("check",
           cl::desc("Compare each function with the `// ```output` block "
-                   "behind it instead of printing the module"));
+                   "behind it instead of printing it"));
 static cl::opt<bool> NoVerify("no-verify", cl::desc("Do not verify the MIR"));
 static cl::opt<bool> DumpFlow(
     "dump-flow",
     cl::desc("Prepare each function for register allocation and print its "
-             "liveness and lookahead instead of the module"));
+             "liveness and lookahead instead of the function"));
 static cl::opt<bool> DumpAnalysis(
     "dump-analysis",
     cl::desc("Print the place in the dominator tree, the loop and the "
-             "frequency of each block instead of the module"));
+             "frequency of each block instead of the function"));
 
 static cl::opt<bool> CheckRegAlloc(
     "check-regalloc",
@@ -126,9 +126,6 @@ static StringMap<std::string> expectedOutputs(StringRef Text) {
       }
       Line.consume_front("//");
       Line.consume_front(" ");
-      // The import of a dialect that the next function is the first to use.
-      if (Line.contains(" = import "))
-        continue;
       *Block += Line;
       *Block += '\n';
     } else if (Line == "// ```output") {
@@ -153,14 +150,13 @@ int main(int argc, char **argv) {
   std::unique_ptr<MemoryBuffer> Buffer =
       ExitOnErr(errorOrToExpected(MemoryBuffer::getFileOrSTDIN(InputFilename)));
   ExitOnErr.setBanner(InputFilename + ": ");
-  std::unique_ptr<MIModule> M =
-      ExitOnErr(parseModule(Buffer->getBuffer(), *Tgt));
+  MIFunctions Functions = ExitOnErr(parseFunctions(Buffer->getBuffer(), *Tgt));
   // The first problem of each function.
   auto Verify = [&](const Twine &When) {
     if (NoVerify)
       return;
     bool Failed = false;
-    for (auto &F : M->Functions) {
+    for (auto &F : Functions) {
       std::string Problem = verifyFunction(*F);
       if (Problem.empty())
         continue;
@@ -174,7 +170,7 @@ int main(int argc, char **argv) {
   Verify("as read");
   // The value flow of each function in front of allocation, checked behind it
   // and behind the hoisting of edge moves.
-  std::vector<std::optional<X86ValueFlowCheck>> ValueFlows(M->Functions.size());
+  std::vector<std::optional<X86ValueFlowCheck>> ValueFlows(Functions.size());
   for (const std::string &Name : RunPass) {
     PassFn Fn = lookupPass(Name);
     if (!Fn)
@@ -189,7 +185,7 @@ int main(int argc, char **argv) {
                                   "--check-regalloc checks '" + Name +
                                       "' only behind the allocation"));
     bool Failed = false;
-    for (auto [F, ValueFlow] : zip_equal(M->Functions, ValueFlows)) {
+    for (auto [F, ValueFlow] : zip_equal(Functions, ValueFlows)) {
       if (Check && Allocate)
         ValueFlow.emplace(*F, *Tgt);
       Fn(*F, *Tgt);
@@ -213,12 +209,12 @@ int main(int argc, char **argv) {
   }
 
   if (DumpFlow) {
-    for (auto &F : M->Functions)
+    for (auto &F : Functions)
       dumpX86AllocationFlow(*F, *Tgt, outs());
     return 0;
   }
   if (DumpAnalysis) {
-    for (auto &F : M->Functions) {
+    for (auto &F : Functions) {
       DomTree DT;
       computeDominatorTree(DT, *F);
       LoopTree LT(*F);
@@ -245,12 +241,13 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (!Check) {
-    printModule(outs(), *M);
+    for (auto &F : Functions)
+      printFunction(outs(), *F);
     return 0;
   }
   StringMap<std::string> Expected = expectedOutputs(Buffer->getBuffer());
   int Result = 0;
-  for (auto &F : M->Functions) {
+  for (auto &F : Functions) {
     std::string Actual;
     raw_string_ostream OS(Actual);
     printFunction(OS, *F);

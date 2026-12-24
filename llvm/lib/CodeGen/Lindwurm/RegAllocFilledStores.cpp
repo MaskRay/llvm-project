@@ -179,7 +179,7 @@ class Numbering {
 public:
   Numbering(MIFunction &F, const DenseSet<StackObject *> &Slots,
             RegAllocTarget &Target)
-      : F(F), Regs(F.Module->Tgt.getRegisters()), Slots(Slots), Target(Target) {
+      : F(F), Regs(F.Tgt.getRegisters()), Slots(Slots), Target(Target) {
   }
   unsigned run();
 };

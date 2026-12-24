@@ -314,12 +314,6 @@ void lindwurm::adjustX86Commutation(const X86Target &Tgt,
   case X86::CMOV32rr:
   case X86::CMOV64rr:
     *getTestedCondition(Op) ^= X86Cond::Negated;
-    // The probabilities follow the sources.
-    for (unsigned I = 0, E = Op.Name->Fields.size(); I != E; ++I)
-      if (SelectHints &Hints = Op.Props[I].Hints;
-          Op.Name->Fields[I].Kind == PropertyKind::SelectHints &&
-          Hints.HasProbabilities)
-        std::swap(Hints.Probabilities[0], Hints.Probabilities[1]);
     return;
   case X86::MOVSDrr:
     // The low half of the tied source and the high half of the other.

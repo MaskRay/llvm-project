@@ -20,6 +20,7 @@ static bool isIdentifierStart(char C) {
   return isAlpha(C) || C == '_' || C == '.';
 }
 
+// Name between quotes, with every byte but plain characters as `\HH`.
 static std::string formatString(StringRef Data) {
   std::string Result = "\"";
   for (unsigned char C : Data) {
@@ -44,37 +45,12 @@ std::string lindwurm::formatName(StringRef Name) {
   return formatString(Name);
 }
 
-std::string lindwurm::quoteString(StringRef Name) {
-  std::string Result = "\"";
-  for (char C : Name) {
-    switch (C) {
-    case '\\':
-      Result += "\\\\";
-      break;
-    case '"':
-      Result += "\\\"";
-      break;
-    case '\n':
-      Result += "\\n";
-      break;
-    case '\r':
-      Result += "\\r";
-      break;
-    case '\t':
-      Result += "\\t";
-      break;
-    default:
-      Result += C;
-    }
-  }
-  return Result + '"';
-}
-
-std::string lindwurm::quoteName(StringRef Name) {
+// Name between quotes unless it is an identifier of MIR's.
+static std::string quoteName(StringRef Name) {
   if (!Name.empty() && isIdentifierStart(Name[0]) &&
       all_of(Name, [](char C) { return isIdentifierStart(C) || isDigit(C); }))
     return Name.str();
-  return quoteString(Name);
+  return formatString(Name);
 }
 
 namespace {
@@ -86,22 +62,19 @@ class Printer {
 
 public:
   Printer(raw_ostream &OS, MIFunction &F)
-      : OS(OS), F(F), Tgt(F.Module->Tgt), Regs(Tgt.getRegisters()) {}
+      : OS(OS), F(F), Tgt(F.Tgt), Regs(Tgt.getRegisters()) {}
 
   void printFunction();
   void printOperation(const Operation &Op);
 
 private:
   std::string slotName(StackObject &Slot) {
-    StringRef Name = F.getStackObjectName(Slot);
-    if (all_of(Name, [](unsigned char C) { return C < 0x80; }))
-      return quoteName(Name);
-    return formatString(Name);
+    return quoteName(F.getStackObjectName(Slot));
   }
   void printBlockName(const Block &B) {
     OS << '^';
     if (B.Name == "frame" || B.Name == "jump_tables")
-      OS << quoteString(B.Name);
+      OS << formatString(B.Name);
     else
       OS << quoteName(B.Name);
   }
@@ -141,9 +114,6 @@ void Printer::printType(const Constraint &C) {
     if (C.Reg)
       OS << "[x." << Regs.getName(C.Reg) << ']';
     break;
-  case Constraint::StackContents:
-    OS << ":contents(" << slotName(*C.Slot) << ')';
-    break;
   }
 }
 
@@ -163,9 +133,6 @@ void Printer::printOperandConstraint(const Constraint &C) {
     printSubReg(C.SubReg);
     if (C.OuterClass != NoClass)
       OS << "<in x." << Regs.getClassName(C.OuterClass) << '>';
-    break;
-  case Constraint::StackContents:
-    OS << ":contents(" << slotName(*C.Slot) << ')';
     break;
   }
 }
@@ -239,10 +206,7 @@ std::string Printer::formatField(const PropertyField &Field,
     }
     [[fallthrough]];
   case PropertyKind::Int:
-    if (P.IntIsUnsigned)
-      OS << uint64_t(P.Int);
-    else
-      OS << P.Int;
+    OS << P.Int;
     break;
   case PropertyKind::ConstantAddress:
     printConstantAddress(P.Address.Address, Result);
@@ -283,45 +247,6 @@ std::string Printer::formatField(const PropertyField &Field,
     else
       OS << "x." << Regs.getClassName(P.RegClass);
     break;
-  case PropertyKind::String:
-    OS << quoteString(P.String);
-    break;
-  case PropertyKind::SelectHints: {
-    ListSeparator LS;
-    if (P.Hints.HasProbabilities) {
-      OS << LS << formatProbabilities(P.Hints.Probabilities);
-      if (P.Hints.Profiled)
-        OS << LS << "profiled=true";
-    }
-    if (P.Hints.Unpredictable)
-      OS << LS << "unpredictable=true";
-    break;
-  }
-  case PropertyKind::KeptSlots: {
-    ListSeparator LS;
-    for (auto &[Position, Slot] : P.Slots)
-      OS << LS << Position << ": " << slotName(*Slot);
-    break;
-  }
-  case PropertyKind::AsmOperands: {
-    OS << '(';
-    ListSeparator LS;
-    for (StringRef Entry : P.AsmOperands)
-      OS << LS << quoteString(Entry);
-    OS << ')';
-    if (P.AsmTies.empty())
-      break;
-    OS << ", ties=(";
-    ListSeparator TieSeparator;
-    for (auto &[Operand, Result] : P.AsmTies)
-      OS << TieSeparator << Operand << ": " << Result;
-    OS << ')';
-    break;
-  }
-  case PropertyKind::IntelDialect:
-    if (P.Flag)
-      OS << "intel";
-    break;
   }
   return Result;
 }
@@ -329,19 +254,12 @@ std::string Printer::formatField(const PropertyField &Field,
 void Printer::printProperties(const Operation &Op) {
   SmallVector<std::string, 4> Parts;
   ArrayRef<PropertyField> Fields = Op.Name->Fields;
-  for (unsigned I = 0, E = Fields.size(); I != E; ++I) {
-    std::string Part = formatField(Fields[I], Op.Props[I]);
-    // Hints and kept slots are written only when there are any.
-    if (!Part.empty())
-      Parts.push_back(std::move(Part));
-  }
+  for (unsigned I = 0, E = Fields.size(); I != E; ++I)
+    Parts.push_back(formatField(Fields[I], Op.Props[I]));
   if (Op.hasTrait(Trait::Terminator) && Op.Parent) {
     const BlockProperties &Props = Op.Parent->Props;
-    if (Props.HasProbabilities) {
+    if (Props.HasProbabilities)
       Parts.push_back(formatProbabilities(Props.Probabilities));
-      if (Props.ProfiledProbabilities)
-        Parts.back() += ", profiled=true";
-    }
   }
   if (!Parts.empty())
     OS << " [" << join(Parts, ", ") << ']';
@@ -386,42 +304,8 @@ void Printer::printBlock(const Block &B, ArrayRef<Operation *> Operations) {
     }
     OS << ')';
   }
-  const BlockProperties &Props = B.Props;
-  if (Props.Alignment != 1)
-    OS << " align=" << Props.Alignment;
-  if (Props.LineRun)
-    OS << " line_run=" << Props.LineRun;
-  if (Props.LandingPad) {
+  if (B.Props.LandingPad)
     OS << " landing_pad";
-    if (const LandingPadActions *Actions = Props.Actions) {
-      OS << '(';
-      ListSeparator LS;
-      auto TypeInfo = [](StringRef Name) {
-        return Name.data() ? "@" + formatName(Name) : "null";
-      };
-      if (Actions->Cleanup)
-        OS << LS << "cleanup";
-      for (const LandingPadClause &Clause : Actions->Clauses) {
-        OS << LS;
-        if (!Clause.IsFilter) {
-          OS << "catch " << TypeInfo(Clause.TypeInfos[0]);
-          continue;
-        }
-        OS << "filter [";
-        ListSeparator InfoSeparator;
-        for (StringRef Info : Clause.TypeInfos)
-          OS << InfoSeparator << TypeInfo(Info);
-        OS << ']';
-      }
-      OS << ')';
-    }
-  }
-  if (Props.NoEdgeHoist)
-    OS << " no_edge_hoist";
-  if (Props.AbnormalEntry)
-    OS << " abnormal_entry";
-  if (Props.HasBlockAddress)
-    OS << " block_address=" << quoteString(Props.BlockAddress);
   OS << ":\n";
 
   for (Operation *Op : Operations) {
@@ -448,7 +332,7 @@ void Printer::printBlock(const Block &B, ArrayRef<Operation *> Operations) {
 // Behind the blocks: a slot is named the first time something that refers to
 // it prints.
 void Printer::printFrame() {
-  if (F.StackObjects.empty() && !F.FrameSize)
+  if (F.StackObjects.empty())
     return;
   OS << "  frame {\n";
   // Naming a slot appends to the list.
@@ -456,43 +340,19 @@ void Printer::printFrame() {
     StackObject &Slot = *F.StackObjects[I];
     OS << "    " << slotName(Slot) << ": size=" << Slot.Size
        << ", align=" << Slot.Alignment;
-    if (Slot.DoesNotEscape)
-      OS << ", does_not_escape=true";
-    if (Slot.LifetimeScoped)
-      OS << ", lifetime_scoped=true";
-    if (Slot.Model != StackModel::Opaque)
-      OS << ", model="
-         << (Slot.Model == StackModel::DirectAccesses ? "direct" : "ssa");
     if (Slot.HasIncomingOffset)
       OS << ", incoming=" << Slot.IncomingOffset;
     if (Slot.HasOutgoingOffset)
       OS << ", outgoing=" << Slot.OutgoingOffset;
-    if (Slot.HasOffset)
-      OS << ", offset=" << Slot.Offset;
-    if (Slot.Pushed)
-      OS << ", pushed=$x." << Regs.getName(Slot.Pushed);
-    if (Slot.PushedStore)
-      OS << ", pushed_store=true";
-    if (Slot.Protector)
-      OS << ", protector=true";
     OS << '\n';
   }
-  if (F.FrameSize)
-    OS << "    size=" << F.FrameSize << '\n';
   OS << "  }\n";
 }
 
 static const std::pair<unsigned, StringLiteral> PropertyKeywords[] = {
     {FunctionProperty::Scheduled, "scheduled"},
     {FunctionProperty::RegistersAssigned, "registers_assigned"},
-    {FunctionProperty::FrameLayouted, "frame_layouted"},
-    {FunctionProperty::FrameLowered, "frame_lowered"},
-    {FunctionProperty::BlocksLayouted, "blocks_layouted"},
-    {FunctionProperty::DynamicStack, "dynamic_stack"},
-    {FunctionProperty::FrameAddressTaken, "frame_address_taken"},
-    {FunctionProperty::Profiled, "profiled"},
-    {FunctionProperty::HotEntry, "hot_entry"},
-    {FunctionProperty::Cold, "cold"},
+    {FunctionProperty::FramePointer, "frame_pointer"},
 };
 
 unsigned lindwurm::lookupFunctionProperty(StringRef Keyword) {
@@ -510,33 +370,6 @@ void Printer::printFunction() {
     if (F.hasProperty(Property))
       OS << ' ' << Keyword;
   OS << " {\n";
-  if (F.HasSectionPrefix)
-    OS << "  section_prefix " << formatString(F.SectionPrefix) << '\n';
-  if (F.HasProfile)
-    OS << "  profile entry=" << F.ProfileEntry << " cold=" << F.ProfileCold
-       << '\n';
-  if (!F.Attributes.empty())
-    OS << "  attributes " << F.Attributes << '\n';
-  if (!F.Personality.empty())
-    OS << "  personality " << F.Personality << '\n';
-  if (F.HasTypeInfos) {
-    OS << "  type_infos [";
-    ListSeparator LS;
-    for (StringRef Info : F.TypeInfos)
-      OS << LS << (Info.data() ? "@" + formatName(Info) : "null");
-    OS << "]\n";
-  }
-  if (!F.Debug.empty())
-    OS << "  debug " << F.Debug << '\n';
-  if (!F.BlockAddresses.empty()) {
-    OS << "  block_addresses [";
-    ListSeparator LS;
-    for (StringRef Label : F.BlockAddresses)
-      OS << LS << quoteString(Label);
-    OS << "]\n";
-  }
-  if (F.HasConstantPool)
-    OS << "  constant_pool {\n" << F.ConstantPool << "  }\n";
   for (unsigned I = 0, E = F.Blocks.size(); I != E; ++I)
     printBlock(*F.Blocks[I], Order[I]);
   printFrame();
@@ -565,167 +398,4 @@ void lindwurm::printFunction(raw_ostream &OS, MIFunction &F) {
 
 void lindwurm::printOperation(raw_ostream &OS, const Operation &Op) {
   Printer(OS, Op.getFunction()).printOperation(Op);
-}
-
-// Call Visit with the name of each global that the LLVM text Text mentions.
-static void forEachGlobalName(StringRef Text,
-                              function_ref<void(StringRef)> Visit) {
-  auto IsNameChar = [](char C) {
-    return isAlnum(C) || C == '-' || C == '$' || C == '.' || C == '_';
-  };
-  std::string Unescaped;
-  while (!Text.empty()) {
-    char C = Text.front();
-    Text = Text.drop_front();
-    if (C != '@' && C != '"')
-      continue;
-    bool IsName = C == '@';
-    if (IsName && !Text.consume_front("\"")) {
-      StringRef Name = Text.take_while(IsNameChar);
-      Visit(Name);
-      Text = Text.drop_front(Name.size());
-      continue;
-    }
-    // A quoted name, or a string to skip; `\HH` is a byte.
-    Unescaped.clear();
-    while (!Text.empty() && Text.front() != '"') {
-      if (Text.size() >= 3 && Text.front() == '\\' && isHexDigit(Text[1]) &&
-          isHexDigit(Text[2])) {
-        Unescaped += char(hexDigitValue(Text[1]) * 16 + hexDigitValue(Text[2]));
-        Text = Text.drop_front(3);
-      } else {
-        Unescaped += Text.front();
-        Text = Text.drop_front();
-      }
-    }
-    Text = Text.drop_front(std::min<size_t>(1, Text.size()));
-    if (IsName)
-      Visit(Unescaped);
-  }
-}
-
-// The part of the module's data that its functions need: the lines of the
-// globals they refer to, and of those that the initializers and declarations
-// of these refer to in turn, with every line that defines no global.
-static std::string referencedData(const MIModule &M) {
-  struct Global {
-    StringRef Line;
-    std::string Name;
-    bool Needed = false;
-  };
-  if (M.Data.empty())
-    return std::string();
-  std::vector<Global> Lines;
-  StringMap<unsigned> LineOfGlobal;
-  bool HasModuleAsm = false;
-  for (StringRef Line : split(StringRef(M.Data).rtrim('\n'), '\n')) {
-    Global &G = Lines.emplace_back();
-    G.Line = Line;
-    HasModuleAsm |= Line.starts_with("module asm");
-    // `@name = ...` or `declare ... @name(...)`.
-    bool Defines = Line.starts_with("@") || Line.starts_with("declare ");
-    if (!Defines)
-      continue;
-    bool First = true;
-    forEachGlobalName(Line, [&](StringRef Name) {
-      if (First)
-        G.Name = Name.str();
-      First = false;
-    });
-    LineOfGlobal[G.Name] = Lines.size() - 1;
-  }
-
-  SmallVector<unsigned, 16> Worklist;
-  auto Need = [&](StringRef Name) {
-    auto It = LineOfGlobal.find(Name);
-    if (It != LineOfGlobal.end() && !Lines[It->second].Needed) {
-      Lines[It->second].Needed = true;
-      Worklist.push_back(It->second);
-    }
-  };
-  for (const std::string &Name : M.Addrsig)
-    Need(Name);
-  for (auto &F : M.Functions) {
-    Need(F->Name);
-    forEachGlobalName(F->Personality, Need);
-    for (StringRef Info : F->TypeInfos)
-      Need(Info);
-    // The symbols that the names of new constant pool entries step around.
-    std::string PoolPrefix = "const." + F->Name + ".";
-    for (Global &G : Lines)
-      if (StringRef(G.Name).starts_with(PoolPrefix))
-        Need(G.Name);
-    for (Block *B : F->Blocks) {
-      if (const LandingPadActions *Actions = B->Props.Actions)
-        for (const LandingPadClause &Clause : Actions->Clauses)
-          for (StringRef Info : Clause.TypeInfos)
-            Need(Info);
-      for (Operation *Op : B->Operations)
-        for (unsigned I = 0, E = Op->Name->Fields.size(); I != E; ++I) {
-          const ConstantAddress &Address = Op->Props[I].Address.Address;
-          if (Address.SymbolKind == ConstantAddress::Global)
-            Need(Address.Symbol);
-          // `s4:64:symbol`
-          for (StringRef Entry : Op->Props[I].AsmOperands)
-            if (Entry.consume_front("s"))
-              Need(Entry.split(':').second.split(':').second);
-        }
-    }
-  }
-  while (!Worklist.empty()) {
-    const Global &G = Lines[Worklist.pop_back_val()];
-    forEachGlobalName(G.Line, Need);
-  }
-
-  std::string Result;
-  for (const Global &G : Lines) {
-    // Assembler text can name any symbol.
-    if (!G.Name.empty() && !G.Needed && !HasModuleAsm)
-      continue;
-    Result += G.Line;
-    Result += '\n';
-  }
-  return Result;
-}
-
-void lindwurm::printModule(raw_ostream &OS, MIModule &M) {
-  OS << "target triple = " << quoteString(M.Triple) << '\n';
-  OS << "target datalayout = " << quoteString(M.DataLayout) << '\n';
-  if (M.HasAddrsig) {
-    OS << "addrsig [";
-    ListSeparator LS;
-    for (const std::string &Name : M.Addrsig)
-      OS << LS << formatString(Name);
-    OS << "]\n";
-  }
-  std::string Data = referencedData(M);
-  if (!Data.empty())
-    OS << "data {\n" << Data << "}\n";
-
-  // A file imports the dialects it uses. Registers are the x86 dialect's.
-  bool UsesGeneric = false, UsesX86 = false;
-  auto UsesRegister = [](const Constraint &Type) {
-    return Type.Kind == Constraint::FixedReg ||
-           (Type.Kind == Constraint::RegClass && Type.Reg);
-  };
-  for (auto &F : M.Functions) {
-    for (Block *B : F->Blocks) {
-      for (Value *Argument : B->Arguments)
-        UsesX86 |= UsesRegister(Argument->Type);
-      for (Operation *Op : B->Operations) {
-        (Op->Name->Namespace == OperationName::Generic ? UsesGeneric
-                                                       : UsesX86) = true;
-        for (Value *Result : Op->Results)
-          UsesX86 |= UsesRegister(Result->Type);
-        for (Operand *O : Op->Operands)
-          UsesX86 |= O->C.Kind == Constraint::FixedReg;
-      }
-    }
-  }
-  if (UsesGeneric)
-    OS << "g = import generic\n";
-  if (UsesX86)
-    OS << "x = import x86\n";
-  for (auto &F : M.Functions)
-    printFunction(OS, *F);
 }

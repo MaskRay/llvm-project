@@ -6,21 +6,16 @@
 // RUN: not lindwurm-opt %t/properties.mi 2>&1 | FileCheck %s --check-prefix=PROPERTIES
 // RUN: not lindwurm-opt %t/range.mi 2>&1 | FileCheck %s --check-prefix=RANGE
 // RUN: not lindwurm-opt %t/clobbers.mi 2>&1 | FileCheck %s --check-prefix=CLOBBERS
-// RUN: not lindwurm-opt %t/asm.mi 2>&1 | FileCheck %s --check-prefix=ASM
 
-// OPERATION: operation.mi: line 6: unknown x86 operation 'x.MOV65rr'
-// VALUE: value.mi: line 6: '%2' is not defined
-// SLOT: slot.mi: line 6: unknown stack slot 'spill'; globals require @
-// BLOCK: block.mi: line 7: block 'return' is never defined
-// PROPERTIES: properties.mi: line 7: expected '[' before the properties of MOV64ri
-// RANGE: range.mi: line 6: an operand index is out of range
-// CLOBBERS: clobbers.mi: line 6: the clobbered register units are out of range
-// ASM: asm.mi: line 7: malformed inline asm operand 'q1'
+// OPERATION: operation.mi: line 3: unknown operation 'x.MOV65rr'
+// VALUE: value.mi: line 3: '%2' is not defined
+// SLOT: slot.mi: line 3: unknown stack slot 'spill'; globals require @
+// BLOCK: block.mi: line 4: block 'return' is never defined
+// PROPERTIES: properties.mi: line 4: expected '[' before the properties of MOV64ri
+// RANGE: range.mi: line 3: an operand index is out of range
+// CLOBBERS: clobbers.mi: line 3: the clobbered register units are out of range
 
 //--- operation.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state, %1:x.rdi):
     %2:x.gr64 = x.MOV65rr %1:x.gr64
@@ -29,9 +24,6 @@ func @f {
   ^exit(%3:state, %4:x.rax):
 }
 //--- value.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state, %1:x.rdi):
     %3:x.gr64 = x.MOV64rr %2:x.gr64
@@ -40,9 +32,6 @@ func @f {
   ^exit(%4:state, %5:x.rax):
 }
 //--- slot.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state, %1:x.rdi):
     %2:state, %3:x.gr64 = x.MOV64rm [spill] %0:state
@@ -51,9 +40,6 @@ func @f {
   ^exit(%4:state, %5:x.rax):
 }
 //--- block.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state):
     x.JMP_1
@@ -61,9 +47,6 @@ func @f {
   ^exit(%1:state):
 }
 //--- properties.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state):
     %1:x.gr64 = x.MOV64ri
@@ -72,9 +55,6 @@ func @f {
   ^exit(%2:state, %3:x.rax):
 }
 //--- range.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state, %1:x.rdi):
     %2:x.gr64 = x.LEA64r [(#4294967296)] %1:x.gr64
@@ -83,23 +63,9 @@ func @f {
   ^exit(%3:state, %4:x.rax):
 }
 //--- clobbers.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
 func @f {
   ^entry(%0:state):
     %1:state = x.CALL64pcrel32 [@g@PLT, -0x5] %0:state
-    x.RET64
-    > ^exit %1
-  ^exit(%2:state):
-}
-//--- asm.mi
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e"
-x = import x86
-func @f {
-  ^entry(%0:state):
-    %1:state = x.INLINEASM ["nop", ("q1"), 0x0] %0:state
     x.RET64
     > ^exit %1
   ^exit(%2:state):

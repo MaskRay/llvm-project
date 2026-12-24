@@ -40,7 +40,7 @@ void lindwurm::constrainOperandClasses(MIFunction &F, MakeCopy Copy,
                                        CopyRegisterClass CopyClass,
                                        const RegUnits &Unallocatable,
                                        unsigned MinRegisters) {
-  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   for (Block *B : F.Blocks) {
     std::vector<Operation *> Operations(B->Operations.begin(),
                                         B->Operations.end());

@@ -40,24 +40,6 @@
 // register of the value an edge passes to it, but it stays a preference.
 // CHECK: ^entry exit %2: use=1 transfer=0 weight=32 clobber=0 affinity={{[1-9a-f][0-9a-f]*}} local=0 hints=[]
 
-// CHECK-LABEL: func @memory_signed
-// The division writes RDX before it reads its operands.
-// CHECK: ^entry %1@0: use=1 transfer=never weight=1 clobber=[[RDX:[0-9a-f]+]] affinity=[[RDX]] local=[[RDX]] hints=[RAX@1*1]
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-@printer = constant ptr @puts
-@message = private unnamed_addr constant [6 x i8] c"relro\00"
-declare i32 @puts(ptr)
-declare i32 @main()
-declare i64 @crc(ptr, i64, ptr, i64)
-declare preserve_nonecc void @clobbers()
-declare dso_local i64 @tail_count(i64, i64)
-declare i32 @gcd(i32, i32)
-declare i64 @memory_signed(i64, i64, ptr)
-}
-g = import generic
-x = import x86
 func @main scheduled {
   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
     %8:state = g.arbitrary_state
@@ -113,7 +95,7 @@ func @crc scheduled {
 }
 func @clobbers scheduled {
   ^entry(%0:state, %1:x.rsp, %2:x.rbp):
-    %3:state = x.INLINEASM ["", (), 0x180000f000000000000000000000000000000000000000000001ffe00000006000000000000003c] %0:state
+    %3:state = x.CALL64pcrel32 [@clobber@PLT, 0x180000f000000000000000000000000000000000000000000001ffe00000006000000000000003c] %0:state
     x.RET64
     > ^exit %3, %1, %2
   ^exit(%4:state, %5:x.rsp, %6:x.rbp):
@@ -152,12 +134,4 @@ func @gcd scheduled {
     x.JMP_1
     > ^loop %18, %13, %20
   ^exit(%22:state, %23:x.rax, %24:x.rsp, %25:x.rbx, %26:x.rbp, %27:x.r12, %28:x.r13, %29:x.r14, %30:x.r15):
-}
-func @memory_signed scheduled {
-  ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
-    %11:state, %12:x.rax, %13:x.rdx<early_clobber>, %14:x.eflags = x.IDIV64r_GUARDED %0:state, %1:x.rax, %2:x.gr64
-    %15:state = x.MOV64mr [(#2)] %11:state, %12:x.gr64, %3:x.gr64
-    x.RET64
-    > ^exit %15, %13, %4, %5, %6, %7, %8, %9, %10
-  ^exit(%16:state, %17:x.rax, %18:x.rsp, %19:x.rbx, %20:x.rbp, %21:x.r12, %22:x.r13, %23:x.r14, %24:x.r15):
 }

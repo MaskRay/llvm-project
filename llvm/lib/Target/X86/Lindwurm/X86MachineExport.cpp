@@ -134,7 +134,7 @@ class Exporter {
 
 public:
   Exporter(X86ImportedFunction &R, MachineFunction &MF)
-      : R(R), F(*R.F), MF(MF), Regs(F.Module->Tgt.getRegisters()),
+      : R(R), F(*R.F), MF(MF), Regs(F.Tgt.getRegisters()),
         TII(*MF.getSubtarget().getInstrInfo()), MFI(MF.getFrameInfo()),
         FrameIndices(R.FrameIndices),
         MovingFrames(
@@ -481,7 +481,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   if (Name.Shape == ControlFlow::Invoke) {
     StringRef Call = Name.Name;
     const OperationName *Plain = Call.consume_back("_INVOKE")
-                                     ? F.Module->Tgt.lookupOperation(Call)
+                                     ? F.Tgt.lookupOperation(Call)
                                      : nullptr;
     Labels = R.InvokeLabels.lookup(&Op);
     if (!Plain || !Labels.first)
@@ -494,7 +494,7 @@ bool Exporter::exportOperation(const Operation &Op) {
   // one with xmm16, has an EVEX form of the same operands or none.
   if (!admitsRegisters(Op)) {
     const OperationName *Evex = getX86EvexForm(
-        static_cast<const X86Target &>(F.Module->Tgt), Name, MF.getSubtarget());
+        static_cast<const X86Target &>(F.Tgt), Name, MF.getSubtarget());
     if (!Evex || !Evex->MCOpcode)
       return fail(Op, "register that the instruction does not admit");
     MCOpcode = Evex->MCOpcode;

@@ -188,7 +188,7 @@ lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
                                   const DenseSet<const Block *> &Only) {
   assert(F.hasProperty(FunctionProperty::Scheduled) &&
          !F.hasProperty(FunctionProperty::RegistersAssigned));
-  const RegisterTable &Regs = F.Module->Tgt.getRegisters();
+  const RegisterTable &Regs = F.Tgt.getRegisters();
   RegisterPressure Result;
   Result.Banks = Banks;
   Result.Maximum.assign(Banks.size(), 0);
@@ -349,7 +349,7 @@ struct PressureContext {
 
   PressureContext(const MIFunction &F, ArrayRef<PressureBank> Banks,
                   ArrayRef<MCPhysReg> Unspillable)
-      : F(F), Regs(F.Module->Tgt.getRegisters()), Banks(Banks), Numbers(F) {
+      : F(F), Regs(F.Tgt.getRegisters()), Banks(Banks), Numbers(F) {
     assert(Banks.size() <= MaxBanks);
     for (MCPhysReg Reg : Unspillable)
       UnspillableUnits |= Regs.getUnits(Reg);

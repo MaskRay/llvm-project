@@ -1,13 +1,6 @@
 // RUN: lindwurm-opt --check --run-pass=schedule %s
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare void @pressure_butterfly(ptr noalias, ptr noalias readonly, i64) "target-cpu"="haswell"
-}
-g = import generic
-x = import x86
 func @pressure_butterfly {
-  attributes "target-cpu"="haswell"
+  subtarget cpu="haswell"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64
     %12:state = g.arbitrary_state
@@ -94,7 +87,6 @@ func @pressure_butterfly {
 }
 // ```output
 // func @pressure_butterfly scheduled {
-//   attributes "target-cpu"="haswell"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:state = g.arbitrary_state
 //     %12:x.eflags = x.TEST64rr %3:x.gr64, %3:x.gr64

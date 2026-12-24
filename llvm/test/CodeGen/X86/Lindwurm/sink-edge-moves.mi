@@ -1,8 +1,4 @@
 // RUN: lindwurm-opt --check --run-pass=hoist-edge-moves %s
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-i64:64-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 // Both back edges copy RDX to RAX, which the way out of the loop still reads,
 // so the copy cannot go in front of their branches. The loop makes it instead,
 // and the entry has its value in RDX.

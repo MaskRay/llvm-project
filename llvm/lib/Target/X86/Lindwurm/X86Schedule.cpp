@@ -36,7 +36,7 @@ static std::vector<PressureBank> makePressureBanks(const MIFunction &F,
   }
   Banks[1].Name = "XMM";
   Banks[1].Registers = Regs.getMembers(X86::VR128RegClassID);
-  if (Tgt.getSubtargetInfo(F.Attributes).hasFeature(X86::FeatureAVX512)) {
+  if (F.STI->hasFeature(X86::FeatureAVX512)) {
     Banks.emplace_back();
     Banks[2].Name = "MASK";
     Banks[2].Registers = Regs.getMembers(X86::VK64WMRegClassID);
@@ -171,7 +171,7 @@ static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
   case X86::SUB64ri32: {
     const Property &Immediate =
         Mover.Props[Mover.Name->findSpec(OperandSpec::Immediate)->Field];
-    if (Immediate.IsAddress || Immediate.IntIsUnsigned ||
+    if (Immediate.IsAddress ||
         !isInt<32>(Immediate.Int))
       return nullptr;
     Register = Mover.Operands[0]->get();
@@ -250,7 +250,7 @@ void lindwurm::splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt) {
 }
 
 void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   auto Fuses = [&](const Operation &First, const Operation &Second) {
     return fuses(STI, First, Second);
   };
@@ -292,7 +292,7 @@ void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt) {
 }
 
 std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt) {
-  bool ReserveFramePointer = Tgt.reservesFramePointer(F);
+  bool ReserveFramePointer = F.hasProperty(FunctionProperty::FramePointer);
   std::vector<PressureBank> Banks =
       makePressureBanks(F, Tgt, ReserveFramePointer);
   // Of the stack and frame pointers, which are not allocated, one value lives
@@ -317,7 +317,7 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt) {
   if (std::string Problem = scheduleFunction(F, Options); !Problem.empty())
     return Problem;
 
-  const MCSubtargetInfo &STI = Tgt.getSubtargetInfo(F.Attributes);
+  const MCSubtargetInfo &STI = *F.STI;
   bool Fusion = STI.hasFeature(X86::TuningBranchFusion) ||
                 STI.hasFeature(X86::TuningMacroFusion);
   auto Fuses = [&](const Operation &First, const Operation &Second) {

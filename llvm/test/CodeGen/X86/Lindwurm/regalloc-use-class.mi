@@ -3,25 +3,8 @@
 // only as EVEX and defines x.vr128x, xmm0 to xmm31, while the vpextrw that
 // read it are VEX and take xmm0 to xmm15. The result takes the class its
 // uses accept; in xmm16 it had no way into their operands.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare dso_local range(i32 -196602, 196603) i32 @predictor_zero(ptr nofree noundef readonly captures(none)) local_unnamed_addr #0
-declare hidden fastcc range(i32 -32767, 32768) i32 @fmult(i32 noundef range(i32 -8192, 8192), i32 noundef range(i32 -32768, 32768)) unnamed_addr #1
-attributes #0 = { mustprogress nofree norecurse nosync nounwind willreturn memory(read, inaccessiblemem: none, target_mem: none) uwtable "min-legal-vector-width"="0" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="znver4" "target-features"="+avx512bw,+avx512vl" }
-attributes #1 = { mustprogress nofree norecurse nosync nounwind willreturn memory(read, argmem: none, inaccessiblemem: none, target_mem: none) uwtable "min-legal-vector-width"="0" "no-trapping-math"="true" "stack-protector-buffer-size"="8" "target-cpu"="znver4" "target-features"="+avx512bw,+avx512vl" }
-!llvm.module.flags = !{!0, !1, !2}
-!0 = !{i32 8, !"PIC Level", i32 2}
-!1 = !{i32 7, !"PIE Level", i32 2}
-!2 = !{i32 7, !"uwtable", i32 2}
-}
-g = import generic
-x = import x86
 func @predictor_zero scheduled {
-  attributes nounwind uwtable "target-cpu"="znver4" "target-features"="+avx512bw,+avx512vl"
-  constant_pool {
-    @const.predictor_zero.v128.00000000000200020002000200020002 = private unnamed_addr constant <2 x i64> <i64 562958543486978, i64 131074>, align 16
-  }
+  subtarget cpu="znver4", features="+avx512bw,+avx512vl"
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:state = g.arbitrary_state
     %10:state = g.frame_setup %0:state
@@ -80,10 +63,6 @@ func @predictor_zero scheduled {
 }
 // ```output
 // func @predictor_zero scheduled registers_assigned {
-//   attributes nounwind uwtable "target-cpu"="znver4" "target-features"="+avx512bw,+avx512vl"
-//   constant_pool {
-//     @const.predictor_zero.v128.00000000000200020002000200020002 = private unnamed_addr constant <2 x i64> <i64 562958543486978, i64 131074>, align 16
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
 //     %9:state = g.arbitrary_state
 //     %10:state = g.frame_setup %0:state
@@ -161,13 +140,13 @@ func @predictor_zero scheduled {
 //     > ^exit %101, %103, %2, %105, %4, %107, %6, %109, %111
 //   ^exit(%112:state, %113:x.rax, %114:x.rsp, %115:x.rbx, %116:x.rbp, %117:x.r12, %118:x.r13, %119:x.r14, %120:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=16, align=16, does_not_escape=true, model=direct
-//     stack.4: size=4, align=4, does_not_escape=true, model=direct
-//     stack.5: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
+//     stack.2: size=8, align=8
+//     stack.3: size=16, align=16
+//     stack.4: size=4, align=4
+//     stack.5: size=8, align=8
 //   }
 // }
 // ```

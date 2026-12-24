@@ -80,7 +80,6 @@ d:
 }
 
 ; IMPORT-LABEL: func @pushes {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp):
 ; IMPORT-NEXT: %4:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %5:state = x.MOV64mr [stack +32] %0:state, %1:x.gr64, %4:state
@@ -106,7 +105,6 @@ d:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @flags_across_setup {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp):
 ; IMPORT-NEXT: %5:state = g.frame_setup %0:state
 ; IMPORT-NEXT: %6:state = x.MOV64mi32 [stack +32, 0] %0:state, %5:state
@@ -135,7 +133,6 @@ d:
 ; IMPORT-NEXT: }
 
 ; IMPORT-LABEL: func @store_address {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:state = x.MOV64mi32 [(#1), @g +16] %0:state, %1:x.gr64
 ; IMPORT-NEXT: x.RET [0]
@@ -148,7 +145,6 @@ d:
 ; IMPORT: x.CMP64ri32 [@g] %1:x.gr64
 
 ; IMPORT-LABEL: func @jump_table {
-; IMPORT-NEXT: attributes "target-cpu"="" "tune-cpu"="" "target-features"="+64bit-mode,-32bit-mode,-16bit-mode,+sse2" "frame-pointer"="none"
 ; IMPORT-NEXT: ^entry(%0:state, %1:x.rdi, %2:x.rsp):
 ; IMPORT-NEXT: %3:x.eflags = x.CMP64ri32 [3] %1:x.gr64
 ; IMPORT-NEXT: %4:state = g.arbitrary_state

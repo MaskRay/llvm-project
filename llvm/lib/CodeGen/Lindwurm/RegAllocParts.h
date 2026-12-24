@@ -81,8 +81,8 @@ struct CarriedValue {
 // on. A value that IsRematerializable accepts gets a copy of its definition in
 // front of the loop instead, in a loop that clobbers no register of its
 // class, and where there is no room its reads in the loop take a memory form
-// if the target has one. Loops with more than one entering edge and
-// functions with abnormal edges are left alone. Pressure is that of the
+// if the target has one. Loops with more than one entering edge
+// are left alone. Pressure is that of the
 // blocks in loops. Carried gets the new arguments, those of one value
 // together in the order of its loops; returns whether F changed.
 bool carryLoopInvariants(MIFunction &F, const Liveness &Live,

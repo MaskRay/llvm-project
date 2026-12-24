@@ -12,39 +12,7 @@
 // * sadd64: flags of arithmetic are recomputed with a test only for conditions a test decides
 // * add_cc_o_call: flags that cannot be recomputed are captured with a SETcc
 // * add_eq_clobbered_i32: a flag is restored from the byte a SETcc captured
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-@ok = private constant [19 x i8] c"constant pool: OK\0A\00"
-@failed = private constant [23 x i8] c"constant pool: failed\0A\00"
-declare i32 @printf(ptr, ...)
-declare double @series(i64)
-declare float @scale(float)
-declare i32 @main()
-declare i64 @quotient52774(i64)
-declare void @tick()
-declare void @join(ptr, ptr, ptr, i1) #0
-declare i1 @inf_or_zero(double)
-declare void @cross_sse41_64_32(i64, i64, i32, i32, ptr) "target-features"="+sse4.1,-avx"
-declare internal void @check(i1, ptr)
-declare internal i1 @same_float_i64(i64, i64, i64)
-@cell_i64 = internal global i64 0
-declare internal void @run_double(ptr, ptr, ptr, ptr, ptr)
-declare ptr @index32_chain(ptr, i32, i32)
-declare void @stored_carries(ptr, ptr, ptr, ptr)
-declare i64 @sadd64(i64, i64)
-declare void @clobber()
-declare i32 @add_cc_o_call(ptr, i32, i1)
-declare i32 @add_eq_clobbered_i32(ptr, i32)
-}
-g = import generic
-x = import x86
 func @main {
-  constant_pool {
-    @const.main.f32.40a00000 = private unnamed_addr constant float 5.000000e+00, align 4
-    @const.main.f64.401f542aaaaaaaab = private unnamed_addr constant double 0x401F542AAAAAAAAB, align 8
-    @const.main.f32.40b00000 = private unnamed_addr constant float 5.500000e+00, align 4
-  }
   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
     %8:state = g.frame_setup %0:state
     %9:x.gr64<sub_32bit> = x.MOV32ri [10]
@@ -84,11 +52,6 @@ func @main {
 }
 // ```output
 // func @main scheduled {
-//   constant_pool {
-//     @const.main.f32.40a00000 = private unnamed_addr constant float 5.000000e+00, align 4
-//     @const.main.f64.401f542aaaaaaaab = private unnamed_addr constant double 0x401F542AAAAAAAAB, align 8
-//     @const.main.f32.40b00000 = private unnamed_addr constant float 5.500000e+00, align 4
-//   }
 //   ^entry(%0:state, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
 //     %8:state = g.arbitrary_state
 //     %9:state = g.frame_setup %0:state
@@ -154,10 +117,7 @@ func @quotient52774 {
 // }
 // ```
 func @join {
-  attributes "target-cpu"="x86-64"
-  constant_pool {
-    @const.join.f64.3fe8000000000000 = private unnamed_addr constant double 7.500000e-01, align 8
-  }
+  subtarget cpu="x86-64"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
     %12:x.eflags = x.TEST8ri [1] %4:x.gr64<sub_8bit>
     %13:state = g.arbitrary_state
@@ -191,10 +151,6 @@ func @join {
 }
 // ```output
 // func @join scheduled {
-//   attributes "target-cpu"="x86-64"
-//   constant_pool {
-//     @const.join.f64.3fe8000000000000 = private unnamed_addr constant double 7.500000e-01, align 8
-//   }
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.rsp, %6:x.rbx, %7:x.rbp, %8:x.r12, %9:x.r13, %10:x.r14, %11:x.r15):
 //     %12:state = g.frame_setup %0:state
 //     %13:state = g.arbitrary_state
@@ -262,7 +218,7 @@ func @inf_or_zero {
 // }
 // ```
 func @cross_sse41_64_32 {
-  attributes "target-features"="+sse4.1,-avx"
+  subtarget features="+sse4.1,-avx"
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
     %13:x.vr128 = x.MOV64toPQIrr %1:x.gr64
     %14:x.vr128 = x.MOV64toPQIrr %2:x.gr64
@@ -277,7 +233,7 @@ func @cross_sse41_64_32 {
     %23:x.eflags = x.UCOMISDrr %13:x.vr128, %14:x.vr128
     %24:x.gr64<sub_32bit> = x.MOVPDI2DIrr %16:x.vr128
     %25:x.gr64<sub_32bit> = x.MOVPDI2DIrr %17:x.vr128
-    %26:x.gr64<sub_32bit> = x.CMOV32rr [$x.float_ordered_not_equal, probabilities=(0x50000000, 0x30000000)] %23:x.eflags, %24:x.gr64<sub_32bit>, %25:x.gr64<sub_32bit>
+    %26:x.gr64<sub_32bit> = x.CMOV32rr [$x.float_ordered_not_equal] %23:x.eflags, %24:x.gr64<sub_32bit>, %25:x.gr64<sub_32bit>
     %27:x.vr128 = x.MOVDI2PDIrr %26:x.gr64<sub_32bit>
     %28:state = x.MOVSSmr [8(#2)] %22:state, %27:x.vr128, %5:x.gr64
     x.RET64
@@ -286,7 +242,6 @@ func @cross_sse41_64_32 {
 }
 // ```output
 // func @cross_sse41_64_32 scheduled {
-//   attributes "target-features"="+sse4.1,-avx"
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.rsp, %7:x.rbx, %8:x.rbp, %9:x.r12, %10:x.r13, %11:x.r14, %12:x.r15):
 //     %13:x.vr128 = x.MOV64toPQIrr %1:x.gr64
 //     %14:x.vr128 = x.MOV64toPQIrr %2:x.gr64
@@ -301,7 +256,7 @@ func @cross_sse41_64_32 {
 //     %23:state = x.MOVSSmr [4(#2)] %21:state, %22:x.vr128, %5:x.gr64
 //     %24:x.gr64<sub_32bit> = x.MOVPDI2DIrr %16:x.vr128
 //     %25:x.gr64<sub_32bit> = x.MOVPDI2DIrr %19:x.vr128
-//     %26:x.gr64<sub_32bit> = x.CMOV32rr [$x.float_ordered_not_equal, probabilities=(0x50000000, 0x30000000)] %15:x.eflags, %24:x.gr64<sub_32bit>, %25:x.gr64<sub_32bit>
+//     %26:x.gr64<sub_32bit> = x.CMOV32rr [$x.float_ordered_not_equal] %15:x.eflags, %24:x.gr64<sub_32bit>, %25:x.gr64<sub_32bit>
 //     %27:x.vr128 = x.MOVDI2PDIrr %26:x.gr64<sub_32bit>
 //     %28:state = x.MOVSSmr [8(#2)] %23:state, %27:x.vr128, %5:x.gr64
 //     x.RET64
@@ -415,7 +370,7 @@ func @run_double {
 // ```
 func @index32_chain {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
-    %11:x.gr64 = x.MOV64ri [18446744069414584320]
+    %11:x.gr64 = x.MOV64ri [-4294967296]
     %12:x.gr64, %13:x.eflags = x.AND64rr %1:x.gr64, %11:x.gr64
     %14:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %2:x.gr64, %2:x.gr64
     %15:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,4)] %1:x.gr64, %14:x.gr64
@@ -432,7 +387,7 @@ func @index32_chain {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,2)] %2:x.gr64, %2:x.gr64
 //     %12:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1,4)] %1:x.gr64, %11:x.gr64
-//     %13:x.gr64 = x.MOV64ri [18446744069414584320]
+//     %13:x.gr64 = x.MOV64ri [-4294967296]
 //     %14:x.gr64, %15:x.eflags = x.AND64rr %1:x.gr64, %13:x.gr64
 //     %16:x.gr64 = x.LEA64r [(#0,#1)] %14:x.gr64, %12:x.gr64
 //     %17:x.gr64, %18:x.eflags = x.AND64rr %16:x.gr64, %13:x.gr64
@@ -481,7 +436,7 @@ func @sadd64 {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rsp, %4:x.rbx, %5:x.rbp, %6:x.r12, %7:x.r13, %8:x.r14, %9:x.r15):
     %10:x.gr64, %11:x.eflags = x.ADD64rr %1:x.gr64, %2:x.gr64
     %12:x.gr64, %13:x.eflags = x.SAR64ri [63] %10:x.gr64
-    %14:x.gr64 = x.MOV64ri [9223372036854775808]
+    %14:x.gr64 = x.MOV64ri [-9223372036854775808]
     %15:x.gr64, %16:x.eflags = x.XOR64rr %12:x.gr64, %14:x.gr64
     %17:x.gr64 = x.CMOV64rr [$x.overflow] %11:x.eflags, %10:x.gr64, %15:x.gr64
     %18:state = g.arbitrary_state
@@ -495,7 +450,7 @@ func @sadd64 {
 //     %10:state = g.arbitrary_state
 //     %11:x.gr64, %12:x.eflags = x.ADD64rr %1:x.gr64, %2:x.gr64
 //     %13:x.gr64, %14:x.eflags = x.SAR64ri [63] %11:x.gr64
-//     %15:x.gr64 = x.MOV64ri [9223372036854775808]
+//     %15:x.gr64 = x.MOV64ri [-9223372036854775808]
 //     %16:x.gr64, %17:x.eflags = x.XOR64rr %13:x.gr64, %15:x.gr64
 //     %18:x.gr64, %19:x.eflags = x.ADD64rr %1:x.gr64, %2:x.gr64
 //     %20:x.gr64 = x.CMOV64rr [$x.overflow] %19:x.eflags, %11:x.gr64, %16:x.gr64
@@ -551,7 +506,7 @@ func @add_eq_clobbered_i32 {
     %13:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %11:x.eflags
     %14:x.gr64<sub_32bit> = x.MOVZX32rr8 %13:x.gr64<sub_8bit>
     %15:x.gr64<sub_32bit>, %16:x.eflags = x.SHL32rCL %2:x.rcx<sub_8bit>, %14:x.gr64<sub_32bit>
-    %17:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal, probabilities=(0x30000000, 0x50000000)] %11:x.eflags, %12:x.gr64<sub_32bit>, %15:x.gr64<sub_32bit>
+    %17:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %11:x.eflags, %12:x.gr64<sub_32bit>, %15:x.gr64<sub_32bit>
     x.RET64
     > ^exit %10, %17, %3, %4, %5, %6, %7, %8, %9
   ^exit(%18:state, %19:x.rax, %20:x.rsp, %21:x.rbx, %22:x.rbp, %23:x.r12, %24:x.r13, %25:x.r14, %26:x.r15):
@@ -565,7 +520,7 @@ func @add_eq_clobbered_i32 {
 //     %14:x.gr64<sub_32bit>, %15:x.eflags = x.SHL32rCL %2:x.rcx<sub_8bit>, %13:x.gr64<sub_32bit>
 //     %16:x.eflags = x.CMP32ri [1] %13:x.gr64<sub_32bit>
 //     %17:x.gr64<sub_32bit> = x.MOV32ri [4294967295]
-//     %18:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal, probabilities=(0x30000000, 0x50000000)] %16:x.eflags, %17:x.gr64<sub_32bit>, %14:x.gr64<sub_32bit>
+//     %18:x.gr64<sub_32bit> = x.CMOV32rr [$x.equal] %16:x.eflags, %17:x.gr64<sub_32bit>, %14:x.gr64<sub_32bit>
 //     x.RET64
 //     > ^exit %10, %18, %3, %4, %5, %6, %7, %8, %9
 //   ^exit(%19:state, %20:x.rax, %21:x.rsp, %22:x.rbx, %23:x.rbp, %24:x.r12, %25:x.r13, %26:x.r14, %27:x.r15):

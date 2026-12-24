@@ -4,15 +4,6 @@
 // placement sinks into the only block that reads it in committed_sinks, as it
 // would any other operation. freeze_shared keeps its instance in its block;
 // freeze_once's single read keeps its uncommitted instance with it.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-data {
-declare i32 @freeze_once(i32)
-declare i32 @freeze_shared(i32, i32)
-declare i32 @committed_sinks(i1, i32, i32)
-}
-g = import generic
-x = import x86
 func @freeze_once {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp, %3:x.rbx, %4:x.rbp, %5:x.r12, %6:x.r13, %7:x.r14, %8:x.r15):
     %9:x.gr64<sub_32bit> = x.LEA64_32r [(#0,#1)] %1:x.gr64, %10:x.gr64

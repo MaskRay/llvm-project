@@ -2,14 +2,7 @@
 // The call overwrites every XMM register on each round: the additions read the
 // invariants from their slots, without reloads on the back edge or copies in
 // front of the loop.
-target triple = "x86_64-unknown-linux-gnu"
-target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
-g = import generic
-x = import x86
 func @loop_call_args scheduled {
-  constant_pool {
-    @const.loop_call_args.f64.4010000000000000 = private unnamed_addr constant double 4.000000e+00, align 8
-  }
   ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rdi, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
     %11:state = g.frame_setup %0:state
     %12:state = g.arbitrary_state
@@ -53,9 +46,6 @@ func @loop_call_args scheduled {
 }
 // ```output
 // func @loop_call_args scheduled registers_assigned {
-//   constant_pool {
-//     @const.loop_call_args.f64.4010000000000000 = private unnamed_addr constant double 4.000000e+00, align 8
-//   }
 //   ^entry(%0:state, %1:x.xmm0, %2:x.xmm1, %3:x.rdi<sub_32bit>, %4:x.rsp, %5:x.rbx, %6:x.rbp, %7:x.r12, %8:x.r13, %9:x.r14, %10:x.r15):
 //     %11:state = g.frame_setup %0:state
 //     %12:state = g.arbitrary_state
@@ -112,12 +102,12 @@ func @loop_call_args scheduled {
 //     > ^loop %51, %53, %55, %57, %30
 //   ^exit(%58:state, %59:x.xmm0, %60:x.rsp, %61:x.rbx, %62:x.rbp, %63:x.r12, %64:x.r13, %65:x.r14, %66:x.r15):
 //   frame {
-//     stack: size=8, align=8, does_not_escape=true, model=direct
-//     stack.0: size=8, align=8, does_not_escape=true, model=direct
-//     stack.1: size=8, align=8, does_not_escape=true, model=direct
-//     stack.2: size=8, align=8, does_not_escape=true, model=direct
-//     stack.3: size=8, align=8, does_not_escape=true, model=direct
-//     stack.4: size=8, align=8, does_not_escape=true, model=direct
+//     stack: size=8, align=8
+//     stack.0: size=8, align=8
+//     stack.1: size=8, align=8
+//     stack.2: size=8, align=8
+//     stack.3: size=8, align=8
+//     stack.4: size=8, align=8
 //   }
 // }
 // ```

@@ -197,7 +197,7 @@ BranchProbabilities::BranchProbabilities(const LoopTree &LT) {
       for (Block *Target : B->successors()) {
         uint64_t Weight = Default;
         // Unwinding, and a block that control does not leave.
-        if (Target->Props.LandingPad || isDispatchBlock(*Target) ||
+        if (Target->Props.LandingPad ||
             (Target->Outs.empty() && Target != &Exit))
           Weight = Lowest;
         if (Source.Depth && !LT.contains(Source, *Target))

@@ -38,8 +38,6 @@ struct Token {
   std::string Text;
   bool IsHex = false;
   bool FitsInt64 = false;
-  // The value is above INT64_MAX, and Value its bits.
-  bool FitsUInt64 = false;
   int64_t Value = 0;
 
   bool is(char C) const { return Kind == Punctuation && Char == C; }
@@ -97,7 +95,7 @@ class Scanner {
     T.Kind = Token::Error;
     return T;
   }
-  Token scanQuoted(bool Symbol);
+  Token scanQuoted();
   Token scanNumber(bool Negative);
   Token scanOperandIndex();
   Token scanToken();
@@ -111,39 +109,6 @@ public:
   explicit Scanner(StringRef Input) : Input(Input) {}
 
   void scan() { Tok = scanToken(); }
-  // The rest of the line behind the token just scanned, for text in another
-  // language.
-  StringRef restOfLine() {
-    size_t Start = Pos;
-    while (!atEnd() && peek() != '\n')
-      next();
-    return Input.slice(Start, Pos).trim();
-  }
-  // The lines behind the `{` just scanned up to one that holds only `}`.
-  bool rawBlock(std::string &Lines) {
-    while (!atEnd() && isSpace(peek()))
-      next();
-    if (!atEnd() && peek() != '\n') {
-      error("expected the end of the line after '{'");
-      return true;
-    }
-    next();
-    for (;;) {
-      size_t Start = Pos;
-      while (!atEnd() && peek() != '\n')
-        next();
-      StringRef LineText = Input.slice(Start, Pos);
-      if (LineText.trim() == "}")
-        return false;
-      if (atEnd()) {
-        error("missing '}' alone on a line to end the block");
-        return true;
-      }
-      Lines += LineText;
-      Lines += '\n';
-      next();
-    }
-  }
 };
 } // namespace
 
@@ -195,7 +160,7 @@ Token Scanner::scanToken() {
   // LLVM's names behind `@` and `%` also have hyphens and dollars.
   if (Tok.is('@') || Tok.is('%')) {
     if (C == '"')
-      return scanQuoted(/*Symbol=*/true);
+      return scanQuoted();
     auto IsSymbolChar = [](char C) { return C == '$' || C == '-'; };
     if (isIdentifierStart(C) || IsSymbolChar(C)) {
       T.Kind = Token::Name;
@@ -212,7 +177,7 @@ Token Scanner::scanToken() {
     return T;
   }
   if (C == '"')
-    return scanQuoted(/*Symbol=*/false);
+    return scanQuoted();
   if (isDigit(C))
     return scanNumber(/*Negative=*/false);
   if (C == '+' || C == '-') {
@@ -229,9 +194,8 @@ Token Scanner::scanToken() {
   return T;
 }
 
-// A string escapes `\"`, `\\`, `\n`, `\r`, `\t` and a byte as two hexadecimal
-// digits; a symbol only the byte, as LLVM writes it.
-Token Scanner::scanQuoted(bool Symbol) {
+// Only `\HH`, a byte, is an escape.
+Token Scanner::scanQuoted() {
   next();
   Token T;
   T.Kind = Token::QuotedName;
@@ -239,31 +203,15 @@ Token Scanner::scanQuoted(bool Symbol) {
     if (atEnd() || peek() == '\n')
       return error("unterminated quoted name");
     char C = peek();
+    next();
     if (C == '\\') {
-      next();
-      C = peek();
-      if (isHexDigit(C)) {
-        next();
-        if (!isHexDigit(peek()))
-          return error("expected two hex digits in an escape");
-        T.Text += char(hexDigitValue(C) * 16 + hexDigitValue(peek()));
-        next();
-        continue;
-      }
-      if (Symbol)
-        return error("expected two hex digits in symbol escape");
-      if (C == 'n')
-        C = '\n';
-      else if (C == 'r')
-        C = '\r';
-      else if (C == 't')
-        C = '\t';
-      else if (C != '"' && C != '\\')
-        return error(Twine("unknown escape '\\") + Twine(C) +
-                     "' in a quoted name");
+      StringRef Digits = Input.substr(Pos, 2);
+      if (Digits.size() != 2 || !all_of(Digits, isHexDigit))
+        return error("expected two hex digits in an escape");
+      C = hexFromNibbles(Digits[0], Digits[1]);
+      Pos += 2;
     }
     T.Text += C;
-    next();
   }
   next();
   return T;
@@ -305,7 +253,6 @@ Token Scanner::scanNumber(bool Negative) {
   StringRef Digits = Input.slice(Start + (T.IsHex ? 2 : 0), Pos);
   if (!Digits.getAsInteger(T.IsHex ? 16 : 10, Magnitude)) {
     T.FitsInt64 = Magnitude <= uint64_t(INT64_MAX) + Negative;
-    T.FitsUInt64 = !T.FitsInt64 && !Negative;
     T.Value = Negative ? -Magnitude : Magnitude;
   }
   return T;
@@ -316,11 +263,8 @@ class Parser {
   Scanner S;
   const Target &Tgt;
   const RegisterTable &Regs;
-  std::unique_ptr<MIModule> M;
+  MIFunctions Functions;
   MIFunction *F = nullptr;
-  // Alias to whether it is the x86 dialect, else the generic one.
-  StringMap<bool> Imports;
-
   // Per function.
   StringMap<Value *> NamedValues;
   StringMap<Value *> NumberedValues;
@@ -339,10 +283,7 @@ class Parser {
   // In the order of the text, which becomes that of the use lists.
   std::vector<ValueReference> ValueReferences;
   struct SlotReference {
-    // What refers to the slot; one of them is set.
-    Constraint *Type = nullptr;
     ConstantAddress *Address = nullptr;
-    StackObject **Slot = nullptr;
     std::string Name;
     unsigned Line = 0;
   };
@@ -361,14 +302,14 @@ public:
   Parser(StringRef Text, const Target &Tgt)
       : S(Text), Tgt(Tgt), Regs(Tgt.getRegisters()) {}
 
-  Expected<std::unique_ptr<MIModule>> parse() {
-    if (parseModule()) {
+  Expected<MIFunctions> parse() {
+    if (parseFunctions()) {
       // The scanner knows what was wrong with an error token.
       const std::string &Message =
           S.ErrorMessage.empty() ? ErrorMessage : S.ErrorMessage;
       return createStringError(inconvertibleErrorCode(), Message);
     }
-    return std::move(M);
+    return std::move(Functions);
   }
 
 private:
@@ -406,14 +347,6 @@ private:
     advance();
     return false;
   }
-  bool expectQuoted(std::string &Text, const Twine &What) {
-    if (tok().Kind != Token::QuotedName)
-      return fail("expected " + What + " in quotes, got '" + tok().describe() +
-                  "'");
-    Text = tok().Text;
-    advance();
-    return false;
-  }
   bool expectNumber(int64_t &Value, const Twine &What) {
     if (tok().Kind != Token::Number)
       return fail("expected " + What + ", got '" + tok().describe() + "'");
@@ -428,8 +361,7 @@ private:
                       uint64_t Max = UINT32_MAX) {
     if (tok().Kind != Token::Number && tok().Kind != Token::OperandIndex)
       return fail("expected " + What + ", got '" + tok().describe() + "'");
-    bool Fits = tok().FitsUInt64 || (tok().FitsInt64 && tok().Value >= 0);
-    if (!Fits || uint64_t(tok().Value) > Max)
+    if (!tok().FitsInt64 || tok().Value < 0 || uint64_t(tok().Value) > Max)
       return fail(What + " is out of range");
     Value = tok().Value;
     advance();
@@ -491,79 +423,35 @@ private:
     return false;
   }
 
-  bool parseModule();
-  bool parseTarget();
-  bool parseData();
-  bool parseImports();
+  bool parseFunctions();
   bool parseFunction();
-  bool parseFunctionEntry(bool &Parsed);
-  bool parseTypeInfo(StringRef &Info);
-  bool parseLandingPadActions(const LandingPadActions *&Actions);
+  bool parseSubtarget();
   bool parseFrame();
   bool parseJumpTables();
   bool parseBlock();
   bool parseEdge(Block &B);
   bool parseOperation(Block &B);
   bool parseOperand(Operation &Op);
-  bool parseAnnotation(bool ForResult, Constraint &C, SlotReference &Contents);
-  // Type is where the constraint that parseAnnotation() read ended up.
-  void referToContents(SlotReference &Contents, Constraint &Type) {
-    if (!Contents.Line)
-      return;
-    Contents.Type = &Type;
-    SlotReferences.push_back(Contents);
-  }
+  bool parseAnnotation(bool ForResult, Constraint &C);
   bool parseRegister(bool Sigil, unsigned &Reg);
   bool lookupClass(StringRef Name, unsigned &Class);
   bool parseSubRegIndex(unsigned &SubReg);
   bool parseSymbol(std::string &Kind, std::string &Name);
   bool parseProbabilities(SmallVectorImpl<uint32_t> &Numerators);
   bool parseSuccessorProbabilities(const OperationName &Name, Block &B);
-  bool parseSelectHints(SelectHints &Hints);
   bool parseConstantAddress(ConstantAddress &Address);
   bool parseAddress(AddressMode &Address);
-  bool parseImmediate(Property &P);
   bool parseField(const PropertyField &Field, Property &P);
-  bool parseAsmTies(Property &P);
   bool parseProperties(Operation &Op, Block &B);
   bool finishOperation(Operation &Op);
   bool resolveReferences();
 };
 } // namespace
 
-bool Parser::parseModule() {
-  M = std::make_unique<MIModule>(Tgt);
+bool Parser::parseFunctions() {
   advance();
   skipNewlines();
-  if (parseTarget())
-    return true;
-  if (maybeKeyword("addrsig")) {
-    M->HasAddrsig = true;
-    if (expect('['))
-      return true;
-    while (!maybe(']')) {
-      std::string Name;
-      if (expectQuoted(Name, "an address-significant symbol"))
-        return true;
-      M->Addrsig.push_back(Name);
-      if (!maybe(',')) {
-        if (expect(']'))
-          return true;
-        break;
-      }
-    }
-    if (endOfLine())
-      return true;
-    skipNewlines();
-  }
   while (tok().Kind != Token::EndOfInput) {
-    // A file written function by function imports a dialect, and adds data,
-    // where a function first needs it.
-    while (tok().isName() && !tok().isKeyword("func"))
-      if (parseData() || parseImports())
-        return true;
-    if (tok().Kind == Token::EndOfInput)
-      break;
     if (parseFunction())
       return true;
     skipNewlines();
@@ -571,194 +459,13 @@ bool Parser::parseModule() {
   return tok().Kind == Token::Error;
 }
 
-bool Parser::parseTarget() {
-  bool HasTriple = false, HasLayout = false;
-  while (maybeKeyword("target")) {
-    std::string Key, Value;
-    if (expectName(Key, "triple or datalayout"))
-      return true;
-    if (Key != "triple" && Key != "datalayout")
-      return fail("unknown target declaration '" + Key + "'");
-    bool &Has = Key == "triple" ? HasTriple : HasLayout;
-    if (Has)
-      return fail("duplicate target " + Key + " declaration");
-    Has = true;
-    if (expect('=') || expectQuoted(Value, "target " + Key))
-      return true;
-    if (StringRef(Value).trim().empty())
-      return fail("target " + Key + " must be non-empty");
-    (Key == "triple" ? M->Triple : M->DataLayout) = Value;
-    if (endOfLine())
-      return true;
-    skipNewlines();
-  }
-  if (!HasTriple)
-    return fail("missing required target triple declaration");
-  if (!HasLayout)
-    return fail("missing required target datalayout declaration");
-  return false;
-}
-
-bool Parser::parseData() {
-  while (tok().isKeyword("data")) {
-    advance();
-    if (!tok().is('{'))
-      return fail("expected '{' after 'data'");
-    if (S.rawBlock(M->Data))
-      return fail("malformed data block");
-    advance();
-    if (endOfLine())
-      return true;
-    skipNewlines();
-  }
-  return false;
-}
-
-bool Parser::parseImports() {
-  while (tok().isName() && !tok().isKeyword("func") &&
-         !tok().isKeyword("data")) {
-    std::string Alias, Dialect;
-    if (expectName(Alias, "a dialect alias") || expect('='))
-      return true;
-    if (!maybeKeyword("import"))
-      return fail("expected 'import' after dialect alias and '='");
-    if (expectName(Dialect, "a known dialect ('generic' or 'x86')"))
-      return true;
-    if (Dialect != "generic" && Dialect != "x86")
-      return fail("unknown dialect '" + Dialect + "'");
-    if (!Imports.try_emplace(Alias, Dialect == "x86").second)
-      return fail("duplicate dialect alias '" + Alias + "'");
-    if (endOfLine())
-      return true;
-    skipNewlines();
-  }
-  return false;
-}
-
-bool Parser::parseTypeInfo(StringRef &Info) {
-  if (maybeKeyword("null")) {
-    Info = StringRef();
-    return false;
-  }
-  std::string Name;
-  if (expect('@') || expectName(Name, "a type info symbol"))
-    return true;
-  Info = save(Name);
-  return false;
-}
-
-bool Parser::parseLandingPadActions(const LandingPadActions *&Actions) {
-  auto *Result = new (F->Alloc) LandingPadActions;
-  SmallVector<LandingPadClause, 4> Clauses;
-  while (!maybe(')')) {
-    if ((!Clauses.empty() || Result->Cleanup) && expect(','))
-      return true;
-    if (maybeKeyword("cleanup")) {
-      Result->Cleanup = true;
-      continue;
-    }
-    SmallVector<StringRef, 4> Infos;
-    bool IsFilter = false;
-    if (maybeKeyword("catch")) {
-      if (parseTypeInfo(Infos.emplace_back()))
-        return true;
-    } else if (maybeKeyword("filter")) {
-      IsFilter = true;
-      if (expect('['))
-        return true;
-      while (!maybe(']')) {
-        if (!Infos.empty() && expect(','))
-          return true;
-        if (parseTypeInfo(Infos.emplace_back()))
-          return true;
-      }
-    } else {
-      return fail("expected 'cleanup', 'catch' or 'filter'");
-    }
-    Clauses.push_back({IsFilter, F->copyArray<StringRef>(Infos)});
-  }
-  Result->Clauses = F->copyArray<LandingPadClause>(Clauses);
-  Actions = Result;
-  return false;
-}
-
-// An entry before the first block that is not LLVM text.
-bool Parser::parseFunctionEntry(bool &Parsed) {
-  Parsed = true;
-  if (maybeKeyword("section_prefix")) {
-    F->HasSectionPrefix = true;
-    return expectQuoted(F->SectionPrefix, "a text section prefix") ||
-           endOfLine();
-  }
-  if (maybeKeyword("profile")) {
-    F->HasProfile = true;
-    return expectKeywordNumber("entry", F->ProfileEntry) ||
-           expectKeywordNumber("cold", F->ProfileCold) || endOfLine();
-  }
-  if (tok().isKeyword("constant_pool")) {
-    advance();
-    if (!tok().is('{'))
-      return fail("expected '{' after 'constant_pool'");
-    F->HasConstantPool = true;
-    if (S.rawBlock(F->ConstantPool))
-      return fail("malformed constant pool");
-    advance();
-    return endOfLine();
-  }
-  if (maybeKeyword("block_addresses")) {
-    if (expect('['))
-      return true;
-    while (!maybe(']')) {
-      std::string Label;
-      if (expectQuoted(Label, "a blockaddress label"))
-        return true;
-      F->BlockAddresses.push_back(save(Label));
-      if (!maybe(',')) {
-        if (expect(']'))
-          return true;
-        break;
-      }
-    }
-    return endOfLine();
-  }
-  if (maybeKeyword("type_infos")) {
-    if (F->Personality.empty())
-      return fail("type_infos need a personality entry before them");
-    F->HasTypeInfos = true;
-    if (expect('['))
-      return true;
-    while (!maybe(']')) {
-      if (parseTypeInfo(F->TypeInfos.emplace_back()))
-        return true;
-      if (!maybe(',')) {
-        if (expect(']'))
-          return true;
-        break;
-      }
-    }
-    return endOfLine();
-  }
-  // LLVM text up to the end of the line.
-  for (auto [Keyword, Text] :
-       {std::pair<StringRef, std::string *>{"attributes", &F->Attributes},
-        {"personality", &F->Personality},
-        {"debug", &F->Debug}}) {
-    if (!tok().isKeyword(Keyword))
-      continue;
-    *Text = S.restOfLine().str();
-    advance();
-    return endOfLine();
-  }
-  Parsed = false;
-  return false;
-}
-
 bool Parser::parseFunction() {
   if (!maybeKeyword("func"))
     return fail("expected 'func', got '" + tok().describe() + "'");
-  M->Functions.push_back(std::make_unique<MIFunction>());
-  F = M->Functions.back().get();
-  F->Module = M.get();
+  F = Functions
+          .emplace_back(std::make_unique<MIFunction>(
+              Tgt, Tgt.getSubtargetInfo("", "", "")))
+          .get();
   NamedValues.clear();
   NumberedValues.clear();
   Blocks.clear();
@@ -787,20 +494,17 @@ bool Parser::parseFunction() {
     return fail("block labels must start on a new line");
   skipNewlines();
   while (!tok().is('}')) {
-    bool Parsed = false;
-    if (tok().Kind == Token::Name && F->Blocks.empty() &&
-        parseFunctionEntry(Parsed))
-      return true;
-    if (!Parsed) {
-      if (maybeKeyword("frame")) {
-        if (parseFrame())
-          return true;
-      } else if (maybeKeyword("jump_tables")) {
-        if (parseJumpTables())
-          return true;
-      } else if (parseBlock()) {
+    if (maybeKeyword("subtarget")) {
+      if (parseSubtarget())
         return true;
-      }
+    } else if (maybeKeyword("frame")) {
+      if (parseFrame())
+        return true;
+    } else if (maybeKeyword("jump_tables")) {
+      if (parseJumpTables())
+        return true;
+    } else if (parseBlock()) {
+      return true;
     }
     skipNewlines();
   }
@@ -827,17 +531,11 @@ bool Parser::resolveReferences() {
     StackObject *Slot = Slots.lookup(Reference.Name);
     if (!Slot)
       return failAt(Reference.Line,
-                    "unknown stack slot '" + Reference.Name + "'" +
-                        (Reference.Address ? "; globals require @" : ""));
-    if (Reference.Type) {
-      Reference.Type->Slot = Slot;
-    } else if (Reference.Slot) {
-      *Reference.Slot = Slot;
-    } else {
-      Reference.Address->SymbolKind = ConstantAddress::Slot;
-      Reference.Address->Object = Slot;
-      Reference.Address->Reloc = Relocation::StackAddress;
-    }
+                    "unknown stack slot '" + Reference.Name +
+                        "'; globals require @");
+    Reference.Address->SymbolKind = ConstantAddress::Slot;
+    Reference.Address->Object = Slot;
+    Reference.Address->Reloc = Relocation::StackAddress;
   }
   for (TableReference &Reference : TableReferences) {
     Block *B = JumpTables.lookup(Reference.Number);
@@ -883,83 +581,60 @@ bool Parser::parseJumpTables() {
   return expect('}');
 }
 
-// `frame { name: size=8, align=8 ... size=48 }`
+// `subtarget cpu="haswell", tune="generic", features="+bmi"`, each if any.
+bool Parser::parseSubtarget() {
+  std::string CPU, TuneCPU, Features;
+  do {
+    std::string Key;
+    if (expectName(Key, "cpu, tune or features") || expect('='))
+      return true;
+    std::string *Value = StringSwitch<std::string *>(Key)
+                             .Case("cpu", &CPU)
+                             .Case("tune", &TuneCPU)
+                             .Case("features", &Features)
+                             .Default(nullptr);
+    if (!Value)
+      return fail("unknown subtarget key '" + Key + "'");
+    if (expectName(*Value, "a string"))
+      return true;
+  } while (maybe(','));
+  F->STI = &Tgt.getSubtargetInfo(CPU, TuneCPU, Features);
+  return false;
+}
+
+// `frame { name: size=8, align=8 ... }`
 bool Parser::parseFrame() {
   if (expect('{'))
     return true;
   skipNewlines();
   while (!tok().is('}')) {
     std::string Name;
-    if (expectName(Name, "a slot name or 'size'"))
+    if (expectName(Name, "a slot name"))
       return true;
-    if (Name == "size" && tok().is('=')) {
-      advance();
-      if (expectUnsigned(F->FrameSize, "the frame size", UINT64_MAX))
+    uint64_t Size, Alignment;
+    if (expect(':') || expectKeywordNumber("size", Size) || expect(',') ||
+        expectKeywordNumber("align", Alignment))
+      return true;
+    StackObject &Slot = F->createStackObject(Size, Alignment);
+    while (maybe(',')) {
+      std::string Kind;
+      int64_t Offset;
+      if (expectName(Kind, "a slot attribute") || expect('=') ||
+          expectNumber(Offset, "a stack offset"))
         return true;
-    } else {
-      uint64_t Size, Alignment;
-      if (expect(':') || expectKeywordNumber("size", Size) || expect(',') ||
-          expectKeywordNumber("align", Alignment))
-        return true;
-      StackObject &Slot = F->createStackObject(Size, Alignment);
-      while (maybe(',')) {
-        std::string Kind;
-        if (expectName(Kind, "a slot attribute") || expect('='))
-          return true;
-        bool *Flag = StringSwitch<bool *>(Kind)
-                         .Case("does_not_escape", &Slot.DoesNotEscape)
-                         .Case("lifetime_scoped", &Slot.LifetimeScoped)
-                         .Case("pushed_store", &Slot.PushedStore)
-                         .Case("protector", &Slot.Protector)
-                         .Default(nullptr);
-        if (Flag) {
-          if (!tok().isKeyword("true") && !tok().isKeyword("false"))
-            return fail("expected 'true' or 'false' for " + Kind);
-          *Flag = tok().Text == "true";
-          advance();
-          continue;
-        }
-        if (Kind == "model") {
-          std::string Model;
-          if (expectName(Model, "a stack model"))
-            return true;
-          if (Model == "opaque")
-            Slot.Model = StackModel::Opaque;
-          else if (Model == "direct")
-            Slot.Model = StackModel::DirectAccesses;
-          else if (Model == "ssa")
-            Slot.Model = StackModel::ContentsSSA;
-          else
-            return fail("unknown stack model '" + Model + "'");
-          continue;
-        }
-        if (Kind == "pushed") {
-          unsigned Reg;
-          if (parseRegister(/*Sigil=*/true, Reg))
-            return true;
-          Slot.Pushed = Reg;
-          continue;
-        }
-        int64_t Offset;
-        if (expectNumber(Offset, "a stack offset"))
-          return true;
-        if (Kind == "incoming") {
-          Slot.HasIncomingOffset = true;
-          Slot.IncomingOffset = Offset;
-        } else if (Kind == "outgoing") {
-          Slot.HasOutgoingOffset = true;
-          Slot.OutgoingOffset = Offset;
-        } else if (Kind == "offset") {
-          Slot.HasOffset = true;
-          Slot.Offset = Offset;
-        } else {
-          return fail("expected incoming, outgoing or offset");
-        }
+      if (Kind == "incoming") {
+        Slot.HasIncomingOffset = true;
+        Slot.IncomingOffset = Offset;
+      } else if (Kind == "outgoing") {
+        Slot.HasOutgoingOffset = true;
+        Slot.OutgoingOffset = Offset;
+      } else {
+        return fail("expected incoming or outgoing");
       }
-      if (!Slots.try_emplace(Name, &Slot).second)
-        return fail("slot '" + Name + "' is declared twice");
-      F->registerStackObject(Slot, Name);
     }
+    if (!Slots.try_emplace(Name, &Slot).second)
+      return fail("slot '" + Name + "' is declared twice");
+    F->registerStackObject(Slot, Name);
     if (endOfLine())
       return true;
     skipNewlines();
@@ -982,15 +657,12 @@ bool Parser::parseBlock() {
     while (!maybe(')')) {
       std::string ArgumentName;
       Constraint Type;
-      SlotReference Contents;
       if (expectValueName(ArgumentName))
         return true;
       bool Numbered = ValueNumbered;
-      if (parseAnnotation(/*ForResult=*/true, Type, Contents))
+      if (parseAnnotation(/*ForResult=*/true, Type))
         return true;
-      Value &Argument = B.addArgument(Type);
-      referToContents(Contents, Argument.Type);
-      if (defineValue(Argument, ArgumentName, Numbered))
+      if (defineValue(B.addArgument(Type), ArgumentName, Numbered))
         return true;
       if (!maybe(',')) {
         if (expect(')'))
@@ -1000,37 +672,8 @@ bool Parser::parseBlock() {
     }
   }
 
-  BlockProperties &Props = B.Props;
-  int64_t Number;
-  uint64_t Count;
-  if (maybeKeyword("align")) {
-    if (expect('=') || expectNumber(Number, "the block alignment"))
-      return true;
-    if (Number <= 0 || !isPowerOf2_64(Number))
-      return fail("block alignment " + Twine(Number) + " is not a power of 2");
-    Props.Alignment = Number;
-  }
-  if (maybeKeyword("line_run")) {
-    if (expect('=') || expectUnsigned(Count, "the blocks of a line run"))
-      return true;
-    Props.LineRun = Count;
-  }
-  if (maybeKeyword("landing_pad")) {
-    Props.LandingPad = true;
-    if (maybe('(') && parseLandingPadActions(Props.Actions))
-      return true;
-  }
-  if (maybeKeyword("no_edge_hoist"))
-    Props.NoEdgeHoist = true;
-  if (maybeKeyword("abnormal_entry"))
-    Props.AbnormalEntry = true;
-  if (maybeKeyword("block_address")) {
-    std::string Label;
-    if (expect('=') || expectQuoted(Label, "a blockaddress label"))
-      return true;
-    Props.HasBlockAddress = true;
-    Props.BlockAddress = save(Label);
-  }
+  if (maybeKeyword("landing_pad"))
+    B.Props.LandingPad = true;
   if (expect(':') || endOfLine())
     return true;
   skipNewlines();
@@ -1081,26 +724,16 @@ bool Parser::parseRegister(bool Sigil, unsigned &Reg) {
   if ((Sigil && expect('$')) ||
       expectName(Spelling, "an x86 register ('x.rdi')"))
     return true;
-  auto [Alias, Name] = StringRef(Spelling).split('.');
-  auto It = Imports.find(Alias);
-  if (Name.empty() || It == Imports.end() || !It->second)
-    return fail("registers require an imported x86 dialect, e.g. " +
-                Twine(Sigil ? "'$x.rdi' as an operand" : "'x.rdi' as a type"));
-  if (Name != Name.lower())
-    return fail("register names are lowercase: use '$" + Alias + "." +
-                Name.lower() + "'");
-  Reg = Regs.lookupRegister(Name);
+  StringRef Name = Spelling;
+  Reg = Name.consume_front("x.") ? Regs.lookupRegister(Name) : 0;
   if (!Reg)
     return fail("unknown x86 register '$" + Spelling + "'");
   return false;
 }
 
 bool Parser::lookupClass(StringRef Name, unsigned &Class) {
-  auto [Alias, Member] = Name.split('.');
-  auto It = Imports.find(Alias);
-  Class = NoClass;
-  if (!Member.empty() && It != Imports.end() && It->second)
-    Class = Regs.lookupClass(Member);
+  StringRef Member = Name;
+  Class = Member.consume_front("x.") ? Regs.lookupClass(Member) : NoClass;
   if (Class == NoClass)
     return fail("unknown register class '" + Name +
                 "'; use a qualified name such as 'x.gr64'");
@@ -1120,16 +753,9 @@ bool Parser::parseSubRegIndex(unsigned &SubReg) {
 
 // The `:x.gr64<sub_32bit>` that follows a value name: of a result or block
 // argument its type, of an operand what it requires.
-bool Parser::parseAnnotation(bool ForResult, Constraint &C,
-                             SlotReference &Contents) {
+bool Parser::parseAnnotation(bool ForResult, Constraint &C) {
   if (expect(':'))
     return true;
-  if (maybeKeyword("contents")) {
-    Contents.Line = S.TokLine;
-    C = Constraint::contents(nullptr);
-    return expect('(') || expectName(Contents.Name, "a stack object") ||
-           expect(')');
-  }
   if (maybeKeyword("state")) {
     C = Constraint::state();
     return false;
@@ -1214,7 +840,6 @@ bool Parser::parseOperation(Block &B) {
     std::string Name;
     Constraint Type;
     bool Numbered;
-    SlotReference Contents;
   };
   SmallVector<ResultInfo, 4> Results;
   if (tok().is('%')) {
@@ -1223,7 +848,7 @@ bool Parser::parseOperation(Block &B) {
       if (expectValueName(Result.Name))
         return true;
       Result.Numbered = ValueNumbered;
-      if (parseAnnotation(/*ForResult=*/true, Result.Type, Result.Contents))
+      if (parseAnnotation(/*ForResult=*/true, Result.Type))
         return true;
     } while (maybe(','));
     if (expect('='))
@@ -1232,40 +857,28 @@ bool Parser::parseOperation(Block &B) {
   std::string Opcode;
   if (expectName(Opcode, "an operation name or '%name' result"))
     return true;
-  auto [Alias, Name] = StringRef(Opcode).split('.');
-  auto It = Imports.find(Alias);
-  if (Name.empty())
-    return fail("operation '" + Opcode +
-                "' must use an imported dialect alias, for example 'x.RET64'");
-  if (It == Imports.end())
-    return fail("dialect alias '" + Alias + "' is not imported; add '" + Alias +
-                " = import ...'");
   const OperationName *OpName = nullptr;
-  if (It->second) {
+  StringRef Name = Opcode;
+  if (Name.consume_front("x.")) {
     OpName = Tgt.lookupOperation(Name);
-  } else {
+  } else if (Name.consume_front("g.")) {
     for (const OperationName *Generic :
          {&GenericOp::ArbitraryState, &GenericOp::Arbitrary,
-          &GenericOp::StateJoin, &GenericOp::FrameSetup,
-          &GenericOp::LoopInfinite, &GenericOp::AbnormalDispatch})
+          &GenericOp::StateJoin, &GenericOp::FrameSetup})
       if (Generic->Name == Name)
         OpName = Generic;
   }
   if (!OpName)
-    return fail("unknown " + Twine(It->second ? "x86" : "generic") +
-                " operation '" + Opcode + "'");
+    return fail("unknown operation '" + Opcode + "'");
 
   Operation &Op = F->createOperation(*OpName);
   if (parseProperties(Op, B))
     return true;
   B.Operations.push_back(F->Alloc, &Op);
   Op.Parent = &B;
-  for (ResultInfo &Result : Results) {
-    Value &V = Op.addResult(Result.Type);
-    referToContents(Result.Contents, V.Type);
-    if (defineValue(V, Result.Name, Result.Numbered))
+  for (ResultInfo &Result : Results)
+    if (defineValue(Op.addResult(Result.Type), Result.Name, Result.Numbered))
       return true;
-  }
   if (tok().Kind != Token::Newline && !tok().is('}')) {
     do
       if (parseOperand(Op))
@@ -1290,12 +903,9 @@ bool Parser::parseOperand(Operation &Op) {
   if (!tok().is(':'))
     return fail("expected a constraint for operand '" + Name + "'");
   Constraint C;
-  SlotReference Contents;
-  if (parseAnnotation(/*ForResult=*/false, C, Contents))
+  if (parseAnnotation(/*ForResult=*/false, C))
     return true;
-  Operand &O = Op.addOperand(C);
-  referToContents(Contents, O.C);
-  ValueReferences.push_back({&O, Name, Numbered, Line});
+  ValueReferences.push_back({&Op.addOperand(C), Name, Numbered, Line});
   return false;
 }
 
@@ -1306,19 +916,10 @@ bool Parser::parseSymbol(std::string &Kind, std::string &Name) {
     return true;
   SmallVector<StringRef, 3> Parts;
   StringRef(Symbol).split(Parts, '.');
-  if (Parts.size() != 2 && Parts.size() != 3)
-    return fail("expected a dialect, kind and name in symbolic constant '$" +
-                Symbol + "'");
-  auto It = Imports.find(Parts[0]);
-  if (It == Imports.end())
-    return fail("dialect alias '" + Parts[0] + "' is not imported; add '" +
-                Parts[0] + " = import ...'");
-  if (!It->second)
+  if ((Parts.size() != 2 && Parts.size() != 3) || Parts[0] != "x")
     return fail("unknown symbolic constant '$" + Symbol + "'");
   Kind = Parts.size() == 3 ? Parts[1].str() : "cc";
   Name = Parts.back().str();
-  if (Name != StringRef(Name).lower())
-    return fail("symbolic constant names are lowercase");
   return false;
 }
 
@@ -1338,7 +939,7 @@ bool Parser::parseProbabilities(SmallVectorImpl<uint32_t> &Numerators) {
   return expect(')');
 }
 
-// `probabilities=(...)`, then optionally `, profiled=true`.
+// `probabilities=(...)`
 bool Parser::parseSuccessorProbabilities(const OperationName &Name, Block &B) {
   if (!Name.hasTrait(Trait::Terminator))
     return fail("successor probabilities require a terminator");
@@ -1349,49 +950,6 @@ bool Parser::parseSuccessorProbabilities(const OperationName &Name, Block &B) {
     return true;
   B.Props.HasProbabilities = true;
   B.Props.Probabilities = F->copyArray<uint32_t>(Numerators);
-  if (maybe(',')) {
-    if (!maybeKeyword("profiled") || expect('=') || !maybeKeyword("true"))
-      return fail("expected 'profiled=true' after the probabilities");
-    B.Props.ProfiledProbabilities = true;
-  }
-  return false;
-}
-
-bool Parser::parseSelectHints(SelectHints &Hints) {
-  auto ParseTrue = [&](StringRef Name) {
-    if (expect('='))
-      return true;
-    if (!maybeKeyword("true"))
-      return fail("expected '" + Name + "=true'");
-    return false;
-  };
-  if (!maybeKeyword("unpredictable")) {
-    if (!maybeKeyword("probabilities"))
-      return fail("expected 'probabilities=(...)' or 'unpredictable=true' "
-                  "after the properties");
-    SmallVector<uint32_t, 2> Numerators;
-    if (expect('=') || parseProbabilities(Numerators))
-      return true;
-    if (Numerators.size() != 2)
-      return fail("a conditional move's probabilities are two");
-    Hints.HasProbabilities = true;
-    Hints.Probabilities[0] = Numerators[0];
-    Hints.Probabilities[1] = Numerators[1];
-    if (!maybe(','))
-      return false;
-    if (maybeKeyword("profiled")) {
-      if (ParseTrue("profiled"))
-        return true;
-      Hints.Profiled = true;
-      if (!maybe(','))
-        return false;
-    }
-    if (!maybeKeyword("unpredictable"))
-      return fail("expected 'profiled=true' or 'unpredictable=true'");
-  }
-  if (ParseTrue("unpredictable"))
-    return true;
-  Hints.Unpredictable = true;
   return false;
 }
 
@@ -1427,12 +985,7 @@ bool Parser::parseConstantAddress(ConstantAddress &Address) {
     Address.Symbol = save(Symbol);
   } else if (!IsTable) {
     // A bare name is a frame slot, which the frame behind the blocks declares.
-    Address.SymbolKind = ConstantAddress::Slot;
-    SlotReference Reference;
-    Reference.Address = &Address;
-    Reference.Name = Symbol;
-    Reference.Line = Line;
-    SlotReferences.push_back(Reference);
+    SlotReferences.push_back({&Address, Symbol, Line});
   }
   return false;
 }
@@ -1487,20 +1040,10 @@ bool Parser::parseAddress(AddressMode &Address) {
   return expect(')');
 }
 
-// Any number of 64 bits, signed or unsigned.
-bool Parser::parseImmediate(Property &P) {
-  if (tok().Kind != Token::Number || !tok().FitsUInt64)
-    return expectNumber(P.Int, "an immediate");
-  P.Int = tok().Value;
-  P.IntIsUnsigned = true;
-  advance();
-  return false;
-}
-
 bool Parser::parseField(const PropertyField &Field, Property &P) {
   switch (Field.Kind) {
   case PropertyKind::Int:
-    return parseImmediate(P);
+    return expectNumber(P.Int, "an immediate");
   case PropertyKind::Clobbers: {
     if (tok().Kind != Token::Number)
       return fail("expected the clobbered register units, got '" +
@@ -1516,7 +1059,7 @@ bool Parser::parseField(const PropertyField &Field, Property &P) {
   }
   case PropertyKind::IntOrConstantAddress:
     if (tok().Kind == Token::Number)
-      return parseImmediate(P);
+      return expectNumber(P.Int, "an immediate");
     P.IsAddress = true;
     [[fallthrough]];
   case PropertyKind::ConstantAddress:
@@ -1540,58 +1083,8 @@ bool Parser::parseField(const PropertyField &Field, Property &P) {
       return false;
     return lookupClass(Name, P.RegClass);
   }
-  case PropertyKind::String: {
-    std::string Text;
-    if (expectQuoted(Text, "a string"))
-      return true;
-    P.String = save(Text);
-    return false;
-  }
-  case PropertyKind::AsmOperands: {
-    SmallVector<StringRef, 8> Entries;
-    if (expect('('))
-      return true;
-    while (!maybe(')')) {
-      std::string Entry;
-      if (expectQuoted(Entry, "an inline asm operand"))
-        return true;
-      Entries.push_back(save(Entry));
-      if (!maybe(',')) {
-        if (expect(')'))
-          return true;
-        break;
-      }
-    }
-    P.AsmOperands = F->copyArray<StringRef>(Entries);
-    return false;
-  }
-  case PropertyKind::IntelDialect:
-  case PropertyKind::SelectHints:
-  case PropertyKind::KeptSlots:
-    break;
   }
   llvm_unreachable("not a positional field");
-}
-
-// `(2: 1, 3: 6)` behind `ties=`.
-bool Parser::parseAsmTies(Property &P) {
-  SmallVector<std::pair<unsigned, unsigned>, 4> Ties;
-  if (expect('=') || expect('('))
-    return true;
-  while (!maybe(')')) {
-    uint64_t Operand, Result;
-    if (expectUnsigned(Operand, "a tied operand") || expect(':') ||
-        expectUnsigned(Result, "its result"))
-      return true;
-    Ties.emplace_back(Operand, Result);
-    if (!maybe(',')) {
-      if (expect(')'))
-        return true;
-      break;
-    }
-  }
-  P.AsmTies = F->copyArray<std::pair<unsigned, unsigned>>(Ties);
-  return false;
 }
 
 // `[value, ...]` in the order of the opcode's fields, ahead of the operands.
@@ -1599,74 +1092,18 @@ bool Parser::parseAsmTies(Property &P) {
 bool Parser::parseProperties(Operation &Op, Block &B) {
   const OperationName &Name = *Op.Name;
   ArrayRef<PropertyField> Fields = Name.Fields;
-  if (Fields.size() == 1 && Fields[0].Kind == PropertyKind::KeptSlots) {
-    if (!maybe('['))
-      return false;
-    SmallVector<std::pair<unsigned, StackObject *>, 4> Kept;
-    SmallVector<std::pair<std::string, unsigned>, 4> Names;
-    do {
-      uint64_t Position;
-      std::string Slot;
-      unsigned Line = S.TokLine;
-      if (expectUnsigned(Position, "the folded operand's position") ||
-          expect(':') || expectName(Slot, "a stack slot"))
-        return true;
-      Kept.emplace_back(Position, nullptr);
-      Names.emplace_back(Slot, Line);
-    } while (maybe(','));
-    auto Slots = F->copyArray<std::pair<unsigned, StackObject *>>(Kept);
-    Op.Props[0].Slots = Slots;
-    for (unsigned I = 0, E = Names.size(); I != E; ++I) {
-      SlotReference Reference;
-      Reference.Slot = const_cast<StackObject **>(&Slots[I].second);
-      Reference.Name = Names[I].first;
-      Reference.Line = Names[I].second;
-      SlotReferences.push_back(Reference);
-    }
-    return expect(']');
-  }
-
-  unsigned NumPositional = count_if(Fields, [](const PropertyField &Field) {
-    return Field.Kind != PropertyKind::SelectHints;
-  });
-  if (!NumPositional) {
+  if (Fields.empty()) {
     if (maybe('['))
       return parseSuccessorProbabilities(Name, B) || expect(']');
     return false;
   }
   if (!maybe('['))
     return fail("expected '[' before the properties of " + Name.Name);
-  bool NeedComma = false;
-  for (unsigned I = 0; I != NumPositional; ++I) {
-    Property &P = Op.Props[I];
-    if (NeedComma && expect(','))
+  for (unsigned I = 0, E = Fields.size(); I != E; ++I)
+    if ((I && expect(',')) || parseField(Fields[I], Op.Props[I]))
       return true;
-    NeedComma = true;
-    if (Fields[I].Kind == PropertyKind::IntelDialect) {
-      // Nothing where the flag is not set.
-      P.Flag = maybeKeyword("intel");
-      NeedComma = P.Flag;
-      continue;
-    }
-    if (parseField(Fields[I], P))
-      return true;
-    if (Fields[I].Kind == PropertyKind::AsmOperands && maybe(',')) {
-      NeedComma = false;
-      if (maybeKeyword("ties")) {
-        if (parseAsmTies(P))
-          return true;
-        NeedComma = true;
-      }
-    }
-  }
-  if (maybe(',')) {
-    if (NumPositional != Fields.size()) {
-      if (parseSelectHints(Op.Props[NumPositional].Hints))
-        return true;
-    } else if (parseSuccessorProbabilities(Name, B)) {
-      return true;
-    }
-  }
+  if (maybe(',') && parseSuccessorProbabilities(Name, B))
+    return true;
   return expect(']');
 }
 
@@ -1699,11 +1136,10 @@ bool Parser::finishOperation(Operation &Op) {
     Tied.TiedTo = Index;
     Result.TiedTo = Spec.TiedTo;
   }
-  std::string Problem = Tgt.finishOperation(Op);
-  return !Problem.empty() && fail(Problem);
+  return false;
 }
 
-Expected<std::unique_ptr<MIModule>> lindwurm::parseModule(StringRef Text,
-                                                          const Target &Tgt) {
+Expected<MIFunctions> lindwurm::parseFunctions(StringRef Text,
+                                               const Target &Tgt) {
   return Parser(Text, Tgt).parse();
 }
