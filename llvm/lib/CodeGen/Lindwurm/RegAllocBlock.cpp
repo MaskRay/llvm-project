@@ -679,7 +679,7 @@ void Allocator::computeValueOrder() {
 void Allocator::simplifyBoundaryParameters() {
   std::vector<Value *> Pending;
   IdSet Added(F.getNumValueIds());
-  for (Block *B : cfgRPO(F))
+  for (Block *B : ReversePostOrder)
     for (auto &[V, Parameter] : BoundaryParameters[B->Number])
       if (entryState(*B)->Register.contains(V)) {
         Pending.push_back(Parameter);

@@ -153,6 +153,17 @@ func @unassigned scheduled registers_assigned {
   ^exit(%4:state, %5:x.rax):
 }
 
+// CHECK: error: {{.*}}: @orphan as read: the entry does not reach block ^left
+func @orphan {
+  ^entry(%0:state):
+    x.RET64
+    > ^exit %0
+  ^left(%1:state):
+    x.RET64
+    > ^exit %1
+  ^exit(%2:state):
+}
+
 // CHECK: error: {{.*}}: @sibling as read: block ^right: {{.*}}defined in block ^left, which does not dominate the use
 func @sibling {
   ^entry(%0:state, %1:x.rdi, %2:x.rsp):

@@ -528,8 +528,8 @@ void Verifier::checkBlock(const Block &B, bool IsExit) {
 
 // Every use has to be dominated by its definition: across blocks by the
 // dominator tree, within a block by the order once the function is scheduled.
-// A use on an edge is at the end of the edge's source. Nothing dominates code
-// that never runs, so blocks the entry does not reach are left out.
+// A use on an edge is at the end of the edge's source. The entry reaches every
+// block, but for the exit of a function that never returns.
 void Verifier::checkDominance() {
   DomTree DT;
   computeDominatorTree(DT, const_cast<MIFunction &>(F));
@@ -546,9 +546,7 @@ void Verifier::checkDominance() {
     if (IsInvokeResult(*V) && DefBlock != &B &&
         !DT.dominates(DefBlock->Outs[0]->Dest, &B))
       error("an invoke's results exist only on its normal edge");
-    if (!DT.getNode(DefBlock))
-      error("defined in unreachable block ^" + DefBlock->Name);
-    else if (DefBlock != &B) {
+    if (DefBlock != &B) {
       if (!DT.dominates(DefBlock, &B))
         error("defined in block ^" + DefBlock->Name +
               ", which does not dominate the use");
@@ -559,8 +557,12 @@ void Verifier::checkDominance() {
     }
   };
   for (Block *B : F.Blocks) {
-    if (!DT.getNode(B))
-      continue;
+    if (!DT.getNode(B) && B != &F.getExit()) {
+      Problem = "the entry does not reach block ^" + B->Name.str();
+      return;
+    }
+  }
+  for (Block *B : F.Blocks) {
     CurrentBlock = B;
     Positions.clear();
     for (unsigned I = 0, E = B->Operations.size(); I != E; ++I)

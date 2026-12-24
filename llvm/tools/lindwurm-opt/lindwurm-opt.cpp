@@ -231,7 +231,7 @@ int main(int argc, char **argv) {
       outs() << "func @" << F->Name << '\n';
       for (Block *B : F->Blocks) {
         outs() << "  " << B->Name;
-        if (!LT.isReachable(*B)) {
+        if (!DT.getNode(B)) {
           outs() << " unreachable\n";
           continue;
         }

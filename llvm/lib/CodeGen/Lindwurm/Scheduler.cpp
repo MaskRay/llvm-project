@@ -335,10 +335,6 @@ class FlagRepair {
   // The first value that could not be computed again.
   std::string Problem;
 
-  bool dominates(const Block *Definition, const Block *B) const {
-    return Definition == B || (DT.getNode(Definition) && DT.getNode(B) &&
-                               DT.dominates(Definition, B));
-  }
   bool inputsAvailable(const Operation &Op, const Block &B,
                        unsigned Index) const;
   void restore(ArrayRef<Operand *> Uses, Block &B, Operation *After);
@@ -363,7 +359,7 @@ bool FlagRepair::inputsAvailable(const Operation &Op, const Block &B,
         return false;
       continue;
     }
-    if (!dominates(V->getBlock(), &B))
+    if (!DT.dominates(V->getBlock(), &B))
       return false;
   }
   return true;

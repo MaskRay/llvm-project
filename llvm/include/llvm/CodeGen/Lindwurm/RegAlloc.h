@@ -246,9 +246,6 @@ public:
   // The frequency of a block, bounded, as the weight of what runs in it.
   double getWeight(const Block &B) const;
   double getFrequency(const Block &B) const { return Frequencies.get(B); }
-  bool hasBlock(const Block &B) const {
-    return B.Number < Blocks.size() && Blocks[B.Number].B;
-  }
   // Where the operation was when the lookahead was built; -1 for a later one.
   int64_t getPosition(const Operation &Op) const {
     return Positions.lookup(&Op);

@@ -210,8 +210,7 @@ void Allocator::prepareLoopCosts(const RegisterPressure *Pressure) {
         continue;
       }
       auto *B = cast<Block *>(M);
-      auto &[Known, InBlock] = BlockClobbers[B->Number];
-      Known = B;
+      RegUnits &InBlock = BlockClobbers[B->Number];
       for (Operation *Op : B->Operations)
         InBlock |= operationClobbers(*Op);
       Clobbers |= InBlock;
@@ -442,15 +441,14 @@ bool Allocator::paysForCallerValue(RegAllocState &S, Value *Waiting,
 // to leave the register. Infinite if there is none.
 double Allocator::clobberWeight(RegAllocState &S, Value *V, unsigned Reg) {
   auto Clobbers = [&](unsigned Number) {
-    return Number < BlockClobbers.size() &&
-           clobbered(BlockClobbers[Number].second, Reg);
+    return clobbered(BlockClobbers[Number], Reg);
   };
   if (Clobbers(S.B.Number))
     return weight(S.B);
   double Weight = 0.0;
   Live->forEachLiveIn(*V, [&](unsigned Number) {
     if (Clobbers(Number))
-      Weight = std::max(Weight, weight(*BlockClobbers[Number].first));
+      Weight = std::max(Weight, weight(Number));
   });
   // Otherwise a value that V is passed on to meets the write.
   return Weight ? Weight : HUGE_VAL;
@@ -750,8 +748,7 @@ void Allocator::findCalls() {
         Reads[O->get()].push_back({B, I, NeedsRegister ? 1.0 : 0.5});
       }
     }
-  Postorder = cfgRPO(F);
-  std::reverse(Postorder.begin(), Postorder.end());
+  Postorder.assign(ReversePostOrder.rbegin(), ReversePostOrder.rend());
   PostorderOf.assign(F.getNumBlockNumbers(), ~0u);
   for (unsigned I = 0, E = Postorder.size(); I != E; ++I)
     PostorderOf[Postorder[I]->Number] = I;

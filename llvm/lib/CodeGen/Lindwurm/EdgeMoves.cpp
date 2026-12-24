@@ -251,7 +251,7 @@ bool EdgeMoveMotion::usesFrame(const Block &B) const {
 void EdgeMoveMotion::updateSave() {
   Save = nullptr;
   for (Block *B : F.Blocks)
-    if (UsesFrame[B->Number] && DT.getNode(B))
+    if (UsesFrame[B->Number])
       Save = Save ? DT.findNearestCommonDominator(Save, B) : B;
   HasFrame = Save;
   if (Save == &F.getEntry()) {
@@ -260,7 +260,7 @@ void EdgeMoveMotion::updateSave() {
   }
   Block *Restore = nullptr;
   for (Block *B : F.Blocks)
-    if (Save && DT.getNode(B) && DT.dominates(Save, B) &&
+    if (Save && DT.dominates(Save, B) &&
         any_of(B->successors(),
                [&](Block *S) { return !DT.dominates(Save, S); })) {
       if (Restore)
@@ -545,7 +545,7 @@ bool EdgeMoveMotion::hoist(Block &B, SmallVectorImpl<Block *> &Changed) {
     // fall through into the join.
     const Block &Join = *B.Outs[0]->Dest;
     const Loop *L = Loops.getLoopFor(Join);
-    if (Reloads > 1 || !L || L->getHeader() != &Join ||
+    if (Reloads > 1 || L->getHeader() != &Join ||
         !Loops.contains(*L, B) || getWeight(B) < OtherWeight ||
         fallsIntoLoop(B, Join))
       return false;
@@ -1043,7 +1043,7 @@ void EdgeMoveMotion::run() {
   // from those: the order does not matter much.
   for (Block *Header : F.Blocks) {
     const Loop *L = Loops.getLoopFor(*Header);
-    if (Header->Ins.size() < 2 || !L || !L->Parent || L->getHeader() != Header)
+    if (Header->Ins.size() < 2 || !L->Parent || L->getHeader() != Header)
       continue;
     SmallVector<Block *, 4> Latches;
     for (Block *P : Header->predecessors())

@@ -99,8 +99,6 @@ struct SpillPoint {
 Operation &topOf(Block &B);
 // The position of Op in its block.
 unsigned indexOf(const Operation &Op);
-// The reachable blocks in reverse postorder.
-std::vector<Block *> cfgRPO(MIFunction &F);
 bool isRematerializable(const Value *V);
 
 inline unsigned popcount(const RegUnits &Units) {
@@ -164,6 +162,7 @@ struct Allocator {
   MIFunction &F;
   RegAllocTarget &Target;
   const RegisterTable &Regs;
+  ArrayRef<Block *> ReversePostOrder;
   const DomTree &Dominators;
   const LoopTree &Loops;
   const BranchProbabilities &Probabilities;
@@ -178,8 +177,8 @@ struct Allocator {
   BlockReads ReadsBefore;
   // The units some operation of each loop overwrites, by number.
   std::vector<RegUnits> LoopClobbers;
-  // The same of each block; without the block if nothing reaches it.
-  std::vector<std::pair<Block *, RegUnits>> BlockClobbers;
+  // The same of each block.
+  std::vector<RegUnits> BlockClobbers;
   IdSet AllocatedBlocks;
   // Scratch space of markLastUses().
   IdSet SeenBelow;
@@ -268,7 +267,7 @@ struct Allocator {
     auto It = Target.CheaperRegisters.find(Class);
     return It == Target.CheaperRegisters.end() ? nullptr : &It->second;
   }
-  // The innermost loop around B; null for a block the entry does not reach.
+  // The innermost loop around B.
   const Loop *getLoop(Block &B) const { return Loops.getLoopFor(B); }
   FlowCursor cursor(Block &B) const { return FlowCursor(*Flow, B); }
   AllocState *entryState(Block &B) { return EntryStates.get(B); }
@@ -327,7 +326,8 @@ struct Allocator {
   SmallVector<Value *, 2> registerOccupants(RegAllocState &S, unsigned Reg);
   int64_t nextUseDistance(const FlowCursor &NextUses, Value *V);
   bool doomed(RegAllocState &S, Value *V);
-  double weight(Block &B);
+  double weight(unsigned Number);
+  double weight(const Block &B) { return weight(B.Number); }
   void collectReads();
   void prepareLoopCosts(const RegisterPressure *Pressure);
   bool tiesOtherOperand(const Operand &Use, const Loop *L);

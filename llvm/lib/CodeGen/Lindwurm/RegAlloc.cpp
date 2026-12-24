@@ -53,11 +53,6 @@ Constraint RegAllocTarget::getStandInType(const Value &V, unsigned Class) {
   return Result;
 }
 
-std::vector<Block *> lindwurm::cfgRPO(MIFunction &F) {
-  ReversePostOrderTraversal<MIFunction *> Order(&F);
-  return std::vector<Block *>(Order.begin(), Order.end());
-}
-
 Operation &lindwurm::topOf(Block &B) {
   for (Operation *Op : B.Operations)
     if (!Op->hasTrait(Trait::Unscheduled))

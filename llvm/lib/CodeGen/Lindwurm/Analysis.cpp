@@ -8,6 +8,7 @@
 
 #include "llvm/CodeGen/Lindwurm/Analysis.h"
 #include "llvm/ADT/MapVector.h"
+#include "llvm/ADT/PostOrderIterator.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/GenericDomTreeConstruction.h"
 #include <cmath>
@@ -78,7 +79,6 @@ static void walkDepthFirst(ArrayRef<Block *> Roots, AllowedT Allowed,
 
 LoopTree::LoopTree(const MIFunction &F) {
   unsigned NumNumbers = F.getNumBlockNumbers();
-  BlockLoops.assign(NumNumbers, nullptr);
   std::vector<bool> Seen(NumNumbers);
   std::vector<Block *> Reachable;
   walkDepthFirst(
@@ -91,6 +91,8 @@ LoopTree::LoopTree(const MIFunction &F) {
   std::vector<Block *> Post, Stack;
   std::vector<std::pair<Loop *, std::vector<Block *>>> Worklist;
   Loops.emplace_back();
+  // What the walk does not reach, the exit, is in no loop.
+  BlockLoops.assign(NumNumbers, &Loops.front());
   Worklist.push_back({&Loops.front(), std::move(Reachable)});
   while (!Worklist.empty()) {
     Loop *Parent = Worklist.back().first;
@@ -272,4 +274,11 @@ BlockFrequencies::BlockFrequencies(const LoopTree &LT,
     for (Loop::Member M : L.Members)
       FrequencyOf(M) *= LoopFrequencies[Number];
   }
+}
+
+CFGInfo::CFGInfo(MIFunction &F)
+    : Loops(F), Probabilities(Loops), Frequencies(Loops, Probabilities) {
+  ReversePostOrderTraversal<MIFunction *> Order(&F);
+  ReversePostOrder.assign(Order.begin(), Order.end());
+  computeDominatorTree(Dominators, F);
 }

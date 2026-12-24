@@ -45,9 +45,6 @@ func @irreducible {
     x.JCC_1 [$x.above] %3:x.eflags
     > ^spin %6
     > ^left %6
-  ^orphan(%7:state):
-    x.JMP_1
-    > ^done %7
   ^done(%8:state):
     x.RET64
     > ^exit %8, %2
@@ -82,7 +79,6 @@ func @closed {
 // CHECK-NEXT:  left pre=1 idom=entry depth=1 header=left frequency=32
 // CHECK-NEXT:  right pre=4 idom=entry depth=1 header=left frequency=31
 // CHECK-NEXT:  spin pre=5 idom=right depth=2 header=spin frequency=496
-// CHECK-NEXT:  orphan unreachable
 // CHECK-NEXT:  done pre=2 idom=left depth=0 header=- frequency=1
 // CHECK-NEXT:  exit pre=3 idom=done depth=0 header=- frequency=1
 // CHECK-NEXT:func @closed

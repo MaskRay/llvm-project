@@ -322,10 +322,6 @@ double FlowInfo::getWeight(const Block &B) const {
 int64_t FlowInfo::getPenalty(const Block &Source, const Block &Target) const {
   const Loop *L = Loops.getLoopFor(Source);
   const Loop *Other = Loops.getLoopFor(Target);
-  if (!L)
-    L = &Loops.getRoot();
-  if (!Other)
-    Other = &Loops.getRoot();
   while (Other->Depth > L->Depth)
     Other = Other->Parent;
   return Other == L ? 0 : 4 * LoopExitPenalty;
@@ -413,7 +409,7 @@ void FlowInfo::propagate(
     if (isArbitrary(Incoming))
       continue;
     const Block &Source = *Edge->Source;
-    int Index = hasBlock(Source) ? findSlot(Source, *Incoming) : -1;
+    int Index = findSlot(Source, *Incoming);
     if (Index < 0)
       continue;
     int64_t End = Blocks[Source.Number].End;

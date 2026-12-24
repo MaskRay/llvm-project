@@ -323,7 +323,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
 bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
                               const FlowSummary &Ahead) {
   const Loop *L = getLoop(B);
-  if (!L || L->Depth == 0 || V->Type.Kind != Constraint::RegClass)
+  if (L->Depth == 0 || V->Type.Kind != Constraint::RegClass)
     return false;
   if (clobbered(Ahead.LocalBeforeUse, Reg))
     return true;

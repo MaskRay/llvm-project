@@ -57,7 +57,6 @@ struct Placement {
       : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable),
         DT(CFG.Dominators), Frequencies(CFG.Frequencies) {}
 
-  bool isReachable(const Block *B) const { return DT.getNode(B); }
   unsigned depth(const Block *B) const { return DT.getNode(B)->getLevel(); }
   Block *idom(const Block *B) const {
     auto *IDom = DT.getNode(B)->getIDom();
@@ -196,7 +195,7 @@ void Placement::hoist() {
                                         StartBlock->Operations.end());
     for (Operation *Start : Starts)
       walkBehindNeighbours(Start, Visited, definitions, [&](Operation &Op) {
-        if (!isReachable(Op.Parent) || isPinned(Op))
+        if (isPinned(Op))
           return;
         Block *Early = Entry;
         for (Operand *O : Op.Operands) {
@@ -382,8 +381,7 @@ Block *PlacementCSE::predict(Operation &Start) {
       continue;
     Preview New;
     New.Known = true;
-    if (!P.isReachable(Op->Parent)) {
-    } else if (P.isPinned(*Op)) {
+    if (P.isPinned(*Op)) {
       New.Target = Op->Parent;
     } else if (!Ready) {
       Stack.push_back({Op, true});
@@ -394,8 +392,6 @@ Block *PlacementCSE::predict(Operation &Start) {
       SmallVector<Block *, 8> Uses;
       for (Value *R : Op->Results)
         for (Operand &Use : R->uses()) {
-          if (!P.isReachable(Use.getReaderBlock()))
-            continue;
           Block *B = Use.getEdge() ? Use.getEdge()->Source
                                    : Previews.lookup(Use.getOperation()).Target;
           if (!B)
@@ -532,7 +528,7 @@ public:
 } // namespace
 
 // The blocks to define the constant Op in, each with the uses its definition
-// serves, in preorder; none if a use is unreachable.
+// serves, in preorder.
 //
 // Only the blocks on the paths of the dominator tree down to the uses matter.
 // From the uses up, each either holds a definition for everything below it or
@@ -546,12 +542,8 @@ std::vector<Sinker::Site> Sinker::constantSites(Operation &Op) {
   Block *Early = Op.Parent;
   DenseMap<Block *, BlockUses> Own;
   for (Value *R : Op.Results)
-    for (Operand &Use : R->uses()) {
-      Block *B = Use.getReaderBlock();
-      if (!P.isReachable(B))
-        return {};
-      Own[B].push_back(&Use);
-    }
+    for (Operand &Use : R->uses())
+      Own[Use.getReaderBlock()].push_back(&Use);
   // The paths as a tree of Early, the blocks with uses and those where paths
   // part: in preorder, each with the next one above.
   SmallVector<Block *, 16> Ends;
@@ -651,7 +643,7 @@ void Sinker::copyConstant(Operation &Op, ArrayRef<Site> Sites) {
 
 void Sinker::sink(Operation &Op) {
   // Whatever is not pinned has no effect but its results.
-  if (!Op.Parent || !P.isReachable(Op.Parent) || P.isPinned(Op))
+  if (!Op.Parent || P.isPinned(Op))
     return;
   if (none_of(Op.Results, [](const Value *R) { return R->hasUses(); })) {
     removeOperation(Op);
@@ -662,12 +654,8 @@ void Sinker::sink(Operation &Op) {
   for (Value *R : Op.Results) {
     Unspillable |= R->hasUses() && P.isUnspillable(R->Type);
     for (Operand &Use : R->uses())
-      // Code the entry does not reach holds nothing in place.
-      if (P.isReachable(Use.getReaderBlock()))
-        UseBlocks.push_back(Use.getReaderBlock());
+      UseBlocks.push_back(Use.getReaderBlock());
   }
-  if (UseBlocks.empty())
-    return;
   Block *Early = Op.Parent;
   Block *Late = P.commonDominator(UseBlocks);
   Block *Best = Paths.sinkBelow(Early, Late, Unspillable);
@@ -677,8 +665,7 @@ void Sinker::sink(Operation &Op) {
       copyConstant(Op, Sites);
       return;
     }
-    if (Sites.size() == 1)
-      Best = Sites.front().first;
+    Best = Sites.front().first;
   }
   if (Best != Early)
     moveToEnd(Op, *Best);
@@ -722,12 +709,6 @@ lindwurm::equalArguments(MIFunction &F,
                    : sameRegisterKind(A, B);
   };
   ReversePostOrderTraversal<MIFunction *> Order(&F);
-  std::vector<bool> Reachable(F.getNumBlockNumbers());
-  unsigned NumReachable = 0;
-  for (Block *B : Order) {
-    Reachable[B->Number] = true;
-    ++NumReachable;
-  }
   std::vector<std::pair<Block *, std::vector<Value *>>> Joined;
   IdSet Tracked(F.getNumValueIds());
   for (Block *B : Order) {
@@ -748,7 +729,7 @@ lindwurm::equalArguments(MIFunction &F,
   // The leader of each argument so far, in the order they were first numbered.
   MapVector<Value *, Value *> Numbers;
   // A numbering that does not settle in this many walks proves nothing.
-  for (unsigned Walk = 0, E = NumReachable + 16; Walk != E; ++Walk) {
+  for (unsigned Walk = 0, E = F.Blocks.size() + 16; Walk != E; ++Walk) {
     bool Changed = false;
     for (auto &[B, Arguments] : Joined) {
       // The arguments that receive the same on every edge; null stands for an
@@ -759,8 +740,6 @@ lindwurm::equalArguments(MIFunction &F,
         Value *First = nullptr;
         bool Agree = true;
         for (BlockEdge *Edge : B->Ins) {
-          if (!Reachable[Edge->Source->Number])
-            continue;
           Value *V = Edge->Operands[Argument->Number]->get();
           while (Value *Moved = GetMoved(*V))
             V = Moved;

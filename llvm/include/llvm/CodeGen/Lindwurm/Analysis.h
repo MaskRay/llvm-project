@@ -96,8 +96,10 @@ namespace lindwurm {
 using DomTree = DominatorTreeBase<Block, false>;
 
 void computeDominatorTree(DomTree &DT, MIFunction &F);
-// The reachable blocks, each behind its dominators; the children of a block
-// follow in the order a depth-first walk of the graph first reaches them.
+// The blocks, each behind its dominators; the children of a block follow in the
+// order a depth-first walk of the graph first reaches them. Like the analyses
+// below, without the exit of a function that never returns, the one block that
+// the entry need not reach.
 std::vector<Block *> domTreePreorder(const DomTree &DT);
 
 // A cycle of the graph, or at depth 0 the whole function. The loops below the
@@ -123,9 +125,9 @@ struct Loop {
 
 class LoopTree {
   std::deque<Loop> Loops;
-  // By block number; null for a block the entry does not reach.
+  // By block number.
   std::vector<Loop *> BlockLoops;
-  // The reachable blocks by position, the blocks of each loop next to each
+  // The blocks by position, the blocks of each loop next to each
   // other, and the position of each block by number.
   std::vector<Block *> Nested;
   std::vector<unsigned> Positions;
@@ -135,7 +137,6 @@ public:
   const Loop &getRoot() const { return Loops.front(); }
   // The innermost loop around B.
   Loop *getLoopFor(const Block &B) const { return BlockLoops[B.Number]; }
-  bool isReachable(const Block &B) const { return BlockLoops[B.Number]; }
   unsigned getNumLoops() const { return Loops.size(); }
   const Loop &getLoop(unsigned Number) const { return Loops[Number]; }
   // The member of L that is or contains B, or null.
@@ -144,11 +145,8 @@ public:
   ArrayRef<Block *> getBlocks(const Loop &L) const {
     return ArrayRef<Block *>(Nested).slice(L.Begin, L.End - L.Begin);
   }
-  // Where B is among the blocks of the root; ~0 for a block the entry does
-  // not reach and for one newer than the tree.
-  unsigned getPosition(const Block &B) const {
-    return B.Number < Positions.size() ? Positions[B.Number] : ~0u;
-  }
+  // Where B is among the blocks of the root.
+  unsigned getPosition(const Block &B) const { return Positions[B.Number]; }
   // Whether B is in L or in a loop below it.
   bool contains(const Loop &L, const Block &B) const {
     unsigned Position = getPosition(B);
@@ -156,8 +154,7 @@ public:
   }
 };
 
-// The probability of each outgoing edge of each reachable block: from the
-// block's own numerators where it has them, else an estimate from the kind of
+// The probability of each outgoing edge of each block: from the block's own numerators where it has them, else an estimate from the kind of
 // each successor and from which edges leave the block's loop. Never zero.
 class BranchProbabilities {
   std::vector<std::vector<double>> Probabilities;
@@ -167,14 +164,14 @@ public:
   ArrayRef<double> get(const Block &B) const { return Probabilities[B.Number]; }
 };
 
-// Expected visits of each block per call under BranchProbabilities: 0 for a
-// block the entry does not reach.
+// Expected visits of each block per call under BranchProbabilities.
 class BlockFrequencies {
   std::vector<double> Frequencies;
 
 public:
   BlockFrequencies(const LoopTree &LT, const BranchProbabilities &BP);
-  double get(const Block &B) const { return Frequencies[B.Number]; }
+  double get(const Block &B) const { return get(B.Number); }
+  double get(unsigned Number) const { return Frequencies[Number]; }
   void set(const Block &B, double Frequency) {
     Frequencies[B.Number] = Frequency;
   }
@@ -184,15 +181,13 @@ public:
 // behind the splitting of critical edges move, add and remove operations and
 // block arguments only, so they share one.
 struct CFGInfo {
+  std::vector<Block *> ReversePostOrder;
   DomTree Dominators;
   LoopTree Loops;
   BranchProbabilities Probabilities;
   BlockFrequencies Frequencies;
 
-  explicit CFGInfo(MIFunction &F)
-      : Loops(F), Probabilities(Loops), Frequencies(Loops, Probabilities) {
-    computeDominatorTree(Dominators, F);
-  }
+  explicit CFGInfo(MIFunction &F);
 };
 
 } // namespace lindwurm

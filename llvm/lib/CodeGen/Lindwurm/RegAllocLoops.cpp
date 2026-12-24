@@ -274,8 +274,8 @@ bool Allocator::slotServesLoop(AllocState &State, Value *V, Value *Source,
                                const Loop *L, unsigned Reg) {
   if (!State.InMemory.contains(Source)) {
     double Reloads = 0.0;
-    for (auto &[B, Units] : BlockClobbers)
-      if (B && clobbered(Units, Reg) && Loops.contains(*L, *B))
+    for (Block *B : Loops.getBlocks(*L))
+      if (clobbered(BlockClobbers[B->Number], Reg))
         Reloads = std::max(Reloads, weight(*B));
     if (Reloads <= weight(*Source->getBlock()))
       return false;
@@ -615,7 +615,7 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
       continue;
     Value *V = Edge->Operands[Argument->Number]->get();
     Operation *Definition = V->getDefiningOperation();
-    if (!Definition || !Flow->hasBlock(*Definition->Parent))
+    if (!Definition)
       continue;
     FlowCursor Cursor = cursor(*Definition->Parent);
     Cursor.move(*Definition);

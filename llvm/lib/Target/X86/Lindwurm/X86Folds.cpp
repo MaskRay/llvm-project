@@ -604,7 +604,7 @@ static DenseSet<const Block *> clobberingLoopBlocks(const MIFunction &F,
                 [&](const Operation *Op) { return ClobbersBank(*Op); }))
       continue;
     for (const Loop *L = LT.getLoopFor(*B);
-         L && L->Parent && Affected.insert(L).second;)
+         L->Parent && Affected.insert(L).second;)
       L = L->Parent;
   }
   if (!Affected.empty())

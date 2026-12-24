@@ -126,13 +126,14 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
 
 Allocator::Allocator(MIFunction &F, const CFGInfo &CFG, RegAllocTarget &Target)
     : F(F), Target(Target), Regs(F.Tgt.getRegisters()),
-      Dominators(CFG.Dominators), Loops(CFG.Loops),
+      ReversePostOrder(CFG.ReversePostOrder), Dominators(CFG.Dominators),
+      Loops(CFG.Loops),
       Probabilities(CFG.Probabilities), Frequencies(CFG.Frequencies),
       UnallocatableUnits(Target.Unallocatable),
       UnallocatableModeled(Target.UnallocatableModeled) {}
 
-double Allocator::weight(Block &B) {
-  return std::min(Frequencies.get(B), 1000000.0);
+double Allocator::weight(unsigned Number) {
+  return std::min(Frequencies.get(Number), 1000000.0);
 }
 
 void Allocator::run() {
@@ -141,7 +142,7 @@ void Allocator::run() {
   // Only loops ask for the pressure, of their own blocks.
   DenseSet<const Block *> InLoops;
   for (Block *B : F.Blocks)
-    if (const Loop *L = getLoop(*B); L && L->Depth)
+    if (getLoop(*B)->Depth)
       InLoops.insert(B);
   std::optional<RegisterPressure> Pressure;
   if (!Target.PressureBanks.empty() && !InLoops.empty())
@@ -166,7 +167,7 @@ void Allocator::run() {
   coalesceSpillSlots();
 
   std::vector<BlockEdge *> Edges;
-  for (Block *B : cfgRPO(F)) {
+  for (Block *B : ReversePostOrder) {
     CurrentBlock = B;
     FlowCursor NextUses = cursor(*B);
     AllocState &Entry = EntryStates.set(*B, computeEntryState(*B, NextUses));
