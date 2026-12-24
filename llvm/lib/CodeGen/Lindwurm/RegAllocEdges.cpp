@@ -584,134 +584,23 @@ std::vector<Transfer> Allocator::edgeTransfers(BlockEdge &Edge) {
   return Transfers;
 }
 
-// The registers at the end of the source of Edge that it may not touch: the
-// inputs of the terminator, which edge moves run in front of, and the values
-// of the other successors.
-RegUnits Allocator::reservedRegisters(BlockEdge &Edge) {
-  Block &Predecessor = *Edge.Source;
-  RegUnits Reserved;
-  for (Operand *O : Predecessor.getTerminator()->Operands)
-    if (O->get()->Type.isRegister() && !isArbitrary(O->get()))
-      Reserved |= units(O->get()->Type.Reg);
-  if (Predecessor.Outs.size() <= 1)
-    return Reserved;
-  AllocState *Exit = exitState(Predecessor);
-  if (!Exit)
-    return Reserved;
-  for (auto &[V, Reg] : Exit->Register) {
-    Value *Held = V;
-    if (any_of(Predecessor.Outs, [&](BlockEdge *Other) {
-          return Other != &Edge &&
-                 (Live->isLiveIn(*Other->Dest, *Held) ||
-                  any_of(Other->Operands,
-                         [&](Operand *O) { return O->get() == Held; }));
-        }))
-      Reserved |= units(Reg);
-  }
-  return Reserved;
-}
-
-// Emit the code for Edge in front of the terminator of its source.
+// Emit the code for Edge in front of the terminator of its source. An edge out
+// of a branch needs none: its destination has no other predecessor and starts
+// with the locations the branch leaves.
 void Allocator::reconcileFrom(BlockEdge &Edge) {
   Block &Predecessor = *Edge.Source;
-  Block &B = *Edge.Dest;
-  AllocState &Source = *exitState(Predecessor);
-  reconcileEdge(Source, *entryState(B), edgeTransfers(Edge),
-                *Predecessor.getTerminator(), reservedRegisters(Edge));
-
-  // Transfers run in front of the shared branch, so the restore of a value
-  // that lives through one successor is there for its siblings too: they
-  // reuse that definition instead of defining the register twice.
-  if (Predecessor.Outs.size() <= 1)
-    return;
-  for (auto &[V, Parameter] : BoundaryParameters[B.Number]) {
-    unsigned Reg = entryState(B)->getRegister(V);
-    if (Reg && !Source.Register.contains(V)) {
-      Source.Register[V] = Reg;
-      Source.Current[V] = Edge.Operands[Parameter->Number]->get();
-    }
-  }
-}
-
-// A reload of a value that lives through may come in front of the branch if
-// every edge agrees, the homes of values that are in no register at the
-// branch included.
-bool Allocator::canShareRestore(BlockEdge &Edge, Value *V, unsigned Reg) {
-  if (clobbered(reservedRegisters(Edge), Reg))
-    return false;
-  for (BlockEdge *Other : Edge.Source->Outs) {
-    AllocState &TargetState = *entryState(*Other->Dest);
-    for (const Transfer &T : edgeTransfers(*Other)) {
-      unsigned Wanted = TargetState.getRegister(T.Target);
-      if (Wanted && clobbered(units(Reg), Wanted) && T.Source != V)
-        return false;
-    }
-  }
-  return true;
-}
-
-// Whether Edge needs transfers that cannot share the branch of its source.
-// No slot is made just to test whether contents agree.
-bool Allocator::edgeNeedsPrivateBlock(AllocState &Source,
-                                      AllocState &TargetState,
-                                      BlockEdge &Edge) {
-  for (const Transfer &T : edgeTransfers(Edge)) {
-    Value *V = T.Source;
-    Value *Argument = T.Target;
-    unsigned Incoming = Source.getRegister(V);
-    unsigned Wanted = TargetState.getRegister(Argument);
-    if (Wanted && Wanted != Incoming &&
-        !(V == Argument && !Incoming && canShareRestore(Edge, V, Wanted)))
-      return true;
-    if (Wanted && !TargetState.InMemory.contains(Argument))
-      continue;
-    if (Source.InMemory.contains(V) && leaderOf(V) == leaderOf(Argument))
-      continue;
-    if (V == Argument &&
-        (isRematerializable(V) || (Displaced.contains(V) && !Incoming)))
-      continue;
-    return true;
-  }
-  return false;
-}
-
-// Give the transfers that cannot run in front of a shared branch a position
-// behind it: a block without arguments on the edge, whose locations at both
-// ends are those the source block ends with. The lookahead is not rebuilt;
-// only the frequencies for placing spills and the liveness of the new blocks
-// are needed.
-void Allocator::isolateEdgeMoves(ArrayRef<BlockEdge *> Edges) {
-  bool Changed = false;
-  for (BlockEdge *Edge : Edges) {
-    Block &Source = *Edge->Source;
-    if (Source.Outs.size() <= 1 || Edge->Dest->Props.LandingPad)
-      continue;
-    AllocState &Locations = *exitState(Source);
-    if (!edgeNeedsPrivateBlock(Locations, *entryState(*Edge->Dest), *Edge))
-      continue;
-    ArrayRef<Value *> LiveIn = Live->getLiveIn(*Edge->Dest);
-    LiveValues LiveThrough(LiveIn.begin(), LiveIn.end());
-    for (Operand *O : Edge->Operands)
-      if (tracked(O->get()) && !isArbitrary(O->get()))
-        LiveThrough.insert(O->get());
-    Block &B = splitEdge(F, *Edge);
-    Target.makeJump(B);
-    AllocState Snapshot = snapshot(Locations);
-    EntryStates.set(B, Snapshot);
-    ExitStates.set(B, std::move(Snapshot));
-    BoundaryParameters.resize(F.getNumBlockNumbers());
-    Live->set(B, LiveThrough, LiveThrough);
-    AllocatedBlocks.insert(&B);
-    Changed = true;
-  }
-  if (Changed) {
-    FinalLoops = std::make_unique<LoopTree>(F);
-    FinalProbabilities = std::make_unique<BranchProbabilities>(*FinalLoops);
-    FinalFrequencies =
-        std::make_unique<BlockFrequencies>(*FinalLoops, *FinalProbabilities);
-    CurrentProbabilities = FinalProbabilities.get();
-    CurrentFrequencies = FinalFrequencies.get();
-  }
+  Operation &Terminator = *Predecessor.getTerminator();
+  // Edge moves run in front of the terminator and may not touch its inputs.
+  RegUnits Reserved;
+  for (Operand *O : Terminator.Operands)
+    if (O->get()->Type.isRegister() && !isArbitrary(O->get()))
+      Reserved |= units(O->get()->Type.Reg);
+  [[maybe_unused]] unsigned NumOperations = Predecessor.Operations.size();
+  reconcileEdge(*exitState(Predecessor), *entryState(*Edge.Dest),
+                edgeTransfers(Edge), Terminator, Reserved);
+  assert((Predecessor.Outs.size() == 1 ||
+          Predecessor.Operations.size() == NumOperations) &&
+         "critical edge was not split");
 }
 
 // Decide that a block argument lives in memory. A value in memory needs no
@@ -735,23 +624,9 @@ void Allocator::demoteArgument(Block &B, Value *Argument) {
 
 // Choose the locations a join starts from as a whole, those of one incoming
 // edge: registers and stack copies stay together, since a vote per value can
-// make a permutation of registers that no predecessor has.
-BlockEdge &Allocator::joinModelEdge(Block &B, ArrayRef<Value *> LiveIns,
-                                    const FlowCursor &NextUses) {
-  BlockEdge &Voted = votedModelEdge(B, LiveIns);
-  SmallVector<BlockEdge *, 4> Edges;
-  for (BlockEdge *Edge : B.Ins)
-    if (AllocatedBlocks.contains(Edge->Source))
-      Edges.push_back(Edge);
-  if (BlockEdge *Cheapest =
-          callFreeJoinModel(B, LiveIns, Edges, Voted, NextUses))
-    return *Cheapest;
-  return Voted;
-}
-
-// The bundle of the most frequent edges; of equals, that of the hottest
-// single edge.
-BlockEdge &Allocator::votedModelEdge(Block &B, ArrayRef<Value *> LiveIns) {
+// make a permutation of registers that no predecessor has. The bundle of the
+// most frequent edges wins; of equals, that of the hottest single edge.
+BlockEdge &Allocator::joinModelEdge(Block &B, ArrayRef<Value *> LiveIns) {
   SmallVector<BlockEdge *, 4> Edges;
   for (BlockEdge *Edge : B.Ins)
     if (AllocatedBlocks.contains(Edge->Source))
@@ -793,107 +668,4 @@ BlockEdge &Allocator::votedModelEdge(Block &B, ArrayRef<Value *> LiveIns) {
     if (Candidate.Weight > Best->Weight)
       Best = &Candidate;
   return *Best->Representative;
-}
-
-// Whether a call or a loop is reachable from the start of B.
-bool Allocator::reachesCallOrLoop(Block &B) {
-  if (!ReachingCalls) {
-    ReachingCalls.emplace();
-    std::vector<Block *> Work;
-    for (Block *Candidate : F.Blocks) {
-      Loop *L = getLoop(*Candidate);
-      if (L &&
-          (L->Depth > 0 || any_of(Candidate->Operations, [](Operation *Op) {
-             return Op->hasTrait(Trait::Call);
-           }))) {
-        ReachingCalls->insert(Candidate);
-        Work.push_back(Candidate);
-      }
-    }
-    while (!Work.empty()) {
-      Block *Reached = Work.back();
-      Work.pop_back();
-      for (BlockEdge *Edge : Reached->Ins)
-        if (ReachingCalls->insert(Edge->Source).second)
-          Work.push_back(Edge->Source);
-    }
-  }
-  return ReachingCalls->contains(&B);
-}
-
-// The edge whose bundle of locations B had better take, where B is a join
-// outside loops from which neither a call nor a loop is reachable: the one
-// that costs the least reconciliation; null to keep that of the vote.
-// Without a call ahead every live value is read in a register before the
-// function returns. A bundle that keeps a value in a register costs a restore
-// or a copy on each edge that brings it elsewhere; one that keeps it in
-// memory costs a store on each edge that brings it only in a register and a
-// restore before its next use. A bundle may not keep in a register an
-// ordinary value that the vote keeps only in memory.
-BlockEdge *Allocator::callFreeJoinModel(Block &B, ArrayRef<Value *> LiveIns,
-                                        ArrayRef<BlockEdge *> Edges,
-                                        BlockEdge &Voted,
-                                        const FlowCursor &NextUses) {
-  if (Edges.size() < 2 || Edges.size() != B.Ins.size() || LiveIns.empty() ||
-      reachesCallOrLoop(B))
-    return nullptr;
-  DenseMap<Value *, double> Restores;
-  for (Value *V : LiveIns)
-    Restores[V] = std::min(weight(B), NextUses.lookahead(*V).UseWeight);
-  SmallVector<std::pair<BlockEdge *, double>, 4> Weights;
-  for (BlockEdge *Edge : Edges)
-    Weights.push_back({Edge, edgeWeight(*Edge)});
-  AllocState &VotedBundle = *exitState(*Voted.Source);
-  SmallVector<Value *, 16> Others;
-  for (Value *V : LiveIns)
-    if (!waitsForReturn(V) && !isRematerializable(V))
-      Others.push_back(V);
-  BlockEdge *Cheapest = nullptr;
-  double CheapestCost = 0, CheapestWeight = 0, VotedCost = 0;
-  for (auto &[Edge, Weight] : Weights) {
-    AllocState &Bundle = *exitState(*Edge->Source);
-    if (!all_of(Others, [&](Value *V) {
-          return VotedBundle.Register.contains(V) ||
-                 !Bundle.Register.contains(V);
-        }))
-      continue;
-    double Cost = joinBundleCost(*Edge, LiveIns, Weights, Restores);
-    if (Edge == &Voted)
-      VotedCost = Cost;
-    if (!Cheapest || std::make_pair(Cost, -Weight) <
-                         std::make_pair(CheapestCost, -CheapestWeight)) {
-      Cheapest = Edge;
-      CheapestCost = Cost;
-      CheapestWeight = Weight;
-    }
-  }
-  return CheapestCost < VotedCost ? Cheapest : nullptr;
-}
-
-// The reconciliation a join costs with the bundle of Model; Restores holds
-// what restoring or recreating a value that the bundle keeps in no register
-// costs.
-double
-Allocator::joinBundleCost(BlockEdge &Model, ArrayRef<Value *> LiveIns,
-                          ArrayRef<std::pair<BlockEdge *, double>> Weights,
-                          const DenseMap<Value *, double> &Restores) {
-  AllocState &Bundle = *exitState(*Model.Source);
-  double Total = 0.0;
-  for (Value *V : LiveIns) {
-    unsigned Reg = Bundle.getRegister(V);
-    bool InMemory = Bundle.InMemory.contains(V);
-    if (!Reg)
-      Total += Restores.find(V)->second;
-    for (auto &[Edge, Weight] : Weights) {
-      if (Edge == &Model)
-        continue;
-      AllocState &Incoming = *exitState(*Edge->Source);
-      if (Reg && Incoming.getRegister(V) != Reg)
-        Total += Weight;
-      if (InMemory && !Incoming.InMemory.contains(V) &&
-          Incoming.Register.contains(V))
-        Total += Weight;
-    }
-  }
-  return Total;
 }

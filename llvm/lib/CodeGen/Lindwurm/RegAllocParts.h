@@ -93,13 +93,6 @@ bool carryLoopInvariants(MIFunction &F, const Liveness &Live,
                          function_ref<bool(const Value &)> IsRematerializable,
                          MapVector<Value *, CarriedValue> &Carried);
 
-// In the allocated F, remove each store into one of Slots that writes what the
-// slot holds on every path to it, and return how many. Only operations that
-// Target classifies as stores write Slots. What only fed a removed store
-// stays.
-unsigned removeFilledStores(MIFunction &F, const DenseSet<StackObject *> &Slots,
-                            RegAllocTarget &Target);
-
 } // namespace llvm::lindwurm
 
 #endif

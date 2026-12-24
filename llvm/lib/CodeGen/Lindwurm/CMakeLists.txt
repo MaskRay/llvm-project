@@ -18,7 +18,6 @@ add_llvm_component_library(LLVMLindwurm
   RegAllocCheck.cpp
   RegAllocEdges.cpp
   RegAllocEntry.cpp
-  RegAllocFilledStores.cpp
   RegAllocFinish.cpp
   RegAllocFlow.cpp
   RegAllocLoopInvariants.cpp

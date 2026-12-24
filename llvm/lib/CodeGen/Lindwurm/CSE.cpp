@@ -125,37 +125,8 @@ void lindwurm::replaceOperation(Operation &Op, Operation &Replacement) {
   removeOperation(Op);
 }
 
-// Offer the survivor at Index of a merge to the other candidates of its key,
-// each once and in the order they were seen: where the survivor goes now can
-// make it a partner to those that were declined before.
-static void mergeDeclined(const DomTree &DT, CSEPolicy &Policy,
-                          std::vector<Operation *> &Candidates,
-                          unsigned Index) {
-  unsigned Position = 0;
-  while (Position < Candidates.size()) {
-    if (Position == Index) {
-      ++Position;
-      continue;
-    }
-    unsigned Low = std::min(Position, Index), High = std::max(Position, Index);
-    Operation *First = Candidates[Low], *Second = Candidates[High];
-    Operation *Merged = nullptr;
-    if (First->Parent == Second->Parent ||
-        DT.dominates(First->Parent, Second->Parent))
-      Merged = Policy.merge(*First, *Second);
-    if (!Merged) {
-      ++Position;
-      continue;
-    }
-    Candidates[Low] = Merged;
-    Candidates.erase(Candidates.begin() + High);
-    Index = Low;
-  }
-}
-
 void lindwurm::eliminateCommonSubexpressions(
-    const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy,
-    function_ref<bool(Operation &Survivor)> Reconsider) {
+    const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy) {
   StringMap<std::vector<Operation *>> Table;
   CSEKey Key;
   for (Block *B : Preorder) {
@@ -178,8 +149,6 @@ void lindwurm::eliminateCommonSubexpressions(
         if (!Survivor)
           continue;
         Candidates[I] = Survivor;
-        if (Reconsider && Reconsider(*Survivor))
-          mergeDeclined(DT, Policy, Candidates, I);
         Merged = true;
       }
       if (!Merged)

@@ -115,7 +115,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
   for (Value *V : Live->getLiveIn(B))
     if (tracked(V))
       LiveIns.push_back(V);
-  BlockEdge &ModelEdge = joinModelEdge(B, LiveIns, NextUses);
+  BlockEdge &ModelEdge = joinModelEdge(B, LiveIns);
   AllocState &Model = *exitState(*ModelEdge.Source);
   bool LoopEntry = Allocated.size() < B.Ins.size();
   for (Value *V : LiveIns) {
@@ -134,8 +134,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
         lostBeforeUse(B, V, Inherited, NextUses.lookahead(*V))) {
       if (!State.InMemory.contains(V))
         yieldRegister(State, V);
-    } else if (exchangedOnEntry(B, Allocated, V)) {
-      State.InMemory.insert(V);
     } else {
       State.Register[V] = Inherited;
     }
@@ -148,7 +146,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     Entries.insert(Entries.end(), LiveIns.begin(), LiveIns.end());
   LoopEntryBudget Budgets;
   MapVector<Value *, RegUnits> PendingLocations;
-  MapVector<Value *, RegUnits> Claims, Wanted;
   MapVector<Value *, unsigned> Homes;
   LoopEntryOrder Order(*this, State, NextUses);
   std::vector<Value *> Sorted;
@@ -167,8 +164,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
                      });
       (Resides ? Resident : Others).push_back(V);
     }
-    Claims = loopEntryClaims(B, Entries, NextUses, Allocated, false);
-    Wanted = loopEntryClaims(B, Entries, NextUses, Allocated, true);
     for (Value *V : Resident)
       Homes[V] = incomingHome(B, V, Allocated);
     Order.add(std::move(Resident));
@@ -203,15 +198,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     for (auto &[Other, Units] : PendingLocations)
       ReservedUnits |= Units;
     bool Own = Argument->Owner == &B;
-    if (LoopEntry && Own)
-      for (auto &[Other, Units] : Wanted)
-        if (Other != Argument)
-          ReservedUnits |= Units;
     if (LoopEntry && !Own) {
-      RegUnits ClaimedUnits;
-      for (auto &[Other, Units] : Claims)
-        if (Other != Argument)
-          ClaimedUnits |= Units;
       // A resident value that cannot keep its own register does not take
       // that of another: that would only move the cost.
       RegUnits ReservedHomes;
@@ -219,7 +206,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
         if (Other != Argument && Home)
           ReservedHomes |= units(Home);
       placeLoopLiveIn(B, State, Argument, Allocated, NextUses, Budgets,
-                      ReservedUnits, ClaimedUnits, ReservedHomes);
+                      ReservedUnits, ReservedHomes);
       AssignedUnits = assignedUnits(State) | UnallocatableUnits;
       continue;
     }
@@ -243,11 +230,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
           }))
         KeepSlot(Argument);
     }
-    // The edges that bring the argument in its slot outweigh those that
-    // store it there, and its bits reach that slot downstream anyway.
-    if (!CarriedArgument && !LoopEntry && !State.InMemory.contains(Argument) &&
-        ClassArgument && joinKeepsSlot(B, Argument))
-      KeepSlot(Argument);
     if (Argument->Type.Kind == Constraint::FixedReg) {
       // Pinned by the calling convention.
       unsigned Reg = Argument->Type.Reg;
@@ -262,9 +244,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     for (unsigned Bank = 0, E = Target.PressureBanks.size(); Bank != E; ++Bank)
       if (Target.PressureBanks[Bank].domain(Regs, Argument->Type))
         Banks.push_back(Bank);
-    if (LoopEntry &&
-        !(Budgets.fits(*this, Banks, NextUses, Argument) &&
-          (Budgets.headerFits(Banks) || !Own || readInBlock(B, Argument)))) {
+    if (LoopEntry && !Budgets.fits(*this, Banks, NextUses, Argument)) {
       // The register of a dormant resident leaves the pressure of the loop
       // as it is: trade it where turning that value out costs less.
       unsigned Exchanged = exchangeDormantLiveIn(
@@ -293,19 +273,6 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
         Displace(*Displaced);
         Reg = argumentRegister(B, Argument, AssignedUnits, Allocated,
                                ReservedUnits);
-      }
-    } else if (LoopEntry &&
-               takesPendingHome(B, Argument, Reg, PendingLocations, Allocated,
-                                NextUses, AssignedUnits)) {
-      int64_t Distance = nextUseDistance(NextUses, Argument);
-      for (auto &[Other, Units] : PendingLocations)
-        if (clobbered(Units, Reg))
-          Distance = std::max(Distance, nextUseDistance(NextUses, Other));
-      if (auto Displaced = displacedLiveIn(
-              State, NextUses, Class, AssignedUnits, AvoidUnits | ReservedUnits,
-              Distance, incomingUnits(B, Argument, Allocated))) {
-        Displace(*Displaced);
-        Reg = Displaced->second;
       }
     }
     if (!Reg && !LoopEntry && !CarriedArgument &&
@@ -341,169 +308,18 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     }
     State.Register[Argument] = Reg;
     AssignedUnits |= units(Reg);
-    if (LoopEntry) {
+    if (LoopEntry)
       Budgets.consume(Banks);
-      if (Own && !readInBlock(B, Argument))
-        Budgets.consumeHeader(Banks);
-    }
   }
   if (LoopEntry)
     exchangeLoopEntryRegisters(B, State, NextUses, Allocated);
   return State;
 }
 
-// Whether a join argument should keep the stack copy that some of its edges
-// bring: the edges whose value is not in the slot then store it, and so do
-// those of the joins it feeds in the same slot, and that is cheaper than the
-// store due where its bits flow into a slot downstream.
-bool Allocator::joinKeepsSlot(Block &B, Value *Argument) {
-  Value *Leader = leaderOf(Argument);
-  if (!SpillGroups.contains(Leader))
-    return false;
-  double Filled = 0.0, Unfilled = 0.0;
-  for (BlockEdge *Edge : B.Ins) {
-    if (!AllocatedBlocks.contains(Edge->Source))
-      return false;
-    Value *Incoming = origin(Edge->Operands[Argument->Number]->get());
-    if (isArbitrary(Incoming))
-      continue;
-    double Weight = edgeWeight(*Edge);
-    if (exitState(*Edge->Source)->InMemory.contains(Incoming) &&
-        leaderOf(Incoming) == Leader)
-      Filled += Weight;
-    else
-      Unfilled += storeWeight(*Edge, Weight);
-  }
-  if (Filled == 0.0)
-    return false;
-  auto [Need, Downstream] = slotNeededAfter(B, Argument, Leader);
-  return Unfilled + Downstream < Need;
-}
-
-// What a store on Edge costs, by frequency. A block with only its jump goes
-// away in layout while it is empty; a store keeps it.
-double Allocator::storeWeight(BlockEdge &Edge, double Weight) {
-  return Edge.Source->Operations.size() == 1 ? 2 * Weight : Weight;
-}
-
-// How often the bits of Argument are stored into its slot on the back edges
-// of the loops around B: the edges that pass it, or a join argument it feeds
-// in the same slot, to a header argument that went to that slot. Second,
-// what the joins it feeds on the way cost if they keep the copy too.
-std::pair<double, double> Allocator::slotNeededAfter(Block &B, Value *Argument,
-                                                     Value *Leader) {
-  MapVector<Value *, std::vector<BlockEdge *>> Demoted;
-  for (auto &[Edge, Transfers] : PendingTransfers) {
-    Loop *L = getLoop(*Edge->Dest);
-    if (!L || L->Depth == 0 || L->getHeader() != Edge->Dest)
-      continue;
-    if (!Loops->contains(*L, B) || !Loops->contains(*L, *Edge->Source))
-      continue;
-    for (const Transfer &T : Transfers)
-      if (leaderOf(T.Target) == Leader)
-        Demoted[T.Source].push_back(Edge);
-  }
-  if (Demoted.empty())
-    return {0.0, 0.0};
-  double Need = 0.0;
-  // In walk order: the costs downstream are summed in it.
-  SetVector<Value *> Chain;
-  Chain.insert(Argument);
-  DenseMap<Value *, std::vector<Value *>> Feeders;
-  std::vector<Value *> Work = {Argument};
-  while (!Work.empty()) {
-    Value *V = Work.back();
-    Work.pop_back();
-    auto It = Demoted.find(V);
-    if (It != Demoted.end())
-      for (BlockEdge *Edge : It->second)
-        Need += edgeWeight(*Edge);
-    for (Operand &Use : V->uses()) {
-      BlockEdge *Edge = Use.getEdge();
-      if (!Edge)
-        continue;
-      Value *TargetValue = Edge->Dest->Arguments[Use.Number];
-      if (leaderOf(TargetValue) != Leader)
-        continue;
-      Feeders[TargetValue].push_back(V);
-      if (Chain.insert(TargetValue))
-        Work.push_back(TargetValue);
-    }
-  }
-  if (Need == 0.0)
-    return {0.0, 0.0};
-  // Only the joins whose bits reach a priced edge have to keep the copy.
-  SortedValueSet Reaching;
-  for (Value *V : Chain)
-    if (Demoted.contains(V) && Reaching.insert(V))
-      Work.push_back(V);
-  while (!Work.empty()) {
-    Value *V = Work.back();
-    Work.pop_back();
-    auto It = Feeders.find(V);
-    if (It != Feeders.end())
-      for (Value *Feeder : It->second)
-        if (Reaching.insert(Feeder))
-          Work.push_back(Feeder);
-  }
-  double Downstream = 0.0;
-  for (Value *TargetValue : Chain)
-    if (Reaching.contains(TargetValue) && TargetValue != Argument)
-      Downstream += chainJoinCost(TargetValue, Chain, Reaching, Leader);
-  return {Need, Downstream};
-}
-
-// What the argument TargetValue of a join downstream stores on its edges when
-// it keeps the stack copy too: those that bring neither a value of the chain
-// nor one that is in the slot already.
-double Allocator::chainJoinCost(Value *TargetValue,
-                                const SetVector<Value *> &Chain,
-                                const SortedValueSet &Reaching, Value *Leader) {
-  Block &Join = *cast<Block>(TargetValue->Owner);
-  double Cost = 0.0;
-  for (BlockEdge *Edge : Join.Ins) {
-    Value *Incoming = origin(Edge->Operands[TargetValue->Number]->get());
-    if (isArbitrary(Incoming) ||
-        (Chain.contains(Incoming) && Reaching.contains(Incoming)))
-      continue;
-    if (leaderOf(Incoming) == Leader &&
-        (is_contained(DemotedArguments, Incoming) ||
-         FilledOnEntry.contains(Incoming) ||
-         (AllocatedBlocks.contains(Edge->Source) &&
-          exitState(*Edge->Source)->InMemory.contains(Incoming))))
-      continue;
-    Cost += storeWeight(*Edge, edgeWeight(*Edge));
-  }
-  return Cost;
-}
-
-// Whether a join outside loops had better take the caller's value V, which
-// waits for the return, in memory, since a predecessor brings it there only:
-// an exchange at a call gave its register to a value read after calls, and
-// restoring it at the join would undo that for the calls behind it.
-bool Allocator::exchangedOnEntry(Block &B, ArrayRef<Block *> Allocated,
-                                 Value *V) {
-  if (CallsAhead.empty() || Allocated.size() < 2 || getLoop(B)->Depth > 0 ||
-      !waitsForReturn(V) || !CallsAhead.contains(&B))
-    return false;
-  double InMemory = 0.0, InRegister = 0.0;
-  for (BlockEdge *Edge : B.Ins) {
-    if (!AllocatedBlocks.contains(Edge->Source))
-      continue;
-    AllocState &Incoming = *exitState(*Edge->Source);
-    if (Incoming.Register.contains(V))
-      InRegister += edgeWeight(*Edge);
-    else if (Incoming.InMemory.contains(V))
-      InMemory += edgeWeight(*Edge);
-  }
-  return InMemory > 0.0 && InRegister <= InMemory;
-}
-
 // Whether the register a value comes into a join of a loop in cannot reach
 // a use profitably. A clobber in this block before the first read makes it
 // useless. Otherwise a register is rejected only when the next reads run
-// less than a quarter as often as the join and it may be clobbered, or the
-// value arrives mostly in memory.
+// less than a quarter as often as the join and it may be clobbered.
 bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
                               const FlowSummary &Ahead) {
   Loop *L = getLoop(B);
@@ -518,11 +334,8 @@ bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
     double Share = dispatchReads(B).lookup(V);
     UseWeight = std::max(UseWeight, Share * weight(B));
   }
-  if (4 * UseWeight >= weight(B))
-    return false;
-  if (headerKeeps(B, L, V, Reg))
-    return false;
-  return clobbered(Ahead.MayClobber, Reg) || arrivesInMemory(B, V);
+  return 4 * UseWeight < weight(B) && clobbered(Ahead.MayClobber, Reg) &&
+         !headerKeeps(B, L, V, Reg);
 }
 
 // Whether a block of L, nested loops included, calls.
@@ -586,26 +399,6 @@ bool Allocator::headerKeeps(Block &B, Loop *L, Value *V, unsigned Reg) {
   return true;
 }
 
-// Whether most of what flows into the argument V of B, by how often each
-// allocated predecessor runs, comes from memory.
-bool Allocator::arrivesInMemory(Block &B, Value *V) {
-  if (V->Owner != &B)
-    return false;
-  double InMemory = 0.0, InRegister = 0.0;
-  for (BlockEdge *Edge : B.Ins) {
-    AllocState *Exit = exitState(*Edge->Source);
-    if (!Exit)
-      continue;
-    Value *Incoming = Edge->Operands[V->Number]->get();
-    double Weight = weight(*Edge->Source);
-    if (Exit->Register.contains(Incoming))
-      InRegister += Weight;
-    else if (Exit->InMemory.contains(Incoming))
-      InMemory += Weight;
-  }
-  return InMemory > InRegister;
-}
-
 // Of Clobbers, those in the loop of B: survival counts across the hazards
 // in the loop, not behind its exits.
 RegUnits Allocator::loopEntryClobbers(Block &B, const RegUnits &Clobbers) {
@@ -624,57 +417,6 @@ Allocator::loopEntryPriority(const FlowCursor &NextUses,
   // Among equally urgent values, those whose preferences can still be met
   // come first.
   return {nextUseDistance(NextUses, V), !Preferred, ValueOrder.lookup(V)};
-}
-
-// Whether the loop entry B gives Argument, for want of another, a register
-// that another loop value still to be placed arrives in, while the loop
-// calls and more of the values that live across its clobbers remain than
-// free registers survive them, but no more than survive them at all. With
-// registers short some value leaves its register for the loop anyway;
-// taking one out now leaves the arriving one where it is.
-bool Allocator::takesPendingHome(
-    Block &B, Value *Argument, unsigned Reg,
-    const MapVector<Value *, RegUnits> &PendingLocations,
-    ArrayRef<Block *> Allocated, const FlowCursor &NextUses,
-    const RegUnits &AssignedUnits) {
-  if (!Reg || clobbered(incomingUnits(B, Argument, Allocated), Reg))
-    return false;
-  unsigned Class = Argument->Type.Class;
-  FlowSummary Ahead = NextUses.lookahead(*Argument);
-  auto IsReg = [&](const FlowHint &Hint) { return Hint.Reg == Reg; };
-  if (any_of(Ahead.Hints, IsReg) ||
-      any_of(carriedPreferences(B, Argument, Allocated).second, IsReg))
-    return false;
-  unsigned NumPending = 0;
-  bool TakesHome = false;
-  for (auto &[Other, Units] : PendingLocations) {
-    if (Other == Argument || Other->Type.Kind != Constraint::RegClass ||
-        none_of(Regs.getMembers(Other->Type.Class),
-                [&](MCPhysReg Member) { return Regs.contains(Class, Member); }))
-      continue;
-    // Only values that live across a clobber of the loop compete for the
-    // registers that survive it.
-    if (!loopEntryClobbers(B, NextUses.lookahead(*Other).AffinityClobbers)
-             .any())
-      continue;
-    ++NumPending;
-    TakesHome |= clobbered(Units, Reg);
-  }
-  if (!TakesHome)
-    return false;
-  Loop *L = getLoop(B);
-  // Without a call the values the loop has no room for can go to memory.
-  if (!loopCalls(L))
-    return false;
-  RegUnits Clobbers = loopClobbers(*L);
-  unsigned Surviving = 0, Room = 0;
-  for (MCPhysReg Candidate : Regs.getMembers(Class)) {
-    if (available(AssignedUnits, Candidate) && !clobbered(Clobbers, Candidate))
-      ++Surviving;
-    if (!clobbered(Clobbers | UnallocatableUnits, Candidate))
-      ++Room;
-  }
-  return Surviving < NumPending + 1 && NumPending + 1 <= Room;
 }
 
 // Soft reservations of the registers that the loop values still to be placed
@@ -702,12 +444,6 @@ Allocator::loopEntryLocations(Block &B, ArrayRef<Value *> Entries,
   return Locations;
 }
 
-bool LoopEntryBudget::headerFits(ArrayRef<unsigned> Banks) const {
-  return all_of(Banks, [&](unsigned Bank) {
-    return Bank >= Header.size() || !Header[Bank] || *Header[Bank] > 0;
-  });
-}
-
 bool LoopEntryBudget::fits(Allocator &A, ArrayRef<unsigned> Banks,
                            const FlowCursor &NextUses, Value *V) const {
   return A.nextUseDistance(NextUses, V) < FlowInfo::LoopExitPenalty ||
@@ -717,33 +453,6 @@ bool LoopEntryBudget::fits(Allocator &A, ArrayRef<unsigned> Banks,
 void LoopEntryBudget::consume(ArrayRef<unsigned> Banks) {
   for (unsigned Bank : Banks)
     --Remaining[Bank];
-}
-
-void LoopEntryBudget::consumeHeader(ArrayRef<unsigned> Banks) {
-  for (unsigned Bank : Banks)
-    if (Bank < Header.size() && Header[Bank])
-      --*Header[Bank];
-}
-
-// The value that V holds the bits of where it is a header argument that
-// stands in for one through a loop, itself otherwise.
-Value *Allocator::entering(Value *V) {
-  for (auto It = Carried.find(V); It != Carried.end(); It = Carried.find(V))
-    V = It->second.V;
-  return V;
-}
-
-// Whether an operation of B reads V or the value it stands in for.
-bool Allocator::readInBlock(Block &B, Value *V) {
-  while (true) {
-    for (Operand &Use : V->uses())
-      if (Use.getOperation() && Use.getOperation()->Parent == &B)
-        return true;
-    auto It = Carried.find(V);
-    if (It == Carried.end())
-      return false;
-    V = It->second.V;
-  }
 }
 
 // Reserve the demand of the loop before values that are only needed behind
@@ -763,10 +472,6 @@ LoopEntryBudget Allocator::loopEntryBudgets(Block &B,
     int Internal = std::max(0, PeakCount - Incoming);
     Budgets.Remaining.push_back(
         std::max(0, int(PB.Registers.size()) - Internal));
-    std::optional<int> Demand = headerDemand(B, PB);
-    Budgets.Header.push_back(
-        Demand ? std::optional<int>(int(PB.Registers.size()) - *Demand)
-               : std::nullopt);
   }
   return Budgets;
 }

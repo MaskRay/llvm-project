@@ -30,26 +30,27 @@ func @carried_fp scheduled {
 // func @carried_fp scheduled registers_assigned {
 //   ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
 //     %zero:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
-//     %0:x.vr128[x.xmm3] = x.VMOVAPSrr %a0:x.vr128
+//     %0:x.vr128[x.xmm2] = x.VMOVAPSrr %a0:x.vr128
+//     %1:x.vr128[x.xmm3] = x.VMOVAPSrr %b0:x.vr128
 //     x.JMP_1
-//     > ^loop %s, %zero, %0, %b0, %ptr, %limit
-//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm3], %b:x.vr128[x.xmm1], %1:x.gr64[x.rdi], %2:x.gr64[x.rsi]):
+//     > ^loop %s, %zero, %0, %1, %ptr, %limit
+//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm2], %b:x.vr128[x.xmm3], %2:x.gr64[x.rdi], %3:x.gr64[x.rsi]):
 //     %sum:x.vr128[x.xmm0] = x.VADDSDrr %a:x.vr128, %b:x.vr128
-//     %loaded:state, %next_a:x.vr128[x.xmm3] = x.VMOVSDrm [(#1)] %state:state, %1:x.gr64
-//     %next_b:x.vr128[x.xmm1] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
-//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %1:x.gr64
+//     %loaded:state, %next_a:x.vr128[x.xmm2] = x.VMOVSDrm [(#1)] %state:state, %2:x.gr64
+//     %next_b:x.vr128[x.xmm3] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %2:x.gr64
 //     %next_i:x.gr64[x.rax] = x.LEA64r [1(#0)] %i:x.gr64
-//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %2:x.gr64
+//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %3:x.gr64
 //     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
 //     > ^back
 //     > ^done
 //   ^back:
 //     x.JMP_1
-//     > ^loop %stored, %next_i, %next_a, %next_b, %1, %2
+//     > ^loop %stored, %next_i, %next_a, %next_b, %2, %3
 //   ^done:
-//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
+//     %4:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
 //     x.RET64
-//     > ^exit %stored, %3
+//     > ^exit %stored, %4
 //   ^exit(%out_s:state, %out:x.xmm0):
 // }
 // ```
@@ -82,26 +83,27 @@ func @tied_carry scheduled {
 // func @tied_carry scheduled registers_assigned {
 //   ^entry(%s:state, %ptr:x.rdi, %limit:x.rsi, %a0:x.xmm0, %b0:x.xmm1):
 //     %zero:x.gr64<sub_32bit>[x.rax] = x.MOV32ri [0]
+//     %0:x.vr128[x.xmm2] = x.VMOVAPSrr %b0:x.vr128
 //     x.JMP_1
-//     > ^loop %s, %zero, %a0, %b0, %ptr, %limit
-//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm0], %b:x.vr128[x.xmm1], %0:x.gr64[x.rdi], %1:x.gr64[x.rsi]):
+//     > ^loop %s, %zero, %a0, %0, %ptr, %limit
+//   ^loop(%state:state, %i:x.gr64[x.rax], %a:x.vr128[x.xmm0], %b:x.vr128[x.xmm2], %1:x.gr64[x.rdi], %2:x.gr64[x.rsi]):
 //     %sum:x.vr128[x.xmm0] = x.ADDSDrr %a:x.vr128, %b:x.vr128
-//     %loaded:state, %next_a:x.vr128[x.xmm2] = x.VMOVSDrm [(#1)] %state:state, %0:x.gr64
-//     %next_b:x.vr128[x.xmm1] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
-//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %0:x.gr64
+//     %loaded:state, %next_a:x.vr128[x.xmm1] = x.VMOVSDrm [(#1)] %state:state, %1:x.gr64
+//     %next_b:x.vr128[x.xmm2] = x.VADDSDrr %sum:x.vr128, %next_a:x.vr128
+//     %stored:state = x.VMOVSDmr [(#2)] %loaded:state, %next_b:x.vr128, %1:x.gr64
 //     %next_i:x.gr64[x.rax] = x.LEA64r [1(#0)] %i:x.gr64
-//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %1:x.gr64
+//     %flags:x.eflags = x.CMP64rr %next_i:x.gr64, %2:x.gr64
 //     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %flags:x.eflags
 //     > ^back
 //     > ^done
 //   ^back:
-//     %2:x.vr128[x.xmm0] = x.VMOVAPSrr %next_a:x.vr128
+//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_a:x.vr128
 //     x.JMP_1
-//     > ^loop %stored, %next_i, %2, %next_b, %0, %1
+//     > ^loop %stored, %next_i, %3, %next_b, %1, %2
 //   ^done:
-//     %3:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
+//     %4:x.vr128[x.xmm0] = x.VMOVAPSrr %next_b:x.vr128
 //     x.RET64
-//     > ^exit %stored, %3
+//     > ^exit %stored, %4
 //   ^exit(%out_s:state, %out:x.xmm0):
 // }
 // ```

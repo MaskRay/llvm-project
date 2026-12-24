@@ -1756,21 +1756,22 @@ entry:
 ; EXPORT: bb.0.entry:
 ; EXPORT-NEXT: successors: %bb.1(0x40000000), %bb.2(0x40000000)
 ; EXPORT-NEXT: liveins: $dil, $xmm0, $xmm1
-; EXPORT: TEST8ri $dil, 1, implicit-def $eflags
+; EXPORT: $xmm0 = VMOVAPSrr $xmm0
+; EXPORT-NEXT: TEST8ri $dil, 1, implicit-def $eflags
 ; EXPORT-NEXT: JCC_1 %bb.1, 4, implicit $eflags
 ; EXPORT-NEXT: JMP_1 %bb.2
 ; EXPORT: bb.1:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
 ; EXPORT-NEXT: liveins: $xmm1
-; EXPORT: JMP_1 %bb.3
+; EXPORT: $xmm0 = VMOVAPSrr $xmm1
+; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.2.then:
 ; EXPORT-NEXT: successors: %bb.3(0x80000000)
 ; EXPORT-NEXT: liveins: $xmm0
-; EXPORT: $xmm1 = VMOVAPSrr $xmm0
-; EXPORT-NEXT: JMP_1 %bb.3
+; EXPORT: JMP_1 %bb.3
 ; EXPORT: bb.3.join:
-; EXPORT-NEXT: liveins: $xmm1
-; EXPORT: $xmm0 = VMOVAPSrr $xmm1
+; EXPORT-NEXT: liveins: $xmm0
+; EXPORT: $xmm0 = VMOVAPSrr $xmm0
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
 ; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @wide, csr_64, implicit $rsp, implicit $ssp, implicit $ymm0, implicit-def $xmm0
 ; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp

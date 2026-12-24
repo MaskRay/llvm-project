@@ -132,12 +132,10 @@ void replaceOperation(Operation &Op, Operation &Replacement);
 
 // Merge the operations that Policy finds equal. Blocks are visited in
 // Preorder, that of the dominator tree, and an operation merges only with an
-// earlier one whose block dominates its own. Reconsider says whether a merge
-// changed its survivor enough to offer it again to the operations of its key
-// that Policy declined before.
-void eliminateCommonSubexpressions(
-    const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy,
-    function_ref<bool(Operation &Survivor)> Reconsider = nullptr);
+// earlier one whose block dominates its own.
+void eliminateCommonSubexpressions(const DomTree &DT,
+                                   ArrayRef<Block *> Preorder,
+                                   CSEPolicy &Policy);
 
 // Put every operation that is free to move into the block that suits it:
 // hoist each to the deepest definition among its operands, merge common
@@ -148,13 +146,8 @@ void eliminateCommonSubexpressions(
 // nothing reads are removed.
 //
 // Values in the registers of Unspillable cannot cross a block boundary.
-// Reconsider names the operations that CSE offers again once a merge has
-// moved them. LongLatency names the operations that, with what computes from
-// them, stay above the last call before their use where frequencies tie.
 void placeOperations(MIFunction &F, const RegUnits &Unspillable,
-                     CSEPolicy &Policy,
-                     function_ref<bool(const Operation &)> Reconsider,
-                     function_ref<bool(const Operation &)> LongLatency);
+                     CSEPolicy &Policy);
 
 // Disjoint whole registers that the same values compete for.
 struct PressureBank {

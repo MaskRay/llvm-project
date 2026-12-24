@@ -357,24 +357,24 @@ func @pool_left_sub {
 //     > ^outer %0, %9, %10
 //   ^done(%15:state):
 //     x.RET64
-//     > ^exit %15, %19, %2, %3, %4, %5, %6, %7, %8
+//     > ^exit %15, %20, %2, %3, %4, %5, %6, %7, %8
 //   ^inner(%16:state):
-//     %17:state, %18:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %16:state, %27:x.xmm0, %11:state
-//     %19:x.vr128 = x.VADDSDrr %23:x.vr128, %18:x.vr128
-//     %20:x.eflags = x.CMP32rr %24:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
-//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %20:x.eflags
+//     %17:x.vr128 = x.VSUBSDrr %14:x.vr128, %27:x.vr128
+//     %18:state, %19:x.xmm0 = x.CALL64pcrel32 [@touch@PLT, 0x1e7ffff0c0000000200000000ffffffff0000067ffffffffffffe001f80002f9000080003c0000c3] %16:state, %17:x.xmm0, %11:state
+//     %20:x.vr128 = x.VADDSDrr %24:x.vr128, %19:x.vr128
+//     %21:x.eflags = x.CMP32rr %25:x.gr64<sub_32bit>, %1:x.gr64<sub_32bit>
+//     x.JCC_1 [$x.below, probabilities=(0x7c000000, 0x04000000)] %21:x.eflags
 //     > ^inner_outer
-//     > ^done %17
+//     > ^done %18
 //   ^inner_outer:
 //     x.JMP_1
-//     > ^outer %17, %24, %19
-//   ^outer(%21:state, %22:x.gr64, %23:x.vr128):
+//     > ^outer %18, %25, %20
+//   ^outer(%22:state, %23:x.gr64, %24:x.vr128):
 //     %arb15_1:x.vr128 = g.arbitrary [x.vr128]
-//     %24:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %22:x.gr64
-//     %25:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %24:x.gr64<sub_32bit>
-//     %26:x.vr128 = x.VDIVSDrr %25:x.vr128, %14:x.vr128
-//     %27:x.vr128 = x.VSUBSDrr %14:x.vr128, %26:x.vr128
-//     %28:state = x.VMOVSDmr [@shared_quotient@RIPREL] %21:state, %26:x.vr128
+//     %25:x.gr64<sub_32bit> = x.LEA64_32r [1(#0)] %23:x.gr64
+//     %26:x.vr128 = x.VCVTSI2SDrr %arb15_1:x.vr128, %25:x.gr64<sub_32bit>
+//     %27:x.vr128 = x.VDIVSDrr %26:x.vr128, %14:x.vr128
+//     %28:state = x.VMOVSDmr [@shared_quotient@RIPREL] %22:state, %27:x.vr128
 //     x.JMP_1
 //     > ^inner %28
 //   ^exit(%29:state, %30:x.xmm0, %31:x.rsp, %32:x.rbx, %33:x.rbp, %34:x.r12, %35:x.r13, %36:x.r14, %37:x.r15):

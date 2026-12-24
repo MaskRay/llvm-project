@@ -21,41 +21,6 @@ static bool isRegisterOperand(const Constraint &C) {
   return C.Kind == Constraint::RegClass || C.Kind == Constraint::FixedReg;
 }
 
-// Reorder those of Indices that are operands in fixed registers: one whose
-// register still holds what another of them reads elsewhere comes after that
-// one, unless they form a cycle.
-void Allocator::orderFixedOperands(RegAllocState &S, Operation &Op,
-                                   MutableArrayRef<unsigned> Indices) {
-  struct Move {
-    unsigned Index, From, To;
-  };
-  SmallVector<Move, 8> Pending;
-  SmallVector<unsigned *, 8> Places;
-  for (unsigned &Index : Indices) {
-    Operand &O = *Op.Operands[Index];
-    if (O.C.Kind != Constraint::FixedReg || isArbitrary(O.get()))
-      continue;
-    Value *Current = currentValue(S, O.get());
-    Pending.push_back({Index, Current ? Current->Type.Reg : 0u, O.C.Reg});
-    Places.push_back(&Index);
-  }
-  if (Pending.size() < 2)
-    return;
-  for (unsigned *Place : Places) {
-    auto IsFree = [&](const Move &M) {
-      return none_of(Pending, [&](const Move &Other) {
-        return Other.From && Other.From != Other.To && Other.Index != M.Index &&
-               units(Other.From).intersects(units(M.To));
-      });
-    };
-    auto *Next = find_if(Pending, IsFree);
-    if (Next == Pending.end())
-      Next = Pending.begin();
-    *Place = Next->Index;
-    Pending.erase(Next);
-  }
-}
-
 // Pin the operands in fixed registers and the tied operands.
 void Allocator::pinFixedAndTied(
     RegAllocState &S, Operation &Op, unsigned NumConstraints, SortedValueSet &Pinned,
@@ -72,8 +37,6 @@ void Allocator::pinFixedAndTied(
   for (unsigned Index = 0; Index != NumConstraints; ++Index)
     if (!EarlyFixedTies.contains(Index))
       Indices.push_back(Index);
-  orderFixedOperands(
-      S, Op, MutableArrayRef(Indices).drop_front(EarlyFixedTies.size()));
   // The operands placed already, which read the copies made for them.
   SmallBitVector Placed(Operands.size());
   for (unsigned Index : Indices) {
@@ -485,81 +448,10 @@ void Allocator::claimDesired(RegAllocState &S, Operation &Op, Value *Result,
                  }));
       }))
     return;
-  SmallVector<Value *, 2> Stored;
-  for (Value *V : Occupants)
-    if (onlyStoredAhead(S, V))
-      Stored.push_back(V);
-  if (!all_of(Occupants, [&](Value *V) {
-        return is_contained(Stored, V) || S.InMemory.contains(V) ||
-               doomed(S, V);
+  if (all_of(Occupants, [&](Value *V) {
+        return S.InMemory.contains(V) || doomed(S, V);
       }))
-    return;
-  sort(Stored, [&](Value *A, Value *B) {
-    return ValueOrder.lookup(A) < ValueOrder.lookup(B);
-  });
-  // Its slot is all that is left to fill: a copy elsewhere would only take
-  // another register to the back edge.
-  for (Value *V : Stored)
-    spillValue(S, V, Op);
-  displaceRegister(S, Reg, Op);
-}
-
-// Whether all V still has to do in its loop is fill a slot: no instruction
-// of the loop reads it any more, and the back edge passes it to a header
-// argument that went to memory, into the slot it shares with the value.
-bool Allocator::onlyStoredAhead(RegAllocState &S, Value *V) {
-  if (S.InMemory.contains(V) || isRematerializable(V))
-    return false;
-  if (S.NextUses.lookahead(*V).NextUse < S.NextUses.getDistanceToEnd())
-    return false;
-  Loop *L = getLoop(S.B);
-  if (!L || L->Depth == 0)
-    return false;
-  bool Stored = false;
-  for (BlockEdge *Edge : S.B.Outs) {
-    std::optional<bool> OnEdge = storedOn(*Edge, V, *L, 1);
-    if (!OnEdge)
-      return false;
-    Stored |= *OnEdge;
-  }
-  return Stored;
-}
-
-// Whether Edge and the blocks behind it that only jump, at most Depth, store
-// V into its slot; nothing if one of them needs its register. An edge that
-// leaves L needs nothing here.
-std::optional<bool> Allocator::storedOn(BlockEdge &Edge, Value *V,
-                                        const Loop &L,
-                                        unsigned Depth) {
-  Block &Dest = *Edge.Dest;
-  if (!Loops->contains(L, Dest))
-    return false;
-  if (any_of(Edge.Operands, [&](Operand *O) { return O->get() == V; }))
-    return std::nullopt;
-  Value *Leader = leaderOf(V);
-  bool Stored = false;
-  auto Pending = PendingTransfers.find(&Edge);
-  if (Pending != PendingTransfers.end())
-    for (const Transfer &T : Pending->second)
-      if (T.Source == V) {
-        if (leaderOf(T.Target) != Leader)
-          return std::nullopt;
-        Stored = true;
-      }
-  if (!Live->isLiveIn(Dest, *V))
-    return Stored;
-  if (Depth == 0 || Dest.Operations.size() != 1)
-    return std::nullopt;
-  Operation *Terminator = Dest.Operations[0];
-  if (any_of(Terminator->Operands, [&](Operand *O) { return O->get() == V; }))
-    return std::nullopt;
-  for (BlockEdge *Out : Dest.Outs) {
-    std::optional<bool> OnEdge = storedOn(*Out, V, L, Depth - 1);
-    if (!OnEdge)
-      return std::nullopt;
-    Stored |= *OnEdge;
-  }
-  return Stored;
+    displaceRegister(S, Reg, Op);
 }
 
 // Assign registers to results. A class result takes its wish if that
@@ -606,16 +498,9 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
       S.NextUses = AtOperation;
     }
     AvoidUnits = fallbackClobbers(S, Result, Type.Class, AvoidUnits);
-    // The register of an operand that is the home of another argument is no
-    // reuse: the edge would have to move this value out before the other
-    // can go in.
-    RegUnits BesideUnits;
-    if (!Vacated.empty())
-      BesideUnits = argumentUnits(S, Result);
     unsigned Reuse = 0;
     for (auto &[VacatedValue, VacatedReg] : Vacated) {
       if (Regs.contains(Type.Class, VacatedReg) &&
-          !clobbered(BesideUnits, VacatedReg) &&
           available(S.AssignedUnits, VacatedReg) &&
           !clobbered(carriedBack(S, Result, VacatedValue)
                          ? loopLocalClobbers(S, AvoidUnits)
@@ -631,15 +516,12 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
     } else if (Reuse) {
       Reg = Reuse;
     } else {
-      Reg = freeBesideArguments(S, Result, Type.Class, AvoidUnits);
-      if (!Reg) {
-        auto Remat = LoopRematerialization.find(Result);
-        Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
-                      ? nullptr
-                      : Remat->second.front().first;
-        Reg = takeRegister(S, Type.Class, Op, Pinned, AvoidUnits,
-                           nextUseDistance(S.NextUses, Result), L, Result);
-      }
+      auto Remat = LoopRematerialization.find(Result);
+      Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
+                    ? nullptr
+                    : Remat->second.front().first;
+      Reg = takeRegister(S, Type.Class, Op, Pinned, AvoidUnits,
+                         nextUseDistance(S.NextUses, Result), L, Result);
     }
     assignRegister(S, Result, Reg);
     Pinned.insert(Result);

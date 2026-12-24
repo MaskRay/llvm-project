@@ -12,7 +12,7 @@ func @back_edge_copy scheduled {
     x.RET64
     > ^exit %10, %12, %3, %4, %5, %6, %7, %8, %9
   ^join(%11:state, %12:x.gr64):
-    %13:state = x.MOV64mr [(#2)] %11:state, %12:x.gr64, %2:x.gr64
+    %13:state = x.MOV64mr [(#2)] %11:state, %16:x.gr64, %12:x.gr64
     %14:x.eflags = x.TEST8rr %18:x.gr64<sub_8bit>, %18:x.gr64<sub_8bit>
     x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %14:x.eflags
     > ^exit.0 %13
@@ -48,7 +48,7 @@ func @back_edge_copy scheduled {
 //     x.RET64
 //     > ^exit %10, %11, %3, %4, %5, %6, %7, %8, %9
 //   ^join(%12:state, %13:x.gr64[x.rcx]):
-//     %14:state = x.MOV64mr [(#2)] %12:state, %13:x.gr64, %19:x.gr64
+//     %14:state = x.MOV64mr [(#2)] %12:state, %18:x.gr64, %13:x.gr64
 //     %15:x.gr64[x.rdi] = x.MOV64rr %13:x.gr64
 //     %16:x.eflags = x.TEST8rr %21:x.gr64<sub_8bit>, %21:x.gr64<sub_8bit>
 //     x.JCC_1 [$x.equal, probabilities=(0x04000000, 0x7c000000)] %16:x.eflags

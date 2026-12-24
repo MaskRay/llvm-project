@@ -147,8 +147,9 @@ Value &makeX86RegisterCopy(MIFunction &F, const X86Target &Tgt,
 // with its sources swapped. The load takes the place of a copy of the source.
 void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt);
 
-// Give each edge that leaves a block with several successors and enters one
-// with several predecessors a block of its own, for the moves of the edge.
+// Give each edge that leaves a block with several successors a block of its
+// own for the moves of the edge, unless it can need none: its destination has
+// no other predecessor and no argument that allocation places.
 void splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt);
 
 // hoistEdgeMoves() with the pairs the processor fuses kept adjacent.
@@ -258,9 +259,6 @@ void getX86ReplacementOperands(
 // its only use and in its block, and a scalar one in all its readers in loops
 // that clobber every XMM register.
 void foldConstantLoads(MIFunction &F, const X86Target &Tgt);
-// Read memory in the integer comparison that is the only reader of a load in
-// its block.
-void foldComparedLoads(MIFunction &F, const X86Target &Tgt);
 
 } // namespace llvm::lindwurm
 

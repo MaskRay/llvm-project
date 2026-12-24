@@ -423,8 +423,6 @@ public:
   // The type of a value that allocation adds to hold V in Class: of the same
   // bits, if V is only a subregister.
   virtual Constraint getStandInType(const Value &V, unsigned Class);
-  // Add an unconditional jump as the terminator of the new block B.
-  virtual Operation &makeJump(Block &B) = 0;
 
   // What ValueFlowCheck asks beyond classify() and getCommutations().
   // Where Op, which took the results of an operation named Original, such as

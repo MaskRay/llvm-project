@@ -296,12 +296,11 @@ std::pair<unsigned, double> Allocator::desire(RegAllocState &S, Value *Result) {
       continue;
     AllocState *Boundary = entryState(*Edge->Dest);
     Value *TargetValue = Edge->Dest->Arguments[Use.Number];
-    unsigned TargetReg = Boundary ? Boundary->getRegister(TargetValue)
-                                  : JoinPreferences.lookup(TargetValue);
+    unsigned TargetReg = Boundary ? Boundary->getRegister(TargetValue) : 0;
     if (TargetReg && Regs.contains(C.Class, TargetReg)) {
       EdgeVotes[TargetReg] += weight(*Edge->Source);
       ThroughHeader |= Boundary && Edge->Source == &S.B && isBackEdge(*Edge);
-    } else if (!Boundary && !TargetReg && Edge->Dest->Ins.size() > 1 &&
+    } else if (!Boundary && Edge->Dest->Ins.size() > 1 &&
                TargetValue->Type.Kind == Constraint::RegClass) {
       // The home of a join is not known until its first arm is allocated; the
       // loop header behind it, or behind the block it passes the value on
@@ -527,72 +526,6 @@ RegUnits Allocator::loopLocalClobbers(RegAllocState &S,
   if (!L)
     return Clobbers;
   return Clobbers & loopClobbers(*L);
-}
-
-// The registers of the other arguments of the blocks Result feeds: of a block
-// whose entry state is known, and of a join in front of a loop header by the
-// registers the header holds their values in.
-RegUnits Allocator::argumentUnits(RegAllocState &S, Value *Result) {
-  RegUnits Units;
-  for (Operand &Use : Result->uses()) {
-    BlockEdge *Edge = Use.getEdge();
-    if (!Edge)
-      continue;
-    Block &Dest = *Edge->Dest;
-    AllocState *Boundary = entryState(Dest);
-    if (!Boundary) {
-      if (Dest.Ins.size() > 1)
-        Units |= joinArgumentUnits(Dest, Use.Number);
-      continue;
-    }
-    for (unsigned Number = 0, E = Dest.Arguments.size(); Number != E;
-         ++Number) {
-      if (Number == Use.Number)
-        continue;
-      if (unsigned Reg = Boundary->getRegister(Dest.Arguments[Number]))
-        Units |= units(Reg);
-    }
-  }
-  return Units;
-}
-
-RegUnits Allocator::joinArgumentUnits(Block &Join, unsigned Skip) {
-  RegUnits Units;
-  for (unsigned Number = 0, E = Join.Arguments.size(); Number != E; ++Number) {
-    Value *Argument = Join.Arguments[Number];
-    if (Number == Skip || Argument->Type.Kind != Constraint::RegClass)
-      continue;
-    unsigned Reg = JoinPreferences.lookup(Argument);
-    if (!Reg) {
-      SmallVector<FlowHint, 2> Hints = allocatedHeaderPreferences(Argument);
-      const FlowHint *Heaviest = nullptr;
-      for (const FlowHint &Hint : Hints)
-        if (!Heaviest || Hint.Weight > Heaviest->Weight)
-          Heaviest = &Hint;
-      if (Heaviest)
-        Reg = Heaviest->Reg;
-    }
-    if (Reg)
-      Units |= units(Reg);
-  }
-  return Units;
-}
-
-// A free register that is no other argument's, for a value that feeds a block
-// argument but cannot have that argument's register; 0 leaves the choice to
-// takeRegister().
-unsigned Allocator::freeBesideArguments(RegAllocState &S, Value *Result,
-                                        unsigned Class,
-                                        const RegUnits &AvoidUnits) {
-  RegUnits Units = argumentUnits(S, Result);
-  if (!Units.any())
-    return 0;
-  RegUnits Avoid = AvoidUnits | Units;
-  unsigned Reg =
-      availableFromClass(S.AssignedUnits, Class, Avoid, getCheaper(Class));
-  if (!Reg || clobbered(Avoid, Reg))
-    return 0;
-  return Reg;
 }
 
 // The registers Op takes from a value living across it: those it clobbers and

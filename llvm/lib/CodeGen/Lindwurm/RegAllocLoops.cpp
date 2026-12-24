@@ -18,87 +18,6 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-static bool isTemporary(const RegisterTable &Regs, Block &B,
-                        const PressureBank &Bank, Value *V) {
-  Operation *Op = V->getDefiningOperation();
-  return Op && Op->Parent == &B && Bank.domain(Regs, V->Type) &&
-         !isRematerializable(V);
-}
-
-// The most registers of Bank that B needs at once for the values it defines
-// and the arguments it reads; nothing if the block clobbers registers. An
-// argument counts from the start of the block to its last read there, or to
-// the end if it lives on, a value the block defines while it is live;
-// neither with a recipe. Values that live through the block do not count.
-std::optional<int> Allocator::headerDemand(Block &B, const PressureBank &Bank) {
-  // An argument that stands in for a value and that value are one.
-  SortedValueSet Counted;
-  for (Value *Argument : blockArguments(B))
-    if (Bank.domain(Regs, Argument->Type) && readInBlock(B, Argument) &&
-        !isRematerializable(origin(entering(Argument))))
-      Counted.insert(entering(Argument));
-  SortedValueSet LiveSet;
-  auto Read = [&](Value *V) {
-    Value *Entering = entering(V);
-    if (Counted.contains(Entering))
-      LiveSet.insert(Entering);
-    else if (isTemporary(Regs, B, Bank, V))
-      LiveSet.insert(V);
-  };
-  for (Value *V : Live->getLiveOut(B))
-    Read(V);
-  for (BlockEdge *Edge : B.Outs)
-    for (Operand *O : Edge->Operands)
-      Read(O->get());
-  unsigned Peak = LiveSet.size();
-  for (Operation *Op : reverse(B.Operations)) {
-    if (Op->hasTrait(Trait::Clobbers))
-      return std::nullopt;
-    Peak = std::max(Peak, LiveSet.size());
-    for (Value *Result : Op->Results)
-      LiveSet.erase(Result);
-    for (Operand *O : Op->Operands)
-      Read(O->get());
-  }
-  return int(std::max(Peak, LiveSet.size()));
-}
-
-// The registers each value the loop uses wants on most rounds: those of its
-// uses in fixed registers, and for an argument those that its back edges
-// carry the next value in. A register the loop clobbers serves a use on the
-// first round only, so it is no claim against a resident value; it counts
-// with ClobberedToo, for an argument that chooses among registers it has no
-// preference of its own for.
-MapVector<Value *, RegUnits>
-Allocator::loopEntryClaims(Block &B, ArrayRef<Value *> Entries,
-                           const FlowCursor &NextUses,
-                           ArrayRef<Block *> Allocated, bool ClobberedToo) {
-  MapVector<Value *, RegUnits> Claims;
-  double Threshold = 0.5 * weight(B);
-  RegUnits Clobbered;
-  if (!ClobberedToo)
-    Clobbered = loopClobbers(*getLoop(B));
-  for (Value *V : Entries) {
-    if (nextUseDistance(NextUses, V) >= FlowInfo::LoopExitPenalty)
-      continue;
-    SmallVector<FlowHint, 4> Hints;
-    // With ClobberedToo only what the definition of the next value wants: a
-    // use of the entering value itself in a clobbered register is served
-    // from wherever the value survives the clobber.
-    if (!ClobberedToo)
-      append_range(Hints, NextUses.lookahead(*V).Hints);
-    if (V->Owner == &B)
-      append_range(Hints, carriedPreferences(B, V, Allocated).second);
-    RegUnits Units;
-    for (const FlowHint &Hint : Hints)
-      if (Hint.Weight >= Threshold && !clobbered(Clobbered, Hint.Reg))
-        Units |= units(Hint.Reg);
-    if (Units.any())
-      Claims[V] = Units;
-  }
-  return Claims;
-}
-
 // The registers V arrives in on the allocated edges into B; for an argument,
 // those of the values the edges pass it.
 RegUnits Allocator::incomingUnits(Block &B, Value *V,
@@ -235,7 +154,6 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
                                 const FlowCursor &NextUses,
                                 LoopEntryBudget &Budgets,
                                 const RegUnits &ReservedUnits,
-                                const RegUnits &ClaimedUnits,
                                 const RegUnits &ReservedHomes) {
   if (rarelyReadAfterDispatch(B, State, V))
     return;
@@ -297,13 +215,12 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
       HomeWeight = Weight;
     }
   unsigned Reg = 0;
-  if (Home && is_contained(Candidates, Home) && !clobbered(AvoidUnits, Home) &&
-      !clobbered(ClaimedUnits, Home)) {
+  if (Home && is_contained(Candidates, Home) && !clobbered(AvoidUnits, Home)) {
     Reg = Home;
   } else {
     SmallVector<unsigned, 16> Unclaimed;
     for (unsigned Candidate : Candidates)
-      if (!clobbered(ClaimedUnits | ReservedHomes, Candidate))
+      if (!clobbered(ReservedHomes, Candidate))
         Unclaimed.push_back(Candidate);
     if (Unclaimed.empty() && !ReservedHomes.any())
       Unclaimed = Candidates;
@@ -331,7 +248,7 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
           })) {
     if (auto Displaced = displacedLiveIn(
             State, NextUses, Class, Assigned,
-            AvoidUnits | ReservedUnits | ClaimedUnits, Distance)) {
+            AvoidUnits | ReservedUnits, Distance)) {
       auto [Victim, Freed] = *Displaced;
       if (nextUseDistance(NextUses, Victim) >= FlowInfo::LoopExitPenalty) {
         State.Register.erase(Victim);
@@ -688,8 +605,7 @@ void Allocator::yieldRegister(AllocState &State, Value *V) {
 // What the values that the edges not allocated yet will carry into Argument
 // have to survive, and where they are wanted. Those are the back edges of a
 // loop, typically, and the value one carries is best in the register of the
-// argument. The register the carried value is defined in counts too, as
-// often as the edge runs.
+// argument.
 std::pair<RegUnits, SmallVector<FlowHint, 4>>
 Allocator::carriedPreferences(Block &B, Value *Argument,
                               ArrayRef<Block *> Allocated) {
@@ -699,9 +615,6 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
     if (is_contained(Allocated, Edge->Source))
       continue;
     Value *V = Edge->Operands[Argument->Number]->get();
-    double Weight = edgeWeight(*Edge);
-    for (auto &[Reg, Share] : definedRegisters(V))
-      Hints.push_back({Reg, 0, Weight * Share});
     Operation *Definition = V->getDefiningOperation();
     if (!Definition || !Flow->hasBlock(*Definition->Parent))
       continue;
@@ -751,90 +664,7 @@ Allocator::carriedPreferences(Block &B, Value *Argument,
 double Allocator::edgeWeight(BlockEdge &Edge) {
   Block &Source = *Edge.Source;
   unsigned Slot = find(Source.Outs, &Edge) - Source.Outs.begin();
-  return weight(Source) * CurrentProbabilities->get(Source)[Slot];
-}
-
-// The fixed registers V is defined in, each with the share of V it defines:
-// one for the result of a call; for a block argument, the fixed results its
-// edges pass it. Definitions that are allocated already are preferences of
-// the entry, not evidence about the unknown back edge.
-SmallVector<std::pair<unsigned, double>, 2>
-Allocator::definedRegisters(Value *V) {
-  SmallVector<std::pair<unsigned, double>, 2> Found;
-  if (AllocatedBlocks.contains(V->getBlock()))
-    return Found;
-  if (V->Type.Kind == Constraint::FixedReg) {
-    Found.push_back({V->Type.Reg, 1.0});
-    return Found;
-  }
-  // An argument that went to memory is gone from its block.
-  auto *Owner = dyn_cast<Block>(V->Owner);
-  if (!Owner || V->Number >= Owner->Arguments.size() ||
-      Owner->Arguments[V->Number] != V)
-    return Found;
-  unsigned NumEdges = count_if(Owner->Ins, [&](BlockEdge *Edge) {
-    return !AllocatedBlocks.contains(Edge->Source);
-  });
-  for (BlockEdge *Edge : Owner->Ins) {
-    if (AllocatedBlocks.contains(Edge->Source))
-      continue;
-    const Constraint &Incoming = Edge->Operands[V->Number]->get()->Type;
-    if (Incoming.Kind == Constraint::FixedReg)
-      Found.push_back({Incoming.Reg, 1.0 / NumEdges});
-  }
-  return Found;
-}
-
-// Whether the join of Argument will give Reg to another of its arguments.
-// Moving several join arguments independently to their header homes can turn
-// their incoming placement into a permutation, so a register that another
-// argument is expected in is not claimed for the hint of a back edge. The
-// claims are kept until another block is allocated.
-bool Allocator::joinRegisterConflicts(Value *Argument, unsigned Reg) {
-  Block &B = *cast<Block>(Argument->Owner);
-  unsigned Stamp = ExitStates.size();
-  auto &Cached = JoinClaims[&B];
-  if (Cached.first != Stamp + 1) {
-    Cached.first = Stamp + 1;
-    Cached.second = joinClaims(B);
-  }
-  for (auto &[Other, Units] : Cached.second)
-    if (Other != Argument && clobbered(Units, Reg))
-      return true;
-  return false;
-}
-
-// Per argument of B, the units of the registers the join is expected to
-// hold it in. An argument that feeds allocated loop headers claims their
-// registers, wherever it arrives; any other claims the registers it arrives
-// in on the allocated edges with the greatest frequency together.
-DenseMap<Value *, RegUnits> Allocator::joinClaims(Block &B) {
-  MapVector<Value *, SmallMapVector<unsigned, double, 4>> Arriving;
-  for (BlockEdge *Edge : B.Ins) {
-    AllocState *Boundary = exitState(*Edge->Source);
-    if (!Boundary)
-      continue;
-    double Weight = edgeWeight(*Edge);
-    for (unsigned I = 0, E = B.Arguments.size(); I != E; ++I)
-      if (unsigned Home = Boundary->getRegister(Edge->Operands[I]->get()))
-        Arriving[B.Arguments[I]][Home] += Weight;
-  }
-  DenseMap<Value *, RegUnits> Claims;
-  for (auto &[Argument, ByRegister] : Arriving) {
-    RegUnits Units;
-    for (auto &[Home, Weight] : headerRegisters(Argument))
-      Units |= units(Home);
-    if (!Units.any()) {
-      double Most = 0;
-      for (auto &[Home, Weight] : ByRegister)
-        Most = std::max(Most, Weight);
-      for (auto &[Home, Weight] : ByRegister)
-        if (Weight == Most)
-          Units |= units(Home);
-    }
-    Claims[Argument] = Units;
-  }
-  return Claims;
+  return weight(Source) * Probabilities->get(Source)[Slot];
 }
 
 // Whether Edge enters a loop header from inside its loop.
@@ -883,8 +713,7 @@ SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
       }))
     return Hints;
   for (auto &[Reg, Weight] : headerRegisters(Argument))
-    if (!joinRegisterConflicts(Argument, Reg))
-      Hints.push_back({Reg, 0, Weight});
+    Hints.push_back({Reg, 0, Weight});
   if (!Onward)
     return Hints;
   for (Operand &Use : Argument->uses()) {
@@ -938,13 +767,8 @@ unsigned Allocator::argumentRegister(Block &B, Value *Argument,
   }
   // An ordinary boundary reconciles where values are; it does not reload a
   // value because a later use would like it in a register.
-  if (Incoming.empty()) {
-    // Each edge recreates its constant in a register as cheaply as it would
-    // for a store into the slot, which then needs a reload.
-    if (rematerializedOnEveryEdge(B, Argument))
-      return availableFromClass(AssignedUnits, Class);
+  if (Incoming.empty())
     return 0;
-  }
   // Each register saves the copies on the edges the argument arrives in it on
   // and those in front of what reads or carries it there, where it stays that
   // long. A header location that is lost before the back edge saves no copy.
@@ -955,16 +779,11 @@ unsigned Allocator::argumentRegister(Block &B, Value *Argument,
       Saved[Hint.Reg] += Hint.Weight;
   for (const FlowHint &Hint : Ahead.Hints)
     if (Hint.Distance < FlowInfo::LoopExitPenalty &&
-        !clobbered(Ahead.MayClobber, Hint.Reg) &&
-        (Incoming.contains(Hint.Reg) ||
-         !joinRegisterConflicts(Argument, Hint.Reg)))
+        !clobbered(Ahead.MayClobber, Hint.Reg))
       Saved[Hint.Reg] += Hint.Weight;
-  // On a tie a register it arrives in wins, and of those the home that the
-  // arms share.
-  unsigned Home = JoinPreferences.lookup(Argument);
+  // On a tie a register it arrives in wins.
   auto Key = [&](unsigned Reg) {
-    return std::make_tuple(Saved.lookup(Reg), Incoming.contains(Reg),
-                           Reg == Home);
+    return std::make_pair(Saved.lookup(Reg), Incoming.contains(Reg));
   };
   unsigned Best = 0;
   for (MCPhysReg Reg : Regs.getMembers(Class))
@@ -977,20 +796,6 @@ unsigned Allocator::argumentRegister(Block &B, Value *Argument,
   // use one register for different values: a copy keeps the value in a
   // register if a compatible one is free.
   return availableFromClass(AssignedUnits, Class);
-}
-
-// Whether every defined value that flows into Argument is rematerializable.
-bool Allocator::rematerializedOnEveryEdge(Block &B, Value *Argument) {
-  bool Found = false;
-  for (BlockEdge *Edge : B.Ins) {
-    Value *V = Edge->Operands[Argument->Number]->get();
-    if (isArbitrary(V))
-      continue;
-    if (!isRematerializable(origin(V)))
-      return false;
-    Found = true;
-  }
-  return Found;
 }
 
 // Whether an allocated edge into B has the value it passes to Argument

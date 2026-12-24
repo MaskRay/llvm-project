@@ -501,39 +501,6 @@ Operation *X86CSE::merge(Operation &Existing, Operation &New) {
   return Survivor;
 }
 
-// Register sign extensions: what CSE offers again to the copies it declined
-// to merge with before. Recomputing other operations where they are used
-// costs no more than keeping the merged one in a register from the entry on.
-static bool isSignExtension(const Operation &Op) {
-  switch (Op.Name->MCOpcode) {
-  case X86::MOVSX32rr8:
-  case X86::MOVSX32rr16:
-  case X86::MOVSX64rr8:
-  case X86::MOVSX64rr16:
-  case X86::MOVSX64rr32:
-    return true;
-  default:
-    return false;
-  }
-}
-
-// Division and square root, and a conversion or packed multiplication of a
-// value it loads: ten cycles or more, which is worth overlapping with a call.
-static bool isLongLatency(const Operation &Op) {
-  if (Op.hasTrait(Trait::NoCode) || Op.Name->Namespace != OperationName::X86)
-    return false;
-  StringRef Name = Op.Name->Name;
-  // A load, plain or with extension.
-  if (Name.starts_with("MOV"))
-    return false;
-  Name.consume_front("V");
-  for (StringRef Prefix : {"SQRTS", "SQRTP", "DIV", "IDIV"})
-    if (Name.starts_with(Prefix))
-      return true;
-  return Op.hasTrait(Trait::MayLoad) &&
-         (Name.starts_with("PMUL") || Name.starts_with("CVT"));
-}
-
 // The import clears the upper half of what need not have it clear, such as a
 // block argument. Where that turned out to be the result of an instruction
 // that does so itself, drop the move.
@@ -554,10 +521,8 @@ static void removeUpperHalfClears(MIFunction &F) {
 void lindwurm::placeOperations(MIFunction &F, const X86Target &Tgt) {
   X86CSE Policy;
   // EFLAGS cannot be saved across a block boundary.
-  placeOperations(F, Tgt.getRegisters().getUnits(X86::EFLAGS), Policy,
-                  isSignExtension, isLongLatency);
+  placeOperations(F, Tgt.getRegisters().getUnits(X86::EFLAGS), Policy);
   removeUpperHalfClears(F);
   // What placement left next to its only reader.
   foldConstantLoads(F, Tgt);
-  foldComparedLoads(F, Tgt);
 }

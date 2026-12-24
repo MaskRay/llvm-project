@@ -239,7 +239,10 @@ void lindwurm::splitX86CriticalEdges(MIFunction &F, const X86Target &Tgt) {
       continue;
     SmallVector<BlockEdge *, 8> Critical;
     for (BlockEdge *Edge : B->Outs)
-      if (Edge->Dest->Ins.size() > 1)
+      if (Edge->Dest->Ins.size() > 1 ||
+          any_of(Edge->Dest->Arguments, [](const Value *Argument) {
+            return Argument->Type.Kind == Constraint::RegClass;
+          }))
         Critical.push_back(Edge);
     for (BlockEdge *Edge : Critical) {
       Block &New = splitEdge(F, *Edge);

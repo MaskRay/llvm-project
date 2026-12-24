@@ -181,20 +181,21 @@ func @boyer_moore scheduled {
 //     x.JMP_1
 //     > ^bb5 %90
 //   ^bb3(%92:state):
-//     %93:x.gr64<sub_32bit>[x.rax] = x.LEA64_32r [(#0,#1)] %89:x.gr64, %79:x.gr64
-//     %94:x.gr64<sub_32bit>[x.rcx] = x.LEA64_32r [(#0,#1)] %93:x.gr64, %83:x.gr64
+//     %93:x.gr64<sub_32bit>[x.rcx] = x.LEA64_32r [(#0,#1)] %89:x.gr64, %79:x.gr64
+//     %94:x.gr64<sub_32bit>[x.rax] = x.LEA64_32r [(#0,#1)] %93:x.gr64, %83:x.gr64
 //     %95:x.eflags = x.CMP32rr %94:x.gr64<sub_32bit>, %81:x.gr64<sub_32bit>
 //     x.JCC_1 [$x.greater, probabilities=(0x40000000, 0x40000000)] %95:x.eflags
 //     > ^bb3_bb5
 //     > ^bb3_bb4
 //   ^bb3_bb4:
 //     %96:x.gr64<sub_32bit>[x.r12] = x.MOV32rr %93:x.gr64<sub_32bit>
+//     %97:x.gr64<sub_32bit>[x.rcx] = x.MOV32rr %94:x.gr64<sub_32bit>
 //     x.JMP_1
-//     > ^bb4 %92, %96, %94
+//     > ^bb4 %92, %96, %97
 //   ^bb3_bb5:
 //     x.JMP_1
 //     > ^bb5 %92
-//   ^exit(%97:state, %98:x.rax, %99:x.rsp, %100:x.rbx, %101:x.rbp, %102:x.r12, %103:x.r13, %104:x.r14, %105:x.r15):
+//   ^exit(%98:state, %99:x.rax, %100:x.rsp, %101:x.rbx, %102:x.rbp, %103:x.r12, %104:x.r13, %105:x.r14, %106:x.r15):
 //   frame {
 //     stack: size=8, align=8
 //     stack.0: size=8, align=8

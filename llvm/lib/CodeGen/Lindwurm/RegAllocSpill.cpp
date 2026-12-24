@@ -172,12 +172,6 @@ bool BlockReads::isReadIn(const Value &V, const Loop &L) const {
   return First != Last && *First < L.End;
 }
 
-bool BlockReads::isReadAt(const Value &V, unsigned Position) const {
-  return V.Id + 1 < Begin.size() &&
-         std::binary_search(Positions.begin() + Begin[V.Id],
-                            Positions.begin() + Begin[V.Id + 1], Position);
-}
-
 void Allocator::collectReads() {
   std::vector<std::pair<const Value *, unsigned>> Reads;
   ArrayRef<Block *> Blocks = Loops->getBlocks(Loops->getRoot());

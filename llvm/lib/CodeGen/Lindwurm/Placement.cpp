@@ -39,16 +39,11 @@ constexpr double SiteTolerance = 1e-9;
 // Blocks that the searches for a path past the definitions may visit in one
 // placement. Beyond this the estimated frequencies decide alone.
 constexpr int SearchBudget = 1000000;
-// How often placement hoists and merges again after replacing equal block
-// arguments.
-constexpr unsigned MergeRounds = 4;
 
 struct Placement {
   MIFunction &F;
   const RegisterTable &Regs;
   RegUnits Unspillable;
-  function_ref<bool(const Operation &)> Reconsider;
-  function_ref<bool(const Operation &)> LongLatency;
   DomTree DT;
   std::vector<Block *> Preorder;
   // The index of each block in Preorder, by number.
@@ -58,11 +53,8 @@ struct Placement {
   // move.
   OperationSet Parked;
 
-  Placement(MIFunction &F, const RegUnits &Unspillable,
-            function_ref<bool(const Operation &)> Reconsider,
-            function_ref<bool(const Operation &)> LongLatency)
-      : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable),
-        Reconsider(Reconsider), LongLatency(LongLatency) {}
+  Placement(MIFunction &F, const RegUnits &Unspillable)
+      : F(F), Regs(F.Tgt.getRegisters()), Unspillable(Unspillable) {}
 
   bool isReachable(const Block *B) const { return DT.getNode(B); }
   unsigned depth(const Block *B) const { return DT.getNode(B)->getLevel(); }
@@ -359,9 +351,6 @@ class PlacementCSE : public CSEPolicy {
   // of its uses, and whether a use needs an unspillable register.
   DenseMap<const Operation *, std::pair<Block *, bool>> Lates;
   int Budget = SearchBudget;
-  // Whether the last merge put its survivor elsewhere than Existing was
-  // predicted to go.
-  bool SurvivorMoved = false;
 
   Block *predict(Operation &Start);
   void invalidate(SmallVectorImpl<Operation *> &Operations);
@@ -374,9 +363,6 @@ public:
     return Policy.getKey(Op, Key);
   }
   Operation *merge(Operation &Existing, Operation &New) override;
-  bool moved(Operation &Survivor) const {
-    return SurvivorMoved && P.Reconsider(Survivor);
-  }
 };
 } // namespace
 
@@ -470,10 +456,8 @@ bool PlacementCSE::carriesPastReads(Operation &Existing, Operation &New,
 Operation *PlacementCSE::merge(Operation &Existing, Operation &New) {
   // Sinking chooses the definitions of a constant for all its uses together,
   // which must not depend on how many definitions it came as.
-  if (isConstant(Existing) && isConstant(New)) {
-    SurvivorMoved = false;
+  if (isConstant(Existing) && isConstant(New))
     return Policy.merge(Existing, New);
-  }
   Block *First = predict(Existing), *Second = predict(New);
   double Separate = 0.0;
   if (First)
@@ -516,16 +500,9 @@ Operation *PlacementCSE::merge(Operation &Existing, Operation &New) {
   append_range(Stale, definitions(Existing));
   append_range(Stale, definitions(New));
   Operation *Survivor = Policy.merge(Existing, New);
-  if (Survivor) {
+  if (Survivor)
     invalidate(Stale);
-    SurvivorMoved = Merged && Merged != First;
-  }
   return Survivor;
-}
-
-static bool hasCall(const Block &B) {
-  return any_of(B.Operations,
-                [](const Operation *Op) { return Op->hasTrait(Trait::Call); });
 }
 
 namespace {
@@ -534,15 +511,8 @@ class Sinker {
   Placement &P;
   PathMinimum &Paths;
   OperationSet Visited;
-  // Whether an operation is slow or computes from one that is.
-  DenseMap<const Operation *, bool> Chains;
-  // The operations of such chains that are placed.
-  OperationSet ChainPlaced;
   int Budget = SearchBudget;
 
-  bool isLongLatencyChain(const Operation &Op, unsigned Depth = 16);
-  bool hasLateCalls(const Operation &Op, Block *Late) const;
-  Block *sinkBeforeCalls(Block *Early, Block *Late, bool LateCalls) const;
   using Site = std::pair<Block *, BlockUses>;
   std::vector<Site> constantSites(Operation &Op);
   void copyConstant(Operation &Op, ArrayRef<Site> Sites);
@@ -553,84 +523,6 @@ public:
   void run();
 };
 } // namespace
-
-bool Sinker::isLongLatencyChain(const Operation &Op, unsigned Depth) {
-  auto It = Chains.find(&Op);
-  if (It != Chains.end())
-    return It->second;
-  bool Result = P.LongLatency(Op);
-  if (!Result && Depth)
-    for (Operand *O : Op.Operands) {
-      Value *V = O->get();
-      Operation *Def = V->getDefiningOperation();
-      if (Def && !V->Type.isState() && isLongLatencyChain(*Def, Depth - 1)) {
-        Result = true;
-        break;
-      }
-    }
-  Chains[&Op] = Result;
-  return Result;
-}
-
-// Whether the calls of Late may be the last before a use of Op. Not for a
-// use by a chain operation in Late that is placed, which the chain stays
-// with, nor for a use behind a call in a block between Late and it.
-bool Sinker::hasLateCalls(const Operation &Op, Block *Late) const {
-  for (Value *R : Op.Results)
-    for (Operand &Use : R->uses()) {
-      Block *B = Use.getReaderBlock();
-      if (Use.getEdge()) {
-        // The value of an edge is read behind the calls of its source.
-        if (B != Late && hasCall(*B))
-          continue;
-      } else if (B == Late && ChainPlaced.count(Use.getOperation())) {
-        continue;
-      }
-      if (!P.isReachable(B))
-        continue;
-      bool CallBetween = false;
-      while (B != Late && !CallBetween) {
-        B = P.idom(B);
-        CallBetween = B != Late && hasCall(*B);
-      }
-      if (!CallBetween)
-        return true;
-    }
-  return false;
-}
-
-// As PathMinimum::sinkBelow(), but of the blocks that tie for the lowest
-// frequency the latest above the last block with a call before a use: a chain
-// that sinks below a call starts only when the call returns, where above it
-// the two overlap. Higher still it would be live across the calls before as
-// well. The calls of Late count if LateCalls.
-Block *Sinker::sinkBeforeCalls(Block *Early, Block *Late,
-                               bool LateCalls) const {
-  SmallVector<Block *, 16> Path = {Late};
-  while (Path.back() != Early)
-    Path.push_back(P.idom(Path.back()));
-  std::reverse(Path.begin(), Path.end());
-  double Lowest = P.frequency(Path.front());
-  for (Block *B : Path)
-    Lowest = std::min(Lowest, P.frequency(B));
-  // Within a block with a call the scheduler may put the chain behind it, so
-  // that block must lie below the chosen one.
-  int LastCall = -1;
-  for (unsigned I = 0, E = Path.size() - 1; I != E; ++I)
-    if (hasCall(*Path[I]))
-      LastCall = I;
-  if (LateCalls && hasCall(*Late))
-    LastCall = Path.size() - 1;
-  Block *LastTie = nullptr, *Above = nullptr;
-  for (unsigned I = 0, E = Path.size(); I != E; ++I) {
-    if (P.frequency(Path[I]) != Lowest)
-      continue;
-    LastTie = Path[I];
-    if (int(I) < LastCall)
-      Above = Path[I];
-  }
-  return Above ? Above : LastTie;
-}
 
 // The blocks to define the constant Op in, each with the uses its definition
 // serves, in preorder; none if a use is unreachable.
@@ -771,13 +663,7 @@ void Sinker::sink(Operation &Op) {
     return;
   Block *Early = Op.Parent;
   Block *Late = P.commonDominator(UseBlocks);
-  Block *Best;
-  if (!Unspillable && isLongLatencyChain(Op)) {
-    Best = sinkBeforeCalls(Early, Late, hasLateCalls(Op, Late));
-    ChainPlaced.insert(&Op);
-  } else {
-    Best = Paths.sinkBelow(Early, Late, Unspillable);
-  }
+  Block *Best = Paths.sinkBelow(Early, Late, Unspillable);
   if (!Unspillable && isConstant(Op)) {
     std::vector<Site> Sites = constantSites(Op);
     if (Sites.size() > 1) {
@@ -983,14 +869,12 @@ static bool mergeEqualArguments(MIFunction &F, const CSEPolicy &Policy) {
 }
 
 void lindwurm::placeOperations(
-    MIFunction &F, const RegUnits &Unspillable, CSEPolicy &Policy,
-    function_ref<bool(const Operation &)> Reconsider,
-    function_ref<bool(const Operation &)> LongLatency) {
+    MIFunction &F, const RegUnits &Unspillable, CSEPolicy &Policy) {
   for (Block *B : F.Blocks)
     if (!hasFixedArguments(*B))
       joinArbitraryArguments(*B);
 
-  Placement P(F, Unspillable, Reconsider, LongLatency);
+  Placement P(F, Unspillable);
   Block &Entry = F.getEntry();
   std::vector<std::vector<Operation *>> Original;
   for (Block *B : F.Blocks)
@@ -1037,17 +921,17 @@ void lindwurm::placeOperations(
       P.Frequencies->set(*B, 2 * P.frequency(B));
   }
   PathMinimum Paths(P);
-  for (unsigned Round = 0;; ++Round) {
+  auto Merge = [&] {
     PlacementCSE CSE(P, Policy, Paths);
-    eliminateCommonSubexpressions(
-        P.DT, P.Preorder, CSE,
-        [&](Operation &Survivor) { return CSE.moved(Survivor); });
-    // Operations merged into one make the arguments they were passed to
-    // equal, and an argument replaced by what it holds lets its readers go
-    // further up and meet others.
-    if (Round == MergeRounds || !mergeEqualArguments(F, Policy))
-      break;
+    eliminateCommonSubexpressions(P.DT, P.Preorder, CSE);
+  };
+  Merge();
+  // Operations merged into one make the arguments they were passed to equal,
+  // and an argument replaced by what it holds lets its readers go further up
+  // and meet others.
+  if (mergeEqualArguments(F, Policy)) {
     P.hoist();
+    Merge();
   }
   Sinker(P, Paths).run();
 

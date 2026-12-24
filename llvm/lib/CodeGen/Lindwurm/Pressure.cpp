@@ -1455,8 +1455,6 @@ void lindwurm::schedulePressure(MIFunction &F, ArrayRef<PressureBank> Banks,
   assert(F.hasProperty(FunctionProperty::Scheduled) &&
          !F.hasProperty(FunctionProperty::RegistersAssigned));
   PressureContext Ctx(F, Banks, Unspillable);
-  if (Policy)
-    scheduleAdjacent(F, Ctx, Policy, Rebase);
   bool Rebased = false;
   for (Block *B : F.Blocks) {
     unsigned Size = count_if(B->Operations, [](const Operation *Op) {

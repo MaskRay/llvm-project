@@ -928,12 +928,6 @@ public:
       Type.SubReg = X86::sub_32bit;
     return Type;
   }
-  Operation &makeJump(Block &B) override {
-    Operation &Jump = buildX86Operation(Tgt, F, X86::JMP_1, {});
-    B.Operations.push_back(F.Alloc, &Jump);
-    Jump.Parent = &B;
-    return Jump;
-  }
 
   void getReplacementOperands(
       const OperationName &Original, const Operation &Op,
