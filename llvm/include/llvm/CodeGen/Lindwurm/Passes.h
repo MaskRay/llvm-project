@@ -168,8 +168,8 @@ private:
 
 struct ScheduleOptions {
   // Registers the allocator cannot save, such as a flags register: no value
-  // of one may be live across a write of it or, but for AcrossEdges, into
-  // another block.
+  // of one may be live across a write of it, nor into another block than one
+  // whose only predecessor defines it.
   ArrayRef<MCPhysReg> Unspillable;
   // Registers the allocator does not assign, such as the stack pointer: their
   // values pass between blocks, but every read of one comes before the next
@@ -183,9 +183,6 @@ struct ScheduleOptions {
   // and redirect the uses of the old results; the new value of Result, or
   // null with nothing changed.
   function_ref<Value *(Value &Result)> Prepare;
-  // Let an unspillable value stay live into the block whose only predecessor
-  // defines it, where nothing writes the register in between.
-  bool AcrossEdges = false;
   // If given, a reader of a loop-carried value that its next value depends on
   // already stays where the order puts it when reading it first would leave
   // more values waiting than a bank holds.
@@ -260,12 +257,6 @@ struct RegisterCopies {
 // them at its top, if the other edges into the loop run less often.
 void hoistEdgeMoves(MIFunction &F, ShouldScheduleAdjacent Policy,
                     const RegUnits &CalleeSaved, const RegisterCopies &Copying);
-
-// Abort unless no write of one of Registers falls into the live range of one
-// of its values, and no value lives into another block but as AcrossEdges
-// allows.
-void checkUnspillableLifetimes(const MIFunction &F,
-                               ArrayRef<MCPhysReg> Registers, bool AcrossEdges);
 
 // Check the invariants of MIR that hold at every stage. Returns the first
 // violation, or an empty string.

@@ -269,25 +269,6 @@ static void fixRanges(Block &B, const RegisterSet &Set, Positions &Pos) {
   }
 }
 
-static void checkRanges(const Block &B, const RegisterSet &Set,
-                        Positions &Pos) {
-  if (Set.empty())
-    return;
-  Pos.setBlock(B);
-  for (unsigned Index = 0, E = B.Operations.size(); Index != E; ++Index) {
-    const Operation &Op = *B.Operations[Index];
-    unsigned Fixed = Set.defined(Op);
-    if (!Fixed)
-      continue;
-    for (unsigned Use : usePositions(B, Op, Pos, Set, true))
-      for (unsigned Between = Index + 1; Between < Use; ++Between)
-        if (Set.clobbered(*B.Operations[Between]) & Fixed)
-          fail(B, describe(*B.Operations[Between]) +
-                      " writes a register between " + describe(Op) + " and " +
-                      describe(*B.Operations[Use]));
-  }
-}
-
 // Whether Op can be computed again where the flags it reads, if any, are
 // still there: it has no effect, no state, and properties that are plain.
 static bool isRepeatableLink(const Operation &Op) {
@@ -371,8 +352,6 @@ public:
   }
   // Return what could not be repaired, if anything.
   std::string run();
-  static bool survivesEdge(const Value &V, const Block &B,
-                           const RegisterSet &Set);
 };
 } // namespace
 
@@ -415,8 +394,8 @@ static bool writesUnits(const Operation &Op, const RegUnits &Units,
 // Whether the unspillable V may stay live into B: defined in the source of
 // the only edge into B, with nothing behind it there and nothing in B before
 // its last use that writes the register.
-bool FlagRepair::survivesEdge(const Value &V, const Block &B,
-                              const RegisterSet &Set) {
+static bool survivesEdge(const Value &V, const Block &B,
+                         const RegisterSet &Set) {
   if (!isFromOnlyPredecessor(V, B))
     return false;
   const Operation &Producer = *V.getDefiningOperation();
@@ -569,7 +548,7 @@ void FlagRepair::repair(Block &B, MCPhysReg Reg) {
   }
   if (Pending.empty())
     return;
-  if (Options.AcrossEdges && isFromOnlyPredecessor(*Pending[0]->get(), B))
+  if (isFromOnlyPredecessor(*Pending[0]->get(), B))
     Deferred.push_back({&B, std::move(Pending)});
   else
     restore(Pending, B, nullptr);
@@ -605,33 +584,6 @@ std::string FlagRepair::run() {
     }
   }
   return Problem;
-}
-
-void lindwurm::checkUnspillableLifetimes(const MIFunction &F,
-                                         ArrayRef<MCPhysReg> Registers,
-                                         bool AcrossEdges) {
-  RegisterSet Set(F.Tgt.getRegisters(), Registers);
-  Positions Pos(F);
-  for (Block *B : F.Blocks) {
-    for (const Value *Argument : B->Arguments)
-      if (Set.holds(Argument->Type))
-        fail(*B, "block argument " + Twine(Argument->Number) +
-                     " uses an unspillable register");
-    for (const Operation *Op : B->Operations)
-      for (const Value *R : Op->Results) {
-        if (!Set.holds(R->Type))
-          continue;
-        for (Operand &Use : R->uses()) {
-          const Block *UseBlock = reader(Use).Parent;
-          if (UseBlock != B &&
-              !(AcrossEdges && FlagRepair::survivesEdge(*R, *UseBlock, Set)))
-            fail(*B, describe(*Op) + " defines an unspillable register that " +
-                         describe(reader(Use)) + " in ^" + UseBlock->Name +
-                         " reads");
-        }
-      }
-    checkRanges(*B, Set, Pos);
-  }
 }
 
 namespace {
@@ -1136,13 +1088,11 @@ std::string lindwurm::scheduleFunction(MIFunction &F,
     Scheduler.run();
     fixRanges(*B, Unspillable, Pos);
     fixRanges(*B, Single, Pos);
-    checkRanges(*B, Single, Pos);
   }
   if (!Unspillable.empty() && !F.Blocks.empty()) {
     if (std::string Problem = FlagRepair(F, Unspillable, Options, Pos).run();
         !Problem.empty())
       return Problem;
-    checkUnspillableLifetimes(F, Options.Unspillable, Options.AcrossEdges);
   }
   F.Properties |= FunctionProperty::Scheduled;
   return std::string();

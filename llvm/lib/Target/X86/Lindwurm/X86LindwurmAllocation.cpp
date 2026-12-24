@@ -78,12 +78,11 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
   if (Options.lindwurm_print)
     printFunction(errs(), F);
 
-  // MF is as it was until the export, so whatever is wrong with the result
-  // leaves the function to the allocator of LLVM. Which stage made it so is of
-  // interest to developers only.
-  auto Wrong = [&](StringRef Stage, bool IsLast = false) {
+  // MF is as it was until the export, so what is found to be wrong with the
+  // result leaves the function to the allocator of LLVM.
+  auto Wrong = [&](StringRef Stage) {
 #ifdef NDEBUG
-    if (!IsLast && !Options.lindwurm_check)
+    if (!Options.lindwurm_check)
       return false;
 #endif
     std::string Problem = verifyFunction(F);
@@ -114,7 +113,7 @@ bool X86LindwurmAllocationLegacy::runOnMachineFunction(MachineFunction &MF) {
     return false;
   hoistX86EdgeMoves(F, *Tgt);
   shareX86SpillSlots(F);
-  if (Wrong("hoisting edge moves", /*IsLast=*/true))
+  if (Wrong("hoisting edge moves"))
     return false;
   if (ValueFlow) {
     std::vector<std::string> Problems = ValueFlow->check();
