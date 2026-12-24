@@ -176,14 +176,14 @@ static unsigned footprint(const PressureBank &Bank, const RegisterTable &Regs,
 
 RegisterPressure
 lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
-                                  ArrayRef<PressureBank> Banks,
-                                  const DenseSet<const Block *> &Only) {
+                                  const LoopTree &Loops,
+                                  ArrayRef<PressureBank> Banks) {
   assert(F.hasProperty(FunctionProperty::Scheduled) &&
          !F.hasProperty(FunctionProperty::RegistersAssigned));
   const RegisterTable &Regs = F.Tgt.getRegisters();
   RegisterPressure Result;
   Result.Banks = Banks;
-  Result.Maximum.assign(Banks.size(), 0);
+  Result.Blocks.resize(F.getNumBlockNumbers());
   unsigned NumBanks = Banks.size();
   // The values live behind the current operation, and how many of each bank.
   IdSet After(F.getNumValueIds());
@@ -194,7 +194,7 @@ lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
         Count[Bank] += N;
   };
   for (const Block *B : F.Blocks) {
-    if (!Only.count(B))
+    if (!Loops.getLoopFor(*B)->Depth)
       continue;
     After.clear();
     Count.assign(NumBanks, 0);
@@ -202,12 +202,10 @@ lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
       After.insert(V);
       Add(*V, 1);
     }
-    SmallVector<PressurePeak, 2> &Peaks = Result.Blocks[B];
-    Peaks.resize(NumBanks);
-    for (unsigned Bank = 0; Bank != NumBanks; ++Bank)
-      Peaks[Bank].Count = Count[Bank];
-    for (unsigned Index = B->Operations.size(); Index-- != 0;) {
-      const Operation &Op = *B->Operations[Index];
+    SmallVector<unsigned, 2> &Peaks = Result.Blocks[B->Number];
+    Peaks.assign(Count.begin(), Count.end());
+    for (const Operation *Current : reverse(B->Operations)) {
+      const Operation &Op = *Current;
       for (const Value *R : Op.Results)
         if (After.erase(R))
           Add(*R, -1);
@@ -217,15 +215,12 @@ lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
               Count[Bank] +
               footprint(Banks[Bank], Regs, Op,
                         [&](const Value *V) { return After.contains(V); });
-          if (Needed >= Peaks[Bank].Count)
-            Peaks[Bank] = {Needed, &Op, Index};
+          Peaks[Bank] = std::max(Peaks[Bank], Needed);
         }
       for (Operand *O : Op.Operands)
         if (O->get() && !isArbitrary(O->get()) && After.insert(O->get()))
           Add(*O->get(), 1);
     }
-    for (unsigned Bank = 0; Bank != NumBanks; ++Bank)
-      Result.Maximum[Bank] = std::max(Result.Maximum[Bank], Peaks[Bank].Count);
   }
   return Result;
 }

@@ -22,31 +22,21 @@
 
 namespace llvm::lindwurm {
 
-// The most registers of a bank that a block needs at once.
-struct PressurePeak {
-  unsigned Count = 0;
-  // The first instruction that needs them, with its place in the block; null
-  // where the values live out of the block are the peak.
-  const Operation *Op = nullptr;
-  unsigned Index = 0;
-};
-
+// The most registers of each bank that each block in a loop needs at once, by
+// the number of the block; empty for a block outside of loops. A count may
+// exceed the size of its bank.
 struct RegisterPressure {
   // What the demand is counted in. They have to outlive this.
   ArrayRef<PressureBank> Banks;
-  // Per block, the peak of each bank.
-  DenseMap<const Block *, SmallVector<PressurePeak, 2>> Blocks;
-  // Per bank, the highest peak of a block.
-  SmallVector<unsigned, 2> Maximum;
+  std::vector<SmallVector<unsigned, 2>> Blocks;
 };
 
-// The register demand of the blocks of Only in the scheduled, unallocated F.
-// A count may exceed the size of its bank. The registers of the banks have to
-// be disjoint.
+// Of the scheduled, unallocated F. The registers of the banks have to be
+// disjoint.
 RegisterPressure computeRegisterPressure(const MIFunction &F,
                                          const Liveness &Live,
-                                         ArrayRef<PressureBank> Banks,
-                                         const DenseSet<const Block *> &Only);
+                                         const LoopTree &Loops,
+                                         ArrayRef<PressureBank> Banks);
 
 // A header argument that stands in for a value throughout a loop: V is what
 // the edge into the loop passes it, the same bits.

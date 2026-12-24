@@ -377,8 +377,7 @@ bool lindwurm::carryLoopInvariants(
       int Through = count_if(LiveThrough, InBank);
       int Peak = 0;
       for (const Block *Member : Members)
-        Peak = std::max(Peak,
-                        int(Pressure.Blocks.find(Member)->second[Bank].Count));
+        Peak = std::max(Peak, int(Pressure.Blocks[Member->Number][Bank]));
       int Room = int(Banks[Bank].Registers.size()) - (Peak - Through);
       for (const Value *V : LiveThrough)
         Room -= InBank(V) && Outer.count(V);

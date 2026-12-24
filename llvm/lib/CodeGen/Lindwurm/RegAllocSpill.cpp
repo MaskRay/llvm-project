@@ -216,9 +216,9 @@ void Allocator::prepareLoopCosts(const RegisterPressure *Pressure) {
       Clobbers |= InBlock;
       if (Peak.empty())
         continue;
-      ArrayRef<PressurePeak> Demand = Pressure->Blocks.find(B)->second;
+      ArrayRef<unsigned> Demand = Pressure->Blocks[B->Number];
       for (unsigned Bank = 0, E = Peak.size(); Bank != E; ++Bank)
-        Peak[Bank] = std::max(Peak[Bank], Demand[Bank].Count);
+        Peak[Bank] = std::max(Peak[Bank], Demand[Bank]);
     }
   }
   if (Loops.getNumLoops() == 1)

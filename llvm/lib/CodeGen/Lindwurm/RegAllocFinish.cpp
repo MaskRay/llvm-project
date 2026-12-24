@@ -139,20 +139,15 @@ double Allocator::weight(unsigned Number) {
 void Allocator::run() {
   assert(F.hasProperty(FunctionProperty::Scheduled));
   Live = std::make_unique<Liveness>(F);
-  // Only loops ask for the pressure, of their own blocks.
-  DenseSet<const Block *> InLoops;
-  for (Block *B : F.Blocks)
-    if (getLoop(*B)->Depth)
-      InLoops.insert(B);
   std::optional<RegisterPressure> Pressure;
-  if (!Target.PressureBanks.empty() && !InLoops.empty())
-    Pressure = computeRegisterPressure(F, *Live, Target.PressureBanks, InLoops);
+  if (!Target.PressureBanks.empty() && Loops.getNumLoops() != 1)
+    Pressure = computeRegisterPressure(F, *Live, Loops, Target.PressureBanks);
   if (Pressure && Target.CarryLoopInvariants &&
       carryLoopInvariants(
           F, *Live, *Pressure, Loops, Frequencies, Target,
           [](const Value &V) { return isRematerializable(&V); }, Carried)) {
     Live = std::make_unique<Liveness>(F);
-    Pressure = computeRegisterPressure(F, *Live, Target.PressureBanks, InLoops);
+    Pressure = computeRegisterPressure(F, *Live, Loops, Target.PressureBanks);
   }
   Flow = std::make_unique<FlowInfo>(
       F, *Live, Loops, Frequencies,
