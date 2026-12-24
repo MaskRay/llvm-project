@@ -1790,9 +1790,9 @@ entry:
 ; EXPORT-NEXT: ADJCALLSTACKDOWN64 0, 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
 ; EXPORT-NEXT: CALL64pcrel32 target-flags(x86-plt) @stop, csr_64, implicit $rsp, implicit $ssp, implicit $edi
 ; EXPORT-NEXT: ADJCALLSTACKUP64 0, 0, implicit-def $rsp, implicit-def $eflags, implicit-def $ssp, implicit $rsp, implicit $ssp
+; EXPORT-NEXT: TEST8ri $bpl, 1, implicit-def $eflags
 ; EXPORT-NEXT: $ymm0 = VMOVUPSYrm %stack.0, 1, $noreg, 0, $noreg
 ; EXPORT-NEXT: $xmm1 = VMOVAPSrr $xmm0
-; EXPORT-NEXT: TEST8ri $bpl, 1, implicit-def $eflags
 ; EXPORT-NEXT: JCC_1 %bb.2, 5, implicit $eflags
 ; EXPORT-NEXT: JMP_1 %bb.3
 ; EXPORT: bb.2:

@@ -222,9 +222,9 @@ define i64 @exchange(i1 %c, i64 %x) nounwind {
 ; CHECK-NEXT:    pushq %rbp
 ; CHECK-NEXT:    subq $16, %rsp
 ; CHECK-NEXT:    xorl %eax, %eax
+; CHECK-NEXT:    testb $1, %dil
 ; CHECK-NEXT:    pxor %xmm0, %xmm0
 ; CHECK-NEXT:    movq %xmm0, %rcx
-; CHECK-NEXT:    testb $1, %dil
 ; CHECK-NEXT:    jne .LBB6_22
 ; CHECK-NEXT:  # %bb.1: # %c0
 ; CHECK-NEXT:    testq %rsi, %rsi

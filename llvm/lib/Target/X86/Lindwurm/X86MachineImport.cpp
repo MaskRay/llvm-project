@@ -2255,10 +2255,7 @@ std::string Importer::run() {
 std::string lindwurm::importX86MachineFunction(MachineFunction &MF,
                                                const X86Target &Tgt,
                                                X86ImportedFunction &Result) {
-  const MCSubtargetInfo &STI = MF.getSubtarget();
-  Result.F = std::make_unique<MIFunction>(
-      Tgt, Tgt.getSubtargetInfo(STI.getCPU(), STI.getTuneCPU(),
-                                STI.getFeatureString()));
+  Result.F = std::make_unique<MIFunction>(Tgt, MF.getSubtarget());
   Result.F->Name = MF.getName().str();
   if (MF.getRegInfo().isReserved(X86::RBP))
     Result.F->Properties |= FunctionProperty::FramePointer;
