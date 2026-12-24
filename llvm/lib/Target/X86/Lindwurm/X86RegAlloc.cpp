@@ -1489,7 +1489,7 @@ void lindwurm::dumpX86AllocationFlow(MIFunction &F, const X86Target &Tgt,
   X86Moves Moves(Tgt, F, STI);
   Liveness Live(F);
   CFGInfo CFG(F);
-  FlowInfo Flow(F, Live, CFG.Loops, CFG.Frequencies,
+  FlowInfo Flow(F, Live, CFG,
                 [&](const Value &V) { return Moves.getCopyClass(V); });
   Flow.print(OS, F, Live);
 }

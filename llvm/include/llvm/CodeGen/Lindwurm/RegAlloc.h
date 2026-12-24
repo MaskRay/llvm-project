@@ -166,12 +166,12 @@ private:
     int Tied;
   };
   // A value in a block that it lives in.
+  static constexpr int NotPending = -2;
   struct Slot {
     const Value *V;
     // At the end of the block. Reached says whether an edge leads on.
     Ahead Exit;
     bool Reached = false;
-    bool Dirty = false;
     bool Defined = false;
     // What the block does to the value: its first read, the union of what is
     // written during its life, and whether the hints change on the way.
@@ -180,6 +180,8 @@ private:
     unsigned Clobbered = 0;
     // The value whose operand is tied to this one, or -1.
     int TiedSource = -1;
+    // The next slot to look at in the block, while this one is to be.
+    int NextPending = NotPending;
     // The hints at the definition.
     FlowHints AtDefinition;
     // Its events, last first, in EventLists.
@@ -194,7 +196,6 @@ private:
   struct BlockInfo {
     const Block *B = nullptr;
     int64_t End = 0;
-    unsigned Order = 0;
     unsigned SlotsBegin = 0, SlotsEnd = 0;
     unsigned EventsBegin = 0, EventsEnd = 0;
   };
@@ -226,7 +227,7 @@ private:
   FlowHints mergeHints(FlowHints A, FlowHints B);
   FlowHints mergeHint(FlowHints Hints, FlowHint New);
   FlowHints dropHints(FlowHints Hints, unsigned Units);
-  void solve(const MIFunction &F);
+  void solve(ArrayRef<Block *> ReversePostOrder);
   Ahead front(Slot &S, double Weight, int &Source);
   bool mergeExit(Slot &S, const Ahead &A);
   void propagate(const Block &B, const Value &V, const Ahead &Front,
@@ -240,8 +241,7 @@ private:
 public:
   // CopyClass says which registers a copy of a value in a fixed register may
   // use: the value has to see the clobbers of all of them.
-  FlowInfo(const MIFunction &F, const Liveness &Live, const LoopTree &Loops,
-           const BlockFrequencies &Frequencies,
+  FlowInfo(const MIFunction &F, const Liveness &Live, const CFGInfo &CFG,
            function_ref<unsigned(const Value &)> CopyClass);
   // The frequency of a block, bounded, as the weight of what runs in it.
   double getWeight(const Block &B) const;

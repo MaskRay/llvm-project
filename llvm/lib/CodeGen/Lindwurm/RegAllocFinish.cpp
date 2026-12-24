@@ -125,7 +125,7 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
 }
 
 Allocator::Allocator(MIFunction &F, const CFGInfo &CFG, RegAllocTarget &Target)
-    : F(F), Target(Target), Regs(F.Tgt.getRegisters()),
+    : F(F), CFG(CFG), Target(Target), Regs(F.Tgt.getRegisters()),
       ReversePostOrder(CFG.ReversePostOrder), Dominators(CFG.Dominators),
       Loops(CFG.Loops),
       Probabilities(CFG.Probabilities), Frequencies(CFG.Frequencies),
@@ -150,7 +150,7 @@ void Allocator::run() {
     Pressure = computeRegisterPressure(F, *Live, Loops, Target.PressureBanks);
   }
   Flow = std::make_unique<FlowInfo>(
-      F, *Live, Loops, Frequencies,
+      F, *Live, CFG,
       [&](const Value &V) { return Target.getCopyClass(V); });
   computeValueOrder();
   SpillLeader.reset(F.getNumValueIds());

@@ -160,6 +160,7 @@ struct RegAllocState {
 
 struct Allocator {
   MIFunction &F;
+  const CFGInfo &CFG;
   RegAllocTarget &Target;
   const RegisterTable &Regs;
   ArrayRef<Block *> ReversePostOrder;

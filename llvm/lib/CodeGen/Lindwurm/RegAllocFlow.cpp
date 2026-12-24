@@ -437,78 +437,55 @@ void FlowInfo::propagate(
 }
 
 // A backward analysis: successors before predecessors, whatever the order of
-// the blocks, and blocks nothing reaches as well. The pending block first in
-// that order goes next, so that a loop settles before the blocks in front of
-// it are looked at again. Better paths replace worse ones, so what a block
-// was told before need not be looked at again.
-void FlowInfo::solve(const MIFunction &F) {
-  std::vector<const Block *> Order;
-  std::vector<bool> Seen(Blocks.size());
-  for (Block *Root : F.Blocks) {
-    if (Seen[Root->Number])
-      continue;
-    // The order of a depth-first search that takes successors as listed.
-    SmallVector<std::pair<Block *, unsigned>, 16> Stack;
-    Seen[Root->Number] = true;
-    Stack.push_back({Root, 0});
-    while (!Stack.empty()) {
-      auto &[B, Next] = Stack.back();
-      if (Next == B->Outs.size()) {
-        Blocks[B->Number].Order = Order.size();
-        Order.push_back(B);
-        Stack.pop_back();
-        continue;
-      }
-      Block *Successor = B->Outs[Next++]->Dest;
-      if (!Seen[Successor->Number]) {
-        Seen[Successor->Number] = true;
-        Stack.push_back({Successor, 0});
-      }
-    }
-  }
-  // The slots of each block whose ends changed since it was looked at.
-  std::vector<std::vector<unsigned>> Dirty(Order.size());
-  std::priority_queue<unsigned, std::vector<unsigned>, std::greater<unsigned>>
-      Worklist;
-  auto MarkDirty = [&](unsigned Number, unsigned Index) {
-    if (Slots[Index].Dirty)
-      return;
-    Slots[Index].Dirty = true;
-    unsigned Place = Blocks[Number].Order;
-    if (Dirty[Place].empty())
-      Worklist.push(Place);
-    Dirty[Place].push_back(Index);
+// the blocks. The pending block first in that order goes next, so that a loop
+// settles before the blocks in front of it are looked at again. Better paths
+// replace worse ones, so what a block was told before need not be looked at
+// again.
+void FlowInfo::solve(ArrayRef<Block *> ReversePostOrder) {
+  // The slots of each block whose ends changed since it was looked at, first
+  // come first served.
+  struct Queue {
+    unsigned Place;
+    int First = -1, Last = -1;
   };
-  for (unsigned I = 0, E = Order.size(); I != E; ++I) {
-    const BlockInfo &Info = Blocks[Order[I]->Number];
-    if (Info.SlotsBegin != Info.SlotsEnd) {
-      Worklist.push(I);
-      for (unsigned Index = Info.SlotsBegin; Index != Info.SlotsEnd; ++Index) {
-        Slots[Index].Dirty = true;
-        Dirty[I].push_back(Index);
-      }
-    }
+  std::vector<Queue> Pending(Blocks.size());
+  std::priority_queue<unsigned> Worklist;
+  auto Push = [&](Queue &Q, int Index) {
+    if (Slots[Index].NextPending != NotPending)
+      return;
+    Slots[Index].NextPending = -1;
+    (Q.First < 0 ? Q.First : Slots[Q.Last].NextPending) = Index;
+    Q.Last = Index;
+  };
+  auto Changed = [&](unsigned Number, unsigned Index) {
+    Queue &Q = Pending[Number];
+    if (Q.First < 0)
+      Worklist.push(Q.Place);
+    Push(Q, Index);
+  };
+  for (unsigned I = 0, E = ReversePostOrder.size(); I != E; ++I) {
+    unsigned Number = ReversePostOrder[I]->Number;
+    Pending[Number].Place = I;
+    for (unsigned Index = Blocks[Number].SlotsBegin;
+         Index != Blocks[Number].SlotsEnd; ++Index)
+      Changed(Number, Index);
   }
   while (!Worklist.empty()) {
-    unsigned Place = Worklist.top();
+    const Block &B = *ReversePostOrder[Worklist.top()];
     Worklist.pop();
-    const Block &B = *Order[Place];
     double Weight = getWeight(B);
     // It may grow by values tied to those in it, and by a loop of one block.
-    std::vector<unsigned> &Pending = Dirty[Place];
-    for (unsigned I = 0; I != Pending.size(); ++I) {
-      unsigned Index = Pending[I];
-      Slots[Index].Dirty = false;
+    Queue &Q = Pending[B.Number];
+    while (Q.First >= 0) {
+      Slot &S = Slots[Q.First];
+      Q.First = std::exchange(S.NextPending, NotPending);
       int Source;
-      Ahead Front = front(Slots[Index], Weight, Source);
-      if (Source >= 0 && !Slots[Source].Dirty) {
-        Slots[Source].Dirty = true;
-        Pending.push_back(Source);
-      }
-      if (!Slots[Index].Defined)
-        propagate(B, *Slots[Index].V, Front, MarkDirty);
+      Ahead Front = front(S, Weight, Source);
+      if (Source >= 0)
+        Push(Q, Source);
+      if (!S.Defined)
+        propagate(B, *S.V, Front, Changed);
     }
-    Pending.clear();
   }
 }
 
@@ -554,10 +531,10 @@ void FlowInfo::record(const BlockInfo &Info) {
 }
 
 FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
-                   const LoopTree &Loops, const BlockFrequencies &Frequencies,
+                   const CFGInfo &CFG,
                    function_ref<unsigned(const Value &)> CopyClass)
-    : Regs(F.Tgt.getRegisters()), Loops(Loops),
-      Frequencies(Frequencies), Domains(F.getNumValueIds(), nullptr),
+    : Regs(F.Tgt.getRegisters()), Loops(CFG.Loops),
+      Frequencies(CFG.Frequencies), Domains(F.getNumValueIds(), nullptr),
       Positions(F.getNumOperationIds(), -1), Blocks(F.getNumBlockNumbers()) {
   // A fixed result fixes its definition, not every later representative:
   // include the registers a copy may use, so that it sees their clobbers too.
@@ -577,6 +554,11 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
       for (Value *R : Op->Results)
         AddDomain(R);
   }
+  // Most values that live into a block live out of it or of one in front.
+  size_t NumSlots = F.getNumValueIds();
+  for (Block *B : F.Blocks)
+    NumSlots += Live.getLiveIn(*B).size() + Live.getLiveOut(*B).size();
+  Slots.reserve(NumSlots);
   Collector Events(*this, F.getNumValueIds());
   for (Block *B : F.Blocks)
     Events.run(*B, Live);
@@ -594,7 +576,7 @@ FlowInfo::FlowInfo(const MIFunction &F, const Liveness &Live,
       SlotRefs[Next[Slots[I].V->Id]++] = {B->Number, I};
   }
 
-  solve(F);
+  solve(CFG.ReversePostOrder);
   Records.reserve(this->Events.size());
   for (Block *B : F.Blocks)
     record(Blocks[B->Number]);
