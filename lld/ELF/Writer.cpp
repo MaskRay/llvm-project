@@ -3013,20 +3013,26 @@ void Writer::writeTrapInstr() {
 template <class ELFT> void Writer::writeSections() {
   llvm::TimeTraceScope timeScope("Write sections");
 
-  {
-    // In -r or --emit-relocs mode, write the relocation sections first as in
-    // ELf_Rel targets we might find out that we need to modify the relocated
-    // section while doing it.
-    parallel::TaskGroup tg;
+  auto write = [&](parallel::TaskGroup &tg, bool rel) {
     for (OutputSection *sec : ctx.outputSections)
-      if (isStaticRelSecType(sec->type))
+      if (isStaticRelSecType(sec->type) == rel)
         sec->writeTo<ELFT>(ctx, ctx.bufferStart + sec->offset, tg);
-  }
-  {
+  };
+  if (ctx.arg.relocatable) {
+    // On REL targets, copyRelocations appends to the relocations of an
+    // SHF_ALLOC relocated section, which that section's writeTo applies.
+    {
+      parallel::TaskGroup tg;
+      write(tg, true);
+    }
     parallel::TaskGroup tg;
-    for (OutputSection *sec : ctx.outputSections)
-      if (!isStaticRelSecType(sec->type))
-        sec->writeTo<ELFT>(ctx, ctx.bufferStart + sec->offset, tg);
+    write(tg, false);
+  } else {
+    // The executor runs the last spawned task first. Spawn .rela.dyn last, as
+    // it is written by one long task.
+    parallel::TaskGroup tg;
+    write(tg, false);
+    write(tg, true);
   }
 
   // Finally, check that all dynamic relocation addends were written correctly.
