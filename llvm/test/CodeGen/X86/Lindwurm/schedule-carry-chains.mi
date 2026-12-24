@@ -45,29 +45,29 @@ func @dependent_chains {
 // func @dependent_chains scheduled {
 //   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.r9, %7:x.rsp, %8:x.rbx, %9:x.rbp, %10:x.r12, %11:x.r13, %12:x.r14, %13:x.r15):
 //     %14:state = g.frame_setup %0:state
-//     %15:x.gr64, %16:x.eflags = x.XOR64rr %2:x.gr64, %6:x.gr64
+//     %15:x.gr64, %16:x.eflags = x.AND64ri32 [1] %4:x.gr64
 //     %17:state, %18:x.gr64 = x.MOV64rm [stack] %0:state, %14:state
-//     %19:x.gr64, %20:x.eflags = x.XOR64rr %3:x.gr64, %18:x.gr64
-//     %21:x.gr64, %22:x.eflags = x.AND64ri32 [1] %4:x.gr64
-//     %23:state, %24:x.gr64 = x.MOV64rm [stack.0] %17:state, %14:state
-//     %25:x.gr64, %26:x.eflags = x.AND64ri32 [1] %24:x.gr64
-//     %27:x.gr64, %28:x.eflags = x.XOR64rr %21:x.gr64, %25:x.gr64
-//     %29:x.gr64, %30:x.eflags = x.ADD64rr %15:x.gr64, %1:x.gr64
-//     %31:x.gr64, %32:x.eflags = x.ADC64ri32 [0] %30:x.eflags, %19:x.gr64
-//     %33:x.gr64, %34:x.eflags = x.ADC64ri32 [0] %32:x.eflags, %27:x.gr64
+//     %19:state, %20:x.gr64 = x.MOV64rm [stack.0] %17:state, %14:state
+//     %21:x.gr64, %22:x.eflags = x.AND64ri32 [1] %20:x.gr64
+//     %23:x.gr64, %24:x.eflags = x.XOR64rr %15:x.gr64, %21:x.gr64
+//     %25:x.gr64, %26:x.eflags = x.XOR64rr %3:x.gr64, %18:x.gr64
+//     %27:x.gr64, %28:x.eflags = x.XOR64rr %2:x.gr64, %6:x.gr64
+//     %29:x.gr64, %30:x.eflags = x.ADD64rr %27:x.gr64, %1:x.gr64
+//     %31:x.gr64, %32:x.eflags = x.ADC64ri32 [0] %30:x.eflags, %25:x.gr64
+//     %33:x.gr64, %34:x.eflags = x.ADC64ri32 [0] %32:x.eflags, %23:x.gr64
 //     %35:x.gr64, %36:x.eflags = x.AND64ri32 [1] %33:x.gr64
 //     %37:x.gr64<sub_32bit> = x.MOV32rr %5:x.gr64<sub_32bit>
 //     %38:x.gr64, %39:x.eflags = x.SUB64rr %29:x.gr64, %37:x.gr64
 //     %40:x.gr64, %41:x.eflags = x.SBB64ri32 [0] %39:x.eflags, %31:x.gr64
 //     %42:x.gr64, %43:x.eflags = x.SBB64ri32 [0] %41:x.eflags, %35:x.gr64
-//     %44:x.gr64, %45:x.eflags = x.AND64ri32 [1] %42:x.gr64
-//     %46:state, %47:x.gr64 = x.MOV64rm [stack.1] %23:state, %14:state
-//     %48:x.gr64, %49:x.eflags = x.ADD64rr %38:x.gr64, %47:x.gr64
+//     %44:state, %45:x.gr64 = x.MOV64rm [stack.1] %19:state, %14:state
+//     %46:x.gr64, %47:x.eflags = x.AND64ri32 [1] %42:x.gr64
+//     %48:x.gr64, %49:x.eflags = x.ADD64rr %38:x.gr64, %45:x.gr64
 //     %50:x.gr64, %51:x.eflags = x.ADC64ri32 [0] %49:x.eflags, %40:x.gr64
-//     %52:x.gr64, %53:x.eflags = x.ADC64ri32 [0] %51:x.eflags, %44:x.gr64
+//     %52:x.gr64, %53:x.eflags = x.ADC64ri32 [0] %51:x.eflags, %46:x.gr64
 //     %54:x.gr64, %55:x.eflags = x.AND64ri32 [1] %52:x.gr64
 //     x.RET64
-//     > ^exit %46, %48, %50, %54, %7, %8, %9, %10, %11, %12, %13
+//     > ^exit %44, %48, %50, %54, %7, %8, %9, %10, %11, %12, %13
 //   ^exit(%56:state, %57:x.rax, %58:x.rdx, %59:x.rcx, %60:x.rsp, %61:x.rbx, %62:x.rbp, %63:x.r12, %64:x.r13, %65:x.r14, %66:x.r15):
 //   frame {
 //     stack: size=8, align=8, incoming=8

@@ -205,13 +205,13 @@ func @inf_or_zero {
 //     %9:x.gr64 = x.MOVPQIto64rr %1:x.vr128
 //     %10:x.gr64 = x.MOV64ri [9223372036854775807]
 //     %11:x.gr64, %12:x.eflags = x.AND64rr %9:x.gr64, %10:x.gr64
-//     %13:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %12:x.eflags
-//     %14:x.gr64 = x.MOV64ri [9218868437227405312]
-//     %15:x.eflags = x.CMP64rr %11:x.gr64, %14:x.gr64
-//     %16:x.gr64<sub_32bit> = x.MOVZX32rr8 %13:x.gr64<sub_8bit>
-//     %17:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %15:x.eflags
-//     %18:x.gr64<sub_32bit> = x.MOVZX32rr8 %17:x.gr64<sub_8bit>
-//     %19:x.gr64<sub_32bit>, %20:x.eflags = x.OR32rr %18:x.gr64<sub_32bit>, %16:x.gr64<sub_32bit>
+//     %13:x.gr64 = x.MOV64ri [9218868437227405312]
+//     %14:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %12:x.eflags
+//     %15:x.eflags = x.CMP64rr %11:x.gr64, %13:x.gr64
+//     %16:x.gr64<sub_8bit> = x.SETCCr [$x.equal] %15:x.eflags
+//     %17:x.gr64<sub_32bit> = x.MOVZX32rr8 %16:x.gr64<sub_8bit>
+//     %18:x.gr64<sub_32bit> = x.MOVZX32rr8 %14:x.gr64<sub_8bit>
+//     %19:x.gr64<sub_32bit>, %20:x.eflags = x.OR32rr %17:x.gr64<sub_32bit>, %18:x.gr64<sub_32bit>
 //     x.RET64
 //     > ^exit %0, %19, %2, %3, %4, %5, %6, %7, %8
 //   ^exit(%21:state, %22:x.rax, %23:x.rsp, %24:x.rbx, %25:x.rbp, %26:x.r12, %27:x.r13, %28:x.r14, %29:x.r15):

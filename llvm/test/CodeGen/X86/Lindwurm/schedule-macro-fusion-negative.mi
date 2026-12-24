@@ -16,7 +16,7 @@ func @wrong_condition {
     > ^loop %as, %a
   ^done(%ds:state):
     x.RET64
-    > ^exit %ds, %old
+    > ^exit %ds, %new
   ^exit(%es:state, %ret:x.rax):
 }
 // ```output
@@ -25,8 +25,8 @@ func @wrong_condition {
 //     x.JMP_1
 //     > ^loop %s, %initial
 //   ^loop(%ls:state, %old:x.gr64):
-//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
 //     %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
 //     x.JCC_1 [$x.parity] %flags:x.eflags
 //     > ^again %ns, %new
 //     > ^done %ns
@@ -35,7 +35,7 @@ func @wrong_condition {
 //     > ^loop %as, %a
 //   ^done(%ds:state):
 //     x.RET64
-//     > ^exit %ds, %old
+//     > ^exit %ds, %new
 //   ^exit(%es:state, %ret:x.rax):
 // }
 // ```
@@ -55,7 +55,7 @@ func @disabled_cpu {
     > ^loop %as, %a
   ^done(%ds:state):
     x.RET64
-    > ^exit %ds, %old
+    > ^exit %ds, %new
   ^exit(%es:state, %ret:x.rax):
 }
 // ```output
@@ -64,8 +64,8 @@ func @disabled_cpu {
 //     x.JMP_1
 //     > ^loop %s, %initial
 //   ^loop(%ls:state, %old:x.gr64):
-//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
 //     %ns:state, %new:x.gr64 = x.MOV64rm [(#1)] %ls:state, %p:x.gr64
+//     %flags:x.eflags = x.CMP64rr %old:x.gr64, %k:x.gr64
 //     x.JCC_1 [$x.not_equal] %flags:x.eflags
 //     > ^again %ns, %new
 //     > ^done %ns
@@ -74,7 +74,7 @@ func @disabled_cpu {
 //     > ^loop %as, %a
 //   ^done(%ds:state):
 //     x.RET64
-//     > ^exit %ds, %old
+//     > ^exit %ds, %new
 //   ^exit(%es:state, %ret:x.rax):
 // }
 // ```

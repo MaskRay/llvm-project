@@ -7,13 +7,13 @@
 define i32 @interpret(ptr %code, i32 %a) {
 ; CHECK-LABEL: interpret:
 ; CHECK:       # %bb.0: # %entry
-; CHECK-NEXT:    movzbl (%rdi), %eax
-; CHECK-NEXT:    andl $3, %eax
-; CHECK-NEXT:    leaq .LJTI0_1(%rip), %rcx
-; CHECK-NEXT:    movslq (%rcx,%rax,4), %rax
-; CHECK-NEXT:    addq %rax, %rcx
+; CHECK-NEXT:    leaq .LJTI0_1(%rip), %rax
+; CHECK-NEXT:    movzbl (%rdi), %ecx
+; CHECK-NEXT:    andl $3, %ecx
+; CHECK-NEXT:    movslq (%rax,%rcx,4), %rcx
 ; CHECK-NEXT:    incq %rdi
-; CHECK-NEXT:    jmpq *%rcx
+; CHECK-NEXT:    addq %rcx, %rax
+; CHECK-NEXT:    jmpq *%rax
 ; CHECK-NEXT:  .LBB0_1:
 ; CHECK-NEXT:    movl %esi, %eax
 ; CHECK-NEXT:    jmp .LBB0_2
@@ -29,38 +29,38 @@ define i32 @interpret(ptr %code, i32 %a) {
 ; CHECK-NEXT:    .p2align 4
 ; CHECK-NEXT:  .LBB0_2: # %add
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
+; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rcx
+; CHECK-NEXT:    movzbl (%rdi), %edx
+; CHECK-NEXT:    andl $3, %edx
+; CHECK-NEXT:    movslq (%rcx,%rdx,4), %rdx
 ; CHECK-NEXT:    addl $7, %eax
-; CHECK-NEXT:    movzbl (%rdi), %ecx
-; CHECK-NEXT:    andl $3, %ecx
-; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rdx
-; CHECK-NEXT:    movslq (%rdx,%rcx,4), %rcx
-; CHECK-NEXT:    addq %rcx, %rdx
 ; CHECK-NEXT:    incq %rdi
-; CHECK-NEXT:    jmpq *%rdx
+; CHECK-NEXT:    addq %rdx, %rcx
+; CHECK-NEXT:    jmpq *%rcx
 ; CHECK-NEXT:  .LBB0_8: # %done
 ; CHECK-NEXT:    retq
 ; CHECK-NEXT:    .p2align 4
 ; CHECK-NEXT:  .LBB0_4: # %mul
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
-; CHECK-NEXT:    leal (%rax,%rax,2), %ecx
-; CHECK-NEXT:    leal (%rax,%rcx,4), %eax
-; CHECK-NEXT:    movzbl (%rdi), %ecx
-; CHECK-NEXT:    andl $3, %ecx
-; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rdx
-; CHECK-NEXT:    movslq (%rdx,%rcx,4), %rcx
-; CHECK-NEXT:    addq %rcx, %rdx
+; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rcx
+; CHECK-NEXT:    movzbl (%rdi), %edx
+; CHECK-NEXT:    andl $3, %edx
+; CHECK-NEXT:    movslq (%rcx,%rdx,4), %rdx
+; CHECK-NEXT:    leal (%rax,%rax,2), %esi
+; CHECK-NEXT:    leal (%rax,%rsi,4), %eax
 ; CHECK-NEXT:    incq %rdi
-; CHECK-NEXT:    jmpq *%rdx
+; CHECK-NEXT:    addq %rdx, %rcx
+; CHECK-NEXT:    jmpq *%rcx
 ; CHECK-NEXT:  .LBB0_6: # %xor
 ; CHECK-NEXT:    # =>This Inner Loop Header: Depth=1
+; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rcx
+; CHECK-NEXT:    movzbl (%rdi), %edx
+; CHECK-NEXT:    andl $3, %edx
+; CHECK-NEXT:    movslq (%rcx,%rdx,4), %rdx
 ; CHECK-NEXT:    xorl $21, %eax
-; CHECK-NEXT:    movzbl (%rdi), %ecx
-; CHECK-NEXT:    andl $3, %ecx
-; CHECK-NEXT:    leaq .LJTI0_2(%rip), %rdx
-; CHECK-NEXT:    movslq (%rdx,%rcx,4), %rcx
-; CHECK-NEXT:    addq %rcx, %rdx
 ; CHECK-NEXT:    incq %rdi
-; CHECK-NEXT:    jmpq *%rdx
+; CHECK-NEXT:    addq %rdx, %rcx
+; CHECK-NEXT:    jmpq *%rcx
 entry:
   br label %loop
 

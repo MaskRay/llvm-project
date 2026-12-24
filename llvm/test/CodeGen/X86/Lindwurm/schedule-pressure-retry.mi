@@ -101,16 +101,16 @@ func @pressure_butterfly {
 //     > ^exit %13, %4, %5, %6, %7, %8, %9, %10
 //   ^setup(%14:state):
 //     %15:x.gr64 = x.LEA64r [56(#0)] %1:x.gr64
-//     %16:state, %17:x.vr128 = x.VMOVSDrm [(#1)] %14:state, %2:x.gr64
-//     %18:state, %19:x.vr128 = x.VMOVSDrm [8(#1)] %14:state, %2:x.gr64
-//     %20:state, %21:x.vr128 = x.VMOVSDrm [16(#1)] %14:state, %2:x.gr64
-//     %22:state, %23:x.vr128 = x.VMOVSDrm [24(#1)] %14:state, %2:x.gr64
-//     %24:state, %25:x.vr128 = x.VMOVSDrm [32(#1)] %14:state, %2:x.gr64
-//     %26:state, %27:x.vr128 = x.VMOVSDrm [40(#1)] %14:state, %2:x.gr64
-//     %28:x.gr64<sub_32bit> = x.MOV32ri [0]
-//     %29:state = g.state_join %16:state, %18:state, %20:state, %22:state, %24:state, %26:state
+//     %16:x.gr64<sub_32bit> = x.MOV32ri [0]
+//     %17:state, %18:x.vr128 = x.VMOVSDrm [(#1)] %14:state, %2:x.gr64
+//     %19:state, %20:x.vr128 = x.VMOVSDrm [8(#1)] %14:state, %2:x.gr64
+//     %21:state, %22:x.vr128 = x.VMOVSDrm [16(#1)] %14:state, %2:x.gr64
+//     %23:state, %24:x.vr128 = x.VMOVSDrm [24(#1)] %14:state, %2:x.gr64
+//     %25:state, %26:x.vr128 = x.VMOVSDrm [32(#1)] %14:state, %2:x.gr64
+//     %27:state, %28:x.vr128 = x.VMOVSDrm [40(#1)] %14:state, %2:x.gr64
+//     %29:state = g.state_join %17:state, %19:state, %21:state, %23:state, %25:state, %27:state
 //     x.JMP_1
-//     > ^loop %29, %15, %28
+//     > ^loop %29, %15, %16
 //   ^loop.loopexit(%30:state):
 //     x.JMP_1
 //     > ^done %30
@@ -138,27 +138,27 @@ func @pressure_butterfly {
 //     %62:x.vr128 = x.VADDSDrr %59:x.vr128, %44:x.vr128
 //     %63:state = x.VMOVSDmr [-48(#2)] %58:state, %62:x.vr128, %32:x.gr64
 //     %64:x.vr128 = x.VSUBSDrr %49:x.vr128, %47:x.vr128
-//     %65:x.vr128 = x.VMULSDrr %19:x.vr128, %61:x.vr128
-//     %66:x.vr128 = x.VFMSUB213SDr %17:x.vr128, %51:x.vr128, %65:x.vr128
+//     %65:x.vr128 = x.VMULSDrr %20:x.vr128, %61:x.vr128
+//     %66:x.vr128 = x.VFMSUB213SDr %18:x.vr128, %51:x.vr128, %65:x.vr128
 //     %67:state = x.VMOVSDmr [-40(#2)] %63:state, %66:x.vr128, %32:x.gr64
-//     %68:x.vr128 = x.VMULSDrr %19:x.vr128, %51:x.vr128
-//     %69:x.vr128 = x.VFMADD213SDr %17:x.vr128, %61:x.vr128, %68:x.vr128
+//     %68:x.vr128 = x.VMULSDrr %20:x.vr128, %51:x.vr128
+//     %69:x.vr128 = x.VFMADD213SDr %18:x.vr128, %61:x.vr128, %68:x.vr128
 //     %70:state = x.VMOVSDmr [-32(#2)] %67:state, %69:x.vr128, %32:x.gr64
 //     %71:x.vr128 = x.VADDSDrr %39:x.vr128, %45:x.vr128
 //     %72:x.vr128 = x.VSUBSDrr %39:x.vr128, %45:x.vr128
 //     %73:x.vr128 = x.VSUBSDrr %60:x.vr128, %64:x.vr128
 //     %74:x.vr128 = x.VADDSDrr %60:x.vr128, %64:x.vr128
-//     %75:x.vr128 = x.VMULSDrr %23:x.vr128, %73:x.vr128
-//     %76:x.vr128 = x.VFMSUB213SDr %21:x.vr128, %71:x.vr128, %75:x.vr128
+//     %75:x.vr128 = x.VMULSDrr %24:x.vr128, %73:x.vr128
+//     %76:x.vr128 = x.VFMSUB213SDr %22:x.vr128, %71:x.vr128, %75:x.vr128
 //     %77:state = x.VMOVSDmr [-24(#2)] %70:state, %76:x.vr128, %32:x.gr64
-//     %78:x.vr128 = x.VMULSDrr %23:x.vr128, %71:x.vr128
-//     %79:x.vr128 = x.VFMADD213SDr %21:x.vr128, %73:x.vr128, %78:x.vr128
+//     %78:x.vr128 = x.VMULSDrr %24:x.vr128, %71:x.vr128
+//     %79:x.vr128 = x.VFMADD213SDr %22:x.vr128, %73:x.vr128, %78:x.vr128
 //     %80:state = x.VMOVSDmr [-16(#2)] %77:state, %79:x.vr128, %32:x.gr64
-//     %81:x.vr128 = x.VMULSDrr %27:x.vr128, %74:x.vr128
-//     %82:x.vr128 = x.VFMSUB213SDr %25:x.vr128, %72:x.vr128, %81:x.vr128
+//     %81:x.vr128 = x.VMULSDrr %28:x.vr128, %74:x.vr128
+//     %82:x.vr128 = x.VFMSUB213SDr %26:x.vr128, %72:x.vr128, %81:x.vr128
 //     %83:state = x.VMOVSDmr [-8(#2)] %80:state, %82:x.vr128, %32:x.gr64
-//     %84:x.vr128 = x.VMULSDrr %27:x.vr128, %72:x.vr128
-//     %85:x.vr128 = x.VFMADD213SDr %25:x.vr128, %74:x.vr128, %84:x.vr128
+//     %84:x.vr128 = x.VMULSDrr %28:x.vr128, %72:x.vr128
+//     %85:x.vr128 = x.VFMADD213SDr %26:x.vr128, %74:x.vr128, %84:x.vr128
 //     %86:state = x.VMOVSDmr [(#2)] %83:state, %85:x.vr128, %32:x.gr64
 //     %87:x.gr64 = x.LEA64r [1(#0)] %33:x.gr64
 //     %88:x.eflags = x.CMP64rr %87:x.gr64, %3:x.gr64
