@@ -103,13 +103,12 @@ bool Allocator::readLater(Value *Original, Operation &Op) {
 static bool readsSpillSlot(const Operation &Op) {
   if (!Op.Name->findSpec(OperandSpec::ReadState))
     return false;
-  return any_of(Op.Name->Specs, [&](const OperandSpec &Spec) {
-    if (Spec.Kind != OperandSpec::Address)
-      return false;
-    const AddressMode &Mode = Op.Props[Spec.Field].Address;
-    return Mode.HasAddress && Mode.Address.Object &&
-           !Mode.Address.Object->HasIncomingOffset;
-  });
+  return any_of(ArrayRef(Op.Props, Op.Name->Fields.size()),
+                [](const Property &P) {
+                  const ConstantAddress &Address = P.Address.Address;
+                  return P.Address.HasAddress && Address.Object &&
+                         !Address.Object->HasIncomingOffset;
+                });
 }
 
 // Whether recreating V is cheaper and safer than storing it: one register

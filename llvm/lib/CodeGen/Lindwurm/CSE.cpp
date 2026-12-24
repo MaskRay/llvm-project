@@ -91,7 +91,7 @@ void CSEKey::addProperties(const Operation &Op) {
         unsigned(P.Address.Seg) << 8 |
         unsigned(P.Address.Address.Reloc) << 16 |
         unsigned(P.Address.Address.SymbolKind) << 24 |
-        uint64_t(P.Address.Scale) << 32);
+        uint64_t(P.Address.Scale) << 32 | uint64_t(P.Reg) << 40);
     add(uint32_t(P.Address.Base) | uint64_t(uint32_t(P.Address.Index)) << 32);
     add(P.Address.Address.Offset);
     addString(P.Address.Address.Symbol);

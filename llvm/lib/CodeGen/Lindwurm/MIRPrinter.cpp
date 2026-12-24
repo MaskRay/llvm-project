@@ -203,6 +203,10 @@ std::string Printer::formatField(const PropertyField &Field,
       printConstantAddress(P.Address.Address, Result);
       break;
     }
+    if (P.Reg) {
+      OS << F.Tgt.getRegisters().getName(P.Reg);
+      break;
+    }
     [[fallthrough]];
   case PropertyKind::Int:
     OS << P.Int;

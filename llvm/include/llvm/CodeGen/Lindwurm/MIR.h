@@ -232,6 +232,9 @@ struct Property {
   int64_t Int = 0;
   // An IntOrConstantAddress field holds an address.
   bool IsAddress = false;
+  // A register that is not allocated, such as one that reads as zero, in place
+  // of the integer; 0 for none.
+  uint16_t Reg = 0;
   // Also holds the ConstantAddress of that kind of field.
   AddressMode Address;
   unsigned ConditionCode = 0;
