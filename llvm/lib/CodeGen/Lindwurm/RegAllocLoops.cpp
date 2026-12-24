@@ -61,10 +61,9 @@ const DenseMap<Value *, double> &Allocator::dispatchReads(Block &B) {
   auto Cached = DispatchReads.find(&B);
   if (Cached != DispatchReads.end())
     return Cached->second;
-  CompensatedSum TotalSum;
+  double Total = 0;
   for (BlockEdge *Edge : B.Outs)
-    TotalSum.add(edgeWeight(*Edge));
-  double Total = TotalSum.get();
+    Total += edgeWeight(*Edge);
   // The values each block reads, once each, by block number.
   std::vector<std::optional<std::vector<Value *>>> ReadBy(
       F.getNumBlockNumbers());

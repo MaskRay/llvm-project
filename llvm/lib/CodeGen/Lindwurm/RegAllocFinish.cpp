@@ -36,16 +36,16 @@ void Allocator::coalesceHeaderRegisters(RegAllocState &S, Block &B) {
   if (L->Depth == 0 || L->getHeader() != &B)
     return;
   SmallVector<BlockEdge *, 4> BackEdges;
-  CompensatedSum BackWeight, EntryWeight;
+  double BackWeight = 0, EntryWeight = 0;
   for (BlockEdge *Edge : B.Ins)
     if (Loops->contains(*L, *Edge->Source)) {
       BackEdges.push_back(Edge);
-      BackWeight.add(edgeWeight(*Edge));
+      BackWeight += edgeWeight(*Edge);
     }
   for (BlockEdge *Edge : B.Ins)
     if (!Loops->contains(*L, *Edge->Source))
-      EntryWeight.add(edgeWeight(*Edge));
-  if (BackWeight.get() <= EntryWeight.get())
+      EntryWeight += edgeWeight(*Edge);
+  if (BackWeight <= EntryWeight)
     return;
   DenseMap<Operation *, unsigned> Positions;
   AllocState &Entry = *entryState(B);

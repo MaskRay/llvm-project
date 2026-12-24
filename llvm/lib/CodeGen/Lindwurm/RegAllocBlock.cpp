@@ -295,10 +295,10 @@ void Allocator::emitDeferredSpills() {
     return Places;
   };
   auto WeightOf = [&](ArrayRef<SpillPoint> Needs) {
-    CompensatedSum Sum;
+    double Sum = 0;
     for (const SpillPoint &Need : Needs)
-      Sum.add(weight(*Need.B));
-    return Sum.get();
+      Sum += weight(*Need.B);
+    return Sum;
   };
   for (Value *V : Values) {
     std::vector<SpillPoint> Points;

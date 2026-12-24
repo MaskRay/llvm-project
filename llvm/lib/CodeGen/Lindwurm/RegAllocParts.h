@@ -19,27 +19,8 @@
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/CodeGen/Lindwurm/RegAlloc.h"
-#include <cmath>
 
 namespace llvm::lindwurm {
-
-// A sum of weights that carries its rounding error along (Neumaier), so that
-// the order of the terms hardly matters.
-class CompensatedSum {
-  double Sum = 0;
-  double Error = 0;
-
-public:
-  void add(double X) {
-    double T = Sum + X;
-    Error += std::fabs(Sum) >= std::fabs(X) ? (Sum - T) + X : (X - T) + Sum;
-    Sum = T;
-  }
-  double get() const {
-    // An infinite sum stays infinite.
-    return Error != 0 && std::isfinite(Error) ? Sum + Error : Sum;
-  }
-};
 
 // The most registers of a bank that a block needs at once.
 struct PressurePeak {

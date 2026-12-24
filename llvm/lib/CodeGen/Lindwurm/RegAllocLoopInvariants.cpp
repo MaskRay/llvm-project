@@ -355,14 +355,14 @@ bool lindwurm::carryLoopInvariants(
           Target.isConstantPoolLoad(*Def) &&
           !ClassUnits.intersects(Around->second))
         continue;
-      CompensatedSum Weight;
+      double Weight = 0;
       for (Operand *Use : getReads(*V, Members))
         // A read in a fixed register of a value with a recipe gets a copy or
         // a definition of its own either way.
         if (!Recipe || !isFixed(*Use))
-          Weight.add(getWeight(Frequencies, *Use->getReaderBlock()));
-      if (Weight.get() > EntryWeight)
-        Candidates.push_back({Weight.get(), Order.lookup(V), V, Recipe});
+          Weight += getWeight(Frequencies, *Use->getReaderBlock());
+      if (Weight > EntryWeight)
+        Candidates.push_back({Weight, Order.lookup(V), V, Recipe});
     }
     sort(Candidates, [](const Candidate &A, const Candidate &B) {
       return A.Weight != B.Weight ? A.Weight > B.Weight : A.Order < B.Order;
