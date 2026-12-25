@@ -235,6 +235,12 @@ void pairAccesses(
     ArrayRef<MCPhysReg> Unspillable,
     function_ref<std::optional<PairableAccess>(const Operation &)> GetAccess);
 
+// Move an operation in front of a call where fewer values live across the call
+// then, or as many and one of them is the result of an earlier call, which
+// needs a copy to do so. Banks says which registers can stand in for others.
+void hoistCallReaders(MIFunction &F, const Liveness &Live,
+                      ArrayRef<PressureBank> Banks);
+
 // Where the reader of the flags of a producer waits for a chain of operations
 // that the producer does not depend on, the producer would issue behind the
 // chain. Move each producer of one of Registers that has no other result in

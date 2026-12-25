@@ -614,6 +614,7 @@ std::string AArch64Allocation::schedule() {
   Liveness Live(F);
   schedulePressure(F, Live, Impl->Banks, Flags, Fuses, /*Commute=*/nullptr,
                    /*Rebase=*/nullptr);
+  hoistCallReaders(F, Live, Impl->Banks);
   pairAccesses(F, Live, Impl->Banks, Flags, [&](const Operation &Op) {
     return Impl->getPairableAccess(Op);
   });

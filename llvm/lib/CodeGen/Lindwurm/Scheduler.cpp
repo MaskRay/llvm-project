@@ -114,6 +114,7 @@ public:
     for (unsigned I = 0, E = B.Operations.size(); I != E; ++I)
       Index[B.Operations[I]] = I;
   }
+  void set(const Operation &Op, unsigned I) { Index[&Op] = I; }
   unsigned operator[](const Operation &Op) const { return Index.lookup(&Op); }
 };
 } // namespace
@@ -1110,6 +1111,96 @@ static bool hasState(const Operation &Op) {
   return any_of(Op.Results, [](const Value *R) { return R->Type.isState(); }) ||
          any_of(Op.Operands,
                 [](const Operand *O) { return O->get()->Type.isState(); });
+}
+
+// Whether V, a register value that Op reads, lives across the call at Index
+// only for Op.
+static bool crossesOnlyFor(const Value &V, const Operation &Op, unsigned Index,
+                           const Liveness &Live, const Positions &Pos) {
+  const Block &B = *Op.Parent;
+  const Operation *Def = V.getDefiningOperation();
+  if ((Def && Def->hasTrait(Trait::Rematerializable)) || Live.isLiveOut(B, V))
+    return false;
+  return all_of(V.uses(), [&](const Operand &Use) {
+    const Operation *User = Use.getOperation();
+    return User == &Op || (User && (User->Parent != &B || Pos[*User] <= Index));
+  });
+}
+
+void lindwurm::hoistCallReaders(MIFunction &F, const Liveness &Live,
+                                ArrayRef<PressureBank> Banks) {
+  const RegisterTable &Regs = F.Tgt.getRegisters();
+  Positions Pos(F);
+  auto BankOf = [&](const Value &V) {
+    return find_if(Banks,
+                   [&](const PressureBank &Bank) {
+                     return Bank.domain(Regs, V.Type) != 0;
+                   }) -
+           Banks.begin();
+  };
+  auto IsBetterInFront = [&](const Operation &Op, unsigned Index) {
+    SmallVector<int, 4> Saved(Banks.size() + 1, 0);
+    bool SavesCopy = false;
+    SmallPtrSet<const Value *, 4> Seen;
+    for (const Operand *O : Op.Operands) {
+      const Value &V = *O->get();
+      if (!V.Type.isRegister() || isArbitrary(&V) || !Seen.insert(&V).second ||
+          !crossesOnlyFor(V, Op, Index, Live, Pos))
+        continue;
+      ++Saved[BankOf(V)];
+      const Operation *Def = V.getDefiningOperation();
+      SavesCopy |= Def && Def->hasTrait(Trait::Call);
+    }
+    for (const Value *R : Op.Results)
+      if (R->Type.isRegister() && R->hasUses())
+        --Saved[BankOf(*R)];
+    if (any_of(Saved, [](int N) { return N < 0; }))
+      return false;
+    return SavesCopy || any_of(Saved, [](int N) { return N > 0; });
+  };
+  SmallVector<unsigned, 8> Calls;
+  for (Block *B : F.Blocks) {
+    Calls.clear();
+    Pos.setBlock(*B);
+    ArenaVector<Operation *> &Ops = B->Operations;
+    for (unsigned Index = 0; Index != Ops.size(); ++Index) {
+      Operation &Op = *Ops[Index];
+      if (Op.hasTrait(Trait::Call)) {
+        Calls.push_back(Index);
+        continue;
+      }
+      if (Calls.empty() ||
+          Op.hasTrait(Trait::Terminator | Trait::Clobbers | Trait::Unscheduled |
+                      Trait::NoCode) ||
+          any_of(Op.Results, [](const Value *R) {
+            return R->Type.Kind == Constraint::FixedReg && R->hasUses();
+          }))
+        continue;
+      // The first place that Op can have.
+      unsigned Start = 0;
+      for (const Operand *O : Op.Operands)
+        if (const Operation *Def = O->get()->getDefiningOperation();
+            Def && Def->Parent == B)
+          Start = std::max(Start, Pos[*Def] + 1);
+      // No flags are live next to a call.
+      unsigned To = Index;
+      for (unsigned Call : reverse(Calls)) {
+        if (Start > Call || !IsBetterInFront(Op, Call))
+          break;
+        To = Call;
+      }
+      if (To == Index)
+        continue;
+      auto Previous = lower_bound(Calls, To);
+      if (Previous != Calls.begin() && Start <= Previous[-1] + 1)
+        To = Previous[-1] + 1;
+      moveWithin(*B, Index, To);
+      for (unsigned &Call : Calls)
+        Call += Call >= To;
+      for (unsigned I = To; I <= Index; ++I)
+        Pos.set(*Ops[I], I);
+    }
+  }
 }
 
 void lindwurm::hoistFlagProducers(MIFunction &F, ArrayRef<MCPhysReg> Registers,

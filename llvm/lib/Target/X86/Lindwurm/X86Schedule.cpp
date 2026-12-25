@@ -310,6 +310,7 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   Single.push_back(X86::EFLAGS);
   Liveness Live(F);
   schedulePressure(F, Live, Banks, Single, Policy, getX86Commutations, rebaseRead);
+  hoistCallReaders(F, Live, Banks);
   hoistFlagProducers(F, Unspillable, Policy);
   unfoldX86TiedReads(F, Tgt, Live);
   return std::string();
