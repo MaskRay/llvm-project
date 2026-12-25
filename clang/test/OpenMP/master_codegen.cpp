@@ -37,11 +37,7 @@ int main() {
 // ALL-NEXT:  			[[IS_MASTER:%.+]] = icmp ne i32 [[RES]], 0
 // ALL-NEXT:  			br i1 [[IS_MASTER]], label {{%?}}[[THEN:.+]], label {{%?}}[[EXIT:.+]]
 // ALL:       			[[THEN]]
-// CIRLLVM-NEXT: br label %[[MASTER_REGION:[^ ,]+]]
-// CIRLLVM: [[MASTER_REGION]]:
 // ALL-NEXT:  			store i8 2, ptr [[A_ADDR]]
-// CIRLLVM-NEXT: br label %[[MASTER_CONT:[^ ,]+]]
-// CIRLLVM: [[MASTER_CONT]]:
 // CIRLLVM-NEXT: br label %[[MASTER_FINALIZE:[^ ,]+]]
 // CIRLLVM: [[MASTER_FINALIZE]]:
 // IRBUILDER-NEXT:		br label %[[AFTER:[^ ,]+]]
@@ -54,7 +50,7 @@ int main() {
 // CIR: omp.master {
 // CIR-NEXT: [[TWO:%.*]] = cir.const #cir.int<2> : !s8i
 // CIR-NEXT: cir.store align(1) [[TWO]], [[A_ADDR]]
-// CIR-NEXT: omp.terminator
+// CIR-NEXT: cir.yield
 // CIR-NEXT: }
 #pragma omp master
   a = 2;
@@ -64,11 +60,7 @@ int main() {
 // ALL-NEXT:  			[[IS_MASTER:%.+]] = icmp ne i32 [[RES]], 0
 // ALL-NEXT:  			br i1 [[IS_MASTER]], label {{%?}}[[THEN:.+]], label {{%?}}[[EXIT:.+]]
 // ALL:       			[[THEN]]
-// CIRLLVM-NEXT: br label %[[MASTER_REGION:[^ ,]+]]
-// CIRLLVM: [[MASTER_REGION]]:
 // CIRLLVM-NEXT: call {{.*}}void [[FOO]]()
-// CIRLLVM-NEXT: br label %[[MASTER_CONT:[^ ,]+]]
-// CIRLLVM: [[MASTER_CONT]]:
 // CIRLLVM-NEXT: br label %[[MASTER_FINALIZE:[^ ,]+]]
 // CIRLLVM: [[MASTER_FINALIZE]]:
 // IRBUILDER-NEXT:  call {{.*}}void [[FOO]]()
@@ -78,7 +70,7 @@ int main() {
 // ALL:       			[[EXIT]]
 // CIR: omp.master {
 // CIR-NEXT: cir.call @_Z3foov(
-// CIR-NEXT: omp.terminator
+// CIR-NEXT: cir.yield
 // CIR-NEXT: }
 #pragma omp master
   foo();
@@ -99,7 +91,7 @@ void lambda_master(int a, int b) {
       // CIR-NEXT: [[C_ADDR:%.*]] = cir.alloca "c"
       // CIR: [[SUM:%.*]] = cir.add nsw
       // CIR-NEXT: cir.store align(4) [[SUM]], [[C_ADDR]]
-      // CIR-NEXT: omp.terminator
+      // CIR-NEXT: cir.yield
       // CIR-NEXT: }
       int c = a + b;
     }
@@ -118,9 +110,9 @@ void lambda_master(int a, int b) {
       // CIR-NEXT: [[C_ADDR:%.*]] = cir.alloca "c"
       // CIR: [[SUM:%.*]] = cir.add nsw
       // CIR-NEXT: cir.store align(4) [[SUM]], [[C_ADDR]]
-      // CIR-NEXT: omp.terminator
+      // CIR-NEXT: cir.yield
       // CIR-NEXT: }
-      // CIR-NEXT: omp.terminator
+      // CIR-NEXT: cir.yield
       // CIR-NEXT: }
       int c = a + b;
     }
@@ -147,22 +139,16 @@ void lambda_master(int a, int b) {
 // CIRLLVM-NEXT: [[IS_MASTER:%.*]] = icmp ne i32 [[RES]], 0
 // CIRLLVM-NEXT: br i1 [[IS_MASTER]], label %[[THEN:[^ ,]+]], label %[[EXIT:[^ ,]+]]
 // CIRLLVM: [[THEN]]:
-// CIRLLVM-NEXT: br label %[[MASTER_REGION:[^ ,]+]]
-// CIRLLVM: [[MASTER_REGION]]:
 // CIRLLVM-NEXT: call void [[FOO]]()
-// CIRLLVM-NEXT: br label %[[MASTER_CONT:[^ ,]+]]
-// CIRLLVM: [[MASTER_CONT]]:
-// CIRLLVM-NEXT: br label %[[MASTER_FINALIZE:[^ ,]+]]
-// CIRLLVM: [[MASTER_FINALIZE]]:
-// CIRLLVM-NEXT: call void @__kmpc_end_master(ptr [[DEFAULT_LOC]], i32 [[GTID]])
+// CIRLLVM: call void @__kmpc_end_master(ptr [[DEFAULT_LOC]], i32 [[GTID]])
 // CIRLLVM-NEXT: br label %[[EXIT]]
 // CIR-LABEL: cir.func{{.*}} @_Z15parallel_masterv(
 // CIR: omp.parallel {
 // CIR-NEXT: omp.master {
 // CIR-NEXT: cir.call @_Z3foov(
-// CIR-NEXT: omp.terminator
+// CIR-NEXT: cir.yield
 // CIR-NEXT: }
-// CIR-NEXT: omp.terminator
+// CIR-NEXT: cir.yield
 // CIR-NEXT: }
 // TERM_DEBUG-LABEL: parallel_master
 void parallel_master() {

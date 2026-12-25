@@ -24,8 +24,8 @@ using namespace clang::CIRGen;
 
 namespace {
 
-/// Handle the launch_bounds attribute, which maps onto the nvvm.maxntid,
-/// nvvm.minctasm and nvvm.maxclusterrank function attributes.
+// Handle the launch_bounds attribute, which maps onto the nvvm.maxntid,
+// nvvm.minctasm and nvvm.maxclusterrank function attributes.
 static void handleCUDALaunchBoundsAttr(const CUDALaunchBoundsAttr *attr,
                                        cir::FuncOp func, CIRGenModule &cgm,
                                        CIRGenBuilderTy &builder) {
@@ -65,7 +65,7 @@ public:
   NVPTXABIInfo(CIRGenTypes &cgt) : ABIInfo(cgt) {}
 };
 
-static bool isGlobalSurfaceAddress(mlir::Value ptr) {
+static bool isGlobalSurfaceAddress(cir::Value ptr) {
   if (ptr.getDefiningOp<cir::GetGlobalOp>())
     return true;
 
@@ -75,12 +75,11 @@ static bool isGlobalSurfaceAddress(mlir::Value ptr) {
   }
 
   if (auto ternaryOp = ptr.getDefiningOp<cir::TernaryOp>()) {
-    for (mlir::Region *region :
+    for (cir::Region *region :
          {&ternaryOp.getTrueRegion(), &ternaryOp.getFalseRegion()}) {
-      for (mlir::Block &block : *region) {
-        if (auto yieldOp =
-                mlir::dyn_cast<cir::YieldOp>(block.getTerminator())) {
-          for (mlir::Value value : yieldOp.getArgs()) {
+      for (cir::Block &block : *region) {
+        if (auto yieldOp = cir::dyn_cast<cir::YieldOp>(block.getTerminator())) {
+          for (cir::Value value : yieldOp.getArgs()) {
             if (isGlobalSurfaceAddress(value))
               return true;
           }
@@ -97,9 +96,9 @@ public:
   NVPTXTargetCIRGenInfo(CIRGenTypes &cgt)
       : TargetCIRGenInfo(std::make_unique<NVPTXABIInfo>(cgt)) {}
 
-  void setTargetAttributes(const clang::Decl *decl, mlir::Operation *global,
+  void setTargetAttributes(const clang::Decl *decl, cir::Operation *global,
                            CIRGenModule &cgm) const override {
-    auto globalValue = mlir::dyn_cast<cir::CIRGlobalValueInterface>(global);
+    auto globalValue = cir::dyn_cast<cir::CIRGlobalValueInterface>(global);
     if (globalValue && globalValue.isDeclaration())
       return;
 
@@ -117,7 +116,7 @@ public:
     if (!fd)
       return;
 
-    auto func = mlir::cast<cir::FuncOp>(global);
+    auto func = cir::cast<cir::FuncOp>(global);
 
     // Perform special handling in OpenCL/CUDA mode.
     if (cgm.getLangOpts().OpenCL || cgm.getLangOpts().CUDA) {
@@ -141,8 +140,8 @@ public:
     return cir::CallingConv::PTXKernel;
   }
 
-  mlir::Type getCUDADeviceBuiltinSurfaceDeviceType() const override {
-    return cir::CUDADeviceSurfaceType::get(&getABIInfo().cgt.getMLIRContext());
+  cir::Type getCUDADeviceBuiltinSurfaceDeviceType() const override {
+    return cir::CUDADeviceSurfaceType::get(&getABIInfo().cgt.getCIRContext());
   }
 
   bool
@@ -152,10 +151,10 @@ public:
     Address destPtr = dest.getAddress();
     Address srcPtr = src.getAddress();
 
-    if (!mlir::isa<cir::CUDADeviceSurfaceType>(srcPtr.getElementType()))
+    if (!cir::isa<cir::CUDADeviceSurfaceType>(srcPtr.getElementType()))
       return false;
 
-    mlir::Location loc = srcPtr.getPointer().getLoc();
+    cir::Location loc = srcPtr.getPointer().getLoc();
 
     // Global surfaces require target-specific handle extraction.
     if (isGlobalSurfaceAddress(srcPtr.getPointer())) {
@@ -164,26 +163,26 @@ public:
     }
 
     CIRGenBuilderTy &builder = cgf.cgm.getBuilder();
-    mlir::Value handle = builder.createLoad(loc, srcPtr, src.isVolatile());
+    cir::Value handle = builder.createLoad(loc, srcPtr, src.isVolatile());
     builder.createStore(loc, handle, destPtr, dest.isVolatile());
     return true;
   }
 
-  mlir::Type getCUDADeviceBuiltinTextureDeviceType() const override {
-    return cir::CUDADeviceTextureType::get(&getABIInfo().cgt.getMLIRContext());
+  cir::Type getCUDADeviceBuiltinTextureDeviceType() const override {
+    return cir::CUDADeviceTextureType::get(&getABIInfo().cgt.getCIRContext());
   }
 
   // A null pointer in the local address space is materialized via an address
   // space cast from null in the generic address space, so that it converts
   // back to a generic null pointer.
-  mlir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
-                             QualType qt, mlir::Location loc) const override {
+  cir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
+                            QualType qt, cir::Location loc) const override {
     CIRGenBuilderTy &builder = cgm.getBuilder();
     // The local address space is either a language address space or an
     // explicit target address space at this point.
-    mlir::ptr::MemorySpaceAttrInterface addrSpace = ptrTy.getAddrSpace();
+    cir::ptr::MemorySpaceAttrInterface addrSpace = ptrTy.getAddrSpace();
     auto targetAS =
-        mlir::dyn_cast_if_present<cir::TargetAddressSpaceAttr>(addrSpace);
+        cir::dyn_cast_if_present<cir::TargetAddressSpaceAttr>(addrSpace);
     bool isLocal =
         cir::isMatchingAddressSpace(addrSpace, LangAS::opencl_local) ||
         (targetAS &&

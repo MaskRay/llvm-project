@@ -229,7 +229,6 @@ void stmt_expr_return(bool cond) {
 // LLVM:   store i8 0, ptr %[[ACTIVE_ALLOCA]]
 // The active flag is checked and the cleanup conditionally fires.
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[FA5]])
-// LLVM:   ret void
 // Normal fallthrough path completes with the lambda destructor.
 // LLVM:   call void @"_ZZ16stmt_expr_returnbEN3$_0D1Ev"(ptr {{.*}} %[[LAM5]])
 // LLVM:   ret void

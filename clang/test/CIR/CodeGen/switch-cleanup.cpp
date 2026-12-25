@@ -111,16 +111,12 @@ void cleanup_in_case(int x) {
 
 // LLVM-LABEL: define{{.*}} void @_Z15cleanup_in_casei
 // LLVM:         alloca %struct.BitVector
-// LLVM:         switch i32 %{{.*}}, label %[[DEFAULT:.*]] [
+// LLVM:         switch i32 %{{.*}}, label %[[EPILOG:.*]] [
 // LLVM:           i32 0, label %[[CASE_ZERO:.*]]
 // LLVM:         ]
-// LLVM:       [[DEFAULT]]:
-// LLVM:         br label %[[EPILOG:.*]]
 // LLVM:       [[CASE_ZERO]]:
 // LLVM:         call void @_ZN9BitVectorD1Ev
 // LLVMCIR:      br label %[[CLEANUP_CONTINUE:.*]]
-// LLVM:         br label %[[EPILOG]]
-// LLVM:       [[EPILOG]]:
 // LLVM:         ret void
 
 void cleanup_in_while_in_switch(int x) {
@@ -167,22 +163,22 @@ void cleanup_in_while_in_switch(int x) {
 
 // LLVM-LABEL: define{{.*}} void @_Z26cleanup_in_while_in_switchi
 // LLVM:         alloca %struct.BitVector
-// LLVM:         switch i32 %{{.*}}, label %[[DEFAULT:.*]] [
+// LLVM:         switch i32 %{{.*}}, label %[[WHILE_END:.*]] [
 // LLVM:           i32 0, label %[[CASE_ZERO:.*]]
 // LLVM:         ]
-// LLVM:       [[DEAD_BLOCK:.*]]:
-// LLVM:         br label %[[WHILE_COND:.*]]
-// LLVM:       [[WHILE_COND]]:
+// LLVMCIR:    [[WHILE_COND:.*]]:
+// OGCG:         br label %[[WHILE_COND:.*]]
+// OGCG:       [[WHILE_COND]]:
 // LLVM:         icmp
-// LLVM:         br i1 %{{.*}}, label %[[WHILE_BODY:.*]], label %[[WHILE_END:.*]]
-// LLVM:       [[WHILE_BODY]]:
-// LLVM:         br label %[[DEFAULT]]
-// LLVM:       [[DEFAULT]]:
-// LLVM:         br label %[[WHILE_END]]
+// LLVMCIR:      br i1 %{{.*}}, label %[[WHILE_END]], label %[[WHILE_END]]
+// OGCG:         br i1 %{{.*}}, label %[[WHILE_BODY:.*]], label %[[LOOP_END:.*]]
+// OGCG:       [[WHILE_BODY]]:
+// OGCG:         br label %[[WHILE_END]]
+// OGCG:       [[WHILE_END]]:
+// OGCG:         br label %[[LOOP_END]]
 // LLVM:       [[CASE_ZERO]]:
 // LLVM:         call void @_ZN9BitVectorD1Ev
 // LLVM:         br label %[[WHILE_COND]]
-// LLVM:       [[WHILE_END]]:
-// LLVM:         br label %[[EPILOG:.*]]
-// LLVM:       [[EPILOG]]:
+// LLVMCIR:    [[WHILE_END]]:
+// OGCG:       [[LOOP_END]]:
 // LLVM:         ret void

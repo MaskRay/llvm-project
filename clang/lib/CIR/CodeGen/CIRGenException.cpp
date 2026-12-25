@@ -12,8 +12,8 @@
 
 #include "CIRGenCXXABI.h"
 #include "CIRGenFunction.h"
-#include "mlir/IR/Block.h"
-#include "mlir/IR/Location.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Operation.h"
 
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/CIR/MissingFeatures.h"
@@ -43,7 +43,7 @@ const EHPersonality &getEHPersonality(CIRGenFunction &cgf) {
 static llvm::StringRef getPersonalityFn(CIRGenModule &cgm,
                                         const EHPersonality &personality) {
   // Create the personality function type: i32 (...)
-  mlir::Type i32Ty = cgm.getBuilder().getSInt32Ty();
+  cir::Type i32Ty = cgm.getBuilder().getSInt32Ty();
   auto funcTy = cir::FuncType::get({}, i32Ty, /*isVarArg=*/true);
 
   cir::FuncOp personalityFn = cgm.createRuntimeFunction(
@@ -128,9 +128,9 @@ void CIRGenFunction::emitStartEHSpec(const Decl *d) {
     return;
   }
 
-  mlir::Location loc = getLoc(fd->getSourceRange());
+  cir::Location loc = getLoc(fd->getSourceRange());
 
-  SmallVector<mlir::Attribute, 4> permittedTypes;
+  SmallVector<cir::Attribute, 4> permittedTypes;
   if (isDynamicSpec) {
     for (QualType ty : proto->exceptions()) {
       QualType exceptType = ty.getNonReferenceType().getUnqualifiedType();
@@ -139,7 +139,7 @@ void CIRGenFunction::emitStartEHSpec(const Decl *d) {
     }
   }
 
-  cir::FuncOp funcOp = mlir::cast<cir::FuncOp>(curFn);
+  cir::FuncOp funcOp = cir::cast<cir::FuncOp>(curFn);
   if (!funcOp.getPersonality())
     funcOp.setPersonality(getPersonalityFn(cgm, getEHPersonality(*this)));
 
@@ -148,46 +148,45 @@ void CIRGenFunction::emitStartEHSpec(const Decl *d) {
       builder, loc,
       // The try body holds the function body, which the caller emits after
       // this function returns and emitEndEHSpec terminates.
-      /*tryBuilder=*/[](mlir::OpBuilder &, mlir::Location) {},
+      /*tryBuilder=*/[](cir::OpBuilder &, cir::Location) {},
       /*handlersBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc,
-          mlir::OperationState &result) {
-        mlir::OpBuilder::InsertionGuard guard(b);
-        mlir::Type ehTokenTy = cir::EhTokenType::get(&getMLIRContext());
+      [&](cir::OpBuilder &b, cir::Location loc, cir::OperationState &result) {
+        cir::OpBuilder::InsertionGuard guard(b);
+        cir::Type ehTokenTy = cir::EhTokenType::get(&getCIRContext());
 
         if (needsTerminate) {
-          mlir::Block *terminateBlock = b.createBlock(
+          cir::Block *terminateBlock = b.createBlock(
               result.addRegion(), /*insertPt=*/{}, {ehTokenTy}, {loc});
           cir::EhTerminateOp::create(b, loc, terminateBlock->getArgument(0));
           return;
         }
 
-        mlir::Block *filterBlock = b.createBlock(
+        cir::Block *filterBlock = b.createBlock(
             result.addRegion(), /*insertPt=*/{}, {ehTokenTy}, {loc});
         if (emptyFilter)
           cir::UnreachableOp::create(b, loc);
         else
           cir::ResumeOp::create(b, loc, filterBlock->getArgument(0));
 
-        mlir::Block *unexpectedBlock = b.createBlock(
+        cir::Block *unexpectedBlock = b.createBlock(
             result.addRegion(), /*insertPt=*/{}, {ehTokenTy}, {loc});
         cir::EhUnexpectedOp::create(b, loc, unexpectedBlock->getArgument(0));
       });
 
-  SmallVector<mlir::Attribute, 2> handlerAttrs;
+  SmallVector<cir::Attribute, 2> handlerAttrs;
   if (needsTerminate) {
     // Any exception reaching the handler terminates the program, so it catches
     // everything. The catch itself is performed by the runtime helper that
     // cir.eh.terminate lowers to.
-    handlerAttrs.push_back(cir::CatchAllAttr::get(&getMLIRContext()));
+    handlerAttrs.push_back(cir::CatchAllAttr::get(&getCIRContext()));
     ehStack.pushTerminate();
   } else {
     handlerAttrs.push_back(cir::EhFilterAttr::get(
-        &getMLIRContext(), builder.getArrayAttr(permittedTypes)));
-    handlerAttrs.push_back(cir::EhUnexpectedAttr::get(&getMLIRContext()));
+        &getCIRContext(), builder.getArrayAttr(permittedTypes)));
+    handlerAttrs.push_back(cir::EhUnexpectedAttr::get(&getCIRContext()));
   }
   ehSpecTryOp.setHandlerTypesAttr(
-      mlir::ArrayAttr::get(&getMLIRContext(), handlerAttrs));
+      cir::ArrayAttr::get(&getCIRContext(), handlerAttrs));
 
   // Continue emitting into the try body.
   builder.setInsertionPointToEnd(&ehSpecTryOp.getTryRegion().front());
@@ -205,15 +204,45 @@ void CIRGenFunction::emitEndEHSpec(const Decl *) {
 
   // Terminate the try body. Emitting the function body may have left the last
   // block without a terminator, for instance when control falls off the end.
-  mlir::Block *bodyExit = &tryOp.getTryRegion().back();
+  cir::Block *bodyExit = &tryOp.getTryRegion().back();
   if (bodyExit->empty() ||
-      !bodyExit->back().hasTrait<mlir::OpTrait::IsTerminator>()) {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+      !bodyExit->back().hasTrait(cir::OpTrait::IsTerminator)) {
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointToEnd(bodyExit);
     builder.createYield(tryOp.getLoc());
   }
 
   // Continue emitting the function epilogue outside the try.
+  builder.setInsertionPointAfter(tryOp);
+}
+
+void CIRGenFunction::emitWithTerminateHandler(cir::Location loc,
+                                              llvm::function_ref<void()> body) {
+  if (!getLangOpts().CXXExceptions || !getLangOpts().Exceptions)
+    return body();
+
+  auto funcOp = cir::cast<cir::FuncOp>(curFn);
+  if (!funcOp.getPersonality())
+    funcOp.setPersonality(getPersonalityFn(cgm, getEHPersonality(*this)));
+  auto tryOp = cir::TryOp::create(
+      builder, loc, /*tryBuilder=*/[](cir::OpBuilder &, cir::Location) {},
+      /*handlersBuilder=*/
+      [&](cir::OpBuilder &b, cir::Location loc, cir::OperationState &result) {
+        cir::OpBuilder::InsertionGuard guard(b);
+        cir::Block *handler =
+            b.createBlock(result.addRegion(), /*insertPt=*/{},
+                          {cir::EhTokenType::get(&getCIRContext())}, {loc});
+        cir::EhTerminateOp::create(b, loc, handler->getArgument(0));
+      });
+  tryOp.setHandlerTypesAttr(
+      builder.getArrayAttr({cir::CatchAllAttr::get(&getCIRContext())}));
+  builder.setInsertionPointToEnd(&tryOp.getTryRegion().front());
+  {
+    EHScopeStack::TerminateScope terminateScope(ehStack);
+    RunCleanupsScope cleanups(*this);
+    body();
+  }
+  builder.createYield(loc);
   builder.setInsertionPointAfter(tryOp);
 }
 
@@ -246,7 +275,7 @@ void CIRGenFunction::emitAnyExprToExn(const Expr *e, Address addr) {
 
   // __cxa_allocate_exception returns a void*;  we need to cast this
   // to the appropriate type for the object.
-  mlir::Type ty = convertTypeForMem(e->getType());
+  cir::Type ty = convertTypeForMem(e->getType());
   Address typedAddr = addr.withElementType(builder, ty);
 
   // From LLVM's codegen:
@@ -265,8 +294,8 @@ void CIRGenFunction::emitAnyExprToExn(const Expr *e, Address addr) {
 }
 
 void CIRGenFunction::addCatchHandlerAttr(
-    const CXXCatchStmt *catchStmt, SmallVector<mlir::Attribute> &handlerAttrs) {
-  mlir::Location catchLoc = getLoc(catchStmt->getBeginLoc());
+    const CXXCatchStmt *catchStmt, SmallVector<cir::Attribute> &handlerAttrs) {
+  cir::Location catchLoc = getLoc(catchStmt->getBeginLoc());
 
   if (catchStmt->getExceptionDecl()) {
     // FIXME: Dropping the reference type on the type into makes it
@@ -288,14 +317,14 @@ void CIRGenFunction::addCatchHandlerAttr(
     handlerAttrs.push_back(typeInfo.rtti);
   } else {
     // No exception decl indicates '...', a catch-all.
-    handlerAttrs.push_back(cir::CatchAllAttr::get(&getMLIRContext()));
+    handlerAttrs.push_back(cir::CatchAllAttr::get(&getCIRContext()));
   }
 }
 
 namespace {
 struct CallEndCatch final : EHScopeStack::Cleanup {
-  CallEndCatch(mlir::Value catchToken) : catchToken(catchToken) {}
-  mlir::Value catchToken;
+  CallEndCatch(cir::Value catchToken) : catchToken(catchToken) {}
+  cir::Value catchToken;
 
   void emit(CIRGenFunction &cgf, Flags flags) override {
     cir::EndCatchOp::create(cgf.getBuilder(), cgf.getLoc(*cgf.currSrcLoc),
@@ -305,8 +334,8 @@ struct CallEndCatch final : EHScopeStack::Cleanup {
 };
 } // namespace
 
-static mlir::Value callBeginCatch(CIRGenFunction &cgf, mlir::Value ehToken,
-                                  mlir::Type exnPtrTy) {
+static cir::Value callBeginCatch(CIRGenFunction &cgf, cir::Value ehToken,
+                                 cir::Type exnPtrTy) {
   auto catchTokenTy = cir::CatchTokenType::get(cgf.getBuilder().getContext());
   auto beginCatch = cir::BeginCatchOp::create(cgf.getBuilder(),
                                               cgf.getBuilder().getUnknownLoc(),
@@ -318,22 +347,22 @@ static mlir::Value callBeginCatch(CIRGenFunction &cgf, mlir::Value ehToken,
   return beginCatch.getExnPtr();
 }
 
-/// Get or create the catch-init copy thunk for \p catchParam.
-///
-/// The copy thunk has signature `void(T*, T*)` (where `T` is the catch
-/// parameter type) and contains the normal aggregate emission of the catch
-/// parameter's init expression.
-///
-/// The thunk name is keyed off the catch parameter's canonical type mangled
-/// name, so a single translation unit emits at most one thunk per catch type.
+// Get or create the catch-init copy thunk for \p catchParam.
+//
+// The copy thunk has signature `void(T*, T*)` (where `T` is the catch
+// parameter type) and contains the normal aggregate emission of the catch
+// parameter's init expression.
+//
+// The thunk name is keyed off the catch parameter's canonical type mangled
+// name, so a single translation unit emits at most one thunk per catch type.
 static cir::FuncOp getOrCreateCopyThunk(CIRGenFunction &cgf,
                                         const VarDecl &catchParam,
                                         cir::PointerType paramAddrType,
                                         SourceLocation clangLoc) {
-  mlir::Location loc = cgf.getLoc(clangLoc);
+  cir::Location loc = cgf.getLoc(clangLoc);
   CIRGenModule &cgm = cgf.cgm;
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::ModuleOp mod = cgm.getModule();
+  cir::Module mod = cgm.getModule();
 
   const Expr *copyExpr = catchParam.getInit();
   assert(copyExpr && "non-trivial copy expects a copy expression");
@@ -347,11 +376,11 @@ static cir::FuncOp getOrCreateCopyThunk(CIRGenFunction &cgf,
   if (cir::FuncOp existing = cgm.lookupFuncOp(thunkName))
     return existing;
 
-  mlir::Type voidTy = cir::VoidType::get(builder.getContext());
+  cir::Type voidTy = cir::VoidType::get(builder.getContext());
   auto thunkTy = cir::FuncType::get({paramAddrType, paramAddrType}, voidTy,
                                     /*isVarArg=*/false);
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   builder.setInsertionPointToEnd(mod.getBody());
   cir::FuncOp thunk = cir::FuncOp::create(builder, loc, thunkName, thunkTy);
   cgm.insertGlobalSymbol(thunk);
@@ -359,7 +388,7 @@ static cir::FuncOp getOrCreateCopyThunk(CIRGenFunction &cgf,
   thunk.setGlobalVisibility(cir::VisibilityKind::Hidden);
   cir::setUnitAttr(thunk, cir::UnitAttrKind::CatchCopyThunk);
 
-  mlir::Block *entry = thunk.addEntryBlock();
+  cir::Block *entry = thunk.addEntryBlock();
   builder.setInsertionPointToStart(entry);
 
   // Use a fresh CIRGenFunction to drive the body emission. We need just enough
@@ -402,10 +431,10 @@ static cir::FuncOp getOrCreateCopyThunk(CIRGenFunction &cgf,
   return thunk;
 }
 
-/// A "special initializer" callback for initializing a catch
-/// parameter during catch initialization.
+// A "special initializer" callback for initializing a catch
+// parameter during catch initialization.
 static void initCatchParam(CIRGenFunction &cgf, CIRGenBuilderTy &builder,
-                           mlir::Value ehToken, const VarDecl &catchParam,
+                           cir::Value ehToken, const VarDecl &catchParam,
                            SourceLocation loc) {
   CanQualType catchType =
       cgf.cgm.getASTContext().getCanonicalType(catchParam.getType());
@@ -450,7 +479,7 @@ static void initCatchParam(CIRGenFunction &cgf, CIRGenBuilderTy &builder,
 
   CIRGenFunction::AutoVarEmission var = cgf.emitAutoVarAlloca(catchParam);
   Address paramAddr = var.getAllocatedAddress();
-  mlir::Location mloc = cgf.getLoc(loc);
+  cir::Location mloc = cgf.getLoc(loc);
 
   if (kind == cir::InitCatchKind::NonTrivialCopy ||
       kind == cir::InitCatchKind::ReferenceToPointer) {
@@ -459,29 +488,29 @@ static void initCatchParam(CIRGenFunction &cgf, CIRGenBuilderTy &builder,
     // not yet carry.
     assert(!cir::MissingFeatures::sanitizers());
 
-    mlir::FlatSymbolRefAttr copyFun{};
+    cir::SymbolRefAttr copyFun{};
     if (kind == cir::InitCatchKind::NonTrivialCopy) {
       auto paramAddrType =
-          mlir::cast<cir::PointerType>(paramAddr.getPointer().getType());
+          cir::cast<cir::PointerType>(paramAddr.getPointer().getType());
       cir::FuncOp thunk =
           getOrCreateCopyThunk(cgf, catchParam, paramAddrType, loc);
-      copyFun = mlir::FlatSymbolRefAttr::get(thunk.getSymNameAttr());
+      copyFun = cir::SymbolRefAttr::get(thunk.getSymNameAttr());
     }
 
     cir::ConstructCatchParamOp::create(builder, mloc, ehToken,
                                        paramAddr.getPointer(), kind, copyFun);
   }
 
-  mlir::Value exnPtr = callBeginCatch(cgf, ehToken, builder.getVoidPtrTy());
+  cir::Value exnPtr = callBeginCatch(cgf, ehToken, builder.getVoidPtrTy());
   cir::InitCatchParamOp::create(builder, mloc, exnPtr, paramAddr.getPointer(),
                                 kind);
   cgf.emitAutoVarCleanups(var);
 }
 
-/// Begins a catch statement by initializing the catch variable and
-/// calling __cxa_begin_catch.
+// Begins a catch statement by initializing the catch variable and
+// calling __cxa_begin_catch.
 void CIRGenFunction::emitBeginCatch(const CXXCatchStmt *catchStmt,
-                                    mlir::Value ehToken) {
+                                    cir::Value ehToken) {
   // We have to be very careful with the ordering of cleanups here:
   //   C++ [except.throw]p4:
   //     The destruction [of the exception temporary] occurs
@@ -507,24 +536,24 @@ void CIRGenFunction::emitBeginCatch(const CXXCatchStmt *catchStmt,
                  catchStmt->getBeginLoc());
 }
 
-mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
+cir::LogicalResult CIRGenFunction::emitCXXTryStmt(
     const CXXTryStmt &s, cxxTryBodyEmitter &bodyCallback, bool isFnTryBlock) {
-  mlir::Location loc = getLoc(s.getSourceRange());
+  cir::Location loc = getLoc(s.getSourceRange());
 
   // Create a scope to hold try local storage for catch params.
-  mlir::OpBuilder::InsertPoint scopeIP;
+  cir::OpBuilder::InsertPoint scopeIP;
   cir::ScopeOp::create(
       builder, loc,
-      /*scopeBuilder=*/[&](mlir::OpBuilder &b, mlir::Location loc) {
+      /*scopeBuilder=*/[&](cir::OpBuilder &b, cir::Location loc) {
         scopeIP = builder.saveInsertionPoint();
       });
 
   // Set personality function if not already set
-  auto funcOp = mlir::cast<cir::FuncOp>(curFn);
+  auto funcOp = cir::cast<cir::FuncOp>(curFn);
   if (!funcOp.getPersonality())
     funcOp.setPersonality(getPersonalityFn(cgm, getEHPersonality(*this)));
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   builder.restoreInsertionPoint(scopeIP);
 
   const llvm::Triple &t = getTarget().getTriple();
@@ -534,26 +563,26 @@ mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
       (cgm.getLangOpts().OpenMPIsTargetDevice && (t.isNVPTX() || t.isAMDGCN()));
   if (isTargetDevice) {
     cgm.errorNYI("emitCXXTryStmt: OpenMP target region offloaded to GPU");
-    return mlir::success();
+    return cir::success();
   }
 
-  mlir::Location tryLoc = getLoc(s.getBeginLoc());
-  SmallVector<mlir::Attribute> handlerAttrs;
+  cir::Location tryLoc = getLoc(s.getBeginLoc());
+  SmallVector<cir::Attribute> handlerAttrs;
 
   CIRGenFunction::LexicalScope tryBodyScope{*this, tryLoc,
                                             builder.getInsertionBlock()};
 
   if (getLangOpts().EHAsynch) {
     cgm.errorNYI("enterCXXTryStmt: EHAsynch");
-    return mlir::failure();
+    return cir::failure();
   }
 
   // Create the try operation.
-  mlir::LogicalResult tryRes = mlir::success();
+  cir::LogicalResult tryRes = cir::success();
   auto tryOp = cir::TryOp::create(
       builder, tryLoc,
       /*tryBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         // Push a catch scope so cleanups inside the try body retain their EH
         // cleanup even when this try is nested inside a terminate scope.
         EHScopeStack::CatchScope catchScope(ehStack);
@@ -562,43 +591,42 @@ mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
         // try body.
         RunCleanupsScope tryBodyCleanups(*this);
         if (bodyCallback(*this).failed())
-          tryRes = mlir::failure();
+          tryRes = cir::failure();
         tryBodyCleanups.forceCleanup();
         if (!builder.getBlock()->mightHaveTerminator() ||
             !builder.getBlock()->getTerminator())
           cir::YieldOp::create(builder, loc);
       },
       /*handlersBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc,
-          mlir::OperationState &result) {
-        mlir::OpBuilder::InsertionGuard guard(b);
+      [&](cir::OpBuilder &b, cir::Location loc, cir::OperationState &result) {
+        cir::OpBuilder::InsertionGuard guard(b);
         bool hasCatchAll = false;
         unsigned numHandlers = s.getNumHandlers();
-        mlir::Type ehTokenTy = cir::EhTokenType::get(&getMLIRContext());
+        cir::Type ehTokenTy = cir::EhTokenType::get(&getCIRContext());
         for (unsigned i = 0; i != numHandlers; ++i) {
           const CXXCatchStmt *catchStmt = s.getHandler(i);
           if (!catchStmt->getExceptionDecl())
             hasCatchAll = true;
-          mlir::Region *region = result.addRegion();
+          cir::Region *region = result.addRegion();
           builder.createBlock(region, /*insertPt=*/{}, {ehTokenTy}, {loc});
           addCatchHandlerAttr(catchStmt, handlerAttrs);
         }
         if (!hasCatchAll) {
           // Create unwind region.
-          mlir::Region *region = result.addRegion();
-          mlir::Block *unwindBlock =
+          cir::Region *region = result.addRegion();
+          cir::Block *unwindBlock =
               builder.createBlock(region, /*insertPt=*/{}, {ehTokenTy}, {loc});
           cir::ResumeOp::create(builder, loc, unwindBlock->getArgument(0));
-          handlerAttrs.push_back(cir::UnwindAttr::get(&getMLIRContext()));
+          handlerAttrs.push_back(cir::UnwindAttr::get(&getCIRContext()));
         }
       });
 
   if (tryRes.failed())
-    return mlir::failure();
+    return cir::failure();
 
   // Add final array of clauses into TryOp.
   tryOp.setHandlerTypesAttr(
-      mlir::ArrayAttr::get(&getMLIRContext(), handlerAttrs));
+      cir::ArrayAttr::get(&getCIRContext(), handlerAttrs));
 
   // Determine if we need an implicit rethrow for all these catch handlers;
   // see the comment below.
@@ -612,14 +640,14 @@ mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
   unsigned numHandlers = s.getNumHandlers();
   for (unsigned i = 0; i != numHandlers; ++i) {
     const CXXCatchStmt *catchStmt = s.getHandler(i);
-    mlir::Region *handler = &tryOp.getHandlerRegions()[i];
-    mlir::Location handlerLoc = getLoc(catchStmt->getCatchLoc());
+    cir::Region *handler = &tryOp.getHandlerRegions()[i];
+    cir::Location handlerLoc = getLoc(catchStmt->getCatchLoc());
 
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointToStart(&handler->front());
 
     // Get the !cir.eh_token block argument from the handler region.
-    mlir::Value ehToken = handler->front().getArgument(0);
+    cir::Value ehToken = handler->front().getArgument(0);
 
     // Enter a cleanup scope, including the catch variable and the
     // end-catch.
@@ -634,7 +662,7 @@ mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
     assert(!cir::MissingFeatures::incrementProfileCounter());
 
     // Perform the body of the catch.
-    [[maybe_unused]] mlir::LogicalResult emitResult =
+    [[maybe_unused]] cir::LogicalResult emitResult =
         emitStmt(catchStmt->getHandlerBlock(), /*useCurrentScope=*/true);
     assert(emitResult.succeeded() && "failed to emit catch handler block");
 
@@ -653,27 +681,26 @@ mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(
     // Fall out through the catch cleanups.
     handlerScope.forceCleanup();
 
-    mlir::Block *block = &handler->getBlocks().back();
-    if (block->empty() ||
-        !block->back().hasTrait<mlir::OpTrait::IsTerminator>()) {
-      mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::Block *block = &handler->getBlocks().back();
+    if (block->empty() || !block->back().hasTrait(cir::OpTrait::IsTerminator)) {
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointToEnd(block);
       builder.createYield(handlerLoc);
     }
   }
 
-  return mlir::success();
+  return cir::success();
 }
 
-mlir::LogicalResult CIRGenFunction::emitCXXTryStmt(const CXXTryStmt &s) {
+cir::LogicalResult CIRGenFunction::emitCXXTryStmt(const CXXTryStmt &s) {
   if (s.getTryBlock()->body_empty())
-    return mlir::LogicalResult::success();
+    return cir::LogicalResult::success();
 
   struct simpleTryBodyEmitter final : cxxTryBodyEmitter {
     const clang::CXXTryStmt &s;
     simpleTryBodyEmitter(const clang::CXXTryStmt &s) : s(s) {}
 
-    mlir::LogicalResult operator()(CIRGenFunction &cgf) override {
+    cir::LogicalResult operator()(CIRGenFunction &cgf) override {
       return cgf.emitStmt(s.getTryBlock(), /*useCurrentScope=*/true);
     }
     ~simpleTryBodyEmitter() override = default;

@@ -11,11 +11,11 @@
 //===----------------------------------------------------------------------===//
 
 #include "CIRGenFunction.h"
-#include "mlir/Support/LLVM.h"
 #include "clang/AST/StmtCXX.h"
 #include "clang/AST/StmtVisitor.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Support.h"
 #include "clang/CIR/MissingFeatures.h"
 
 using namespace clang;
@@ -31,7 +31,7 @@ struct clang::CIRGen::CGCoroData {
   cir::CoroIdOp coroId = nullptr;
 
   // Stores the result of __builtin_coro_begin call.
-  mlir::Value coroBegin = nullptr;
+  cir::Value coroBegin = nullptr;
 
   // How many co_return statements are in the coroutine. Used to decide whether
   // we need to add co_return; equivalent at the end of the user authored body.
@@ -151,7 +151,7 @@ static void createCoroData(CIRGenFunction &cgf,
   curCoro.data->coroIdExpr = coroIdExpr;
 }
 
-static mlir::LogicalResult
+static cir::LogicalResult
 emitBodyAndFallthrough(CIRGenFunction &cgf, const CoroutineBodyStmt &s,
                        Stmt *body,
                        const CIRGenFunction::LexicalScope *currLexScope) {
@@ -162,7 +162,7 @@ emitBodyAndFallthrough(CIRGenFunction &cgf, const CoroutineBodyStmt &s,
     // scope so that a co_return at its top level is recorded in currLexScope.
     CIRGenFunction::RunCleanupsScope bodyScope(cgf);
     if (cgf.emitStmt(body, /*useCurrentScope=*/true).failed())
-      return mlir::failure();
+      return cir::failure();
   }
 
   // Note that classic codegen checks CanFallthrough by looking into the
@@ -177,67 +177,60 @@ emitBodyAndFallthrough(CIRGenFunction &cgf, const CoroutineBodyStmt &s,
   if (canFallthrough)
     if (Stmt *onFallthrough = s.getFallthroughHandler())
       if (cgf.emitStmt(onFallthrough, /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
 
-  return mlir::success();
+  return cir::success();
 }
 
 cir::CoroIdOp CIRGenFunction::emitCoroIDBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
 
-  llvm::SmallVector<mlir::Value, 4> args;
+  llvm::SmallVector<cir::Value, 4> args;
   for (const Expr *arg : e->arguments())
     args.push_back(emitScalarExpr(arg));
 
-  auto coroId = cir::CoroIdOp::create(cgm.getBuilder(), loc, args);
+  auto coroId =
+      cir::CoroIdOp::create(builder, loc, args[0], args[1], args[2], args[3]);
   createCoroData(*this, curCoro, coroId, e);
   return coroId;
 }
 
 cir::CoroAllocOp CIRGenFunction::emitCoroAllocBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   if (!curCoro.data || !curCoro.data->coroId) {
     cgm.error(e->getBeginLoc(), "this builtin expect that __builtin_coro_id has"
                                 " been used earlier in this function");
     return {};
   }
 
-  return cir::CoroAllocOp::create(
-      cgm.getBuilder(), loc,
-      mlir::ValueRange{curCoro.data->coroId.getResult()});
+  return cir::CoroAllocOp::create(builder, loc, curCoro.data->coroId);
 }
 
 cir::CoroBeginOp CIRGenFunction::emitCoroBeginBuiltinCall(const CallExpr *e) {
 
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   if (!curCoro.data || !curCoro.data->coroId) {
     cgm.error(e->getBeginLoc(), "this builtin expect that __builtin_coro_id has"
                                 " been used earlier in this function");
     return {};
   }
-  llvm::SmallVector<mlir::Value, 2> args;
-  args.push_back(curCoro.data->coroId.getResult());
-  for (const Expr *arg : e->arguments())
-    args.push_back(emitScalarExpr(arg));
-
-  auto coroBegin = cir::CoroBeginOp::create(cgm.getBuilder(), loc, args);
+  auto coroBegin = cir::CoroBeginOp::create(builder, loc, curCoro.data->coroId,
+                                            emitScalarExpr(e->getArg(0)));
   curCoro.data->coroBegin = coroBegin;
   return coroBegin;
 }
 
 cir::CoroEndOp CIRGenFunction::emitCoroEndBuiltinCall(const CallExpr *e) {
 
-  mlir::Location loc = getLoc(e->getBeginLoc());
-  CIRGenBuilderTy &builder = cgm.getBuilder();
-  llvm::SmallVector<mlir::Value, 3> args;
-  for (const Expr *arg : e->arguments())
-    args.push_back(emitScalarExpr(arg));
-  args.push_back(cir::TokenNoneOp::create(builder, loc));
-  return cir::CoroEndOp::create(builder, loc, {cgm.voidTy}, args);
+  cir::Location loc = getLoc(e->getBeginLoc());
+  cir::Value handle = emitScalarExpr(e->getArg(0));
+  cir::Value unwind = emitScalarExpr(e->getArg(1));
+  return cir::CoroEndOp::create(builder, loc, handle, unwind,
+                                cir::TokenNoneOp::create(builder, loc));
 }
 
 cir::CoroFreeOp CIRGenFunction::emitCoroFreeBuiltin(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
 
   if (!curCoro.data || !curCoro.data->coroId) {
     cgm.error(e->getBeginLoc(), "this builtin expect that __builtin_coro_id has"
@@ -245,74 +238,68 @@ cir::CoroFreeOp CIRGenFunction::emitCoroFreeBuiltin(const CallExpr *e) {
     return {};
   }
 
-  auto coroFree =
-      cir::CoroFreeOp::create(cgm.getBuilder(), loc,
-                              mlir::ValueRange{curCoro.data->coroId.getResult(),
-                                               curCoro.data->coroBegin});
+  auto coroFree = cir::CoroFreeOp::create(builder, loc, curCoro.data->coroId,
+                                          curCoro.data->coroBegin);
 
   curCoro.data->lastCoroFree = coroFree;
   return coroFree;
 }
 
 cir::CoroSizeOp CIRGenFunction::emitCoroSizeBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroSizeOp::create(cgm.getBuilder(), loc,
                                  convertType(e->getType()));
 }
 
 cir::CoroAlignOp CIRGenFunction::emitCoroAlignBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroAlignOp::create(cgm.getBuilder(), loc,
                                   convertType(e->getType()));
 }
 
 cir::CoroPromiseOp
 CIRGenFunction::emitCoroPromiseBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
 
-  llvm::SmallVector<mlir::Value, 3> args;
-  for (const Expr *arg : e->arguments())
-    args.push_back(emitScalarExpr(arg));
-
-  auto coroPromise = cir::CoroPromiseOp::create(cgm.getBuilder(), loc, args);
-  return coroPromise;
+  cir::Value frame = emitScalarExpr(e->getArg(0));
+  cir::Value align = emitScalarExpr(e->getArg(1));
+  cir::Value fromPromise = emitScalarExpr(e->getArg(2));
+  return cir::CoroPromiseOp::create(builder, loc, frame, align, fromPromise);
 }
 
 cir::CoroDoneOp CIRGenFunction::emitCoroDoneBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroDoneOp::create(cgm.getBuilder(), loc,
                                  emitScalarExpr(e->getArg(0)));
 }
 
 cir::CoroResumeOp CIRGenFunction::emitCoroResumeBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroResumeOp::create(cgm.getBuilder(), loc,
                                    emitScalarExpr(e->getArg(0)));
 }
 
 cir::CoroDestroyOp
 CIRGenFunction::emitCoroDestroyBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroDestroyOp::create(cgm.getBuilder(), loc,
                                     emitScalarExpr(e->getArg(0)));
 }
 
 cir::CoroNoopOp CIRGenFunction::emitCoroNoopBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
+  cir::Location loc = getLoc(e->getBeginLoc());
   return cir::CoroNoopOp::create(cgm.getBuilder(), loc);
 }
 
 cir::CoroSuspendOp
 CIRGenFunction::emitCoroSuspendBuiltinCall(const CallExpr *e) {
-  mlir::Location loc = getLoc(e->getBeginLoc());
-  llvm::SmallVector<mlir::Value, 2> args;
-  args.push_back(cir::TokenNoneOp::create(builder, loc));
-  args.push_back(emitScalarExpr(e->getArg(0)));
-
-  return cir::CoroSuspendOp::create(cgm.getBuilder(), loc, args);
+  cir::Location loc = getLoc(e->getBeginLoc());
+  cir::Value token = cir::TokenNoneOp::create(builder, loc);
+  return cir::CoroSuspendOp::create(builder, loc, token,
+                                    emitScalarExpr(e->getArg(0)));
 }
 
-static mlir::LogicalResult
+static cir::LogicalResult
 coroutineBodyExceptionHelper(CIRGenFunction &cgf, const CoroutineBodyStmt &s) {
 
   CXXCatchStmt catchStmt(s.getBeginLoc(), /*exDecl=*/nullptr,
@@ -323,62 +310,60 @@ coroutineBodyExceptionHelper(CIRGenFunction &cgf, const CoroutineBodyStmt &s) {
     const CoroutineBodyStmt &s;
 
     handlerEmitter(const CoroutineBodyStmt &s) : s(s) /*, scope(scope)*/ {}
-    mlir::LogicalResult operator()(CIRGenFunction &cgf) override {
+    cir::LogicalResult operator()(CIRGenFunction &cgf) override {
       return emitBodyAndFallthrough(cgf, s, s.getBody(), cgf.curLexScope);
     }
     ~handlerEmitter() override = default;
   } emitter{s};
 
-  mlir::LogicalResult res = cgf.emitCXXTryStmt(*tryStmt, emitter);
+  cir::LogicalResult res = cgf.emitCXXTryStmt(*tryStmt, emitter);
 
   return res;
 }
 
-mlir::LogicalResult
+cir::LogicalResult
 CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
-  mlir::Location openCurlyLoc = getLoc(s.getBeginLoc());
+  cir::Location openCurlyLoc = getLoc(s.getBeginLoc());
   cir::ConstantOp nullPtrCst = builder.getNullPtr(voidPtrTy, openCurlyLoc);
 
-  auto fn = mlir::cast<cir::FuncOp>(curFn);
-  fn.setCoroutineKind(cir::CoroutineKind::Coroutine);
+  auto fn = cir::cast<cir::FuncOp>(curFn);
+  fn.setCoroutine(true);
   const TargetInfo &ti = cgm.getASTContext().getTargetInfo();
   unsigned newAlign = ti.getNewAlign() / ti.getCharWidth();
 
   cir::CoroIdOp coroId = cir::CoroIdOp::create(
-      cgm.getBuilder(), openCurlyLoc,
-      mlir::ValueRange{builder.getUInt32(newAlign, openCurlyLoc), nullPtrCst,
-                       nullPtrCst, nullPtrCst});
+      builder, openCurlyLoc, builder.getUInt32(newAlign, openCurlyLoc),
+      nullPtrCst, nullPtrCst, nullPtrCst);
   createCoroData(*this, curCoro, coroId);
 
   // Backend is allowed to elide memory allocations, to help it, emit
   // auto mem = coro.alloc() ? 0 : ... allocation code ...;
-  cir::CoroAllocOp coroAlloc = cir::CoroAllocOp::create(
-      cgm.getBuilder(), openCurlyLoc,
-      mlir::ValueRange{curCoro.data->coroId.getResult()});
+  cir::CoroAllocOp coroAlloc =
+      cir::CoroAllocOp::create(builder, openCurlyLoc, curCoro.data->coroId);
 
   // Initialize address of coroutine frame to null
   CanQualType astVoidPtrTy = cgm.getASTContext().VoidPtrTy;
-  mlir::Type allocaTy = convertTypeForMem(astVoidPtrTy);
+  cir::Type allocaTy = convertTypeForMem(astVoidPtrTy);
   Address coroFrame =
       createTempAlloca(allocaTy, getContext().getTypeAlignInChars(astVoidPtrTy),
                        openCurlyLoc, "__coro_frame_addr",
                        /*ArraySize=*/nullptr);
 
-  mlir::Value storeAddr = coroFrame.getPointer();
+  cir::Value storeAddr = coroFrame.getPointer();
   builder.CIRBaseBuilderTy::createStore(openCurlyLoc, nullPtrCst, storeAddr);
-  mlir::LogicalResult res = mlir::success();
+  cir::LogicalResult res = cir::success();
   cir::IfOp::create(
       builder, openCurlyLoc, coroAlloc.getResult(),
       /*withElseRegion=*/false,
-      /*thenBuilder=*/[&](mlir::OpBuilder &b, mlir::Location loc) {
-        mlir::Value allocatedPtr = emitScalarExpr(s.getAllocate());
+      /*thenBuilder=*/[&](cir::OpBuilder &b, cir::Location loc) {
+        cir::Value allocatedPtr = emitScalarExpr(s.getAllocate());
         builder.CIRBaseBuilderTy::createStore(loc, allocatedPtr, storeAddr);
         // Handle allocation failure if 'ReturnStmtOnAllocFailure' was provided.
         if (Stmt *retOnAllocFailure = s.getReturnStmtOnAllocFailure()) {
-          mlir::Value isPtrNull = builder.createPtrIsNull(allocatedPtr);
+          cir::Value isPtrNull = builder.createPtrIsNull(allocatedPtr);
           assert(!cir::MissingFeatures::emitCondLikelihoodViaExpectIntrinsic());
           cir::IfOp::create(builder, loc, isPtrNull, /*withElseRegion=*/false,
-                            [&](mlir::OpBuilder &b, mlir::Location loc) {
+                            [&](cir::OpBuilder &b, cir::Location loc) {
                               res = emitStmt(retOnAllocFailure,
                                              /*useCurrentScope=*/true);
                               cir::UnreachableOp::create(builder, loc);
@@ -391,10 +376,8 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
     return res;
 
   curCoro.data->coroBegin = cir::CoroBeginOp::create(
-      cgm.getBuilder(), openCurlyLoc,
-      mlir::ValueRange{
-          curCoro.data->coroId.getResult(),
-          cir::LoadOp::create(builder, openCurlyLoc, allocaTy, storeAddr)});
+      builder, openCurlyLoc, curCoro.data->coroId,
+      cir::LoadOp::create(builder, openCurlyLoc, allocaTy, storeAddr));
 
   {
     assert(!cir::MissingFeatures::generateDebugInfo());
@@ -434,15 +417,15 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
     }
 
     // Builds `initial_suspend`.
-    auto initialSuspendBuilder = [&]() -> mlir::LogicalResult {
+    auto initialSuspendBuilder = [&]() -> cir::LogicalResult {
       emitFrameObject(*s.getPromiseDecl());
       // Update coro.id to refer to the promise. We could not do it earlier
       // because the promise local variable was not emitted yet.
       Address promiseAddr = getAddrOfLocalVar(s.getPromiseDecl());
       {
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPoint(coroId);
-        mlir::Value promisePtr = builder.createBitcast(
+        cir::Value promisePtr = builder.createBitcast(
             promiseAddr.emitRawPointer(), builder.getVoidPtrTy());
         coroId.getPromiseMutable().assign(promisePtr);
       }
@@ -471,15 +454,15 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
       curCoro.data->exceptionHandler = s.getExceptionHandler();
 
       if (emitStmt(s.getInitSuspendStmt(), /*useCurrentScope=*/true).failed())
-        return mlir::failure();
+        return cir::failure();
 
       cir::YieldOp::create(builder, openCurlyLoc);
-      return mlir::success();
+      return cir::success();
     };
 
     // Builds `body`: the user-written coroutine code, including its
     // implicit `try { ... } catch (...) { unhandled_exception(); }`.
-    auto bodyBuilder = [&]() -> mlir::LogicalResult {
+    auto bodyBuilder = [&]() -> cir::LogicalResult {
       RunCleanupsScope bodyRegionScope(*this);
       curCoro.data->currentAwaitKind = cir::AwaitKind::User;
 
@@ -500,33 +483,33 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
         // Note that we've reversed the condition of the 'if' from classic
         // codegen so that we don't need an 'else' block.
         if (curCoro.data->resumeEHVar.isValid()) {
-          mlir::Value shouldSkip = builder.createFlagLoad(
+          cir::Value shouldSkip = builder.createFlagLoad(
               openCurlyLoc, curCoro.data->resumeEHVar.getPointer());
-          mlir::LogicalResult res = mlir::success();
+          cir::LogicalResult res = cir::success();
           cir::IfOp::create(builder, openCurlyLoc, shouldSkip,
                             /*withElseRegion=*/false,
-                            [&](mlir::OpBuilder &b, mlir::Location loc) {
+                            [&](cir::OpBuilder &b, cir::Location loc) {
                               res = coroutineBodyExceptionHelper(*this, s);
                               builder.createYield(openCurlyLoc);
                             });
 
           if (res.failed())
-            return mlir::failure();
+            return cir::failure();
 
         } else if (coroutineBodyExceptionHelper(*this, s).failed()) {
-          return mlir::failure();
+          return cir::failure();
         }
       } else if (emitBodyAndFallthrough(*this, s, s.getBody(), curLexScope)
                      .failed()) {
-        return mlir::failure();
+        return cir::failure();
       }
 
-      return mlir::success();
+      return cir::success();
     };
 
     // Builds `final_suspend`: only emitted at all if the body can actually
     // reach it (an explicit co_return, or falling off the end).
-    auto finalSuspendBuilder = [&]() -> mlir::LogicalResult {
+    auto finalSuspendBuilder = [&]() -> cir::LogicalResult {
       // Note that LLVM checks CanFallthrough by looking into the availability
       // of the insert block which is kinda brittle and unintuitive, seems to be
       // related with how landing pads are handled.
@@ -541,19 +524,19 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
         curCoro.data->currentAwaitKind = cir::AwaitKind::Final;
         if (emitStmt(s.getFinalSuspendStmt(), /*useCurrentScope=*/true)
                 .failed())
-          return mlir::failure();
+          return cir::failure();
       }
       cir::YieldOp::create(builder, openCurlyLoc);
-      return mlir::success();
+      return cir::success();
     };
 
     // Emit "if (coro.free(CoroId, CoroBegin)) Deallocate;".
-    auto emitDeallocate = [&]() -> mlir::LogicalResult {
+    auto emitDeallocate = [&]() -> cir::LogicalResult {
       Stmt *deallocate = s.getDeallocate();
       if (emitStmt(deallocate, /*useCurrentScope=*/true).failed()) {
         cgm.error(deallocate->getBeginLoc(),
                   "failed to emit coroutine deallocation expression");
-        return mlir::failure();
+        return cir::failure();
       }
 
       cir::CoroFreeOp coroFree = curCoro.data->lastCoroFree;
@@ -561,17 +544,17 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
       if (!coroFree) {
         cgm.error(deallocate->getBeginLoc(),
                   "Deallocation expression does not refer to coro.free");
-        return mlir::failure();
+        return cir::failure();
       }
       {
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPointAfter(coroFree);
-        mlir::Value isPtrNotNull =
+        cir::Value isPtrNotNull =
             builder.createPtrIsNotNull(coroFree.getResult());
 
-        llvm::SmallVector<mlir::Operation *> opsToMove;
-        mlir::Block *block = builder.getInsertionBlock();
-        mlir::Block::iterator it(isPtrNotNull.getDefiningOp());
+        llvm::SmallVector<cir::Operation *> opsToMove;
+        cir::Block *block = builder.getInsertionBlock();
+        cir::Block::iterator it(isPtrNotNull.getDefiningOp());
 
         for (++it; it != block->end(); ++it)
           opsToMove.push_back(&*it);
@@ -579,15 +562,15 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
         auto ifOp = cir::IfOp::create(
             builder, getLoc(deallocate->getSourceRange()), isPtrNotNull,
             /*withElseRegion*/ false,
-            [&](mlir::OpBuilder &builder, mlir::Location loc) {
+            [&](cir::OpBuilder &builder, cir::Location loc) {
               cir::YieldOp::create(builder, loc);
             });
 
-        mlir::Operation *yieldOp = ifOp.getThenRegion().back().getTerminator();
+        cir::Operation *yieldOp = ifOp.getThenRegion().back().getTerminator();
         for (auto *op : opsToMove)
           op->moveBefore(yieldOp);
       }
-      return mlir::success();
+      return cir::success();
     };
 
     // Destroy the promise and the parameter copies, then free the frame. If one
@@ -597,22 +580,22 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
     // nested one, the first constructed object outermost. An exception from one
     // of the destructors then still destroys the objects constructed before it
     // and frees the frame.
-    auto destroyBuilder = [&]() -> mlir::LogicalResult {
+    auto destroyBuilder = [&]() -> cir::LogicalResult {
       if (!getLangOpts().Exceptions || inEHSpecTerminateScope() ||
           !frameDestructorMayThrow) {
         frameCleanups.emitIntoCleanupRegion(openCurlyLoc);
         if (emitDeallocate().failed())
-          return mlir::failure();
+          return cir::failure();
         cir::YieldOp::create(builder, openCurlyLoc);
-        return mlir::success();
+        return cir::success();
       }
 
-      mlir::LogicalResult deallocRes = mlir::success();
+      cir::LogicalResult deallocRes = cir::success();
       auto deallocScope = cir::CleanupScopeOp::create(
           builder, openCurlyLoc, cir::CleanupKind::All,
-          /*bodyBuilder=*/[](mlir::OpBuilder &, mlir::Location) {},
+          /*bodyBuilder=*/[](cir::OpBuilder &, cir::Location) {},
           /*cleanupBuilder=*/
-          [&](mlir::OpBuilder &b, mlir::Location loc) {
+          [&](cir::OpBuilder &b, cir::Location loc) {
             deallocRes = emitDeallocate();
             cir::YieldOp::create(b, loc);
           });
@@ -642,8 +625,8 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
         Expr *previousRetValue = ret->getRetValue();
         ret->setRetValue(nullptr);
         if (emitStmt(ret, /*useCurrentScope=*/true).failed())
-          return mlir::failure();
-        mlir::Block *block = builder.getInsertionBlock();
+          return cir::failure();
+        cir::Block *block = builder.getInsertionBlock();
         // emitReturnStmt() always creates a new insertion block after emitting
         // the return. That block is unreachable in this case, so erase it.
         block->erase();
@@ -654,45 +637,45 @@ CIRGenFunction::emitCoroutineBody(const CoroutineBodyStmt &s) {
         cir::ReturnOp::create(builder, openCurlyLoc);
       }
 
-      return mlir::success();
+      return cir::success();
     };
 
     cir::CoroutineOp coro = cir::CoroutineOp::create(
         builder, openCurlyLoc,
         /*initialSuspendBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (initialSuspendBuilder().failed())
-            res = mlir::failure();
+            res = cir::failure();
         },
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (bodyBuilder().failed())
-            res = mlir::failure();
+            res = cir::failure();
         },
         /*finalSuspendBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (finalSuspendBuilder().failed())
-            res = mlir::failure();
+            res = cir::failure();
         },
         /*destroyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (destroyBuilder().failed())
-            res = mlir::failure();
+            res = cir::failure();
         },
         /*exitBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           if (exitBuilder().failed())
-            res = mlir::failure();
+            res = cir::failure();
         });
 
     if (coro && !coro.getBody().empty()) {
-      mlir::Block &lastBlock = coro.getBody().back();
-      mlir::Block *prevBlock = lastBlock.getPrevNode();
+      cir::Block &lastBlock = coro.getBody().back();
+      cir::Block *prevBlock = lastBlock.getPrevNode();
       if (lastBlock.empty() && lastBlock.hasNoPredecessors() && prevBlock &&
           !prevBlock->empty() && isa<cir::CoReturnOp>(prevBlock->back())) {
         lastBlock.erase();
       } else if (!lastBlock.mightHaveTerminator()) {
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPointToEnd(&lastBlock);
         cir::YieldOp::create(builder, openCurlyLoc);
       }
@@ -760,9 +743,9 @@ static LValueOrRValue
 emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
                       CoroutineSuspendExpr const &s, cir::AwaitKind kind,
                       AggValueSlot aggSlot, bool ignoreResult,
-                      mlir::Block *scopeParentBlock,
-                      mlir::Value &tmpResumeRValAddr, bool forLValue) {
-  [[maybe_unused]] mlir::LogicalResult awaitBuild = mlir::success();
+                      cir::Block *scopeParentBlock,
+                      cir::Value &tmpResumeRValAddr, bool forLValue) {
+  [[maybe_unused]] cir::LogicalResult awaitBuild = cir::success();
   LValueOrRValue awaitRes;
 
   CIRGenFunction::OpaqueValueMapping binder =
@@ -811,19 +794,19 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
   [[maybe_unused]] cir::AwaitOp awaitOp = cir::AwaitOp::create(
       builder, cgf.getLoc(s.getSourceRange()), kind,
       /*readyBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         Expr *condExpr = s.getReadyExpr()->IgnoreParens();
         builder.createCondition(cgf.evaluateExprAsBool(condExpr));
       },
       /*suspendBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         // Note that differently from LLVM codegen we do not emit coro.save
         // and coro.suspend here, that should be done as part of lowering this
-        // to LLVM dialect (or some other MLIR dialect)
+        // to LLVM IR.
 
         switch (s.getSuspendReturnType()) {
         case CoroutineSuspendExpr::SuspendReturnType::SuspendBool: {
-          mlir::Value suspendRet = cgf.evaluateExprAsBool(s.getSuspendExpr());
+          cir::Value suspendRet = cgf.evaluateExprAsBool(s.getSuspendExpr());
           // Veto suspension if requested by bool returning await_suspend.
           cir::CoroSuspendPoint::create(builder, loc, suspendRet);
           break;
@@ -841,7 +824,7 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
         }
       },
       /*resumeBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         if (resumeEval)
           resumeEval->beginEvaluation();
         if (resumeInTry) {
@@ -857,12 +840,11 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
           // simply so we can use an 'IfOp' without a 'else' later.
           ASTContext &ctx = cgf.getContext();
           SourceLocation resumeLoc = s.getResumeExpr()->getExprLoc();
-          mlir::Location mlirLoc = cgf.getLoc(resumeLoc);
+          cir::Location cirLoc = cgf.getLoc(resumeLoc);
           coro.resumeEHVar = cgf.createTempAlloca(
-              builder.getBoolTy(), ctx.getTypeAlignInChars(ctx.BoolTy), mlirLoc,
+              builder.getBoolTy(), ctx.getTypeAlignInChars(ctx.BoolTy), cirLoc,
               "resume.eh");
-          builder.createFlagStore(mlirLoc, false,
-                                  coro.resumeEHVar.getPointer());
+          builder.createFlagStore(cirLoc, false, coro.resumeEHVar.getPointer());
 
           CXXCatchStmt catchStmt(resumeLoc,
                                  /*exDecl=*/nullptr, coro.exceptionHandler);
@@ -875,18 +857,18 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
           struct resumeEmitter final : CIRGenFunction::cxxTryBodyEmitter {
             const CXXTryStmt &tryStmt;
             const Expr *resumeExpr;
-            mlir::Location loc;
-            mlir::Value resumeEHVar;
+            cir::Location loc;
+            cir::Value resumeEHVar;
             resumeEmitter(const CXXTryStmt &tryStmt, const Expr *resumeExpr,
-                          mlir::Location loc, Address resumeEHVar)
+                          cir::Location loc, Address resumeEHVar)
                 : tryStmt(tryStmt), resumeExpr(resumeExpr), loc(loc),
                   resumeEHVar(resumeEHVar.getPointer()) {}
 
-            mlir::LogicalResult operator()(CIRGenFunction &cgf) override {
+            cir::LogicalResult operator()(CIRGenFunction &cgf) override {
               // Destroy resume temporaries in the try block before marking
               // resumption successful, so destructor exceptions are caught too.
               CIRGenFunction::FullExprCleanupScope fullExpr(cgf, resumeExpr);
-              mlir::LogicalResult res =
+              cir::LogicalResult res =
                   cgf.emitStmt(tryStmt.getTryBlock(), /*useCurrentScope=*/true);
               fullExpr.exit();
               cgf.getBuilder().createFlagStore(loc, true, resumeEHVar);
@@ -894,7 +876,7 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
             }
 
             ~resumeEmitter() override = default;
-          } emitter{*tryStmt, s.getResumeExpr(), mlirLoc, coro.resumeEHVar};
+          } emitter{*tryStmt, s.getResumeExpr(), cirLoc, coro.resumeEHVar};
 
           awaitBuild = cgf.emitCXXTryStmt(*tryStmt, emitter);
           // We are not supposed to obtain the value from init suspend
@@ -904,7 +886,7 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
           awaitRes.lv = cgf.emitLValue(s.getResumeExpr());
           assert(awaitRes.lv.isSimple() &&
                  "expected simple lvalue for coroutine resume");
-          mlir::Value ptr = awaitRes.lv.getPointer();
+          cir::Value ptr = awaitRes.lv.getPointer();
           llvm::StringRef tmpName = kind == cir::AwaitKind::Yield
                                         ? "__coyield_resume_lval"
                                         : "__coawait_resume_lval";
@@ -918,7 +900,7 @@ emitSuspendExpression(CIRGenFunction &cgf, CGCoroData &coro,
           if (!awaitRes.rv.isIgnored()) {
             RValue rv = awaitRes.rv;
             if (rv.isScalar() || rv.isComplex()) {
-              mlir::Value value =
+              cir::Value value =
                   rv.isScalar() ? rv.getValue() : rv.getComplexValue();
               tmpResumeRValAddr = cgf.emitAlloca(
                   "__coawait_resume_rval", value.getType(), loc,
@@ -961,7 +943,7 @@ static RValue emitSuspendExpr(CIRGenFunction &cgf,
                               cir::AwaitKind kind, AggValueSlot aggSlot,
                               bool ignoreResult) {
   RValue rval;
-  mlir::Location scopeLoc = cgf.getLoc(e.getSourceRange());
+  cir::Location scopeLoc = cgf.getLoc(e.getSourceRange());
 
   // Since we model suspend / resume as an inner region, we must store
   // resume scalar results in a tmp alloca, and load it after we build the
@@ -969,8 +951,8 @@ static RValue emitSuspendExpr(CIRGenFunction &cgf,
   // every region return a value when promise.return_value() is used, but
   // it's a bit awkward given that resume is the only region that actually
   // returns a value.
-  mlir::Block *currEntryBlock = cgf.curLexScope->getEntryBlock();
-  [[maybe_unused]] mlir::Value tmpResumeRValAddr;
+  cir::Block *currEntryBlock = cgf.curLexScope->getEntryBlock();
+  [[maybe_unused]] cir::Value tmpResumeRValAddr;
 
   // No need to explicitly wrap this into a scope since the AST already uses a
   // ExprWithCleanups, which will wrap this into a cir.scope anyways.
@@ -1025,9 +1007,9 @@ static LValue emitSuspendLValue(CIRGenFunction &cgf,
   assert(retTy->isReferenceType() &&
          "Can't have a scalar return unless the return type is a "
          "reference type!");
-  mlir::Location scopeLoc = cgf.getLoc(e->getSourceRange());
-  mlir::Block *currEntryBlock = cgf.curLexScope->getEntryBlock();
-  mlir::Value tmpResumeLValAddr;
+  cir::Location scopeLoc = cgf.getLoc(e->getSourceRange());
+  cir::Block *currEntryBlock = cgf.curLexScope->getEntryBlock();
+  cir::Value tmpResumeLValAddr;
   LValue lv = emitSuspendExpression(cgf, *cgf.curCoro.data, *e, kind,
                                     AggValueSlot::ignored(),
                                     /*ignoreResult=*/false, currEntryBlock,
@@ -1037,14 +1019,14 @@ static LValue emitSuspendLValue(CIRGenFunction &cgf,
     assert(isResumeExprInTryCatch(*cgf.curCoro.data, kind, *e) &&
            "expected resume in try/catch");
     QualType pointeeTy = retTy->getPointeeType();
-    mlir::Type elemTy = cgf.convertType(pointeeTy);
-    mlir::Value nullPtr = cgf.getBuilder().getNullPtr(
+    cir::Type elemTy = cgf.convertType(pointeeTy);
+    cir::Value nullPtr = cgf.getBuilder().getNullPtr(
         cgf.getBuilder().getPointerTo(elemTy), scopeLoc);
     return cgf.makeNaturalAlignAddrLValue(nullPtr, pointeeTy);
   }
 
   Address addr = lv.getAddress();
-  mlir::Value loadedPtr =
+  cir::Value loadedPtr =
       cir::LoadOp::create(cgf.getBuilder(), scopeLoc,
                           addr.getPointer().getType(), tmpResumeLValAddr);
   lv.setAddress(addr.withPointer(loadedPtr));
@@ -1059,7 +1041,7 @@ LValue CIRGenFunction::emitCoyieldLValue(const CoyieldExpr *e) {
   return emitSuspendLValue(*this, e, cir::AwaitKind::Yield);
 }
 
-mlir::LogicalResult CIRGenFunction::emitCoreturnStmt(CoreturnStmt const &s) {
+cir::LogicalResult CIRGenFunction::emitCoreturnStmt(CoreturnStmt const &s) {
   ++curCoro.data->coreturnCount;
 
   const Expr *rv = s.getOperand();
@@ -1071,13 +1053,13 @@ mlir::LogicalResult CIRGenFunction::emitCoreturnStmt(CoreturnStmt const &s) {
   }
 
   if (emitStmt(s.getPromiseCall(), /*useCurrentScope=*/true).failed())
-    return mlir::failure();
-  mlir::Location loc = getLoc(s.getSourceRange());
+    return cir::failure();
+  cir::Location loc = getLoc(s.getSourceRange());
   cir::CoReturnOp::create(builder, loc);
   curLexScope->markCoreturnEmitted();
 
   // Statements after a co_return may stil be reachable through a label.
   // Continue codegen.
   builder.createBlock(builder.getBlock()->getParent());
-  return mlir::success();
+  return cir::success();
 }

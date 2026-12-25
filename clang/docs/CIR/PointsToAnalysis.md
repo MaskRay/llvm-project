@@ -17,19 +17,13 @@ The analysis is implemented in
 
 ## Relation to Alias Analysis
 
-CIR also has alias analysis, built on MLIR's `mlir::AliasAnalysis`. Its basic
-implementation, `CIRBasicAliasAnalysis`, walks a pointer back through address
-computations such as `cir.get_member` and `cir.ptr_stride` to the object it
-comes from. It stops at loads, so two pointers loaded from memory may always
-alias as far as it can tell. This is common in CIR, because Clang emits a
-`cir.alloca` for every local variable, including local pointer variables, and
-every use of such a variable loads the pointer from its slot.
+CIR also has alias analysis, `cir::AliasAnalysis`, which walks a pointer back through address computations such as `cir.get_member` and `cir.ptr_stride` to the object it comes from.
+It stops at loads, so two pointers loaded from memory may always alias as far as it can tell.
+This is common in CIR, because Clang emits a `cir.alloca` for every local variable, including local pointer variables, and every use of such a variable loads the pointer from its slot.
 
-The points-to analysis follows pointers through memory instead, which is the
-part the basic alias analysis cannot see. The two are meant to complement each
-other. A later change can register an alias analysis implementation based on
-the points-to sets after the basic one, so that it is only asked about the
-pairs the basic analysis cannot answer.
+The points-to analysis follows pointers through memory instead, which is the part the alias analysis cannot see.
+The two are meant to complement each other.
+A later change can make the alias analysis use the points-to sets for the pairs it cannot answer by itself.
 
 ## Objects and Points-to Sets
 
@@ -131,7 +125,7 @@ value. Values the analysis did not compute a set for point to unknown.
 cir::PointsToAnalysis pointsTo(funcOp);
 const cir::PointsToSet &set = pointsTo.getPointsTo(ptr);
 if (!set.containsUnknown())
-  for (mlir::Value object : set.getObjects())
+  for (cir::Value object : set.getObjects())
     ...
 ```
 
@@ -173,7 +167,7 @@ cir.store align(4) %5, %6 : !s32i, !cir.ptr<!s32i>
 cir.store align(4) %7, %8 : !s32i, !cir.ptr<!s32i>
 ```
 
-The two stores go through `%6` and `%8`, which are load results, so the basic
+The two stores go through `%6` and `%8`, which are load results, so the
 alias analysis cannot tell them apart. The memory of `p` only ever holds `a`
 and the memory of `q` only ever holds `b`, so `%6` points to `{a}` and `%8`
 points to `{b}`: the two stores write to different objects.
@@ -182,8 +176,8 @@ points to `{b}`: the two stores write to different objects.
 
 The analysis doesn't emit remarks by itself. A client that wants to report the
 results it got calls `emitRemarks()` after building the analysis, optionally
-with a subcategory naming the client. The results are then reported through
-MLIR's optimization remarks, in the `points-to` category. They are only emitted
+with a subcategory naming the client. The results are then reported as remarks
+(`clang/CIR/IR/Remark.h`) in the `points-to` category. They are only emitted
 when remarks are enabled for that category, for example with
 `--remarks-filter=points-to` in `cir-opt`, and cost nothing otherwise. There
 are two kinds:
@@ -200,8 +194,8 @@ For the example above, in a file `f.c`, the `test-cir-points-to` pass, which
 calls `emitRemarks()`, reports with `--remarks-filter=points-to`:
 
 ```
-f.c:4:4: remark: [Analysis] PointsTo | Category:points-to | Function=f | Remark="points to [a]", RemarkId=1
-f.c:5:4: remark: [Analysis] PointsTo | Category:points-to | Function=f | Remark="points to [b]", RemarkId=2
+f.c:4:4: remark: [Analysis] PointsTo | Category:points-to | Function=f | Remark="points to [a]"
+f.c:5:4: remark: [Analysis] PointsTo | Category:points-to | Function=f | Remark="points to [b]"
 ```
 
 `--remarks-filter-analyse` and `--remarks-filter-missed` select only one of the
@@ -226,8 +220,7 @@ as its own change:
   semantics of special member functions.
 - Values passed through region results and block arguments.
 - Heap allocations and globals as tracked objects.
-- An alias analysis implementation based on the points-to sets, registered
-  after `CIRBasicAliasAnalysis`, as described above.
+- Alias analysis based on the points-to sets, as described above.
 - A solver that only revisits the operations affected by a change, instead of
   every operation.
 

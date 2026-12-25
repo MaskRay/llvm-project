@@ -1,14 +1,12 @@
-add_clang_library(MLIRCIRAnalysis
+add_clang_library(clangCIRAnalysis
   CIRAliasAnalysis.cpp
-  CIRBasicAliasAnalysis.cpp
   CIRConstantFolding.cpp
   CIRFunctionExitAnalysis.cpp
   CIRPointsToAnalysis.cpp
 
-  LINK_LIBS PUBLIC
-  MLIRCIR
-  MLIRIR
-  MLIRAnalysisBase
-  MLIRControlFlowInterfaces
-  MLIRSideEffectInterfaces
-)
+  LINK_COMPONENTS
+  Support
+
+  LINK_LIBS
+  clangCIRIR
+  )

@@ -1,51 +1,39 @@
-add_subdirectory(TargetLowering)
-
-add_clang_library(MLIRCIRTransforms
-  ACCCIRPointerSectionRewrite.cpp
+add_clang_library(clangCIRTransforms
   CallConvLoweringPass.cpp
-  CIRCanonicalize.cpp
-  CIRFoldEmptyBranches.cpp
-  CIRForwardReturnSlot.cpp
-  CIRSimplify.cpp
-  CIRTransformUtils.cpp
-  CXXABILowering.cpp
-  EHABILowering.cpp
-  TargetLowering.cpp
-  FlattenCFG.cpp
-  HoistAllocas.cpp
-  LoweringPrepare.cpp
-  GotoSolver.cpp
-  IdiomRecognizer.cpp
-  LibOpt.cpp
-  RecordTypeConverter.cpp
   CIRABIClassifier.cpp
   CIRABIClassifierAArch64.cpp
   CIRABIClassifierAMDGPU.cpp
   CIRABIClassifierSPIRV.cpp
   CIRABIClassifierX86_64.cpp
-
-  DEPENDS
-  CIRLowering
-  MLIRCIRPassIncGen
+  CIRCanonicalize.cpp
+  CIRSimplify.cpp
+  CIRTransformUtils.cpp
+  CXXABILowering.cpp
+  IdiomRecognizer.cpp
+  LibOpt.cpp
+  LoweringPrepare.cpp
+  Passes.cpp
+  RecordTypeConverter.cpp
+  TargetLowering.cpp
+  TargetLowering/CIRABIRewriteContext.cpp
+  TargetLowering/CIRABIRewriteContextAArch64.cpp
+  TargetLowering/CIRCXXABI.cpp
+  TargetLowering/LowerItaniumCXXABI.cpp
+  TargetLowering/LowerMicrosoftCXXABI.cpp
+  TargetLowering/LowerModule.cpp
+  TargetLowering/TargetLoweringInfo.cpp
+  TargetLowering/Targets/AMDGPU.cpp
+  TargetLowering/Targets/NVPTX.cpp
+  TargetLowering/Targets/SPIRV.cpp
 
   LINK_COMPONENTS
   ABI
+  Core
+  Support
   TargetParser
 
-  LINK_LIBS PUBLIC
+  LINK_LIBS
   clangBasic
-
-  MLIRABI
-  MLIRAnalysisBase
-  MLIRDLTIDialect
-  MLIRIR
-  MLIRPass
-  MLIRTransformUtils
-
-  MLIRCIR
-  MLIRCIRInterfaces
-  MLIRCIRTargetLowering
-  MLIROpenACCDialect
-  MLIROpenACCUtils
-  MLIROpenMPDialect
-)
+  clangCIRAnalysis
+  clangCIRIR
+  )

@@ -35,12 +35,8 @@ void test1() {
 // LLVMCIR:   %[[REF_TMP:.+]] = alloca %class.A, 
 // LLVMCIR:   %[[TMP:.+]] = alloca %class.A, 
 // LLVMCIR:   %[[A:.+]] = alloca %class.A, 
-// LLVMCIR:   br label %[[LBL4:.+]]
-// LLVMCIR: [[LBL4]]:
 // LLVMCIR:     call void @_ZN1AC2Ev(ptr {{.*}} %[[A]])
 // LLVMCIR:     call void @_ZN1AC2ERS_(ptr {{.*}} %[[REF_TMP]], ptr {{.*}} %[[A]])
-// LLVMCIR:     br label %[[LBL5:.+]]
-// LLVMCIR: [[LBL5]]:
 // LLVMCIR:     call void @_ZN1A3FooEv(ptr {{.*}} %[[REF_TMP]])
 // LLVMCIR:     ret void
 
@@ -75,11 +71,7 @@ void cleanup() {
 
 // LLVMCIR: define dso_local void @_Z7cleanupv()
 // LLVMCIR:   %[[WD:.+]] = alloca %struct.with_dtor, 
-// LLVMCIR:   br label %[[LBL2:.+]]
-// LLVMCIR: [[LBL2]]:
 // LLVMCIR:     call void @_ZN9with_dtorD1Ev(ptr {{.*}} %[[WD]])
-// LLVMCIR:     br label %[[LBL3:.+]]
-// LLVMCIR: [[LBL3]]:
 // LLVMCIR:     ret void
 
 // OGCG: define dso_local void @_Z7cleanupv()
@@ -106,12 +98,8 @@ void gnu_statement_extension() {
 // LLVMCIR:   %[[B_ADDR:.*]] = alloca float, align 4
 // LLVMCIR:   %[[TMP_ADDR:.*]] = alloca { float, float }, align 4
 // LLVMCIR:   %[[A_ADDR:.*]] = alloca { float, float }, align 4
-// LLVMCIR:   br label %[[LABEL_1:.*]]
-// LLVMCIR: [[LABEL_1]]:
 // LLVMCIR:   %[[TMP_A:.*]] = load { float, float }, ptr %[[A_ADDR]], align 4
 // LLVMCIR:   store { float, float } %[[TMP_A]], ptr %[[TMP_ADDR]], align 4
-// LLVMCIR:   br label %[[LABEL_2:.*]]
-// LLVMCIR: [[LABEL_2]]:
 // LLVMCIR:   %[[TMP:.*]] = load { float, float }, ptr %[[TMP_ADDR]], align 4
 // LLVMCIR:   %[[REAL:.*]] = extractvalue { float, float } %[[TMP]], 0
 // LLVMCIR:   store float %[[REAL]], ptr %[[B_ADDR]], align 4

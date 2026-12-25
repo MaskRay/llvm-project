@@ -16,11 +16,11 @@
 #include "CIRGenCall.h"
 #include "CIRGenConstantEmitter.h"
 #include "CIRGenValue.h"
-#include "mlir/IR/Location.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/GlobalDecl.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/ClassUtils.h"
 #include "clang/CodeGenUtils/FunctionUtils.h"
@@ -31,9 +31,9 @@
 
 namespace clang::CIRGen {
 
-/// Does the statement tree rooted at \p s contain a label, switch, or indirect
-/// goto that could bypass a local's initialization? A coarse stand-in for
-/// classic CodeGen's per-decl bypass analysis (PR28267).
+// Does the statement tree rooted at \p s contain a label, switch, or indirect
+// goto that could bypass a local's initialization? A coarse stand-in for
+// classic CodeGen's per-decl bypass analysis (PR28267).
 static bool functionMightHaveBypass(const Stmt *s) {
   if (!s)
     return false;
@@ -138,24 +138,19 @@ cir::TypeEvaluationKind CIRGenFunction::getEvaluationKind(QualType type) {
   }
 }
 
-mlir::Type CIRGenFunction::convertTypeForMem(QualType t) {
+cir::Type CIRGenFunction::convertTypeForMem(QualType t) {
   return cgm.getTypes().convertTypeForMem(t);
 }
 
-mlir::Type CIRGenFunction::convertType(QualType t) {
+cir::Type CIRGenFunction::convertType(QualType t) {
   return cgm.getTypes().convertType(t);
 }
 
-mlir::Location CIRGenFunction::getLoc(SourceLocation srcLoc) {
+cir::Location CIRGenFunction::getLoc(SourceLocation srcLoc) {
   // Some AST nodes might contain invalid source locations (e.g.
   // CXXDefaultArgExpr), workaround that to still get something out.
-  if (srcLoc.isValid()) {
-    const SourceManager &sm = getContext().getSourceManager();
-    PresumedLoc pLoc = sm.getPresumedLoc(srcLoc);
-    StringRef filename = pLoc.getFilename();
-    return mlir::FileLineColLoc::get(builder.getStringAttr(filename),
-                                     pLoc.getLine(), pLoc.getColumn());
-  }
+  if (srcLoc.isValid())
+    return cgm.getLoc(srcLoc);
   // We expect to have a currSrcLoc set, but it isn't critical for the
   // correctness of compilation, so in non-assert builds we fallback on using an
   // unknown location.
@@ -165,14 +160,13 @@ mlir::Location CIRGenFunction::getLoc(SourceLocation srcLoc) {
   return builder.getUnknownLoc();
 }
 
-mlir::Location CIRGenFunction::getLoc(SourceRange srcLoc) {
+cir::Location CIRGenFunction::getLoc(SourceRange srcLoc) {
   // Some AST nodes might contain invalid source locations (e.g.
   // CXXDefaultArgExpr), workaround that to still get something out.
 
-  // SourceRange is only valid if BOTH are valid, so get the fused location from
-  // the 2-mlir::Location version of this.
+  // SourceRange is only valid if BOTH are valid.
   if (srcLoc.isValid())
-    return getLoc(getLoc(srcLoc.getBegin()), getLoc(srcLoc.getEnd()));
+    return cgm.getLoc(srcLoc);
 
   // If only ONE of the two is valid, try our hardest to get this right.
   if (srcLoc.getBegin().isValid())
@@ -190,10 +184,10 @@ mlir::Location CIRGenFunction::getLoc(SourceRange srcLoc) {
   return builder.getUnknownLoc();
 }
 
-mlir::Location CIRGenFunction::getLoc(mlir::Location lhs, mlir::Location rhs) {
-  SmallVector<mlir::Location, 2> locs = {lhs, rhs};
-  mlir::Attribute metadata;
-  return mlir::FusedLoc::get(locs, metadata, &getMLIRContext());
+cir::Location CIRGenFunction::getLoc(cir::Location lhs, cir::Location rhs) {
+  SmallVector<cir::Location, 2> locs = {lhs, rhs};
+  cir::Attribute metadata;
+  return cir::FusedLoc::get(locs, metadata, &getCIRContext());
 }
 
 bool CIRGenFunction::containsLabel(const Stmt *s, bool ignoreCaseStmts) {
@@ -228,9 +222,9 @@ bool CIRGenFunction::containsLabel(const Stmt *s, bool ignoreCaseStmts) {
                      });
 }
 
-/// If the specified expression does not fold to a constant, or if it does but
-/// contains a label, return false.  If it constant folds return true and set
-/// the boolean result in Result.
+// If the specified expression does not fold to a constant, or if it does but
+// contains a label, return false.  If it constant folds return true and set
+// the boolean result in Result.
 bool CIRGenFunction::constantFoldsToBool(const Expr *cond, bool &resultBool,
                                          bool allowLabels) {
   llvm::APSInt resultInt;
@@ -241,9 +235,9 @@ bool CIRGenFunction::constantFoldsToBool(const Expr *cond, bool &resultBool,
   return true;
 }
 
-/// If the specified expression does not fold to a constant, or if it does
-/// fold but contains a label, return false. If it constant folds, return
-/// true and set the folded value.
+// If the specified expression does not fold to a constant, or if it does
+// fold but contains a label, return false. If it constant folds, return
+// true and set the folded value.
 bool CIRGenFunction::constantFoldsToSimpleInteger(const Expr *cond,
                                                   llvm::APSInt &resultInt,
                                                   bool allowLabels) {
@@ -261,35 +255,37 @@ bool CIRGenFunction::constantFoldsToSimpleInteger(const Expr *cond,
   return true;
 }
 
-void CIRGenFunction::emitAndUpdateRetAlloca(QualType type, mlir::Location loc,
+void CIRGenFunction::emitAndUpdateRetAlloca(QualType type, cir::Location loc,
                                             CharUnits alignment) {
   if (!type->isVoidType()) {
     Address allocaAddr = Address::invalid();
     returnValue = createMemTemp(type, alignment, loc, "", &allocaAddr);
-    mlir::cast<cir::AllocaOp>(allocaAddr.getDefiningOp()).setReturnSlot(true);
+    cir::cast<cir::AllocaOp>(allocaAddr.getDefiningOp()).setReturnSlot(true);
     fnRetAlloca = allocaAddr.getPointer();
   }
 }
 
-void CIRGenFunction::declare(mlir::Value addrVal, const Decl *var, QualType ty,
-                             mlir::Location loc, CharUnits alignment,
+void CIRGenFunction::declare(cir::Value addrVal, const Decl *var, QualType ty,
+                             cir::Location loc, CharUnits alignment,
                              bool isParam) {
   assert(isa<NamedDecl>(var) && "Needs a named decl");
-  assert(!symbolTable.count(var) && "not supposed to be available just yet");
+  // An OpenMP construct may emit a variable of its clauses more than once.
+  assert((getLangOpts().OpenMP || !symbolTable.count(var)) &&
+         "not supposed to be available just yet");
 
   Address addr(addrVal, alignment);
   cir::AllocaOp allocaOp = addr.getUnderlyingAllocaOp();
   assert(allocaOp && "expected cir::AllocaOp");
 
   if (isParam)
-    allocaOp.setInitAttr(mlir::UnitAttr::get(&getMLIRContext()));
+    allocaOp.setInit(true);
   if (ty->isReferenceType() || ty.isConstQualified())
-    allocaOp.setConstantAttr(mlir::UnitAttr::get(&getMLIRContext()));
+    allocaOp.setConstant(true);
 
   symbolTable.insert(var, addrVal);
 }
 
-void CIRGenFunction::emitVarAnnotations(const VarDecl *d, mlir::Value addr) {
+void CIRGenFunction::emitVarAnnotations(const VarDecl *d, cir::Value addr) {
   assert(d->hasAttr<AnnotateAttr>() && "no annotate attribute");
   for (const auto *attr : d->specific_attrs<AnnotateAttr>())
     cir::VarAnnotationOp::create(builder, getLoc(d->getLocation()), addr,
@@ -299,7 +295,7 @@ void CIRGenFunction::emitVarAnnotations(const VarDecl *d, mlir::Value addr) {
 Address CIRGenFunction::emitFieldAnnotations(const FieldDecl *field,
                                              Address addr) {
   assert(field->hasAttr<AnnotateAttr>() && "no annotate attribute");
-  mlir::Value ptr = addr.getPointer();
+  cir::Value ptr = addr.getPointer();
   for (const auto *attr : field->specific_attrs<AnnotateAttr>())
     ptr = cir::PtrAnnotationOp::create(builder, getLoc(field->getLocation()),
                                        ptr, cgm.emitAnnotateAttr(attr));
@@ -314,13 +310,13 @@ void CIRGenFunction::LexicalScope::cleanup() {
   // TODO(cir): Handle returning from a switch statement through a cleanup
   // block. We can't simply jump to the cleanup block, because the cleanup block
   // is not part of the case region. Either reemit all cleanups in the return
-  // block or wait for MLIR structured control flow to support early exits.
-  llvm::SmallVector<mlir::Block *> retBlocks;
-  for (mlir::Block *retBlock : localScope->getRetBlocks()) {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+  // block or wait for structured control flow to support early exits.
+  llvm::SmallVector<cir::Block *> retBlocks;
+  for (cir::Block *retBlock : localScope->getRetBlocks()) {
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointToEnd(retBlock);
     retBlocks.push_back(retBlock);
-    mlir::Location retLoc = localScope->getRetLoc(retBlock);
+    cir::Location retLoc = localScope->getRetLoc(retBlock);
     emitReturn(retLoc);
   }
 
@@ -332,7 +328,7 @@ void CIRGenFunction::LexicalScope::cleanup() {
     forceCleanup();
   }
 
-  mlir::Block *curBlock = builder.getBlock();
+  cir::Block *curBlock = builder.getBlock();
   if (isGlobalInit() && !curBlock)
     return;
   if (curBlock->mightHaveTerminator() && curBlock->getTerminator())
@@ -344,8 +340,8 @@ void CIRGenFunction::LexicalScope::cleanup() {
   bool isEntryBlock = builder.getInsertionBlock()->isEntryBlock();
   if (!isEntryBlock && curBlock->empty()) {
     curBlock->erase();
-    for (mlir::Block *retBlock : retBlocks) {
-      if (retBlock->getUses().empty())
+    for (cir::Block *retBlock : retBlocks) {
+      if (retBlock->use_empty())
         retBlock->erase();
     }
     return;
@@ -354,9 +350,9 @@ void CIRGenFunction::LexicalScope::cleanup() {
   if (localScope->depth == 0) {
     // Reached the end of the function.
     if (localScope->getRetBlocks().size() == 1) {
-      mlir::Block *retBlock = localScope->getRetBlocks()[0];
-      mlir::Location retLoc = localScope->getRetLoc(retBlock);
-      if (retBlock->getUses().empty()) {
+      cir::Block *retBlock = localScope->getRetBlocks()[0];
+      cir::Location retLoc = localScope->getRetLoc(retBlock);
+      if (retBlock->use_empty()) {
         retBlock->erase();
       } else {
         cir::BrOp::create(builder, retLoc, retBlock);
@@ -376,7 +372,7 @@ void CIRGenFunction::LexicalScope::cleanup() {
   }
 }
 
-cir::ReturnOp CIRGenFunction::LexicalScope::emitReturn(mlir::Location loc) {
+cir::ReturnOp CIRGenFunction::LexicalScope::emitReturn(cir::Location loc) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
   auto fn = dyn_cast<cir::FuncOp>(cgf.curFn);
@@ -387,7 +383,7 @@ cir::ReturnOp CIRGenFunction::LexicalScope::emitReturn(mlir::Location loc) {
     // codegen's EmitFunctionEpilog, the cir-forward-return-slot pass later
     // returns the stored value directly and drops the slot.
     auto value =
-        mlir::isa<cir::CUDADeviceSurfaceType>(
+        cir::isa<cir::CUDADeviceSurfaceType>(
             fn.getFunctionType().getReturnType())
             ? builder.createLoad(loc, Address(*cgf.fnRetAlloca,
                                               cgf.returnValue.getAlignment()))
@@ -411,11 +407,11 @@ static bool mayDropFunctionReturn(const ASTContext &astContext,
   return returnType.isTriviallyCopyableType(astContext);
 }
 
-static bool previousOpIsNonYieldingCleanup(mlir::Block *block) {
+static bool previousOpIsNonYieldingCleanup(cir::Block *block) {
   if (block->empty())
     return false;
-  mlir::Operation *op = &block->back();
-  auto cleanupScopeOp = mlir::dyn_cast<cir::CleanupScopeOp>(op);
+  cir::Operation *op = &block->back();
+  auto cleanupScopeOp = cir::dyn_cast<cir::CleanupScopeOp>(op);
   if (!cleanupScopeOp)
     return false;
 
@@ -423,13 +419,13 @@ static bool previousOpIsNonYieldingCleanup(mlir::Block *block) {
   // Exits via cir.return or cir.goto do not fall through to the operation
   // following the cleanup scope, and exits via break, continue, and resume
   // are not expected here.
-  for (mlir::Block &bodyBlock : cleanupScopeOp.getBodyRegion()) {
+  for (cir::Block &bodyBlock : cleanupScopeOp.getBodyRegion()) {
     if (bodyBlock.mightHaveTerminator()) {
-      if (mlir::isa<cir::YieldOp>(bodyBlock.getTerminator()))
+      if (cir::isa<cir::YieldOp>(bodyBlock.getTerminator()))
         return false;
-      assert(!mlir::isa<cir::BreakOp>(bodyBlock.getTerminator()) &&
-             !mlir::isa<cir::ContinueOp>(bodyBlock.getTerminator()) &&
-             !mlir::isa<cir::ResumeOp>(bodyBlock.getTerminator()));
+      assert(!cir::isa<cir::BreakOp>(bodyBlock.getTerminator()) &&
+             !cir::isa<cir::ContinueOp>(bodyBlock.getTerminator()) &&
+             !cir::isa<cir::ResumeOp>(bodyBlock.getTerminator()));
     }
   }
   return true;
@@ -482,28 +478,28 @@ cir::TryOp CIRGenFunction::LexicalScope::getClosestTryParent() {
   return nullptr;
 }
 
-/// An argument came in as a promoted argument; demote it back to its
-/// declared type.
-static mlir::Value emitArgumentDemotion(CIRGenFunction &cgf, const VarDecl *var,
-                                        mlir::Value value) {
-  mlir::Type ty = cgf.convertType(var->getType());
+// An argument came in as a promoted argument; demote it back to its
+// declared type.
+static cir::Value emitArgumentDemotion(CIRGenFunction &cgf, const VarDecl *var,
+                                       cir::Value value) {
+  cir::Type ty = cgf.convertType(var->getType());
 
   // This can happen with promotions that actually don't change the
   // underlying type, like the enum promotions.
   if (value.getType() == ty)
     return value;
 
-  assert((mlir::isa<cir::IntType>(ty) || cir::isAnyFloatingPointType(ty)) &&
+  assert((cir::isa<cir::IntType>(ty) || cir::isAnyFloatingPointType(ty)) &&
          "unexpected promotion type");
 
-  if (mlir::isa<cir::IntType>(ty))
+  if (cir::isa<cir::IntType>(ty))
     return cgf.getBuilder().CIRBaseBuilderTy::createIntCast(value, ty);
 
   return cgf.getBuilder().createFloatingCast(value, ty);
 }
 
 void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
-                                        mlir::Block *entryBB,
+                                        cir::Block *entryBB,
                                         const FunctionDecl *fd,
                                         SourceLocation bodyBeginLoc) {
   // Naked functions don't have prologues.
@@ -512,27 +508,27 @@ void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
 
   // If this is an implicit-return-zero function, initialize the return value.
   if (fd && fd->hasImplicitReturnZero()) {
-    mlir::Type retTy = convertType(fd->getReturnType().getUnqualifiedType());
-    mlir::Location loc = getLoc(bodyBeginLoc);
-    mlir::Value zero = builder.getNullValue(retTy, loc);
+    cir::Type retTy = convertType(fd->getReturnType().getUnqualifiedType());
+    cir::Location loc = getLoc(bodyBeginLoc);
+    cir::Value zero = builder.getNullValue(retTy, loc);
     builder.CIRBaseBuilderTy::createStore(loc, zero, returnValue.getPointer());
   }
 
   // Declare all the function arguments in the symbol table.
   for (const auto nameValue : llvm::zip(args, entryBB->getArguments())) {
     const VarDecl *paramVar = std::get<0>(nameValue);
-    mlir::Value paramVal = std::get<1>(nameValue);
+    cir::Value paramVal = std::get<1>(nameValue);
     CharUnits alignment = getContext().getDeclAlign(paramVar);
-    mlir::Location paramLoc = getLoc(paramVar->getSourceRange());
+    cir::Location paramLoc = getLoc(paramVar->getSourceRange());
     paramVal.setLoc(paramLoc);
 
-    mlir::Value addrVal =
+    cir::Value addrVal =
         emitAlloca(cast<NamedDecl>(paramVar)->getName(),
                    convertType(paramVar->getType()), paramLoc, alignment,
                    /*insertIntoFnEntryBlock=*/true);
 
-    mlir::ptr::MemorySpaceAttrInterface destAddrSpace =
-        cir::toCIRAddressSpaceAttr(getMLIRContext(),
+    cir::ptr::MemorySpaceAttrInterface destAddrSpace =
+        cir::toCIRAddressSpaceAttr(getCIRContext(),
                                    paramVar->getType().getAddressSpace());
     Address addr = Address(addrVal, alignment);
     addr = maybeCastStackAddressSpace(addr, destAddrSpace);
@@ -551,9 +547,9 @@ void CIRGenFunction::emitFunctionProlog(const FunctionArgList &args,
 
     // Location of the store to the param storage tracked as beginning of
     // the function body.
-    mlir::Location fnBodyBegin = getLoc(bodyBeginLoc);
+    cir::Location fnBodyBegin = getLoc(bodyBeginLoc);
     cir::StoreOp store =
-        mlir::isa<cir::CUDADeviceSurfaceType>(paramVal.getType())
+        cir::isa<cir::CUDADeviceSurfaceType>(paramVal.getType())
             ? builder.createStore(fnBodyBegin, paramVal, addr)
             : builder.CIRBaseBuilderTy::createStore(fnBodyBegin, paramVal,
                                                     addr.getPointer());
@@ -629,7 +625,7 @@ void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
     fn.setVscaleRangeAttr(cir::VScaleRangeAttr::get(
         fn.getContext(), vscaleRange->first, vscaleRange->second));
 
-  mlir::Block *entryBB = &fn.getBlocks().front();
+  cir::Block *entryBB = &fn.getBlocks().front();
   builder.setInsertionPointToStart(entryBB);
 
   // When the current function is not void, create an address to store the
@@ -704,7 +700,7 @@ void CIRGenFunction::startFunction(GlobalDecl gd, QualType returnType,
       }
       for (auto *fd : md->getParent()->fields()) {
         if (fd->hasCapturedVLAType()) {
-          mlir::Value exprArg =
+          cir::Value exprArg =
               emitLoadOfLValue(emitLValueForLambdaField(fd), SourceLocation())
                   .getValue();
           const VariableArrayType *vat = fd->getCapturedVLAType();
@@ -760,11 +756,11 @@ void CIRGenFunction::finishFunction(SourceLocation endLoc) {
 
   // Naked functions supply their own epilogue in assembly.
   if (curCodeDecl && curCodeDecl->hasAttr<NakedAttr>()) {
-    mlir::Location loc = getLoc(endLoc);
+    cir::Location loc = getLoc(endLoc);
     cir::UnreachableOp::create(builder, loc, /*implicit=*/true);
     if (ehSpecTryOp) {
       // The enclosing block also needs a terminator after the try.
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointAfter(ehSpecTryOp);
       cir::UnreachableOp::create(builder, loc, /*implicit=*/true);
     }
@@ -773,7 +769,7 @@ void CIRGenFunction::finishFunction(SourceLocation endLoc) {
   emitEndEHSpec(curCodeDecl);
 }
 
-mlir::LogicalResult CIRGenFunction::emitFunctionBody(const clang::Stmt *body) {
+cir::LogicalResult CIRGenFunction::emitFunctionBody(const clang::Stmt *body) {
   // We start with function level scope for variables.
   SymTableScopeTy varScope(symbolTable);
 
@@ -787,12 +783,12 @@ void CIRGenFunction::eraseEmptyAndUnusedBlocks(cir::FuncOp func) {
   // Remove any leftover blocks that are unreachable and empty, since they do
   // not represent unreachable code useful for warnings nor anything deemed
   // useful in general.
-  SmallVector<mlir::Block *> blocksToDelete;
-  for (mlir::Block &block : func.getBlocks()) {
-    if (block.empty() && block.getUses().empty())
+  SmallVector<cir::Block *> blocksToDelete;
+  for (cir::Block &block : func.getBlocks()) {
+    if (block.empty() && block.use_empty())
       blocksToDelete.push_back(&block);
   }
-  for (mlir::Block *block : blocksToDelete)
+  for (cir::Block *block : blocksToDelete)
     block->erase();
 }
 
@@ -807,9 +803,9 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
     // declaration in case the function pointer is referenced somewhere.
     std::string fdInlineName = (cgm.getMangledName(funcDecl) + ".inline").str();
     cir::FuncOp clone =
-        mlir::cast_or_null<cir::FuncOp>(cgm.getGlobalValue(fdInlineName));
+        cir::cast_or_null<cir::FuncOp>(cgm.getGlobalValue(fdInlineName));
     if (!clone) {
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPoint(fn);
       clone = cir::FuncOp::create(builder, fn.getLoc(), fdInlineName,
                                   fn.getFunctionType());
@@ -829,15 +825,12 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
          pd = pd->getPreviousDecl()) {
       if (LLVM_UNLIKELY(pd->isInlineBuiltinDeclaration())) {
         std::string inlineName = funcDecl->getName().str() + ".inline";
-        if (auto inlineFn = mlir::cast_or_null<cir::FuncOp>(
+        if (auto inlineFn = cir::cast_or_null<cir::FuncOp>(
                 cgm.getGlobalValue(inlineName))) {
           // Replace all uses of the .inline function with the regular function
           // FIXME: This performs a linear walk over the module. Introduce some
           // caching here.
-          if (inlineFn
-                  .replaceAllSymbolUses(fn.getSymNameAttr(), cgm.getModule())
-                  .failed())
-            llvm_unreachable("Failed to replace inline builtin symbol uses");
+          inlineFn.replaceAllSymbolUses(fn.getSymNameAttr(), cgm.getModule());
           cgm.eraseGlobalSymbol(inlineFn);
           inlineFn.erase();
         }
@@ -853,13 +846,13 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
 
   SourceLocRAIIObject fnLoc{*this, funcDecl->getSourceRange()};
 
-  auto validMLIRLoc = [&](clang::SourceLocation clangLoc) {
+  auto validLoc = [&](clang::SourceLocation clangLoc) {
     return clangLoc.isValid() ? getLoc(clangLoc) : builder.getUnknownLoc();
   };
-  const mlir::Location fusedLoc = mlir::FusedLoc::get(
-      &getMLIRContext(),
-      {validMLIRLoc(bodyRange.getBegin()), validMLIRLoc(bodyRange.getEnd())});
-  mlir::Block *entryBB = fn.addEntryBlock();
+  const cir::Location fusedLoc =
+      cir::FusedLoc::get(&getCIRContext(), {validLoc(bodyRange.getBegin()),
+                                            validLoc(bodyRange.getEnd())});
+  cir::Block *entryBB = fn.addEntryBlock();
 
   FunctionArgList args;
   QualType retTy = buildFunctionArgList(gd, args);
@@ -873,7 +866,7 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
     startFunction(gd, retTy, fn, funcType, args, loc, bodyRange.getBegin());
 
     // Save parameters for coroutine function.
-    if (body && isa_and_nonnull<CoroutineBodyStmt>(body))
+    if (body && isa_and_present<CoroutineBodyStmt>(body))
       llvm::append_range(fnArgs, funcDecl->parameters());
 
     if (checkIfFunctionMustProgress())
@@ -903,7 +896,7 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
       emitImplicitAssignmentOperatorBody(args);
     } else if (body) {
       // Emit standard function body.
-      if (mlir::failed(emitFunctionBody(body))) {
+      if (cir::failed(emitFunctionBody(body))) {
         return nullptr;
       }
     } else {
@@ -914,9 +907,6 @@ cir::FuncOp CIRGenFunction::generateCode(clang::GlobalDecl gd, cir::FuncOp fn,
     // Finish the function (including closing a dynamic exception
     // specification try) before verifying so the try body is terminated.
     finishFunction(bodyRange.getEnd());
-
-    if (mlir::failed(fn.verifyBody()))
-      return nullptr;
   }
 
   if (getLangOpts().OpenCL && funcDecl->hasAttr<DeviceKernelAttr>())
@@ -947,7 +937,7 @@ void CIRGenFunction::emitConstructorBody(FunctionArgList &args) {
   Stmt *body = ctor->getBody(definition);
   assert(definition == ctor && "emitting wrong constructor body");
 
-  bool isTryBody = isa_and_nonnull<CXXTryStmt>(body);
+  bool isTryBody = isa_and_present<CXXTryStmt>(body);
 
   // A type that handles the emission of the constructor body, that can be
   // called directly for cases where we don't have a try-body, or passed to
@@ -963,12 +953,12 @@ void CIRGenFunction::emitConstructorBody(FunctionArgList &args) {
           emitterBody(isTryBody ? cast<CXXTryStmt>(b)->getTryBlock() : b) {}
     ~ctorTryBodyEmitter() override = default;
 
-    mlir::LogicalResult operator()(CIRGenFunction &cgf) override {
+    cir::LogicalResult operator()(CIRGenFunction &cgf) override {
       assert(!cir::MissingFeatures::incrementProfileCounter());
       assert(!cir::MissingFeatures::runCleanupsScope());
 
-      //// TODO: in restricted cases, we can emit the vbase initializers of a
-      //// complete ctor and then delegate to the base ctor.
+      // TODO: in restricted cases, we can emit the vbase initializers of a
+      // complete ctor and then delegate to the base ctor.
 
       cgf.emitCtorPrologue(ctor, ctorType, args);
       return cgf.emitStmt(emitterBody, /*useCurrentScope=*/true);
@@ -976,19 +966,19 @@ void CIRGenFunction::emitConstructorBody(FunctionArgList &args) {
   };
 
   ctorTryBodyEmitter emitter{ctor, ctorType, args, isTryBody, body};
-  mlir::LogicalResult bodyRes =
+  cir::LogicalResult bodyRes =
       isTryBody ? emitCXXTryStmt(*cast<CXXTryStmt>(body), emitter,
                                  /*isFnTryBlock=*/true)
                 : emitter(*this);
 
-  // TODO(cir): propagate this result via mlir::logical result. Just
+  // TODO(cir): propagate this result via cir::logical result. Just
   // unreachable now just to have it handled.
   if (bodyRes.failed())
     cgm.errorNYI(ctor->getSourceRange(),
                  "emitConstructorBody: emit body statement failed.");
 }
 
-/// Emits the body of the current destructor.
+// Emits the body of the current destructor.
 void CIRGenFunction::emitDestructorBody(FunctionArgList &args) {
   const CXXDestructorDecl *dtor = cast<CXXDestructorDecl>(curGD.getDecl());
   CXXDtorType dtorType = curGD.getDtorType();
@@ -1040,7 +1030,7 @@ void CIRGenFunction::emitDestructorBody(FunctionArgList &args) {
 
   // If the body is a function-try-block, enter the try before
   // anything else.
-  const bool isTryBody = isa_and_nonnull<CXXTryStmt>(body);
+  const bool isTryBody = isa_and_present<CXXTryStmt>(body);
   if (isTryBody)
     cgm.errorNYI(dtor->getSourceRange(), "function-try-block destructor");
 
@@ -1122,9 +1112,9 @@ void CIRGenFunction::emitDestructorBody(FunctionArgList &args) {
     cgm.errorNYI(dtor->getSourceRange(), "function-try-block destructor");
 }
 
-/// Given a value of type T* that may not be to a complete object, construct
-/// an l-vlaue withi the natural pointee alignment of T.
-LValue CIRGenFunction::makeNaturalAlignPointeeAddrLValue(mlir::Value val,
+// Given a value of type T* that may not be to a complete object, construct
+// an l-vlaue withi the natural pointee alignment of T.
+LValue CIRGenFunction::makeNaturalAlignPointeeAddrLValue(cir::Value val,
                                                          QualType ty) {
   // FIXME(cir): is it safe to assume Op->getResult(0) is valid? Perhaps
   // assert on the result type first.
@@ -1133,8 +1123,7 @@ LValue CIRGenFunction::makeNaturalAlignPointeeAddrLValue(mlir::Value val,
   return makeAddrLValue(Address(val, align), ty, baseInfo);
 }
 
-LValue CIRGenFunction::makeNaturalAlignAddrLValue(mlir::Value val,
-                                                  QualType ty) {
+LValue CIRGenFunction::makeNaturalAlignAddrLValue(cir::Value val, QualType ty) {
   LValueBaseInfo baseInfo;
   CharUnits alignment = cgm.getNaturalTypeAlignment(ty, &baseInfo);
   Address addr(val, convertTypeForMem(ty), alignment);
@@ -1273,9 +1262,9 @@ LValue CIRGenFunction::emitPseudoObjectLValue(const PseudoObjectExpr *e) {
                                                AggValueSlot::ignored()));
 }
 
-/// Emit code to compute a designator that specifies the location
-/// of the expression.
-/// FIXME: document this function better.
+// Emit code to compute a designator that specifies the location
+// of the expression.
+// FIXME: document this function better.
 LValue CIRGenFunction::emitLValue(const Expr *e) {
   assert(!cir::MissingFeatures::generateDebugInfo());
   switch (e->getStmtClass()) {
@@ -1321,10 +1310,10 @@ LValue CIRGenFunction::emitLValue(const Expr *e) {
     return emitDeclRefLValue(cast<DeclRefExpr>(e));
   case Expr::ConstantExprClass: {
     const ConstantExpr *ce = cast<ConstantExpr>(e);
-    if (mlir::Attribute result =
+    if (cir::Attribute result =
             ConstantEmitter(*this).tryEmitConstantExpr(ce)) {
-      mlir::Value val = builder.getConstant(
-          getLoc(e->getSourceRange()), mlir::cast<mlir::TypedAttr>(result));
+      cir::Value val = builder.getConstant(getLoc(e->getSourceRange()),
+                                           cir::cast<cir::TypedAttr>(result));
       return makeNaturalAlignPointeeAddrLValue(val, ce->getType());
     }
     return emitLValue(ce->getSubExpr());
@@ -1365,7 +1354,7 @@ LValue CIRGenFunction::emitLValue(const Expr *e) {
       // Defend against branches out of gnu statement expressions surrounded by
       // cleanups.
       Address addr = lv.getAddress();
-      mlir::Value v = addr.getPointer();
+      cir::Value v = addr.getPointer();
       scope.exit({&v});
       return LValue::makeAddr(addr.withPointer(v), lv.getType(),
                               lv.getBaseInfo(), lv.getTBAAInfo());
@@ -1476,7 +1465,7 @@ std::string CIRGenFunction::getCounterAggTmpAsString() {
   return getVersionedTmpName("agg.tmp", counterAggTmp++);
 }
 
-void CIRGenFunction::emitNullInitialization(mlir::Location loc, Address destPtr,
+void CIRGenFunction::emitNullInitialization(cir::Location loc, Address destPtr,
                                             QualType ty) {
   // Ignore empty classes in C++.
   if (getLangOpts().CPlusPlus)
@@ -1488,11 +1477,11 @@ void CIRGenFunction::emitNullInitialization(mlir::Location loc, Address destPtr,
     destPtr = destPtr.withElementType(builder, uInt8Ty);
 
   // Get size and alignment info for this aggregate.
-  mlir::IntegerAttr sizeVal;
+  cir::IntegerAttr sizeVal;
   const CharUnits size = getContext().getTypeSizeInChars(ty);
   if (size.isZero()) {
     // But note that getTypeInfo returns 0 for a VLA.
-    if (isa_and_nonnull<VariableArrayType>(getContext().getAsArrayType(ty))) {
+    if (isa_and_present<VariableArrayType>(getContext().getAsArrayType(ty))) {
       cgm.errorNYI(loc,
                    "emitNullInitialization for zero size VariableArrayType");
     } else {
@@ -1513,7 +1502,7 @@ void CIRGenFunction::emitNullInitialization(mlir::Location loc, Address destPtr,
     assert((ty->isMemberDataPointerType() || ty->isRecordType()) &&
            "emitNullInitialization: only pointer-to-data-member (directly or "
            "within a record) null initialization is implemented");
-    mlir::Value nullVal = cgm.emitNullConstant(ty, loc);
+    cir::Value nullVal = cgm.emitNullConstant(ty, loc);
     builder.createStore(loc, nullVal, destPtr);
     return;
   }
@@ -1522,8 +1511,8 @@ void CIRGenFunction::emitNullInitialization(mlir::Location loc, Address destPtr,
   // because in LLVM, all default initializers (other than the ones we just
   // handled above, and the case handled below) are guaranteed to have a bit
   // pattern of all zeros.
-  mlir::Value zero = builder.getNullValue(builder.getUInt8Ty(), loc);
-  mlir::Value sizeValue =
+  cir::Value zero = builder.getNullValue(builder.getUInt8Ty(), loc);
+  cir::Value sizeValue =
       builder.getConstAPInt(loc, cgm.uInt64Ty, sizeVal.getValue());
   destPtr = destPtr.withElementType(builder, cgm.voidTy);
   builder.createMemSet(loc, destPtr, zero, sizeValue);
@@ -1602,13 +1591,6 @@ cir::FastMathFlags CIRGenFunction::getCurrentFastMathFlags() const {
   return flags;
 }
 
-cir::FastMathFlagsAttr
-CIRGenFunction::getFastMathFlagsAttr(cir::FastMathFlags fastMathFlags) {
-  if (fastMathFlags == cir::FastMathFlags::none)
-    return {};
-  return cir::FastMathFlagsAttr::get(&getMLIRContext(), fastMathFlags);
-}
-
 // TODO(cir): should be shared with LLVM codegen.
 bool CIRGenFunction::shouldNullCheckClassCastValue(const CastExpr *ce) {
   const Expr *e = ce->getSubExpr();
@@ -1630,16 +1612,16 @@ bool CIRGenFunction::shouldNullCheckClassCastValue(const CastExpr *ce) {
   return true;
 }
 
-/// Computes the length of an array in elements, as well as the base
-/// element type and a properly-typed first element pointer.
-mlir::Value
+// Computes the length of an array in elements, as well as the base
+// element type and a properly-typed first element pointer.
+cir::Value
 CIRGenFunction::emitArrayLength(const clang::ArrayType *origArrayType,
                                 QualType &baseType, Address &addr) {
   const clang::ArrayType *arrayType = origArrayType;
 
   // If it's a VLA, we have to load the stored size.  Note that
   // this is the size of the VLA in bytes, not its size in elements.
-  mlir::Value numVLAElements = nullptr;
+  cir::Value numVLAElements = nullptr;
   if (isa<VariableArrayType>(arrayType)) {
     numVLAElements = getVLASize(cast<VariableArrayType>(arrayType)).numElts;
 
@@ -1668,15 +1650,14 @@ CIRGenFunction::emitArrayLength(const clang::ArrayType *origArrayType,
   uint64_t countFromCLAs = 1;
   QualType eltType;
 
-  auto cirArrayType = mlir::dyn_cast<cir::ArrayType>(addr.getElementType());
+  auto cirArrayType = cir::dyn_cast<cir::ArrayType>(addr.getElementType());
 
   while (cirArrayType) {
     assert(isa<ConstantArrayType>(arrayType));
     countFromCLAs *= cirArrayType.getSize();
     eltType = arrayType->getElementType();
 
-    cirArrayType =
-        mlir::dyn_cast<cir::ArrayType>(cirArrayType.getElementType());
+    cirArrayType = cir::dyn_cast<cir::ArrayType>(cirArrayType.getElementType());
 
     arrayType = getContext().getAsArrayType(arrayType->getElementType());
     assert((!cirArrayType || arrayType) &&
@@ -1692,7 +1673,7 @@ CIRGenFunction::emitArrayLength(const clang::ArrayType *origArrayType,
 
   baseType = eltType;
 
-  mlir::Value numElements =
+  cir::Value numElements =
       builder.getConstInt(getLoc(*currSrcLoc), sizeTy, countFromCLAs);
 
   // If we had any VLA dimensions, factor them in.
@@ -1704,14 +1685,14 @@ CIRGenFunction::emitArrayLength(const clang::ArrayType *origArrayType,
   return numElements;
 }
 
-mlir::Value CIRGenFunction::emitAlignmentAssumption(
-    mlir::Value ptrValue, QualType ty, SourceLocation loc,
-    SourceLocation assumptionLoc, int64_t alignment, mlir::Value offsetValue) {
+cir::Value CIRGenFunction::emitAlignmentAssumption(
+    cir::Value ptrValue, QualType ty, SourceLocation loc,
+    SourceLocation assumptionLoc, int64_t alignment, cir::Value offsetValue) {
   assert(!cir::MissingFeatures::sanitizers());
-  mlir::Location assumeLoc = getLoc(assumptionLoc);
-  mlir::Value alignValue = builder.getUInt64(alignment, assumeLoc);
-  mlir::Value cond = builder.getBool(true, assumeLoc);
-  llvm::SmallVector<mlir::Value> bundleArgs{ptrValue, alignValue};
+  cir::Location assumeLoc = getLoc(assumptionLoc);
+  cir::Value alignValue = builder.getUInt64(alignment, assumeLoc);
+  cir::Value cond = builder.getBool(true, assumeLoc);
+  llvm::SmallVector<cir::Value> bundleArgs{ptrValue, alignValue};
   if (offsetValue)
     bundleArgs.push_back(offsetValue);
   cir::AssumeOp::create(builder, assumeLoc, cond, cir::AssumeBundleKind::Align,
@@ -1719,9 +1700,11 @@ mlir::Value CIRGenFunction::emitAlignmentAssumption(
   return ptrValue;
 }
 
-mlir::Value CIRGenFunction::emitAlignmentAssumption(
-    mlir::Value ptrValue, const Expr *expr, SourceLocation assumptionLoc,
-    int64_t alignment, mlir::Value offsetValue) {
+cir::Value CIRGenFunction::emitAlignmentAssumption(cir::Value ptrValue,
+                                                   const Expr *expr,
+                                                   SourceLocation assumptionLoc,
+                                                   int64_t alignment,
+                                                   cir::Value offsetValue) {
   QualType ty = expr->getType();
   SourceLocation loc = expr->getExprLoc();
   return emitAlignmentAssumption(ptrValue, ty, loc, assumptionLoc, alignment,
@@ -1738,12 +1721,12 @@ CIRGenFunction::VlaSizePair CIRGenFunction::getVLASize(QualType type) {
 CIRGenFunction::VlaSizePair
 CIRGenFunction::getVLASize(const VariableArrayType *type) {
   // The number of elements so far; always size_t.
-  mlir::Value numElements;
+  cir::Value numElements;
 
   QualType elementType;
   do {
     elementType = type->getElementType();
-    mlir::Value vlaSize = vlaSizeMap[type->getSizeExpr()];
+    cir::Value vlaSize = vlaSizeMap[type->getSizeExpr()];
     assert(vlaSize && "no size for VLA!");
     assert(vlaSize.getType() == sizeTy);
 
@@ -1765,7 +1748,7 @@ CIRGenFunction::getVLASize(const VariableArrayType *type) {
 
 CIRGenFunction::VlaSizePair
 CIRGenFunction::getVLAElements1D(const VariableArrayType *vla) {
-  mlir::Value vlaSize = vlaSizeMap[vla->getSizeExpr()];
+  cir::Value vlaSize = vlaSizeMap[vla->getSizeExpr()];
   assert(vlaSize && "no size for VLA!");
   assert(vlaSize.getType() == sizeTy);
   return {vlaSize, vla->getElementType()};
@@ -1862,9 +1845,9 @@ void CIRGenFunction::emitVariablyModifiedType(QualType type) {
       if (const Expr *sizeExpr = vat->getSizeExpr()) {
         // It's possible that we might have emitted this already,
         // e.g. with a typedef and a pointer to it.
-        mlir::Value &entry = vlaSizeMap[sizeExpr];
+        cir::Value &entry = vlaSizeMap[sizeExpr];
         if (!entry) {
-          mlir::Value size = emitScalarExpr(sizeExpr);
+          cir::Value size = emitScalarExpr(sizeExpr);
           assert(!cir::MissingFeatures::sanitizers());
 
           // Always zexting here would be wrong if it weren't

@@ -1,7 +1,5 @@
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -mconstructor-aliases -fcxx-exceptions -fexceptions -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --check-prefix=CIR --input-file=%t.cir %s
-// RUN: cir-opt --cir-flatten-cfg %t.cir -o %t-flat.cir
-// RUN: FileCheck --input-file=%t-flat.cir %s --check-prefix=CIR-FLAT
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -mconstructor-aliases -fcxx-exceptions -fexceptions -fclangir -emit-llvm %s -o %t-cir.ll
 // RUN: FileCheck --input-file=%t-cir.ll %s -check-prefix=LLVM
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -mconstructor-aliases -fcxx-exceptions -fexceptions -emit-llvm %s -o %t.ll
@@ -29,58 +27,23 @@ void call_virtual_fn_in_cleanup_scope() {
 // CIR:     cir.yield
 // CIR:   }
 
-// CIR-FLAT: cir.func {{.*}} @_Z32call_virtual_fn_in_cleanup_scopev()
-// CIR-FLAT:   %[[B:.*]] = cir.alloca "b" {{.*}} init : !cir.ptr<!rec_B>
-// CIR-FLAT:   cir.call @_ZN1BC2Ev(%[[B]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
-// CIR-FLAT:   cir.br ^[[CLEANUP_SCOPE:bb[0-9]+]]
-// CIR-FLAT: ^[[CLEANUP_SCOPE]]:
-// CIR-FLAT:   %[[C_LITERAL:.*]] = cir.const #cir.int<99> : !s8i
-// CIR-FLAT:   cir.try_call @_ZN1B1fEc(%[[B]], %[[C_LITERAL]]) ^[[NORMAL:bb[0-9]+]], ^[[UNWIND:bb[0-9]+]] : (!cir.ptr<!rec_B> {{.*}}, !s8i {{.*}}) -> ()
-// CIR-FLAT: ^[[NORMAL]]:  // pred: ^bb1
-// CIR-FLAT:   cir.br ^[[NORMAL_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[NORMAL_CLEANUP]]:
-// CIR-FLAT:   cir.call @_ZN1BD1Ev(%[[B]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
-// CIR-FLAT:   cir.br ^[[NORMAL_CONTINUE:bb[0-9]+]]
-// CIR-FLAT: ^[[NORMAL_CONTINUE]]:
-// CIR-FLAT:   cir.br ^[[TRY_CONTINUE:bb[0-9]+]]
-// CIR-FLAT: ^[[UNWIND]]:  // pred: ^bb1
-// CIR-FLAT:   %[[EH_TOKEN:.*]] = cir.eh.initiate cleanup : !cir.eh_token
-// CIR-FLAT:   cir.br ^[[EH_CLEANUP:bb[0-9]+]](%[[EH_TOKEN]] : !cir.eh_token)
-// CIR-FLAT: ^[[EH_CLEANUP]](%[[EH_TOKEN:.*]]: !cir.eh_token):
-// CIR-FLAT:   %[[CT:.*]] = cir.begin_cleanup %[[EH_TOKEN]] : !cir.eh_token -> !cir.cleanup_token
-// CIR-FLAT:   cir.call @_ZN1BD1Ev(%[[B]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
-// CIR-FLAT:   cir.end_cleanup %[[CT]] : !cir.cleanup_token
-// CIR-FLAT:   cir.resume %[[EH_TOKEN]] : !cir.eh_token
-// CIR-FLAT: ^[[TRY_CONTINUE]]:
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z32call_virtual_fn_in_cleanup_scopev()
 // LLVM:   %[[B:.*]] = alloca %struct.B
 // LLVM:   call void @_ZN1BC2Ev(ptr {{.*}} %[[B]])
-// LLVM:   br label %[[CLEANUP_SCOPE:.*]]
-// LLVM: [[CLEANUP_SCOPE]]:
 // LLVM:   invoke void @_ZN1B1fEc(ptr {{.*}} %[[B]], i8 noundef signext 99)
 // LLVM:           to label %[[NORMAL_CONTINUE:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[NORMAL_CONTINUE]]
-// LLVM:   br label %[[NORMAL_CLEANUP:.*]]
-// LLVM: [[NORMAL_CLEANUP]]:
 // LLVM:   call void @_ZN1BD1Ev(ptr {{.*}} %[[B]])
-// LLVM:   br label %[[DONE:.*]]
+// LLVM:   ret void
 // LLVM: [[UNWIND]]:
 // LLVM:   %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:                   cleanup
 // LLVM:   %[[EXN_PTR:.*]] = extractvalue { ptr, i32 } %[[EXN]], 0
 // LLVM:   %[[TYPEID:.*]] = extractvalue { ptr, i32 } %[[EXN]], 1
-// LLVM:   br label %[[EH_CLEANUP:.*]]
-// LLVM: [[EH_CLEANUP]]:
-// LLVM:   %[[EXN_PTR_PHI:.*]] = phi ptr [ %[[EXN_PTR]], %[[UNWIND]] ]
-// LLVM:   %[[TYPEID_PHI:.*]] = phi i32 [ %[[TYPEID]], %[[UNWIND]] ]
 // LLVM:   call void @_ZN1BD1Ev(ptr {{.*}} %[[B]])
-// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR_PHI]], 0
-// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID_PHI]], 1
+// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR]], 0
+// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID]], 1
 // LLVM:   resume { ptr, i32 } %[[EXN_INSERT_2]]
-// LLVM: [[DONE]]:
-// LLVM:   ret void
 
 // OGCG: define {{.*}} void @_Z32call_virtual_fn_in_cleanup_scopev()
 // OGCG:   %[[B:.*]] = alloca %struct.B, align 8

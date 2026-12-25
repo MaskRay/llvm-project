@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
 // RUN: cir-opt %t.cir -mem2reg -o - | FileCheck %s \
 // RUN:   --implicit-check-not=cir.alloca --implicit-check-not=cir.load

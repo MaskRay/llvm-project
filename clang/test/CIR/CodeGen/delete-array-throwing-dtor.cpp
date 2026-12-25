@@ -129,8 +129,7 @@ void test_delete_array_throwing_dtor(ThrowingDtor *ptr) {
 // LLVM:   br i1 %[[NOT_EMPTY]], label %[[DESTROY:[^,]+]], label %[[CALL_DELETE_NORMAL:[^ ]+]]
 //
 // Body loop entry: seed __array_idx with arrayEnd and fall through into the
-// body. (FlattenCFG emits an empty trampoline block between the entry
-// store and the body, which we skip with `{{.*}}`.)
+// body.
 // LLVM: [[DESTROY]]:
 // LLVM:   store ptr %[[ARR_END]], ptr %[[ARR_IDX]]
 // LLVM:   br label %{{.*}}
@@ -151,19 +150,15 @@ void test_delete_array_throwing_dtor(ThrowingDtor *ptr) {
 // LLVM:           to label %{{.*}} unwind label %[[LPAD:[^ ]+]]
 //
 // Cleanup landing pad: cleanup landingpad, save exn/sel, then check whether
-// any elements remain to destroy. (FlattenCFG emits a trampoline block
-// from the landingpad to the phi-of-exn/sel and the empty-check branch.)
+// any elements remain to destroy.
 // LLVM: [[LPAD]]:
 // LLVM:   %[[LPAD_VAL:.*]] = landingpad { ptr, i32 }
 // LLVM:           cleanup
 // LLVM:   %[[LPAD_EXN:.*]] = extractvalue { ptr, i32 } %[[LPAD_VAL]], 0
 // LLVM:   %[[LPAD_SEL:.*]] = extractvalue { ptr, i32 } %[[LPAD_VAL]], 1
-// LLVM:   br label %{{.*}}
 //
-// LPAD continuation: phi the exn/sel forward, load __array_idx, check for
-// empty, and branch into the cleanup loop or to the EH-side delete.
-// LLVM:   phi ptr [ %[[LPAD_EXN]], %{{.*}} ]
-// LLVM:   phi i32 [ %[[LPAD_SEL]], %{{.*}} ]
+// Load __array_idx, check for empty, and branch into the cleanup loop or to the
+// EH-side delete.
 // LLVM:   %[[CL_INIT_CUR:.*]] = load ptr, ptr %[[ARR_IDX]]
 // LLVM:   %[[CL_NEMPTY:.*]] = icmp ne ptr %[[CL_INIT_CUR]], %[[PTR]]
 // LLVM:   br i1 %[[CL_NEMPTY]], label %{{.*}}, label %{{.*}}
@@ -185,13 +180,6 @@ void test_delete_array_throwing_dtor(ThrowingDtor *ptr) {
 // LLVM:   invoke void @_ZN12ThrowingDtorD1Ev(ptr %[[CL_PREV]])
 // LLVM:           to label %{{.*}} unwind label %[[TERMINATE_LPAD:[^ ]+]]
 //
-// Terminate landing pad: catch-all + `__clang_call_terminate`.
-// LLVM: [[TERMINATE_LPAD]]:
-// LLVM:   landingpad { ptr, i32 }
-// LLVM:           catch ptr null
-// LLVM:   call void @__clang_call_terminate(ptr %{{.*}})
-// LLVM:   unreachable
-//
 // Normal path: compute total size, call `_ZdaPvm`. Mirrors OGCG's
 // `arraydestroy.done8` block.
 // LLVM: [[CALL_DELETE_NORMAL]]:
@@ -199,18 +187,22 @@ void test_delete_array_throwing_dtor(ThrowingDtor *ptr) {
 // LLVM:   %[[NORMAL_TOTAL_SIZE:.*]] = add i64 %[[NORMAL_ARRAY_SIZE]], 8
 // LLVM:   call void @_ZdaPvm(ptr allocptr noundef %[[ALLOC_PTR]], i64 noundef %[[NORMAL_TOTAL_SIZE]])
 //
-// EH-side delete + resume: the exn/sel are PHI'd one more time as
-// FlattenCFG joins the cleanup-loop exit blocks; then total size is
-// computed, `_ZdaPvm` is called, and the original exception is resumed.
+// EH-side delete + resume: total size is computed, `_ZdaPvm` is called, and the
+// original exception is resumed.
 // Mirrors OGCG's `arraydestroy.done6` -> `eh.resume` chain.
-// LLVM:   %[[RESUME_EXN:.*]] = phi ptr [ %{{.*}}, %{{.*}} ]
-// LLVM:   %[[RESUME_SEL:.*]] = phi i32 [ %{{.*}}, %{{.*}} ]
 // LLVM:   %[[EH_ARRAY_SIZE:.*]] = mul i64 4, %[[NUM_ELEM]]
 // LLVM:   %[[EH_TOTAL_SIZE:.*]] = add i64 %[[EH_ARRAY_SIZE]], 8
 // LLVM:   call void @_ZdaPvm(ptr allocptr noundef %[[ALLOC_PTR]], i64 noundef %[[EH_TOTAL_SIZE]])
-// LLVM:   %[[RESUME_VAL:.*]] = insertvalue { ptr, i32 } poison, ptr %[[RESUME_EXN]], 0
-// LLVM:   %[[RESUME_VAL2:.*]] = insertvalue { ptr, i32 } %[[RESUME_VAL]], i32 %[[RESUME_SEL]], 1
+// LLVM:   %[[RESUME_VAL:.*]] = insertvalue { ptr, i32 } poison, ptr %[[LPAD_EXN]], 0
+// LLVM:   %[[RESUME_VAL2:.*]] = insertvalue { ptr, i32 } %[[RESUME_VAL]], i32 %[[LPAD_SEL]], 1
 // LLVM:   resume { ptr, i32 } %[[RESUME_VAL2]]
+//
+// Terminate landing pad: catch-all + `__clang_call_terminate`.
+// LLVM: [[TERMINATE_LPAD]]:
+// LLVM:   landingpad { ptr, i32 }
+// LLVM:           catch ptr null
+// LLVM:   call void @__clang_call_terminate(ptr %{{.*}})
+// LLVM:   unreachable
 
 // OGCG: define {{.*}} void @_Z31test_delete_array_throwing_dtorP12ThrowingDtor(ptr {{.*}})
 //

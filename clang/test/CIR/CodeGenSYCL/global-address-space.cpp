@@ -55,8 +55,8 @@ int i;
 // CIR:         cir.return
 
 // LLVM-LABEL: define {{.*}} ptr addrspace(2) @_Z15addr_explicit_cv()
-// LLVM-NOT:     addrspacecast
-// LLVM:         ret ptr addrspace(2)
+// LLVM-NOT:     addrspacecast (
+// LLVM:         ret ptr addrspace(2) @explicit_c
 
 [[clang::sycl_external]] const int *static_const_local() {
   static const int foo = 0x42;

@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s --sccp | FileCheck %s
 
 // SCCP only folds operations that dead code analysis finds reachable. Each

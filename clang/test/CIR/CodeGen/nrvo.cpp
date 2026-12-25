@@ -95,8 +95,7 @@ NonTrivial test_nrvo() {
 // OGCG:   store i1 true, ptr %[[NRVO_FLAG]]
 // LLVMCIR:   %[[NRVO_VAL:.*]] = load i8, ptr %[[NRVO_FLAG]]
 // LLVMCIR:   %[[NRVO_VAL_TRUNC:.*]] = trunc i8 %[[NRVO_VAL]] to i1
-// LLVMCIR:   %[[NOT_NRVO_VAL:.*]] = xor i1 %[[NRVO_VAL_TRUNC]], true
-// LLVMCIR:   br i1 %[[NOT_NRVO_VAL]], label %[[NRVO_UNUSED:.*]], label %[[NRVO_DONE:.*]]
+// LLVMCIR:   br i1 %[[NRVO_VAL_TRUNC]], label %[[NRVO_DONE:.*]], label %[[NRVO_UNUSED:.*]]
 // OGCG:   %[[NRVO_VAL:.*]] = load i1, ptr %[[NRVO_FLAG]]
 // OGCG:   br i1 %[[NRVO_VAL]], label %[[NRVO_DONE:.*]], label %[[NRVO_UNUSED:.*]]
 // LLVM: [[NRVO_UNUSED]]:

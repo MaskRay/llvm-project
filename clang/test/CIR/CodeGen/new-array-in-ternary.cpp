@@ -45,7 +45,7 @@ DoubleAPFloat::DoubleAPFloat()
 // LLVM:         br label %{{.*}}
 // LLVM:       [[FALSE_BR]]:
 // LLVM:         br label %{{.*}}
-// LLVMCIR:      %[[PHI:.*]] = phi ptr [ null, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ null, %{{.*}} ]
 // OGCG:         %[[PHI:.*]] = phi ptr [ %[[COOKIE_END]], %[[TRUE_BR]] ], [ null, %[[FALSE_BR]] ]
 // LLVM:         store ptr %[[PHI]], ptr %{{.*}}
 // LLVM:         ret void
@@ -123,7 +123,7 @@ T &pickRef(bool b) {
 // LLVM:         br label %{{.*}}
 // LLVM:       [[FALSE_BR]]:
 // LLVM:         br label %{{.*}}
-// LLVMCIR:      %[[PHI:.*]] = phi ptr [ @globalT, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ @globalT, %{{.*}} ]
 // OGCG:         %[[PHI:.*]] = phi ptr [ %[[COOKIE_END]], %[[TRUE_BR]] ], [ @globalT, %[[FALSE_BR]] ]
 // LLVM:         ret ptr %{{.*}}
 
@@ -165,6 +165,6 @@ T &pickRef(bool b) {
 // LLVM-EH:         br label %{{.*}}
 // LLVM-EH:       [[FALSE_BR]]:
 // LLVM-EH:         br label %{{.*}}
-// LLVMCIR-EH:      %[[PHI:.*]] = phi ptr [ @globalT, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR-EH:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ @globalT, %{{.*}} ]
 // OGCG-EH:         %[[PHI:.*]] = phi ptr [ %{{.*}}, %[[TRUE_BR]] ], [ @globalT, %[[FALSE_BR]] ]
 // LLVM-EH:         ret ptr %{{.*}}

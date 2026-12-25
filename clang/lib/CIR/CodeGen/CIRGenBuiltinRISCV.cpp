@@ -17,7 +17,7 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-std::optional<mlir::Value>
+std::optional<cir::Value>
 CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
   if (builtinID == Builtin::BI__builtin_cpu_supports ||
       builtinID == Builtin::BI__builtin_cpu_init ||
@@ -25,12 +25,12 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     cgm.errorNYI(e->getSourceRange(),
                  std::string("unimplemented RISC-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
 
   StringRef intrinsicName;
-  mlir::Type returnType = convertType(e->getType());
-  llvm::SmallVector<mlir::Value> ops;
+  cir::Type returnType = convertType(e->getType());
+  llvm::SmallVector<cir::Value> ops;
 
   // `iceArguments` is a bitmap indicating whether the argument at the i-th bit
   // is required to be a constant integer expression.
@@ -132,7 +132,7 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     cgm.errorNYI(e->getSourceRange(),
                  std::string("unimplemented RISC-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
   case RISCV::BI__builtin_riscv_sha256sig0: {
     intrinsicName = "riscv.sha256sig0";
@@ -163,7 +163,7 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     cgm.errorNYI(e->getSourceRange(),
                  std::string("unimplemented RISC-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
   // Zksed
   case RISCV::BI__builtin_riscv_sm4ks: {
@@ -186,20 +186,20 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
   // Zbb
   case RISCV::BI__builtin_riscv_clz_32:
   case RISCV::BI__builtin_riscv_clz_64: {
-    mlir::Location loc = getLoc(e->getSourceRange());
+    cir::Location loc = getLoc(e->getSourceRange());
     auto op = cir::BitClzOp::create(builder, loc, ops[0],
                                     /*poison_zero=*/false);
-    mlir::Value result = op.getResult();
+    cir::Value result = op.getResult();
     if (result.getType() != returnType)
       result = builder.createIntCast(result, returnType);
     return result;
   }
   case RISCV::BI__builtin_riscv_ctz_32:
   case RISCV::BI__builtin_riscv_ctz_64: {
-    mlir::Location loc = getLoc(e->getSourceRange());
+    cir::Location loc = getLoc(e->getSourceRange());
     auto op = cir::BitCtzOp::create(builder, loc, ops[0],
                                     /*poison_zero=*/false);
-    mlir::Value result = op.getResult();
+    cir::Value result = op.getResult();
     if (result.getType() != returnType)
       result = builder.createIntCast(result, returnType);
     return result;
@@ -218,8 +218,8 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
       domainVal = result->getZExtValue();
     }
 
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Attribute domainAttr = builder.getI32IntegerAttr(domainVal);
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Attribute domainAttr = builder.getI32IntegerAttr(domainVal);
     Address addr(ops[0],
                  cgm.getNaturalPointeeTypeAlignment(e->getArg(0)->getType()));
     if (builtinID == RISCV::BI__builtin_riscv_ntl_load) {
@@ -229,11 +229,11 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
       return load.getResult();
     }
 
-    mlir::Value val = emitToMemory(ops[1], e->getArg(1)->getType());
+    cir::Value val = emitToMemory(ops[1], e->getArg(1)->getType());
     auto store = builder.createStore(loc, val, addr, /*isVolatile=*/false,
                                      /*isNontemporal=*/true);
     store->setAttr("cir.riscv_nontemporal_domain", domainAttr);
-    return mlir::Value{};
+    return cir::Value{};
   }
 
   // Zihintpause
@@ -269,30 +269,30 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     break;
   }
   case RISCV::BI__builtin_riscv_cv_alu_extbs: {
-    mlir::Value result = builder.createIntCast(ops[0], builder.getSInt8Ty());
+    cir::Value result = builder.createIntCast(ops[0], builder.getSInt8Ty());
     return builder.createIntCast(result, returnType);
   }
   case RISCV::BI__builtin_riscv_cv_alu_extbz: {
-    mlir::Value result = builder.createIntCast(ops[0], builder.getUInt8Ty());
+    cir::Value result = builder.createIntCast(ops[0], builder.getUInt8Ty());
     return builder.createIntCast(result, returnType);
   }
   case RISCV::BI__builtin_riscv_cv_alu_exths: {
-    mlir::Value result = builder.createIntCast(ops[0], builder.getSInt16Ty());
+    cir::Value result = builder.createIntCast(ops[0], builder.getSInt16Ty());
     return builder.createIntCast(result, returnType);
   }
   case RISCV::BI__builtin_riscv_cv_alu_exthz: {
-    mlir::Value result = builder.createIntCast(ops[0], builder.getUInt16Ty());
+    cir::Value result = builder.createIntCast(ops[0], builder.getUInt16Ty());
     return builder.createIntCast(result, returnType);
   }
   case RISCV::BI__builtin_riscv_cv_alu_sle: {
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Value result =
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Value result =
         builder.createCompare(loc, cir::CmpOpKind::le, ops[0], ops[1]);
     return builder.createBoolToInt(result, returnType);
   }
   case RISCV::BI__builtin_riscv_cv_alu_sleu: {
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Value result =
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Value result =
         builder.createCompare(loc, cir::CmpOpKind::le, ops[0], ops[1]);
     return builder.createBoolToInt(result, returnType);
   }
@@ -339,7 +339,7 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     cgm.errorNYI(e->getSourceRange(),
                  std::string("unimplemented RISC-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
 
   // XMIPS execution control
@@ -349,12 +349,12 @@ CIRGenFunction::emitRISCVBuiltinExpr(unsigned builtinID, const CallExpr *e) {
     cgm.errorNYI(e->getSourceRange(),
                  std::string("unimplemented RISC-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
 
     // TODO: Handle vector builtins in tablegen.
   }
 
-  mlir::Location loc = getLoc(e->getSourceRange());
+  cir::Location loc = getLoc(e->getSourceRange());
   return builder.emitIntrinsicCallOp(loc, intrinsicName, returnType, ops);
 }

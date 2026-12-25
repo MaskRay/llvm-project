@@ -81,7 +81,7 @@ EmptyLow varargs_empty_low(int count, ...) {
 // LLVM:   %[[NEXT:.+]] = getelementptr i8, ptr %[[OVERFLOW]], i{{32|64}} 16
 // LLVM:   store ptr %[[NEXT]], ptr %[[OVERFLOW_P]], align 8
 
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[OVERFLOW]], %{{.+}} ], [ %[[TEMP]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.+}}, ptr align 8 %[[ADDR]], i64 16, i1 false)
 
@@ -129,7 +129,7 @@ double varargs_empty_low_sse(int count, ...) {
 // LLVM:   store double %[[VAL]], ptr %[[DST]], align 8
 // LLVM:   %[[BUMPED:.+]] = add i32 %[[FP]], 16
 // LLVM:   store i32 %[[BUMPED]], ptr %[[FP_P]], align 4
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %{{.+}}, %{{.+}} ], [ %[[TEMP]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %{{.+}}, %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %{{.+}}, %{{.+}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.+}}, ptr align 8 %[[ADDR]], i64 16, i1 false)
 
@@ -169,6 +169,6 @@ long varargs_tail_pad(int count, ...) {
 // LLVMCIR: store i64 %[[VAL]], ptr %[[TEMP:.+]], align 8
 // OGCG:    %[[DST:.+]] = getelementptr i8, ptr %[[TEMP:.+]], i64 0
 // OGCG:    store i64 %[[VAL]], ptr %[[DST]], align 8
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %{{.+}}, %{{.+}} ], [ %[[TEMP]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %{{.+}}, %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %{{.+}}, %{{.+}} ]
 // LLVM:    call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.+}}, ptr align 8 %[[ADDR]], i64 16, i1 false)

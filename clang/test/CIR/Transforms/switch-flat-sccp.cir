@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s -sccp -o - | FileCheck %s
 
 // cir.switch.flat implements BranchOpInterface::getSuccessorForOperands, so

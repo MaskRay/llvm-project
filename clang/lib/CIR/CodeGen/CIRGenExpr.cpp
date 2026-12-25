@@ -16,9 +16,6 @@
 #include "CIRGenModule.h"
 #include "CIRGenValue.h"
 #include "TargetInfo.h"
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
-#include "mlir/IR/BuiltinAttributes.h"
-#include "mlir/IR/Value.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/CharUnits.h"
@@ -31,6 +28,8 @@
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Operation.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/ExprUtils.h"
 #include "clang/CodeGenUtils/RecordLayoutUtils.h"
@@ -41,17 +40,17 @@ using namespace clang;
 using namespace clang::CIRGen;
 using namespace cir;
 
-/// Get the address of a zero-sized field within a record. Zero-sized fields
-/// (e.g. empty bases with [[no_unique_address]]) don't appear in the CIR
-/// record layout, so we compute their address using the ASTContext field
-/// offset and byte-level pointer arithmetic instead of cir.get_member.
+// Get the address of a zero-sized field within a record. Zero-sized fields
+// (e.g. empty bases with [[no_unique_address]]) don't appear in the CIR
+// record layout, so we compute their address using the ASTContext field
+// offset and byte-level pointer arithmetic instead of cir.get_member.
 static Address emitAddrOfZeroSizeField(CIRGenFunction &cgf, Address base,
                                        const FieldDecl *field,
                                        bool isInBounds) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
   CharUnits offset = cgf.getContext().toCharUnitsFromBits(
       cgf.getContext().getFieldOffset(field));
-  mlir::Type fieldType = cgf.convertType(field->getType());
+  cir::Type fieldType = cgf.convertType(field->getType());
 
   if (offset.isZero()) {
     return Address(builder.createPtrBitcast(base.getPointer(), fieldType),
@@ -61,8 +60,8 @@ static Address emitAddrOfZeroSizeField(CIRGenFunction &cgf, Address base,
   // Cast to byte pointer, stride by the field offset, then cast to the
   // field pointer type (CIR pointers are typed, so we need explicit casts
   // unlike OG's opaque-pointer GEP).
-  mlir::Location loc = cgf.getLoc(field->getLocation());
-  mlir::Value addr =
+  cir::Location loc = cgf.getLoc(field->getLocation());
+  cir::Value addr =
       builder.createPtrBitcast(base.getPointer(), builder.getUInt8Ty());
   addr = builder.createPtrStride(
       loc, addr, builder.getUInt64(offset.getQuantity(), loc),
@@ -87,7 +86,7 @@ Address CIRGenFunction::emitAddrOfFieldStorage(Address base,
   if (!addressedByFieldIndex)
     return emitAddrOfZeroSizeField(*this, base, field, isInBounds);
 
-  mlir::Location loc = getLoc(field->getLocation());
+  cir::Location loc = getLoc(field->getLocation());
   unsigned idx = layout.getCIRFieldNo(field);
 
   // For potentially-overlapping fields (e.g. [[no_unique_address]]), the
@@ -97,14 +96,14 @@ Address CIRGenFunction::emitAddrOfFieldStorage(Address base,
   //
   // For unions, all fields map to index 0, so we use the field's declared type
   // directly instead of looking up the member type from the layout.
-  mlir::Type fieldType = convertType(field->getType());
+  cir::Type fieldType = convertType(field->getType());
   // A member lives in the same address space as its record.
-  mlir::ptr::MemorySpaceAttrInterface addrSpace = base.getAddressSpace();
+  cir::ptr::MemorySpaceAttrInterface addrSpace = base.getAddressSpace();
   auto fieldPtr = cir::PointerType::get(fieldType, addrSpace);
   bool needsBitcast = false;
 
   if (!rec->isUnion() && field->isPotentiallyOverlapping()) {
-    mlir::Type memberType = layout.getCIRType().getMembers()[idx];
+    cir::Type memberType = layout.getCIRType().getMembers()[idx];
     fieldPtr = cir::PointerType::get(memberType, addrSpace);
     needsBitcast = true;
   }
@@ -112,8 +111,8 @@ Address CIRGenFunction::emitAddrOfFieldStorage(Address base,
   // For most cases fieldName is the same as field->getName() but for lambdas,
   // which do not currently carry the name, so it can be passed down from the
   // CaptureStmt.
-  mlir::Value addr = builder.createGetMember(loc, fieldPtr, base.getPointer(),
-                                             fieldName, fieldIndex);
+  cir::Value addr = builder.createGetMember(loc, fieldPtr, base.getPointer(),
+                                            fieldName, fieldIndex);
 
   // If the field is potentially overlapping, the record member uses the base
   // subobject type. Cast to the complete object pointer type expected by
@@ -122,15 +121,15 @@ Address CIRGenFunction::emitAddrOfFieldStorage(Address base,
     addr = builder.createPtrBitcast(addr, fieldType);
 
   CharUnits offset = CharUnits::fromQuantity(
-      layout.getCIRType().getElementOffset(cgm.getDataLayout().layout, idx));
+      layout.getCIRType().getElementOffset(cgm.getDataLayout(), idx));
   return Address(addr, base.getAlignment().alignmentAtOffset(offset));
 }
 
-static CharUnits getArrayElementAlign(CharUnits arrayAlign, mlir::Value idx,
+static CharUnits getArrayElementAlign(CharUnits arrayAlign, cir::Value idx,
                                       CharUnits eltSize);
 
-/// Emits the address of `pointer +/- index`, keeping the base info and TBAA
-/// info of the pointer operand.
+// Emits the address of `pointer +/- index`, keeping the base info and TBAA
+// info of the pointer operand.
 static Address emitPointerArithmeticAddress(CIRGenFunction &cgf,
                                             const BinaryOperator *bo,
                                             LValueBaseInfo *baseInfo,
@@ -141,7 +140,7 @@ static Address emitPointerArithmeticAddress(CIRGenFunction &cgf,
   bool isSubtraction = bo->getOpcode() == BO_Sub;
 
   Address baseAddr = Address::invalid();
-  mlir::Value index;
+  cir::Value index;
   // In a subtraction, the LHS is always the pointer. Keep the evaluation
   // order of the operands.
   if (!isSubtraction && !pointerOperand->getType()->isAnyPointerType()) {
@@ -153,7 +152,7 @@ static Address emitPointerArithmeticAddress(CIRGenFunction &cgf,
     index = cgf.emitScalarExpr(indexOperand);
   }
 
-  mlir::Value result =
+  cir::Value result =
       cgf.emitPointerArithmetic(bo, pointerOperand, baseAddr.getPointer(),
                                 indexOperand, index, isSubtraction);
   QualType pointeeTy = bo->getType()->getPointeeType();
@@ -163,8 +162,8 @@ static Address emitPointerArithmeticAddress(CIRGenFunction &cgf,
   return Address(result, cgf.convertTypeForMem(pointeeTy), align);
 }
 
-/// Given an expression of pointer type, try to
-/// derive a more accurate bound on the alignment of the pointer.
+// Given an expression of pointer type, try to
+// derive a more accurate bound on the alignment of the pointer.
 Address CIRGenFunction::emitPointerWithAlignment(const Expr *expr,
                                                  LValueBaseInfo *baseInfo,
                                                  TBAAAccessInfo *tbaaInfo) {
@@ -218,7 +217,7 @@ Address CIRGenFunction::emitPointerWithAlignment(const Expr *expr,
 
         assert(!cir::MissingFeatures::sanitizers());
 
-        const mlir::Type eltTy =
+        const cir::Type eltTy =
             convertTypeForMem(expr->getType()->getPointeeType());
         addr = getBuilder().createElementBitCast(getLoc(expr->getSourceRange()),
                                                  addr, eltTy);
@@ -376,17 +375,17 @@ Address CIRGenFunction::emitPointerWithAlignment(const Expr *expr,
 
 void CIRGenFunction::emitStoreThroughExtVectorComponentLValue(RValue src,
                                                               LValue dst) {
-  auto getScalarSizeInBits = [&](mlir::Type ty) -> unsigned {
-    mlir::Type scalarTy = mlir::isa<cir::VectorType>(ty)
-                              ? mlir::cast<cir::VectorType>(ty).getElementType()
-                              : ty;
-    const cir::CIRDataLayout &dl = cgm.getDataLayout();
+  auto getScalarSizeInBits = [&](cir::Type ty) -> unsigned {
+    cir::Type scalarTy = cir::isa<cir::VectorType>(ty)
+                             ? cir::cast<cir::VectorType>(ty).getElementType()
+                             : ty;
+    const cir::DataLayout &dl = cgm.getDataLayout();
     return dl.getTypeSizeInBits(scalarTy).getFixedValue();
   };
 
-  mlir::Value srcVal = src.getValue();
+  cir::Value srcVal = src.getValue();
   Address dstAddr = dst.getExtVectorAddress();
-  mlir::Location loc = dst.getExtVectorPointer().getLoc();
+  cir::Location loc = dst.getExtVectorPointer().getLoc();
   if (getScalarSizeInBits(dstAddr.getElementType()) >
       getScalarSizeInBits(srcVal.getType())) {
     cgm.errorNYI(
@@ -396,8 +395,8 @@ void CIRGenFunction::emitStoreThroughExtVectorComponentLValue(RValue src,
   }
 
   if (getLangOpts().HLSL) {
-    mlir::Type destAddrTy = dstAddr.getElementType();
-    if (!mlir::isa<cir::MatrixType, cir::VectorType>(destAddrTy)) {
+    cir::Type destAddrTy = dstAddr.getElementType();
+    if (!cir::isa<cir::MatrixType, cir::VectorType>(destAddrTy)) {
       builder.createStore(loc, srcVal, dstAddr);
       return;
     }
@@ -409,8 +408,8 @@ void CIRGenFunction::emitStoreThroughExtVectorComponentLValue(RValue src,
 
   // This access turns into a read/modify/write of the vector.  Load the input
   // value now.
-  mlir::ArrayAttr elts = dst.getExtVectorElts();
-  mlir::Value vec = builder.createLoad(loc, dstAddr, dst.isVolatile());
+  cir::ArrayAttr elts = dst.getExtVectorElts();
+  cir::Value vec = builder.createLoad(loc, dstAddr, dst.isVolatile());
   if (const auto *vecTy = dst.getType()->getAs<clang::VectorType>()) {
     unsigned numSrcElts = vecTy->getNumElements();
     unsigned numDstElts = cast<cir::VectorType>(vec.getType()).getFixedSize();
@@ -431,7 +430,7 @@ void CIRGenFunction::emitStoreThroughExtVectorComponentLValue(RValue src,
       SmallVector<int64_t> extMask(numDstElts, -1);
       std::iota(extMask.begin(), extMask.begin() + numSrcElts, 0);
 
-      mlir::Value extSrcVal = builder.createVecShuffle(loc, srcVal, extMask);
+      cir::Value extSrcVal = builder.createVecShuffle(loc, srcVal, extMask);
 
       // build identity
       SmallVector<int64_t> mask(numDstElts);
@@ -469,10 +468,10 @@ void CIRGenFunction::emitStoreThroughLValue(RValue src, LValue dst,
   if (!dst.isSimple()) {
     if (dst.isVectorElt()) {
       // Read/modify/write the vector, inserting the new element
-      const mlir::Location loc = dst.getVectorPointer().getLoc();
-      const mlir::Value vector =
+      const cir::Location loc = dst.getVectorPointer().getLoc();
+      const cir::Value vector =
           builder.createLoad(loc, dst.getVectorAddress(), dst.isVolatile());
-      const mlir::Value newVector = builder.createInsertElement(
+      const cir::Value newVector = builder.createInsertElement(
           loc, vector, src.getValue(), dst.getVectorIdx());
       builder.createStore(loc, newVector, dst.getVectorAddress(),
                           dst.isVolatileQualified());
@@ -484,14 +483,13 @@ void CIRGenFunction::emitStoreThroughLValue(RValue src, LValue dst,
 
     if (dst.isMatrixElt()) {
       // Read/modify/write the matrix, inserting the new element.
-      const mlir::Location loc = dst.getPointer().getLoc();
+      const cir::Location loc = dst.getPointer().getLoc();
 
       // In Opt-level >1, we emit an assume here.
       assert(!MissingFeatures::matrixTypeIndexAssumption());
 
-      const mlir::Value matrix =
-          builder.createLoad(loc, dst.getMatrixAddress());
-      const mlir::Value newMatrix = builder.createMatrixInsert(
+      const cir::Value matrix = builder.createLoad(loc, dst.getMatrixAddress());
+      const cir::Value newMatrix = builder.createMatrixInsert(
           loc, src.getValue(), matrix, dst.getMatrixRowIdx(),
           dst.getMatrixColumnIdx());
       builder.createStore(loc, newMatrix, dst.getMatrixAddress(),
@@ -516,47 +514,32 @@ void CIRGenFunction::emitStoreThroughLValue(RValue src, LValue dst,
   emitStoreOfScalar(src.getValue(), dst, isInit);
 }
 
-static std::optional<LValue> emitDeclTargetVarDeclLValue(CIRGenFunction &cgf,
-                                                         const Expr *e,
-                                                         const VarDecl *vd) {
-  std::optional<OMPDeclareTargetDeclAttr::MapTypeTy> res =
-      OMPDeclareTargetDeclAttr::isDeclareTargetDeclaration(vd);
-  if (!res)
-    return std::nullopt;
-  // MT_Local uses direct access.
-  if (*res == OMPDeclareTargetDeclAttr::MT_Local)
-    return std::nullopt;
-  // MT_To/MT_Enter without unified memory use direct access.
-  if ((*res == OMPDeclareTargetDeclAttr::MT_To ||
-       *res == OMPDeclareTargetDeclAttr::MT_Enter) &&
-      !cgf.cgm.getOpenMPRuntime().hasRequiresUnifiedSharedMemory())
-    return std::nullopt;
-  cgf.cgm.errorNYI(e->getSourceRange(),
-                   "emitDeclTargetVarDeclLValue: indirect access");
-  return std::nullopt;
-}
-
 static LValue emitGlobalVarDeclLValue(CIRGenFunction &cgf, const Expr *e,
                                       const VarDecl *vd) {
   QualType t = e->getType();
+  if (cgf.getLangOpts().OpenMPIsTargetDevice && cgf.cgm.isOMPLink(vd)) {
+    cir::Type type = cgf.convertTypeForMem(vd->getType());
+    Address pointer(
+        cgf.getBuilder().createGetGlobal(cgf.cgm.getOMPLinkPointer(vd)),
+        cir::PointerType::get(type), cgf.getPointerAlign());
+    return cgf.makeAddrLValue(
+        Address(cgf.getBuilder().createLoad(cgf.getLoc(e->getSourceRange()),
+                                            pointer),
+                type, cgf.getContext().getDeclAlign(vd)),
+        t, AlignmentSource::Decl);
+  }
 
   // In classic codegen, thread-locals get a wrapper function here. Rather than
   // doing that, we instead treat this as a normal 'global', and leave it to
   // lowerng-prepare to correctly generate the wrapper/etc.
 
-  // Check if the variable is marked as declare target with link clause in
-  // device codegen.
-  if (cgf.getLangOpts().OpenMPIsTargetDevice)
-    if (std::optional<LValue> lv = emitDeclTargetVarDeclLValue(cgf, e, vd))
-      return *lv;
-
   // Traditional LLVM codegen handles thread local separately, CIR handles
   // as part of getAddrOfGlobalVar.
-  mlir::Value v = cgf.cgm.getAddrOfGlobalVar(vd);
+  cir::Value v = cgf.cgm.getAddrOfGlobalVar(vd);
 
-  mlir::Type realVarTy = cgf.convertTypeForMem(vd->getType());
+  cir::Type realVarTy = cgf.convertTypeForMem(vd->getType());
   cir::PointerType realPtrTy = cir::PointerType::get(
-      realVarTy, mlir::cast<cir::PointerType>(v.getType()).getAddrSpace());
+      realVarTy, cir::cast<cir::PointerType>(v.getType()).getAddrSpace());
   if (realPtrTy != v.getType())
     v = cgf.getBuilder().createBitcast(v.getLoc(), v, realPtrTy);
 
@@ -572,7 +555,7 @@ static LValue emitGlobalVarDeclLValue(CIRGenFunction &cgf, const Expr *e,
   return lv;
 }
 
-void CIRGenFunction::emitStoreOfScalar(mlir::Value value, Address addr,
+void CIRGenFunction::emitStoreOfScalar(cir::Value value, Address addr,
                                        bool isVolatile, QualType ty,
                                        LValueBaseInfo baseInfo,
                                        TBAAAccessInfo tbaaInfo, bool isInit,
@@ -603,7 +586,7 @@ void CIRGenFunction::emitStoreOfScalar(mlir::Value value, Address addr,
     const VarDecl *vd = currVarDecl;
     assert(vd && "VarDecl expected");
     if (vd->hasInit())
-      srcAlloca.setInitAttr(mlir::UnitAttr::get(&getMLIRContext()));
+      srcAlloca.setInit(true);
   }
 
   assert(currSrcLoc && "must pass in source location");
@@ -612,11 +595,11 @@ void CIRGenFunction::emitStoreOfScalar(mlir::Value value, Address addr,
   decorateOperationWithTBAA(store, tbaaInfo);
 }
 
-mlir::Value CIRGenFunction::emitStoreThroughBitfieldLValue(RValue src,
-                                                           LValue dst) {
+cir::Value CIRGenFunction::emitStoreThroughBitfieldLValue(RValue src,
+                                                          LValue dst) {
 
   const CIRGenBitFieldInfo &info = dst.getBitFieldInfo();
-  mlir::Type resLTy = convertTypeForMem(dst.getType());
+  cir::Type resLTy = convertTypeForMem(dst.getType());
   Address ptr = dst.getBitFieldAddress();
 
   bool useVoaltile =
@@ -634,13 +617,13 @@ RValue CIRGenFunction::emitLoadOfBitfieldLValue(LValue lv, SourceLocation loc) {
   const CIRGenBitFieldInfo &info = lv.getBitFieldInfo();
 
   // Get the output type.
-  mlir::Type resLTy = convertType(lv.getType());
+  cir::Type resLTy = convertType(lv.getType());
   Address ptr = lv.getBitFieldAddress();
 
   bool useVoaltile = lv.isVolatileQualified() && info.volatileOffset != 0 &&
                      CodeGenUtils::isAAPCS(cgm.getTarget());
 
-  mlir::Value field =
+  cir::Value field =
       builder.createGetBitfield(getLoc(loc), resLTy, ptr, ptr.getElementType(),
                                 info, lv.isVolatile(), useVoaltile);
   assert(!cir::MissingFeatures::opLoadEmitScalarRangeCheck() && "NYI");
@@ -649,17 +632,17 @@ RValue CIRGenFunction::emitLoadOfBitfieldLValue(LValue lv, SourceLocation loc) {
 
 Address CIRGenFunction::getAddrOfBitFieldStorage(LValue base,
                                                  const FieldDecl *field,
-                                                 mlir::Type fieldType,
+                                                 cir::Type fieldType,
                                                  unsigned index) {
-  mlir::Location loc = getLoc(field->getLocation());
+  cir::Location loc = getLoc(field->getLocation());
   cir::PointerType fieldPtr =
       cir::PointerType::get(fieldType, base.getAddress().getAddressSpace());
   auto rec = cast<cir::RecordType>(base.getAddress().getElementType());
   cir::GetMemberOp sea = getBuilder().createGetMember(
       loc, fieldPtr, base.getPointer(), field->getName(),
-      mlir::isa<cir::UnionType>(rec) ? field->getFieldIndex() : index);
-  CharUnits offset = CharUnits::fromQuantity(
-      rec.getElementOffset(cgm.getDataLayout().layout, index));
+      cir::isa<cir::UnionType>(rec) ? field->getFieldIndex() : index);
+  CharUnits offset =
+      CharUnits::fromQuantity(rec.getElementOffset(cgm.getDataLayout(), index));
   return Address(sea, base.getAlignment().alignmentAtOffset(offset));
 }
 
@@ -675,7 +658,7 @@ LValue CIRGenFunction::emitLValueForBitField(LValue base,
   unsigned idx = layout.getCIRFieldNo(field);
   Address addr = getAddrOfBitFieldStorage(base, field, info.storageType, idx);
 
-  mlir::Location loc = getLoc(field->getLocation());
+  cir::Location loc = getLoc(field->getLocation());
   if (addr.getElementType() != info.storageType)
     addr = builder.createElementBitCast(loc, addr, info.storageType);
 
@@ -818,7 +801,7 @@ LValue CIRGenFunction::emitLValueForFieldInitialization(
   }
 
   // Make sure that the address is pointing to the right type.
-  mlir::Type memTy = convertTypeForMem(fieldType);
+  cir::Type memTy = convertTypeForMem(fieldType);
   v = builder.createElementBitCast(getLoc(field->getSourceRange()), v, memTy);
 
   // TODO: Generate TBAA information that describes this access as a structure
@@ -831,9 +814,9 @@ LValue CIRGenFunction::emitLValueForFieldInitialization(
                         cgm.getTBAAInfoForSubobject(base, fieldType));
 }
 
-/// Converts a scalar value from its primary IR type (as returned
-/// by ConvertType) to its load/store type.
-mlir::Value CIRGenFunction::emitToMemory(mlir::Value value, QualType ty) {
+// Converts a scalar value from its primary IR type (as returned
+// by ConvertType) to its load/store type.
+cir::Value CIRGenFunction::emitToMemory(cir::Value value, QualType ty) {
   if (auto *atomicTy = ty->getAs<AtomicType>())
     ty = atomicTy->getValueType();
 
@@ -847,7 +830,7 @@ mlir::Value CIRGenFunction::emitToMemory(mlir::Value value, QualType ty) {
   return value;
 }
 
-mlir::Value CIRGenFunction::emitFromMemory(mlir::Value value, QualType ty) {
+cir::Value CIRGenFunction::emitFromMemory(cir::Value value, QualType ty) {
   if (auto *atomicTy = ty->getAs<AtomicType>())
     ty = atomicTy->getValueType();
 
@@ -858,21 +841,21 @@ mlir::Value CIRGenFunction::emitFromMemory(mlir::Value value, QualType ty) {
   return value;
 }
 
-void CIRGenFunction::emitStoreOfScalar(mlir::Value value, LValue lvalue,
+void CIRGenFunction::emitStoreOfScalar(cir::Value value, LValue lvalue,
                                        bool isInit) {
   emitStoreOfScalar(value, lvalue.getAddress(), lvalue.isVolatile(),
                     lvalue.getType(), lvalue.getBaseInfo(),
                     lvalue.getTBAAInfo(), isInit, lvalue.isNontemporal());
 }
 
-mlir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
-                                             QualType ty, SourceLocation loc,
-                                             LValueBaseInfo baseInfo,
-                                             TBAAAccessInfo tbaaInfo,
-                                             bool isNontemporal) {
+cir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
+                                            QualType ty, SourceLocation loc,
+                                            LValueBaseInfo baseInfo,
+                                            TBAAAccessInfo tbaaInfo,
+                                            bool isNontemporal) {
   // Traditional LLVM codegen handles thread local separately, CIR handles
   // as part of getAddrOfGlobalVar (GetGlobalOp).
-  mlir::Type eltTy = addr.getElementType();
+  cir::Type eltTy = addr.getElementType();
   if (const auto *clangVecTy = ty->getAs<clang::VectorType>()) {
     // Handle vectors of size 3 like size 4 for better performance.
     assert(!cir::MissingFeatures::cirgenABIInfo());
@@ -885,7 +868,7 @@ mlir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
   if (ty->isAtomicType() || isLValueSuitableForInlineAtomic(atomicLValue))
     return emitAtomicLoad(atomicLValue, loc).getValue();
 
-  if (mlir::isa<cir::VoidType>(eltTy))
+  if (cir::isa<cir::VoidType>(eltTy))
     cgm.errorNYI(loc, "emitLoadOfScalar: void type");
 
   assert(!cir::MissingFeatures::opLoadEmitScalarRangeCheck());
@@ -902,8 +885,7 @@ mlir::Value CIRGenFunction::emitLoadOfScalar(Address addr, bool isVolatile,
   return loadOp;
 }
 
-mlir::Value CIRGenFunction::emitLoadOfScalar(LValue lvalue,
-                                             SourceLocation loc) {
+cir::Value CIRGenFunction::emitLoadOfScalar(LValue lvalue, SourceLocation loc) {
   return emitLoadOfScalar(lvalue.getAddress(), lvalue.isVolatile(),
                           lvalue.getType(), loc, lvalue.getBaseInfo(),
                           lvalue.getTBAAInfo(), lvalue.isNontemporal());
@@ -921,9 +903,9 @@ static RValue emitLoadOfMatrixLValue(LValue lv, SourceLocation loc,
   return RValue::get(cgf.emitLoadOfScalar(lv, loc));
 }
 
-/// Given an expression that represents a value lvalue, this
-/// method emits the address of the lvalue, then loads the result as an rvalue,
-/// returning the rvalue.
+// Given an expression that represents a value lvalue, this
+// method emits the address of the lvalue, then loads the result as an rvalue,
+// returning the rvalue.
 RValue CIRGenFunction::emitLoadOfLValue(LValue lv, SourceLocation loc) {
   assert(!lv.getType()->isFunctionType());
 
@@ -938,7 +920,7 @@ RValue CIRGenFunction::emitLoadOfLValue(LValue lv, SourceLocation loc) {
   }
 
   if (lv.isVectorElt()) {
-    const mlir::Value load =
+    const cir::Value load =
         builder.createLoad(getLoc(loc), lv.getVectorAddress(), lv.isVolatile());
     return RValue::get(
         builder.createExtractElement(getLoc(loc), load, lv.getVectorIdx()));
@@ -950,11 +932,11 @@ RValue CIRGenFunction::emitLoadOfLValue(LValue lv, SourceLocation loc) {
   if (lv.isMatrixElt()) {
     // In Opt-level >1, we emit an assume here.
     assert(!MissingFeatures::matrixTypeIndexAssumption());
-    const mlir::Location mlirLoc = getLoc(loc);
-    const mlir::Value matrix =
-        builder.createLoad(mlirLoc, lv.getMatrixAddress(), lv.isVolatile());
+    const cir::Location cirLoc = getLoc(loc);
+    const cir::Value matrix =
+        builder.createLoad(cirLoc, lv.getMatrixAddress(), lv.isVolatile());
     return RValue::get(builder.createMatrixExtract(
-        mlirLoc, matrix, lv.getMatrixRowIdx(), lv.getMatrixColumnIdx()));
+        cirLoc, matrix, lv.getMatrixRowIdx(), lv.getMatrixColumnIdx()));
   }
 
   cgm.errorNYI(loc, "emitLoadOfLValue");
@@ -962,22 +944,22 @@ RValue CIRGenFunction::emitLoadOfLValue(LValue lv, SourceLocation loc) {
 }
 
 int64_t CIRGenFunction::getAccessedFieldNo(unsigned int idx,
-                                           const mlir::ArrayAttr elts) {
-  auto elt = mlir::cast<mlir::IntegerAttr>(elts[idx]);
+                                           const cir::ArrayAttr elts) {
+  auto elt = cir::cast<cir::IntegerAttr>(elts[idx]);
   return elt.getInt();
 }
 
 // If this is a reference to a subset of the elements of a vector, create an
 // appropriate shufflevector.
 RValue CIRGenFunction::emitLoadOfExtVectorElementLValue(LValue lv) {
-  mlir::Location loc = lv.getExtVectorPointer().getLoc();
-  mlir::Value vec =
+  cir::Location loc = lv.getExtVectorPointer().getLoc();
+  cir::Value vec =
       builder.createLoad(loc, lv.getExtVectorAddress(), lv.isVolatile());
 
   // HLSL allows treating scalars as one-element vectors. Converting the scalar
   // IR value to a vector here allows the rest of codegen to behave as normal.
   if (getLangOpts().HLSL &&
-      !mlir::isa<cir::VectorType, cir::MatrixType>(vec.getType())) {
+      !cir::isa<cir::VectorType, cir::MatrixType>(vec.getType())) {
     auto dstTy = cir::VectorType::get(
         vec.getType(), llvm::ElementCount::get(1, /*Scalable=*/false));
     cir::ConstantOp poison =
@@ -986,23 +968,23 @@ RValue CIRGenFunction::emitLoadOfExtVectorElementLValue(LValue lv) {
                                       /*idx=*/0);
   }
 
-  assert((mlir::isa<cir::VectorType, cir::MatrixType>(vec.getType())) &&
+  assert((cir::isa<cir::VectorType, cir::MatrixType>(vec.getType())) &&
          "ExtVecElement with non vector or matrix type on non-HLSL mode");
 
-  const mlir::ArrayAttr elts = lv.getExtVectorElts();
+  const cir::ArrayAttr elts = lv.getExtVectorElts();
 
   // If the result of the expression is a non-vector type, we must be extracting
   // a single element. Just codegen as an extractelement.
   const auto *exprVecTy = lv.getType()->getAs<clang::VectorType>();
   if (!exprVecTy) {
     int64_t indexValue = getAccessedFieldNo(0, elts);
-    if (mlir::isa<cir::VectorType>(vec.getType()))
+    if (cir::isa<cir::VectorType>(vec.getType()))
       return RValue::get(
           builder.createExtractElement(loc, vec, cgm.sizeTy, indexValue));
 
     cir::ConstantOp rowIdx = builder.getConstInt(loc, cgm.sizeTy, indexValue);
     cir::ConstantOp columnIdx = builder.getConstInt(loc, cgm.sizeTy, 0);
-    mlir::Value element =
+    cir::Value element =
         cir::MatrixExtractOp::create(builder, loc, vec, rowIdx, columnIdx);
     return RValue::get(element);
   }
@@ -1034,7 +1016,7 @@ CIRGenFunction::emitPointerToDataMemberBinaryExpr(const BinaryOperator *e) {
 
   const auto *memberPtrTy = e->getRHS()->getType()->castAs<MemberPointerType>();
 
-  mlir::Value memberPtr = emitScalarExpr(e->getRHS());
+  cir::Value memberPtr = emitScalarExpr(e->getRHS());
 
   LValueBaseInfo baseInfo;
   assert(!cir::MissingFeatures::opTBAA());
@@ -1044,21 +1026,21 @@ CIRGenFunction::emitPointerToDataMemberBinaryExpr(const BinaryOperator *e) {
   return makeAddrLValue(memberAddr, memberPtrTy->getPointeeType(), baseInfo);
 }
 
-/// Generates lvalue for partial ext_vector access.
+// Generates lvalue for partial ext_vector access.
 Address CIRGenFunction::emitExtVectorElementLValue(LValue lv,
-                                                   mlir::Location loc) {
+                                                   cir::Location loc) {
   Address vectorAddress = lv.getExtVectorAddress();
   QualType elementTy = lv.getType()->castAs<VectorType>()->getElementType();
-  mlir::Type vectorElementTy = cgm.getTypes().convertType(elementTy);
+  cir::Type vectorElementTy = cgm.getTypes().convertType(elementTy);
   Address castToPointerElement =
       vectorAddress.withElementType(builder, vectorElementTy);
 
-  mlir::ArrayAttr extVecElts = lv.getExtVectorElts();
+  cir::ArrayAttr extVecElts = lv.getExtVectorElts();
   unsigned idx = getAccessedFieldNo(0, extVecElts);
-  mlir::Value idxValue =
-      builder.getConstInt(loc, mlir::cast<cir::IntType>(ptrDiffTy), idx);
+  cir::Value idxValue =
+      builder.getConstInt(loc, cir::cast<cir::IntType>(ptrDiffTy), idx);
 
-  mlir::Value elementValue = builder.getArrayElement(
+  cir::Value elementValue = builder.getArrayElement(
       loc, loc, castToPointerElement.getPointer(), vectorElementTy, idxValue,
       /*shouldDecay=*/false, cir::PtrOffsetFlags::InBounds);
 
@@ -1076,15 +1058,15 @@ cir::FuncOp CIRGenModule::getRawFunctionPointer(GlobalDecl gd) {
 }
 
 static LValue emitCapturedFieldLValue(CIRGenFunction &cgf, const FieldDecl *fd,
-                                      mlir::Value thisValue) {
+                                      cir::Value thisValue) {
   return cgf.emitLValueForLambdaField(fd, thisValue);
 }
 
-/// Given that we are currently emitting a lambda, emit an l-value for
-/// one of its members.
-///
+// Given that we are currently emitting a lambda, emit an l-value for
+// one of its members.
+//
 LValue CIRGenFunction::emitLValueForLambdaField(const FieldDecl *field,
-                                                mlir::Value thisValue) {
+                                                cir::Value thisValue) {
   bool hasExplicitObjectParameter = false;
   const auto *md = dyn_cast_if_present<CXXMethodDecl>(curCodeDecl);
   LValue lambdaLV;
@@ -1135,16 +1117,16 @@ static LValue emitFunctionDeclLValue(CIRGenFunction &cgf, const Expr *e,
                                      GlobalDecl gd) {
   const FunctionDecl *fd = cast<FunctionDecl>(gd.getDecl());
   cir::FuncOp funcOp = cgf.cgm.getFunctionPointer(gd);
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
   CharUnits align = cgf.getContext().getDeclAlign(fd);
 
   assert(!cir::MissingFeatures::sanitizers());
 
-  mlir::Type fnTy = funcOp.getFunctionType();
-  mlir::ptr::MemorySpaceAttrInterface fnAddrSpace =
+  cir::Type fnTy = funcOp.getFunctionType();
+  cir::ptr::MemorySpaceAttrInterface fnAddrSpace =
       cgf.cgm.getTypes().getPointerAddressSpace(fd->getType());
-  mlir::Type ptrTy = cir::PointerType::get(fnTy, fnAddrSpace);
-  mlir::Value addr;
+  cir::Type ptrTy = cir::PointerType::get(fnTy, fnAddrSpace);
+  cir::Value addr;
 
   // On the HIP host, a reference to a __global__ kernel must resolve to the
   // address of the kernel handle registered with the offload runtime, not
@@ -1152,10 +1134,10 @@ static LValue emitFunctionDeclLValue(CIRGenFunction &cgf, const Expr *e,
   // kernel handle.
   if (cgf.cgm.getLangOpts().HIP && !cgf.cgm.getLangOpts().CUDAIsDevice &&
       fd->hasAttr<CUDAGlobalAttr>()) {
-    auto handle = mlir::cast<cir::GlobalOp>(
+    auto handle = cir::cast<cir::GlobalOp>(
         cgf.cgm.getCUDARuntime().getKernelHandle(funcOp, gd));
     cir::PointerType handlePtrTy = cir::PointerType::get(handle.getSymType());
-    mlir::Value handleAddr = cir::GetGlobalOp::create(
+    cir::Value handleAddr = cir::GetGlobalOp::create(
         cgf.getBuilder(), loc, handlePtrTy, handle.getSymName());
     addr = cir::CastOp::create(cgf.getBuilder(), loc, ptrTy,
                                cir::CastKind::bitcast, handleAddr);
@@ -1177,10 +1159,10 @@ static LValue emitFunctionDeclLValue(CIRGenFunction &cgf, const Expr *e,
                             AlignmentSource::Decl);
 }
 
-/// Determine whether we can emit a reference to \p vd from the current
-/// context, despite not necessarily having seen an odr-use of the variable in
-/// this context.
-/// TODO(cir): This could be shared with classic codegen.
+// Determine whether we can emit a reference to \p vd from the current
+// context, despite not necessarily having seen an odr-use of the variable in
+// this context.
+// TODO(cir): This could be shared with classic codegen.
 static bool canEmitSpuriousReferenceToVariable(CIRGenFunction &cgf,
                                                const DeclRefExpr *e,
                                                const VarDecl *vd) {
@@ -1248,7 +1230,7 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
         (vd->getType()->isReferenceType() ||
          !canEmitSpuriousReferenceToVariable(*this, e, vd))) {
       vd->getAnyInitializer(vd);
-      mlir::Attribute val = ConstantEmitter(*this).emitAbstract(
+      cir::Attribute val = ConstantEmitter(*this).emitAbstract(
           e->getLocation(), *vd->evaluateValue(), vd->getType());
       assert(val && "failed to emit constant expression");
 
@@ -1257,8 +1239,8 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
         // Spill the constant value to a global.
         addr = cgm.createUnnamedGlobalFrom(*vd, val,
                                            getContext().getDeclAlign(vd));
-        mlir::Type varTy = getTypes().convertTypeForMem(vd->getType());
-        auto ptrTy = mlir::cast<cir::PointerType>(addr.getPointer().getType());
+        cir::Type varTy = getTypes().convertTypeForMem(vd->getType());
+        auto ptrTy = cir::cast<cir::PointerType>(addr.getPointer().getType());
         if (ptrTy.getPointee() != varTy) {
           addr = addr.withElementType(builder, varTy);
         }
@@ -1270,20 +1252,31 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
         // Classic codegen passes TBAA as null-ptr to the above function, so it
         // probably needs to deal with that.
         assert(!cir::MissingFeatures::opTBAA());
-        mlir::Value ptrVal = getBuilder().getConstant(
-            getLoc(e->getSourceRange()), mlir::cast<mlir::TypedAttr>(val));
+        cir::Value ptrVal = getBuilder().getConstant(
+            getLoc(e->getSourceRange()), cir::cast<cir::TypedAttr>(val));
         addr = makeNaturalAddressForPointer(ptrVal, ty, alignment);
       }
       return makeAddrLValue(addr, ty, AlignmentSource::Decl);
     }
 
-    // Check for captured variables.
-    if (e->refersToEnclosingVariableOrCapture()) {
+    // An OpenMP construct may have replaced a captured or global variable.
+    if (getLangOpts().OpenMP) {
+      auto it = localDeclMap.find(vd->getCanonicalDecl());
+      if (it != localDeclMap.end())
+        return vd->getType()->isReferenceType()
+                   ? emitLoadOfReferenceLValue(
+                         it->second, getLoc(e->getSourceRange()), vd->getType(),
+                         AlignmentSource::Decl)
+                   : makeAddrLValue(it->second, ty, AlignmentSource::Decl);
+    }
+
+    // Check for captured variables. OpenMP clauses refer to them without the
+    // flag.
+    if (e->refersToEnclosingVariableOrCapture() || getLangOpts().OpenMP) {
       vd = vd->getCanonicalDecl();
       if (FieldDecl *fd = lambdaCaptureFields.lookup(vd))
         return emitCapturedFieldLValue(*this, fd, cxxabiThisValue);
       assert(!cir::MissingFeatures::cgCapturedStmtInfo());
-      assert(!cir::MissingFeatures::openMP());
     }
   }
 
@@ -1299,10 +1292,10 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
   if (const auto *vd = dyn_cast<VarDecl>(nd);
       vd && vd->hasAttr<WeakRefAttr>()) {
     auto aliasee =
-        mlir::cast_or_null<cir::GlobalOp>(cgm.getWeakRefReference(vd));
+        cir::cast_or_null<cir::GlobalOp>(cgm.getWeakRefReference(vd));
     if (!aliasee)
       return LValue();
-    mlir::Value v =
+    cir::Value v =
         builder.createGetGlobal(getLoc(e->getSourceRange()), aliasee);
     Address addr(v, convertTypeForMem(vd->getType()),
                  getContext().getDeclAlign(vd));
@@ -1334,7 +1327,7 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
       // reason; most likely, because it's in an outer function.
       cir::GlobalOp var =
           cgm.getOrCreateStaticVarDecl(*vd, cgm.getCIRLinkageVarDefinition(vd));
-      mlir::Value getGlobVal = builder.createGetGlobal(var);
+      cir::Value getGlobVal = builder.createGetGlobal(var);
       auto getGlob = getGlobVal.getDefiningOp<cir::GetGlobalOp>();
       getGlob.setStaticLocal(var.getDynamicInitGuard().has_value());
       getGlob.setTls(vd->getTLSKind() != VarDecl::TLS_None);
@@ -1361,10 +1354,9 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
   }
 
   if (const auto *bd = dyn_cast<BindingDecl>(nd)) {
-    if (e->refersToEnclosingVariableOrCapture()) {
-      FieldDecl *fd = lambdaCaptureFields.lookup(bd);
+    // An OpenMP region captures the binding without a field.
+    if (FieldDecl *fd = lambdaCaptureFields.lookup(bd))
       return emitCapturedFieldLValue(*this, fd, cxxabiThisValue);
-    }
     return emitLValue(bd->getBinding());
   }
 
@@ -1396,7 +1388,7 @@ LValue CIRGenFunction::emitDeclRefLValue(const DeclRefExpr *e) {
   llvm_unreachable("Unhandled DeclRefExpr");
 }
 
-mlir::Value CIRGenFunction::evaluateExprAsBool(const Expr *e) {
+cir::Value CIRGenFunction::evaluateExprAsBool(const Expr *e) {
   QualType boolTy = getContext().BoolTy;
   SourceLocation loc = e->getExprLoc();
 
@@ -1436,7 +1428,7 @@ LValue CIRGenFunction::emitUnaryOpLValue(const UnaryOperator *e) {
     // FIXME: This misses some derefence cases and has problematic interactions
     // with other operators.
     if (auto loadOp = addr.getDefiningOp<cir::LoadOp>())
-      loadOp.setIsDerefAttr(mlir::UnitAttr::get(&getMLIRContext()));
+      loadOp.setIsDeref(true);
 
     LValue lv = makeAddrLValue(addr, t, baseInfo, tbaaInfo);
     assert(!cir::MissingFeatures::addressSpace());
@@ -1451,14 +1443,14 @@ LValue CIRGenFunction::emitUnaryOpLValue(const UnaryOperator *e) {
     // __real is valid on scalars. This is a faster way of testing that.
     // __imag can only produce an rvalue on scalars.
     if (e->getOpcode() == UO_Real &&
-        !mlir::isa<cir::ComplexType>(lv.getAddress().getElementType())) {
+        !cir::isa<cir::ComplexType>(lv.getAddress().getElementType())) {
       assert(e->getSubExpr()->getType()->isArithmeticType());
       return lv;
     }
 
     QualType exprTy = getContext().getCanonicalType(e->getSubExpr()->getType());
     QualType elemTy = exprTy->castAs<clang::ComplexType>()->getElementType();
-    mlir::Location loc = getLoc(e->getExprLoc());
+    cir::Location loc = getLoc(e->getExprLoc());
     Address component =
         e->getOpcode() == UO_Real
             ? builder.createComplexRealPtr(loc, lv.getAddress())
@@ -1496,9 +1488,9 @@ LValue CIRGenFunction::emitUnaryOpLValue(const UnaryOperator *e) {
   llvm_unreachable("Unknown unary operator kind!");
 }
 
-/// If the specified expr is a simple decay from an array to pointer,
-/// return the array subexpression.
-/// FIXME: this could be abstracted into a common AST helper.
+// If the specified expr is a simple decay from an array to pointer,
+// return the array subexpression.
+// FIXME: this could be abstracted into a common AST helper.
 static const Expr *getSimpleArrayDecayOperand(const Expr *e) {
   // If this isn't just an array->pointer decay, bail out.
   const auto *castExpr = dyn_cast<CastExpr>(e);
@@ -1513,14 +1505,13 @@ static const Expr *getSimpleArrayDecayOperand(const Expr *e) {
   return subExpr;
 }
 
-static cir::IntAttr getConstantIndexOrNull(mlir::Value idx) {
-  // TODO(cir): should we consider using MLIRs IndexType instead of IntegerAttr?
+static cir::IntAttr getConstantIndexOrNull(cir::Value idx) {
   if (auto constantOp = idx.getDefiningOp<cir::ConstantOp>())
     return constantOp.getValueAttr<cir::IntAttr>();
   return {};
 }
 
-static CharUnits getArrayElementAlign(CharUnits arrayAlign, mlir::Value idx,
+static CharUnits getArrayElementAlign(CharUnits arrayAlign, cir::Value idx,
                                       CharUnits eltSize) {
   // If we have a constant index, we can use the exact offset of the
   // element we're accessing.
@@ -1532,18 +1523,18 @@ static CharUnits getArrayElementAlign(CharUnits arrayAlign, mlir::Value idx,
   return arrayAlign.alignmentOfArrayElement(eltSize);
 }
 
-/// Return true if \p ptr is derived from a cir.alloca through cir.get_element,
-/// cir.ptr_stride, or a cir.cast that is array_to_ptrdecay or for which
-/// isAllocaPreservingCast() holds, so the alloca is its underlying object.
-static bool isBasedOnAlloca(mlir::Value ptr) {
-  while (mlir::Operation *op = ptr.getDefiningOp()) {
-    if (mlir::isa<cir::AllocaOp>(op))
+// Return true if \p ptr is derived from a cir.alloca through cir.get_element,
+// cir.ptr_stride, or a cir.cast that is array_to_ptrdecay or for which
+// isAllocaPreservingCast() holds, so the alloca is its underlying object.
+static bool isBasedOnAlloca(cir::Value ptr) {
+  while (cir::Operation *op = ptr.getDefiningOp()) {
+    if (cir::isa<cir::AllocaOp>(op))
       return true;
-    if (auto elementOp = mlir::dyn_cast<cir::GetElementOp>(op))
+    if (auto elementOp = cir::dyn_cast<cir::GetElementOp>(op))
       ptr = elementOp.getBase();
-    else if (auto strideOp = mlir::dyn_cast<cir::PtrStrideOp>(op))
+    else if (auto strideOp = cir::dyn_cast<cir::PtrStrideOp>(op))
       ptr = strideOp.getBase();
-    else if (auto castOp = mlir::dyn_cast<cir::CastOp>(op);
+    else if (auto castOp = cir::dyn_cast<cir::CastOp>(op);
              castOp && (castOp.isAllocaPreservingCast() ||
                         castOp.getKind() == cir::CastKind::array_to_ptrdecay))
       ptr = castOp.getSrc();
@@ -1553,7 +1544,7 @@ static bool isBasedOnAlloca(mlir::Value ptr) {
   return false;
 }
 
-cir::PtrOffsetFlags CIRGenFunction::getPtrOffsetFlags(mlir::Value ptr,
+cir::PtrOffsetFlags CIRGenFunction::getPtrOffsetFlags(cir::Value ptr,
                                                       bool signedIndices,
                                                       bool isSubtraction) {
   if (getLangOpts().PointerOverflowDefined)
@@ -1563,11 +1554,11 @@ cir::PtrOffsetFlags CIRGenFunction::getPtrOffsetFlags(mlir::Value ptr,
   // outside the mapped allocation, so a subscript of an array of arrays based
   // on it cannot be marked inbounds.  A base derived from a cir.alloca is
   // never such a pointer.
-  auto arrayTy = mlir::dyn_cast<cir::ArrayType>(
-      mlir::cast<cir::PointerType>(ptr.getType()).getPointee());
+  auto arrayTy = cir::dyn_cast<cir::ArrayType>(
+      cir::cast<cir::PointerType>(ptr.getType()).getPointee());
   bool isSectionSubscript =
       getLangOpts().OpenMPIsTargetDevice && arrayTy &&
-      mlir::isa<cir::ArrayType>(arrayTy.getElementType()) &&
+      cir::isa<cir::ArrayType>(arrayTy.getElementType()) &&
       !isBasedOnAlloca(ptr);
 
   cir::PtrOffsetFlags flags = cir::PtrOffsetFlags::None;
@@ -1578,11 +1569,11 @@ cir::PtrOffsetFlags CIRGenFunction::getPtrOffsetFlags(mlir::Value ptr,
   return flags;
 }
 
-static mlir::Value emitArraySubscriptPtr(CIRGenFunction &cgf,
-                                         mlir::Location beginLoc,
-                                         mlir::Location endLoc, mlir::Value ptr,
-                                         mlir::Type eltTy, mlir::Value idx,
-                                         bool signedIndices, bool shouldDecay) {
+static cir::Value emitArraySubscriptPtr(CIRGenFunction &cgf,
+                                        cir::Location beginLoc,
+                                        cir::Location endLoc, cir::Value ptr,
+                                        cir::Type eltTy, cir::Value idx,
+                                        bool signedIndices, bool shouldDecay) {
   CIRGenModule &cgm = cgf.getCIRGenModule();
   assert(!cir::MissingFeatures::emitCheckedInBoundsGEP());
   return cgm.getBuilder().getArrayElement(
@@ -1591,10 +1582,10 @@ static mlir::Value emitArraySubscriptPtr(CIRGenFunction &cgf,
 }
 
 static Address emitArraySubscriptPtr(CIRGenFunction &cgf,
-                                     mlir::Location beginLoc,
-                                     mlir::Location endLoc, Address addr,
-                                     QualType eltType, mlir::Value idx,
-                                     mlir::Location loc, bool signedIndices,
+                                     cir::Location beginLoc,
+                                     cir::Location endLoc, Address addr,
+                                     QualType eltType, cir::Value idx,
+                                     cir::Location loc, bool signedIndices,
                                      bool shouldDecay) {
 
   // Determine the element size of the statically-sized base.  This is
@@ -1610,10 +1601,10 @@ static Address emitArraySubscriptPtr(CIRGenFunction &cgf,
       getArrayElementAlign(addr.getAlignment(), idx, eltSize);
 
   assert(!cir::MissingFeatures::preservedAccessIndexRegion());
-  const mlir::Value eltPtr = emitArraySubscriptPtr(
+  const cir::Value eltPtr = emitArraySubscriptPtr(
       cgf, beginLoc, endLoc, addr.getPointer(), addr.getElementType(), idx,
       signedIndices, shouldDecay);
-  const mlir::Type elementType = cgf.convertTypeForMem(eltType);
+  const cir::Type elementType = cgf.convertTypeForMem(eltType);
   return Address(eltPtr, elementType, eltAlign);
 }
 
@@ -1627,14 +1618,13 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
 
   // The index must always be an integer, which is not an aggregate.  Emit it
   // in lexical order (this complexity is, sadly, required by C++17).
-  mlir::Value idxPre = (e->getLHS() == e->getIdx())
-                           ? emitScalarExpr(e->getIdx())
-                           : mlir::Value();
+  cir::Value idxPre =
+      (e->getLHS() == e->getIdx()) ? emitScalarExpr(e->getIdx()) : cir::Value();
   const bool signedIndices =
       e->getIdx()->getType()->isSignedIntegerOrEnumerationType();
 
-  auto emitIdxAfterBase = [&, idxPre](bool promote) -> mlir::Value {
-    mlir::Value idx = idxPre;
+  auto emitIdxAfterBase = [&, idxPre](bool promote) -> cir::Value {
+    cir::Value idx = idxPre;
     if (e->getLHS() != e->getIdx()) {
       assert(e->getRHS() == e->getIdx() && "index was neither LHS nor RHS");
       idx = emitScalarExpr(e->getIdx());
@@ -1646,10 +1636,10 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
     if (promote) {
       // Choose the type we extend or truncate to based on the signedness of the
       // index type.
-      mlir::Type desiredIdxTy = signedIndices ? ptrDiffTy : uIntPtrTy;
+      cir::Type desiredIdxTy = signedIndices ? ptrDiffTy : uIntPtrTy;
 
       if (idx.getType() != desiredIdxTy) {
-        cir::CastKind kind = mlir::isa<cir::BoolType>(idx.getType())
+        cir::CastKind kind = cir::isa<cir::BoolType>(idx.getType())
                                  ? cir::CastKind::bool_to_int
                                  : cir::CastKind::integral;
         idx = builder.createOrFold<cir::CastOp>(idx.getLoc(), desiredIdxTy,
@@ -1661,14 +1651,14 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
   };
   // This is captured by value above, using it after this is an error, so clear
   // it to make sure no one is depending on it (mirrors classic codegen).
-  idxPre = mlir::Value();
+  idxPre = cir::Value();
 
   // If the base is a vector type, then we are forming a vector element
   // with this subscript.
   if (e->getBase()->getType()->isSubscriptableVectorType() &&
       !isa<ExtVectorElementExpr>(e->getBase())) {
     const LValue lv = emitLValue(e->getBase());
-    const mlir::Value idx = emitIdxAfterBase(/*promote=*/false);
+    const cir::Value idx = emitIdxAfterBase(/*promote=*/false);
     return LValue::makeVectorElt(lv.getAddress(), idx, e->getBase()->getType(),
                                  lv.getBaseInfo());
   }
@@ -1683,7 +1673,7 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
   // Handle the extvector case we ignored above.
   if (isa<ExtVectorElementExpr>(e->getBase())) {
     const LValue lv = emitLValue(e->getBase());
-    const mlir::Value idx = emitIdxAfterBase(/*promote=*/true);
+    const cir::Value idx = emitIdxAfterBase(/*promote=*/true);
     Address addr = emitExtVectorElementLValue(lv, cgm.getLoc(e->getExprLoc()));
 
     QualType elementType = lv.getType()->castAs<VectorType>()->getElementType();
@@ -1702,10 +1692,10 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
     // it.  It needs to be emitted first in case it's what captures
     // the VLA bounds.
     Address addr = emitPointerWithAlignment(e->getBase());
-    mlir::Value idx = emitIdxAfterBase(/*promote=*/true);
+    cir::Value idx = emitIdxAfterBase(/*promote=*/true);
 
     // The element count here is the total number of non-VLA elements.
-    mlir::Value numElements = getVLASize(vla).numElts;
+    cir::Value numElements = getVLASize(vla).numElts;
     idx = builder.createIntCast(idx, numElements.getType());
 
     // Effectively, the multiply by the VLA size is part of the GEP.
@@ -1732,7 +1722,7 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
       arrayLV = emitArraySubscriptExpr(ase);
     else
       arrayLV = emitLValue(array);
-    mlir::Value idx = emitIdxAfterBase(/*promote=*/true);
+    cir::Value idx = emitIdxAfterBase(/*promote=*/true);
 
     // Propagate the alignment from the array itself to the result.
     const Address addr = emitArraySubscriptPtr(
@@ -1762,7 +1752,7 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
   TBAAAccessInfo eltTBAAInfo;
   const Address ptrAddr =
       emitPointerWithAlignment(e->getBase(), &eltBaseInfo, &eltTBAAInfo);
-  const mlir::Value idx = emitIdxAfterBase(/*promote=*/true);
+  const cir::Value idx = emitIdxAfterBase(/*promote=*/true);
   // Propagate the alignment from the array itself to the result.
   const Address addxr = emitArraySubscriptPtr(
       *this, cgm.getLoc(e->getBeginLoc()), cgm.getLoc(e->getEndLoc()), ptrAddr,
@@ -1779,8 +1769,8 @@ CIRGenFunction::emitArraySubscriptExpr(const clang::ArraySubscriptExpr *e) {
   return lv;
 }
 
-mlir::Value CIRGenFunction::emitMatrixIndexExpr(const Expr *e) {
-  mlir::Value idx = emitScalarExpr(e);
+cir::Value CIRGenFunction::emitMatrixIndexExpr(const Expr *e) {
+  cir::Value idx = emitScalarExpr(e);
   const uint64_t maxPtrWidth =
       getContext().getTargetInfo().getMaxPointerWidth();
   return builder.createIntCast(idx, builder.getUIntNTy(maxPtrWidth));
@@ -1790,8 +1780,8 @@ LValue CIRGenFunction::emitMatrixSubscriptExpr(const MatrixSubscriptExpr *e) {
   assert(!e->isIncomplete() &&
          "incomplete matrix subscript expressions should be rejected in Sema");
   LValue base = emitLValue(e->getBase());
-  mlir::Value rowIdx = emitMatrixIndexExpr(e->getRowIdx());
-  mlir::Value colIdx = emitMatrixIndexExpr(e->getColumnIdx());
+  cir::Value rowIdx = emitMatrixIndexExpr(e->getRowIdx());
+  cir::Value colIdx = emitMatrixIndexExpr(e->getColumnIdx());
 
   if (isMatrixRowMajor(getLangOpts(), e->getBase()->getType()))
     cgm.errorNYI(e->getSourceRange(),
@@ -1824,7 +1814,7 @@ LValue CIRGenFunction::emitExtVectorElementExpr(const ExtVectorElementExpr *e) {
     // Otherwise, the base is a normal rvalue (as in (V+V).x), emit it as such.
     assert(e->getBase()->getType()->isVectorType() &&
            "Result must be a vector");
-    mlir::Value vec = emitScalarExpr(e->getBase());
+    cir::Value vec = emitScalarExpr(e->getBase());
 
     // Store the vector to memory (because LValue wants an address).
     QualType baseTy = e->getBase()->getType();
@@ -1847,7 +1837,7 @@ LValue CIRGenFunction::emitExtVectorElementExpr(const ExtVectorElementExpr *e) {
 
   if (base.isSimple()) {
     SmallVector<int64_t> attrElts(indices.begin(), indices.end());
-    mlir::ArrayAttr elts = builder.getI64ArrayAttr(attrElts);
+    cir::ArrayAttr elts = builder.getI64ArrayAttr(attrElts);
     return LValue::makeExtVectorElt(base.getAddress(), elts, type,
                                     base.getBaseInfo());
   }
@@ -1858,11 +1848,11 @@ LValue CIRGenFunction::emitExtVectorElementExpr(const ExtVectorElementExpr *e) {
   }
 
   assert(base.isExtVectorElt() && "Can only subscript lvalue vec elts here!");
-  mlir::ArrayAttr baseElts = base.getExtVectorElts();
+  cir::ArrayAttr baseElts = base.getExtVectorElts();
   SmallVector<int64_t> elts;
   for (unsigned idx : indices)
     elts.push_back(getAccessedFieldNo(idx, baseElts));
-  mlir::ArrayAttr cv = builder.getI64ArrayAttr(elts);
+  cir::ArrayAttr cv = builder.getI64ArrayAttr(elts);
   return LValue::makeExtVectorElt(base.getAddress(), cv, type,
                                   base.getBaseInfo());
 }
@@ -1912,7 +1902,7 @@ LValue CIRGenFunction::emitMatrixElementExpr(const MatrixElementExpr *e) {
     }
 
     SmallVector<int64_t> attrElts(indices.begin(), indices.end());
-    mlir::ArrayAttr elts = builder.getI64ArrayAttr(attrElts);
+    cir::ArrayAttr elts = builder.getI64ArrayAttr(attrElts);
     return LValue::makeExtVectorElt(matrixAddr, elts, resultType,
                                     base.getBaseInfo());
   }
@@ -1926,11 +1916,11 @@ LValue CIRGenFunction::emitStringLiteralLValue(const StringLiteral *e,
   cir::GlobalOp globalOp = cgm.getGlobalForStringLiteral(e, name);
   assert(globalOp.getAlignment() && "expected alignment for string literal");
   unsigned align = *(globalOp.getAlignment());
-  mlir::Value addr =
+  cir::Value addr =
       builder.createGetGlobal(getLoc(e->getSourceRange()), globalOp);
-  mlir::ptr::MemorySpaceAttrInterface destAS =
+  cir::ptr::MemorySpaceAttrInterface destAS =
       cgm.getTypes().getPointerAddressSpace(e->getType());
-  if (mlir::cast<cir::PointerType>(addr.getType()).getAddrSpace() != destAS)
+  if (cir::cast<cir::PointerType>(addr.getType()).getAddrSpace() != destAS)
     addr = performAddrSpaceCast(
         addr, builder.getPointerTo(globalOp.getSymType(), destAS));
   return makeAddrLValue(
@@ -1938,12 +1928,12 @@ LValue CIRGenFunction::emitStringLiteralLValue(const StringLiteral *e,
       e->getType(), AlignmentSource::Decl);
 }
 
-/// Casts are never lvalues unless that cast is to a reference type. If the cast
-/// is to a reference, we can have the usual lvalue result, otherwise if a cast
-/// is needed by the code generator in an lvalue context, then it must mean that
-/// we need the address of an aggregate in order to access one of its members.
-/// This can happen for all the reasons that casts are permitted with aggregate
-/// result, including noop aggregate casts, and cast from scalar to union.
+// Casts are never lvalues unless that cast is to a reference type. If the cast
+// is to a reference, we can have the usual lvalue result, otherwise if a cast
+// is needed by the code generator in an lvalue context, then it must mean that
+// we need the address of an aggregate in order to access one of its members.
+// This can happen for all the reasons that casts are permitted with aggregate
+// result, including noop aggregate casts, and cast from scalar to union.
 LValue CIRGenFunction::emitCastLValue(const CastExpr *e) {
   switch (e->getCastKind()) {
   case CK_ToVoid:
@@ -2034,7 +2024,7 @@ LValue CIRGenFunction::emitCastLValue(const CastExpr *e) {
     LValue lv = emitLValue(e->getSubExpr());
     QualType destTy = getContext().getPointerType(e->getType());
 
-    mlir::Value v = performAddrSpaceCast(lv.getPointer(), convertType(destTy));
+    cir::Value v = performAddrSpaceCast(lv.getPointer(), convertType(destTy));
 
     return makeAddrLValue(Address(v, convertTypeForMem(e->getType()),
                                   lv.getAddress().getAlignment()),
@@ -2065,7 +2055,7 @@ LValue CIRGenFunction::emitCastLValue(const CastExpr *e) {
     if (lv.isSimple()) {
       Address v = lv.getAddress();
       if (v.isValid()) {
-        mlir::Type ty = convertTypeForMem(e->getType());
+        cir::Type ty = convertTypeForMem(e->getType());
         if (v.getElementType() != ty) {
           // We have only inspected/reproduced this with complete to incomplete
           // array types, so we do an NYI for other cases, so we can make sure
@@ -2192,7 +2182,7 @@ LValue CIRGenFunction::emitMemberExpr(const MemberExpr *e) {
   llvm_unreachable("Unhandled member declaration!");
 }
 
-/// Evaluate an expression into a given memory location.
+// Evaluate an expression into a given memory location.
 void CIRGenFunction::emitAnyExprToMem(const Expr *e, Address location,
                                       Qualifiers quals, bool isInit) {
   // FIXME: This function should take an LValue as an argument.
@@ -2241,7 +2231,7 @@ static Address createReferenceTemporary(CIRGenFunction &cgf,
       if (extDeclAddrIter != cgf.localDeclMap.end())
         extDeclAlloca = extDeclAddrIter->second.getUnderlyingAllocaOp();
     }
-    mlir::OpBuilder::InsertPoint ip;
+    cir::OpBuilder::InsertPoint ip;
     if (extDeclAlloca) {
       ip = {extDeclAlloca->getBlock(), extDeclAlloca->getIterator()};
     } else if (cgf.isInConditionalBranch() &&
@@ -2259,7 +2249,7 @@ static Address createReferenceTemporary(CIRGenFunction &cgf,
   case SD_Thread:
   case SD_Static: {
     auto addr =
-        mlir::cast<cir::GlobalOp>(cgf.cgm.getAddrOfGlobalTemporary(m, inner));
+        cir::cast<cir::GlobalOp>(cgf.cgm.getAddrOfGlobalTemporary(m, inner));
     auto getGlobal = cgf.cgm.getBuilder().createGetGlobal(addr);
     assert(addr.getAlignment().has_value() &&
            "This should always have an alignment");
@@ -2305,17 +2295,17 @@ static void pushTemporaryCleanup(CIRGenFunction &cgf,
 
     CIRGenModule &cgm = cgf.cgm;
     auto globalOp =
-        mlir::cast<cir::GlobalOp>(cgm.getAddrOfGlobalTemporary(m, e));
+        cir::cast<cir::GlobalOp>(cgm.getAddrOfGlobalTemporary(m, e));
 
     CIRGenBuilderTy &builder = cgm.getBuilder();
-    mlir::Location loc = cgm.getLoc(m->getSourceRange());
+    cir::Location loc = cgm.getLoc(m->getSourceRange());
     auto registerOp = cir::RegisterExitDtorOp::create(
         builder, loc, globalOp.getSymNameAttr().getValue());
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.setInsertionPointToStart(
         builder.createBlock(&registerOp.getBody()));
 
-    mlir::Value tempAddr = builder.createGetGlobal(globalOp);
+    cir::Value tempAddr = builder.createGetGlobal(globalOp);
     if (e->getType()->isArrayType()) {
       Address addr{tempAddr, cgf.convertTypeForMem(e->getType()),
                    referenceTemporary.getAlignment()};
@@ -2324,7 +2314,7 @@ static void pushTemporaryCleanup(CIRGenFunction &cgf,
       GlobalDecl gd(referenceTemporaryDtor, Dtor_Complete);
       cir::FuncOp dtorFn = cgm.getAddrAndTypeOfCXXStructor(gd).second;
       // Make sure the call and the callee agree on calling convention.
-      builder.createCallOp(loc, dtorFn, mlir::ValueRange{tempAddr},
+      builder.createCallOp(loc, dtorFn, cir::ValueRange{tempAddr},
                            /*attrs=*/{}, /*argAttrs=*/{}, /*resAttrs=*/{},
                            dtorFn.getCallingConv());
     }
@@ -2384,7 +2374,7 @@ LValue CIRGenFunction::emitMaterializeTemporaryExpr(
   Address object = createReferenceTemporary(*this, m, e);
   cir::GlobalOp var = nullptr;
   if (auto getGlobalOp = object.getPointer().getDefiningOp<cir::GetGlobalOp>())
-    var = mlir::dyn_cast_or_null<cir::GlobalOp>(
+    var = cir::dyn_cast_or_null<cir::GlobalOp>(
         cgm.getGlobalValue(getGlobalOp.getName()));
 
   if (var) {
@@ -2419,7 +2409,7 @@ LValue CIRGenFunction::emitMaterializeTemporaryExpr(
       break;
     }
     case SubobjectAdjustment::MemberPointerAdjustment: {
-      mlir::Value ptr = emitScalarExpr(adjustment.Ptr.RHS);
+      cir::Value ptr = emitScalarExpr(adjustment.Ptr.RHS);
       object = emitCXXMemberDataPointerAddress(
           e, object, ptr, adjustment.Ptr.MPT, /*baseInfo=*/nullptr);
       break;
@@ -2457,7 +2447,7 @@ CIRGenFunction::getOrCreateOpaqueRValueMapping(const OpaqueValueExpr *e) {
 LValue CIRGenFunction::emitCompoundLiteralLValue(const CompoundLiteralExpr *e) {
   if (e->isFileScope()) {
     cir::GlobalOp globalOp = cgm.getAddrOfConstantCompoundLiteral(e);
-    mlir::Value addr = builder.createGetGlobal(globalOp);
+    cir::Value addr = builder.createGetGlobal(globalOp);
     CharUnits align = CharUnits::fromQuantity(globalOp.getAlignment().value());
     return makeAddrLValue(Address(addr, align), e->getType(),
                           AlignmentSource::Decl);
@@ -2566,8 +2556,8 @@ LValue CIRGenFunction::emitBinaryOperatorLValue(const BinaryOperator *e) {
   llvm_unreachable("bad evaluation kind");
 }
 
-/// Emit code to compute the specified expression which
-/// can have any type.  The result is returned as an RValue struct.
+// Emit code to compute the specified expression which
+// can have any type.  The result is returned as an RValue struct.
 RValue CIRGenFunction::emitAnyExpr(const Expr *e, AggValueSlot aggSlot,
                                    bool ignoreResult) {
   switch (CIRGenFunction::getEvaluationKind(e->getType())) {
@@ -2589,13 +2579,13 @@ RValue CIRGenFunction::emitAnyExpr(const Expr *e, AggValueSlot aggSlot,
 // Returns whether \p fn disables the builtin \p name with no_builtin. An empty
 // list disables all builtins.
 static bool hasNoBuiltinAttr(cir::FuncOp fn, StringRef name) {
-  auto noBuiltins = fn->getAttrOfType<mlir::ArrayAttr>(
-      cir::CIRDialect::getNoBuiltinsAttrName());
+  auto noBuiltins =
+      fn->getAttrOfType<cir::ArrayAttr>(cir::AttrName::NoBuiltins);
   if (!noBuiltins)
     return false;
   return noBuiltins.empty() ||
          llvm::is_contained(noBuiltins,
-                            mlir::StringAttr::get(fn.getContext(), name));
+                            cir::StringAttr::get(fn.getContext(), name));
 }
 
 CIRGenCallee CIRGenFunction::emitDirectCallee(const GlobalDecl &gd) {
@@ -2615,20 +2605,19 @@ CIRGenCallee CIRGenFunction::emitDirectCallee(const GlobalDecl &gd) {
     if ((!fn || fn.getName() != fdInlineName) &&
         CodeGenUtils::onlyHasInlineBuiltinDeclaration(fd)) {
       cir::FuncOp clone =
-          mlir::cast_or_null<cir::FuncOp>(cgm.getGlobalValue(fdInlineName));
+          cir::cast_or_null<cir::FuncOp>(cgm.getGlobalValue(fdInlineName));
 
       if (!clone) {
         // Create a forward declaration - the body will be generated in
         // generateCode when the function definition is processed
         cir::FuncOp calleeFunc = cgm.getRawFunctionPointer(gd);
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPointToStart(cgm.getModule().getBody());
 
         clone = cir::FuncOp::create(builder, calleeFunc.getLoc(), fdInlineName,
                                     calleeFunc.getFunctionType());
         cgm.insertGlobalSymbol(clone);
-        clone.setLinkageAttr(cir::GlobalLinkageKindAttr::get(
-            &cgm.getMLIRContext(), cir::GlobalLinkageKind::InternalLinkage));
+        clone.setLinkage(cir::GlobalLinkageKind::InternalLinkage);
         clone.setSymVisibility("private");
         clone.setInlineKind(cir::InlineKind::AlwaysInline);
       }
@@ -2651,16 +2640,16 @@ CIRGenCallee CIRGenFunction::emitDirectCallee(const GlobalDecl &gd) {
 
   if ((cgm.getLangOpts().CUDA || cgm.getLangOpts().HIP) &&
       !cgm.getLangOpts().CUDAIsDevice && fd->hasAttr<CUDAGlobalAttr>()) {
-    mlir::Operation *handle = cgm.getCUDARuntime().getKernelHandle(callee, gd);
+    cir::Operation *handle = cgm.getCUDARuntime().getKernelHandle(callee, gd);
     callee =
-        mlir::cast<cir::FuncOp>(*cgm.getCUDARuntime().getKernelStub(handle));
+        cir::cast<cir::FuncOp>(*cgm.getCUDARuntime().getKernelStub(handle));
   }
 
   return CIRGenCallee::forDirect(callee, gd);
 }
 
-mlir::Value CIRGenFunction::getUndefConstant(mlir::Location loc,
-                                             mlir::Type cirTy) {
+cir::Value CIRGenFunction::getUndefConstant(cir::Location loc,
+                                            cir::Type cirTy) {
   return builder.getConstant(loc, cir::UndefAttr::get(cirTy));
 }
 
@@ -2668,14 +2657,14 @@ RValue CIRGenFunction::getUndefRValue(QualType ty) {
   if (ty->isVoidType())
     return RValue::get(nullptr);
 
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
 
   switch (getEvaluationKind(ty)) {
   case cir::TEK_Complex: {
     QualType elemTy = ty->castAs<ComplexType>()->getElementType();
-    mlir::Type elemCirTy = convertType(elemTy);
-    mlir::Value undefElem = getUndefConstant(loc, elemCirTy);
-    mlir::Value v = builder.createComplexCreate(loc, undefElem, undefElem);
+    cir::Type elemCirTy = convertType(elemTy);
+    cir::Value undefElem = getUndefConstant(loc, elemCirTy);
+    cir::Value v = builder.createComplexCreate(loc, undefElem, undefElem);
     return RValue::getComplex(v);
   }
 
@@ -2763,9 +2752,9 @@ RValue CIRGenFunction::emitCall(clang::QualType calleeTy,
                                   calleeTy.getReturnType(), false);
     auto calleePtrTy = cir::PointerType::get(calleeTy);
 
-    mlir::Operation *fn = callee.getFunctionPointer();
-    mlir::Value addr;
-    if (auto funcOp = mlir::dyn_cast<cir::FuncOp>(fn)) {
+    cir::Operation *fn = callee.getFunctionPointer();
+    cir::Value addr;
+    if (auto funcOp = cir::dyn_cast<cir::FuncOp>(fn)) {
       addr = cir::GetGlobalOp::create(
           builder, getLoc(e->getSourceRange()),
           cir::PointerType::get(funcOp.getFunctionType()), funcOp.getSymName());
@@ -2787,10 +2776,10 @@ RValue CIRGenFunction::emitCall(clang::QualType calleeTy,
   if (getLangOpts().HIP && !getLangOpts().CUDAIsDevice &&
       isa<CUDAKernelCallExpr>(e) &&
       (!targetDecl || !isa<FunctionDecl>(targetDecl))) {
-    mlir::Value handleAddr = callee.getFunctionPointer()->getResult(0);
-    mlir::Location loc = getLoc(e->getSourceRange());
-    auto handlePtrTy = mlir::cast<cir::PointerType>(handleAddr.getType());
-    mlir::Value handleAddrAddr =
+    cir::Value handleAddr = callee.getFunctionPointer()->getResult(0);
+    cir::Location loc = getLoc(e->getSourceRange());
+    auto handlePtrTy = cir::cast<cir::PointerType>(handleAddr.getType());
+    cir::Value handleAddrAddr =
         builder.createBitcast(handleAddr, cir::PointerType::get(handlePtrTy));
     cir::LoadOp stub = builder.createLoad(
         loc, Address(handleAddrAddr, handlePtrTy, getPointerAlign()));
@@ -2836,7 +2825,7 @@ CIRGenCallee CIRGenFunction::emitCallee(const clang::Expr *e) {
   }
 
   // Otherwise, we have an indirect reference.
-  mlir::Value calleePtr;
+  cir::Value calleePtr;
   QualType functionType;
   if (const auto *ptrType = e->getType()->getAs<clang::PointerType>()) {
     calleePtr = emitScalarExpr(e);
@@ -2902,7 +2891,7 @@ RValue CIRGenFunction::emitCallExpr(const clang::CallExpr *e,
   return emitCall(e->getCallee()->getType(), callee, e, returnValue);
 }
 
-/// Emit code to compute the specified expression, ignoring the result.
+// Emit code to compute the specified expression, ignoring the result.
 void CIRGenFunction::emitIgnoredExpr(const Expr *e) {
   if (e->isPRValue()) {
     emitAnyExpr(e, AggValueSlot::ignored(), /*ignoreResult=*/true);
@@ -2938,17 +2927,17 @@ Address CIRGenFunction::emitArrayToPointerDecay(const Expr *e,
 
   // If the array type was an incomplete type, we need to make sure
   // the decay ends up being the right type.
-  mlir::Type arrayTy = convertType(e->getType());
-  assert(mlir::isa<cir::ArrayType>(arrayTy) && "expected array");
+  cir::Type arrayTy = convertType(e->getType());
+  assert(cir::isa<cir::ArrayType>(arrayTy) && "expected array");
   addr = addr.withElementType(builder, arrayTy);
 
-  mlir::Value ptr = builder.maybeBuildArrayDecay(
-      cgm.getLoc(e->getSourceRange()), addr.getPointer(),
-      convertTypeForMem(eltType));
+  cir::Value ptr = builder.maybeBuildArrayDecay(cgm.getLoc(e->getSourceRange()),
+                                                addr.getPointer(),
+                                                convertTypeForMem(eltType));
   return Address(ptr, addr.getAlignment());
 }
 
-/// Given the address of a temporary variable, produce an r-value of its type.
+// Given the address of a temporary variable, produce an r-value of its type.
 RValue CIRGenFunction::convertTempToRValue(Address addr, clang::QualType type,
                                            clang::SourceLocation loc) {
   LValue lvalue = makeAddrLValue(addr, type, AlignmentSource::Decl);
@@ -2963,60 +2952,60 @@ RValue CIRGenFunction::convertTempToRValue(Address addr, clang::QualType type,
   llvm_unreachable("bad evaluation kind");
 }
 
-/// Emit an `if` on a boolean condition, filling `then` and `else` into
-/// appropriated regions.
-mlir::LogicalResult CIRGenFunction::emitIfOnBoolExpr(const Expr *cond,
-                                                     const Stmt *thenS,
-                                                     const Stmt *elseS) {
-  mlir::Location thenLoc = getLoc(thenS->getSourceRange());
-  std::optional<mlir::Location> elseLoc;
+// Emit an `if` on a boolean condition, filling `then` and `else` into
+// appropriated regions.
+cir::LogicalResult CIRGenFunction::emitIfOnBoolExpr(const Expr *cond,
+                                                    const Stmt *thenS,
+                                                    const Stmt *elseS) {
+  cir::Location thenLoc = getLoc(thenS->getSourceRange());
+  std::optional<cir::Location> elseLoc;
   if (elseS)
     elseLoc = getLoc(elseS->getSourceRange());
 
-  mlir::LogicalResult resThen = mlir::success(), resElse = mlir::success();
+  cir::LogicalResult resThen = cir::success(), resElse = cir::success();
   emitIfOnBoolExpr(
       cond, /*thenBuilder=*/
-      [&](mlir::OpBuilder &, mlir::Location) {
+      [&](cir::OpBuilder &, cir::Location) {
         LexicalScope lexScope{*this, thenLoc, builder.getInsertionBlock()};
         resThen = emitStmt(thenS, /*useCurrentScope=*/true);
       },
       thenLoc,
       /*elseBuilder=*/
-      [&](mlir::OpBuilder &, mlir::Location) {
+      [&](cir::OpBuilder &, cir::Location) {
         assert(elseLoc && "Invalid location for elseS.");
         LexicalScope lexScope{*this, *elseLoc, builder.getInsertionBlock()};
         resElse = emitStmt(elseS, /*useCurrentScope=*/true);
       },
       elseLoc);
 
-  return mlir::LogicalResult::success(resThen.succeeded() &&
-                                      resElse.succeeded());
+  return cir::LogicalResult::success(resThen.succeeded() &&
+                                     resElse.succeeded());
 }
 
-/// Emit an `if` on a boolean condition, filling `then` and `else` into
-/// appropriated regions.
+// Emit an `if` on a boolean condition, filling `then` and `else` into
+// appropriated regions.
 cir::IfOp CIRGenFunction::emitIfOnBoolExpr(
     const clang::Expr *cond, BuilderCallbackRef thenBuilder,
-    mlir::Location thenLoc, BuilderCallbackRef elseBuilder,
-    std::optional<mlir::Location> elseLoc) {
+    cir::Location thenLoc, BuilderCallbackRef elseBuilder,
+    std::optional<cir::Location> elseLoc) {
   // Attempt to be as accurate as possible with IfOp location, generate
   // one fused location that has either 2 or 4 total locations, depending
   // on else's availability.
-  SmallVector<mlir::Location, 2> ifLocs{thenLoc};
+  SmallVector<cir::Location, 2> ifLocs{thenLoc};
   if (elseLoc)
     ifLocs.push_back(*elseLoc);
-  mlir::Location loc = mlir::FusedLoc::get(&getMLIRContext(), ifLocs);
+  cir::Location loc = cir::FusedLoc::get(&getCIRContext(), ifLocs);
 
   // Emit the code with the fully general case.
-  mlir::Value condV = emitOpOnBoolExpr(loc, cond);
+  cir::Value condV = emitOpOnBoolExpr(loc, cond);
   return emitIfOnBoolValue(condV, loc, thenBuilder, thenLoc, elseBuilder,
                            elseLoc);
 }
 
 cir::IfOp CIRGenFunction::emitIfOnBoolValue(
-    mlir::Value condV, mlir::Location loc, BuilderCallbackRef thenBuilder,
-    mlir::Location thenLoc, BuilderCallbackRef elseBuilder,
-    std::optional<mlir::Location> elseLoc) {
+    cir::Value condV, cir::Location loc, BuilderCallbackRef thenBuilder,
+    cir::Location thenLoc, BuilderCallbackRef elseBuilder,
+    std::optional<cir::Location> elseLoc) {
   cir::IfOp ifOp = cir::IfOp::create(builder, loc, condV, elseLoc.has_value(),
                                      /*thenBuilder=*/thenBuilder,
                                      /*elseBuilder=*/elseBuilder);
@@ -3028,9 +3017,9 @@ cir::IfOp CIRGenFunction::emitIfOnBoolValue(
   return ifOp;
 }
 
-/// TODO(cir): see EmitBranchOnBoolExpr for extra ideas).
-mlir::Value CIRGenFunction::emitOpOnBoolExpr(mlir::Location loc,
-                                             const Expr *cond) {
+// TODO(cir): see EmitBranchOnBoolExpr for extra ideas).
+cir::Value CIRGenFunction::emitOpOnBoolExpr(cir::Location loc,
+                                            const Expr *cond) {
   assert(!cir::MissingFeatures::pgoUse());
   assert(!cir::MissingFeatures::generateDebugInfo());
   cond = cond->IgnoreParens();
@@ -3040,29 +3029,6 @@ mlir::Value CIRGenFunction::emitOpOnBoolExpr(mlir::Location loc,
   // we can make CIR based diagnostics misleading.
   //  cir.ternary(!x, t, f) -> cir.ternary(x, f, t)
   assert(!cir::MissingFeatures::shouldReverseUnaryCondOnBoolExpr());
-
-  if (const ConditionalOperator *condOp = dyn_cast<ConditionalOperator>(cond)) {
-    Expr *trueExpr = condOp->getTrueExpr();
-    Expr *falseExpr = condOp->getFalseExpr();
-    mlir::Value condV = emitOpOnBoolExpr(loc, condOp->getCond());
-
-    mlir::Value ternaryOpRes =
-        cir::TernaryOp::create(
-            builder, loc, condV, /*thenBuilder=*/
-            [this, trueExpr](mlir::OpBuilder &b, mlir::Location loc) {
-              mlir::Value lhs = emitScalarExpr(trueExpr);
-              cir::YieldOp::create(b, loc, lhs);
-            },
-            /*elseBuilder=*/
-            [this, falseExpr](mlir::OpBuilder &b, mlir::Location loc) {
-              mlir::Value rhs = emitScalarExpr(falseExpr);
-              cir::YieldOp::create(b, loc, rhs);
-            })
-            .getResult();
-
-    return emitScalarConversion(ternaryOpRes, condOp->getType(),
-                                getContext().BoolTy, condOp->getExprLoc());
-  }
 
   if (isa<CXXThrowExpr>(cond)) {
     cgm.errorNYI("NYI");
@@ -3078,13 +3044,13 @@ mlir::Value CIRGenFunction::emitOpOnBoolExpr(mlir::Location loc,
   return evaluateExprAsBool(cond);
 }
 
-mlir::Value CIRGenFunction::emitAlloca(StringRef name, mlir::Type ty,
-                                       mlir::Location loc, CharUnits alignment,
-                                       bool insertIntoFnEntryBlock,
-                                       mlir::Value arraySize) {
-  mlir::Block *entryBlock = insertIntoFnEntryBlock
-                                ? getCurFunctionEntryBlock()
-                                : curLexScope->getEntryBlock();
+cir::Value CIRGenFunction::emitAlloca(StringRef name, cir::Type ty,
+                                      cir::Location loc, CharUnits alignment,
+                                      bool insertIntoFnEntryBlock,
+                                      cir::Value arraySize) {
+  cir::Block *entryBlock = insertIntoFnEntryBlock
+                               ? getCurFunctionEntryBlock()
+                               : curLexScope->getEntryBlock();
 
   // If this is an alloca in the entry basic block of a cir.try and there's
   // a surrounding cir.scope, make sure the alloca ends up in the surrounding
@@ -3100,23 +3066,22 @@ mlir::Value CIRGenFunction::emitAlloca(StringRef name, mlir::Type ty,
                     builder.getBestAllocaInsertPoint(entryBlock), arraySize);
 }
 
-mlir::Value CIRGenFunction::emitAlloca(StringRef name, mlir::Type ty,
-                                       mlir::Location loc, CharUnits alignment,
-                                       mlir::OpBuilder::InsertPoint ip,
-                                       mlir::Value arraySize) {
+cir::Value CIRGenFunction::emitAlloca(StringRef name, cir::Type ty,
+                                      cir::Location loc, CharUnits alignment,
+                                      cir::OpBuilder::InsertPoint ip,
+                                      cir::Value arraySize) {
   // CIR uses its own alloca address space rather than follow the target data
   // layout like original CodeGen. The data layout awareness should be done in
   // the lowering pass instead.
   cir::PointerType localVarPtrTy =
       builder.getPointerTo(ty, getCIRAllocaAddressSpace());
-  mlir::IntegerAttr alignIntAttr = builder.getAlignmentAttr(alignment);
 
-  mlir::Value addr;
+  cir::Value addr;
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     builder.restoreInsertionPoint(ip);
     addr = builder.createAlloca(loc, /*addr type*/ localVarPtrTy, name,
-                                alignIntAttr, arraySize);
+                                alignment.getQuantity(), arraySize);
     assert(!cir::MissingFeatures::astVarDeclInterface());
   }
   return addr;
@@ -3152,14 +3117,14 @@ RValue CIRGenFunction::emitReferenceBindingToExpr(const Expr *e) {
   // Emit the expression as an lvalue.
   LValue lv = emitLValue(e);
   assert(lv.isSimple());
-  mlir::Value value = lv.getPointer();
+  cir::Value value = lv.getPointer();
 
   assert(!cir::MissingFeatures::sanitizers());
 
   return RValue::get(value);
 }
 
-Address CIRGenFunction::emitLoadOfReference(LValue refLVal, mlir::Location loc,
+Address CIRGenFunction::emitLoadOfReference(LValue refLVal, cir::Location loc,
                                             LValueBaseInfo *pointeeBaseInfo,
                                             TBAAAccessInfo *pointeeTBAAInfo) {
   if (refLVal.isVolatile())
@@ -3177,7 +3142,7 @@ Address CIRGenFunction::emitLoadOfReference(LValue refLVal, mlir::Location loc,
 }
 
 LValue CIRGenFunction::emitLoadOfReferenceLValue(Address refAddr,
-                                                 mlir::Location loc,
+                                                 cir::Location loc,
                                                  QualType refTy,
                                                  AlignmentSource source) {
   LValue refLVal = makeAddrLValue(refAddr, refTy, LValueBaseInfo(source));
@@ -3189,7 +3154,7 @@ LValue CIRGenFunction::emitLoadOfReferenceLValue(Address refAddr,
                         pointeeBaseInfo, pointeeTBAAInfo);
 }
 
-void CIRGenFunction::emitTrap(mlir::Location loc, bool createNewBlock) {
+void CIRGenFunction::emitTrap(cir::Location loc, bool createNewBlock) {
   cir::TrapOp::create(builder, loc);
   if (createNewBlock)
     builder.createBlock(builder.getBlock()->getParent());
@@ -3203,9 +3168,9 @@ void CIRGenFunction::emitUnreachable(clang::SourceLocation loc,
     builder.createBlock(builder.getBlock()->getParent());
 }
 
-mlir::Value CIRGenFunction::createDummyValue(mlir::Location loc,
-                                             clang::QualType qt) {
-  mlir::Type t = convertType(qt);
+cir::Value CIRGenFunction::createDummyValue(cir::Location loc,
+                                            clang::QualType qt) {
+  cir::Type t = convertType(qt);
   CharUnits alignment = getContext().getTypeAlignInChars(qt);
   return builder.createDummyValue(loc, t, alignment);
 }
@@ -3214,36 +3179,35 @@ mlir::Value CIRGenFunction::createDummyValue(mlir::Location loc,
 // CIR builder helpers
 //===----------------------------------------------------------------------===//
 
-Address CIRGenFunction::createMemTempWithoutCast(QualType ty,
-                                                 mlir::Location loc,
+Address CIRGenFunction::createMemTempWithoutCast(QualType ty, cir::Location loc,
                                                  const Twine &name) {
   return createTempAllocaWithoutCast(
       convertTypeForMem(ty), getContext().getTypeAlignInChars(ty), loc, name);
 }
 
-Address CIRGenFunction::createMemTemp(QualType ty, mlir::Location loc,
+Address CIRGenFunction::createMemTemp(QualType ty, cir::Location loc,
                                       const Twine &name, Address *alloca,
-                                      mlir::OpBuilder::InsertPoint ip) {
+                                      cir::OpBuilder::InsertPoint ip) {
   // FIXME: Should we prefer the preferred type alignment here?
   return createMemTemp(ty, getContext().getTypeAlignInChars(ty), loc, name,
                        alloca, ip);
 }
 
 Address CIRGenFunction::createMemTemp(QualType ty, CharUnits align,
-                                      mlir::Location loc, const Twine &name,
+                                      cir::Location loc, const Twine &name,
                                       Address *alloca,
-                                      mlir::OpBuilder::InsertPoint ip) {
+                                      cir::OpBuilder::InsertPoint ip) {
   Address result =
       createTempAlloca(convertTypeForMem(ty), /*destAddrSpace=*/{}, align, loc,
                        name, /*arraySize=*/nullptr, alloca, ip);
   return result;
 }
 
-/// This creates a alloca and inserts it into the entry block of the
-/// current region.
+// This creates a alloca and inserts it into the entry block of the
+// current region.
 Address CIRGenFunction::createTempAllocaWithoutCast(
-    mlir::Type ty, CharUnits align, mlir::Location loc, const Twine &name,
-    mlir::Value arraySize, mlir::OpBuilder::InsertPoint ip) {
+    cir::Type ty, CharUnits align, cir::Location loc, const Twine &name,
+    cir::Value arraySize, cir::OpBuilder::InsertPoint ip) {
   cir::AllocaOp alloca = ip.isSet()
                              ? createTempAlloca(ty, loc, name, ip, arraySize)
                              : createTempAlloca(ty, loc, name, arraySize);
@@ -3251,21 +3215,21 @@ Address CIRGenFunction::createTempAllocaWithoutCast(
   return Address(alloca, ty, align);
 }
 
-Address CIRGenFunction::createTempAlloca(mlir::Type ty, CharUnits align,
-                                         mlir::Location loc, const Twine &name,
-                                         mlir::Value arraySize,
+Address CIRGenFunction::createTempAlloca(cir::Type ty, CharUnits align,
+                                         cir::Location loc, const Twine &name,
+                                         cir::Value arraySize,
                                          Address *allocaAddr,
-                                         mlir::OpBuilder::InsertPoint ip) {
+                                         cir::OpBuilder::InsertPoint ip) {
   return createTempAlloca(ty, /*destAddrSpace=*/{}, align, loc, name, arraySize,
                           allocaAddr, ip);
 }
 
 Address CIRGenFunction::maybeCastStackAddressSpace(
-    Address alloca, mlir::ptr::MemorySpaceAttrInterface destAddrSpace,
-    mlir::Value arraySize) {
+    Address alloca, cir::ptr::MemorySpaceAttrInterface destAddrSpace,
+    cir::Value arraySize) {
   if (!destAddrSpace)
     destAddrSpace = cir::toCIRAddressSpaceAttr(
-        getMLIRContext(), cgm.getLangTempAllocaAddressSpace());
+        getCIRContext(), cgm.getLangTempAllocaAddressSpace());
 
   // Resolve the default address space through getTargetAddressSpace, as
   // classic CodeGen does and as CIRGenTypes::getPointerAddressSpace does for
@@ -3274,9 +3238,9 @@ Address CIRGenFunction::maybeCastStackAddressSpace(
   if (!cir::normalizeDefaultAddressSpace(destAddrSpace))
     if (unsigned targetAS = getContext().getTargetAddressSpace(LangAS::Default))
       destAddrSpace =
-          cir::TargetAddressSpaceAttr::get(&getMLIRContext(), targetAS);
+          cir::TargetAddressSpaceAttr::get(&getCIRContext(), targetAS);
 
-  mlir::ptr::MemorySpaceAttrInterface srcAddrSpace = getCIRAllocaAddressSpace();
+  cir::ptr::MemorySpaceAttrInterface srcAddrSpace = getCIRAllocaAddressSpace();
   // Alloca always returns a pointer in alloca address space, which may
   // be different from the type defined by the language. For example,
   // in C++ the auto variables are in the default address space. Therefore
@@ -3284,28 +3248,27 @@ Address CIRGenFunction::maybeCastStackAddressSpace(
   if (srcAddrSpace == destAddrSpace)
     return alloca;
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   if (cir::AllocaOp allocaOp = alloca.getUnderlyingAllocaOp()) {
     builder.setInsertionPointAfter(allocaOp);
   } else if (!arraySize) {
-    mlir::Block *entryBlock = getCurFunctionEntryBlock();
+    cir::Block *entryBlock = getCurFunctionEntryBlock();
     builder.restoreInsertionPoint(builder.getBestAllocaInsertPoint(entryBlock));
   }
 
-  mlir::Type destPtrTy =
+  cir::Type destPtrTy =
       builder.getPointerTo(alloca.getElementType(), destAddrSpace);
-  mlir::Value casted = performAddrSpaceCast(alloca.getPointer(), destPtrTy);
+  cir::Value casted = performAddrSpaceCast(alloca.getPointer(), destPtrTy);
   return Address(casted, alloca.getElementType(), alloca.getAlignment(),
                  /*isKnownNonNull=*/true);
 }
 
-/// This creates a alloca and inserts it into the entry block. The alloca is
-/// casted to the requested language address space if necessary.
+// This creates a alloca and inserts it into the entry block. The alloca is
+// casted to the requested language address space if necessary.
 Address CIRGenFunction::createTempAlloca(
-    mlir::Type ty, mlir::ptr::MemorySpaceAttrInterface destAddrSpace,
-    CharUnits align, mlir::Location loc, const Twine &name,
-    mlir::Value arraySize, Address *allocaAddr,
-    mlir::OpBuilder::InsertPoint ip) {
+    cir::Type ty, cir::ptr::MemorySpaceAttrInterface destAddrSpace,
+    CharUnits align, cir::Location loc, const Twine &name, cir::Value arraySize,
+    Address *allocaAddr, cir::OpBuilder::InsertPoint ip) {
   Address alloca =
       createTempAllocaWithoutCast(ty, align, loc, name, arraySize, ip);
   if (allocaAddr)
@@ -3313,49 +3276,47 @@ Address CIRGenFunction::createTempAlloca(
   return maybeCastStackAddressSpace(alloca, destAddrSpace, arraySize);
 }
 
-/// This creates an alloca and inserts it into the entry block if \p ArraySize
-/// is nullptr, otherwise inserts it at the current insertion point of the
-/// builder.
-cir::AllocaOp CIRGenFunction::createTempAlloca(mlir::Type ty,
-                                               mlir::Location loc,
+// This creates an alloca and inserts it into the entry block if \p ArraySize
+// is nullptr, otherwise inserts it at the current insertion point of the
+// builder.
+cir::AllocaOp CIRGenFunction::createTempAlloca(cir::Type ty, cir::Location loc,
                                                const Twine &name,
-                                               mlir::Value arraySize,
+                                               cir::Value arraySize,
                                                bool insertIntoFnEntryBlock) {
-  return mlir::cast<cir::AllocaOp>(emitAlloca(name.str(), ty, loc, CharUnits(),
-                                              insertIntoFnEntryBlock, arraySize)
-                                       .getDefiningOp());
+  return cir::cast<cir::AllocaOp>(emitAlloca(name.str(), ty, loc, CharUnits(),
+                                             insertIntoFnEntryBlock, arraySize)
+                                      .getDefiningOp());
 }
 
-/// This creates an alloca and inserts it into the provided insertion point
-cir::AllocaOp CIRGenFunction::createTempAlloca(mlir::Type ty,
-                                               mlir::Location loc,
+// This creates an alloca and inserts it into the provided insertion point
+cir::AllocaOp CIRGenFunction::createTempAlloca(cir::Type ty, cir::Location loc,
                                                const Twine &name,
-                                               mlir::OpBuilder::InsertPoint ip,
-                                               mlir::Value arraySize) {
+                                               cir::OpBuilder::InsertPoint ip,
+                                               cir::Value arraySize) {
   assert(ip.isSet() && "Insertion point is not set");
-  return mlir::cast<cir::AllocaOp>(
+  return cir::cast<cir::AllocaOp>(
       emitAlloca(name.str(), ty, loc, CharUnits(), ip, arraySize)
           .getDefiningOp());
 }
 
-/// CreateDefaultAlignTempAlloca - This creates an alloca with the
-/// default alignment of the corresponding LLVM type, which is *not*
-/// guaranteed to be related in any way to the expected alignment of
-/// an AST type that might have been lowered to Ty.
-Address CIRGenFunction::createDefaultAlignTempAlloca(mlir::Type ty,
-                                                     mlir::Location loc,
+// CreateDefaultAlignTempAlloca - This creates an alloca with the
+// default alignment of the corresponding LLVM type, which is *not*
+// guaranteed to be related in any way to the expected alignment of
+// an AST type that might have been lowered to Ty.
+Address CIRGenFunction::createDefaultAlignTempAlloca(cir::Type ty,
+                                                     cir::Location loc,
                                                      const Twine &name) {
   CharUnits align =
       CharUnits::fromQuantity(cgm.getDataLayout().getABITypeAlign(ty));
   return createTempAlloca(ty, align, loc, name);
 }
 
-/// Try to emit a reference to the given value without producing it as
-/// an l-value.  This is just an optimization, but it avoids us needing
-/// to emit global copies of variables if they're named without triggering
-/// a formal use in a context where we can't emit a direct reference to them,
-/// for instance if a block or lambda or a member of a local class uses a
-/// const int variable or constexpr variable from an enclosing function.
+// Try to emit a reference to the given value without producing it as
+// an l-value.  This is just an optimization, but it avoids us needing
+// to emit global copies of variables if they're named without triggering
+// a formal use in a context where we can't emit a direct reference to them,
+// for instance if a block or lambda or a member of a local class uses a
+// const int variable or constexpr variable from an enclosing function.
 CIRGenFunction::ConstantEmission
 CIRGenFunction::tryEmitAsConstant(const DeclRefExpr *refExpr) {
   const ValueDecl *value = refExpr->getDecl();
@@ -3418,9 +3379,9 @@ CIRGenFunction::tryEmitAsConstant(const DeclRefExpr *refExpr) {
   // Emit as a constant.
   // FIXME(cir): have emitAbstract build a TypedAttr instead (this requires
   // somewhat heavy refactoring...)
-  mlir::Attribute c = ConstantEmitter(*this).emitAbstract(
+  cir::Attribute c = ConstantEmitter(*this).emitAbstract(
       refExpr->getLocation(), result.Val, resultType);
-  mlir::TypedAttr cstToEmit = mlir::dyn_cast_if_present<mlir::TypedAttr>(c);
+  cir::TypedAttr cstToEmit = cir::dyn_cast_if_present<cir::TypedAttr>(c);
   if (!cstToEmit)
     return ConstantEmission();
 
@@ -3441,7 +3402,7 @@ CIRGenFunction::tryEmitAsConstant(const MemberExpr *me) {
   return ConstantEmission();
 }
 
-mlir::Value CIRGenFunction::emitScalarConstant(
+cir::Value CIRGenFunction::emitScalarConstant(
     const CIRGenFunction::ConstantEmission &constant, Expr *e) {
   assert(constant && "not a constant");
   if (constant.isReference())
@@ -3460,7 +3421,7 @@ LValue CIRGenFunction::emitPredefinedLValue(const PredefinedExpr *e) {
   std::array<StringRef, 2> nameItems = {
       PredefinedExpr::getIdentKindName(e->getIdentKind()), fnName};
   std::string gvName = llvm::join(nameItems, ".");
-  if (isa_and_nonnull<BlockDecl>(curCodeDecl))
+  if (isa_and_present<BlockDecl>(curCodeDecl))
     cgm.errorNYI(e->getSourceRange(), "predefined lvalue in block");
 
   return emitStringLiteralLValue(sl, gvName);
@@ -3497,8 +3458,8 @@ std::optional<LValue> handleConditionalOperatorLValueSimpleCase(
     cgf.emitCXXThrowExpr(throwExpr);
     // Return an undefined lvalue - the throw terminates execution
     // so this value will never actually be used
-    mlir::Type elemTy = cgf.convertType(dead->getType());
-    mlir::Value undefPtr =
+    cir::Type elemTy = cgf.convertType(dead->getType());
+    cir::Value undefPtr =
         cgf.getBuilder().getNullPtr(cgf.getBuilder().getPointerTo(elemTy),
                                     cgf.getLoc(throwExpr->getSourceRange()));
     return cgf.makeAddrLValue(Address(undefPtr, elemTy, CharUnits::One()),
@@ -3507,9 +3468,9 @@ std::optional<LValue> handleConditionalOperatorLValueSimpleCase(
   return cgf.emitLValue(live);
 }
 
-/// Emit the operand of a glvalue conditional operator. This is either a glvalue
-/// or a (possibly-parenthesized) throw-expression. If this is a throw, no
-/// LValue is returned and the current block has been terminated.
+// Emit the operand of a glvalue conditional operator. This is either a glvalue
+// or a (possibly-parenthesized) throw-expression. If this is a throw, no
+// LValue is returned and the current block has been terminated.
 static std::optional<LValue> emitLValueOrThrowExpression(CIRGenFunction &cgf,
                                                          const Expr *operand) {
   if (auto *throwExpr = dyn_cast<CXXThrowExpr>(operand->IgnoreParens())) {
@@ -3528,19 +3489,19 @@ CIRGenFunction::ConditionalInfo
 CIRGenFunction::emitConditionalBlocks(const AbstractConditionalOperator *e,
                                       const FuncTy &branchGenFunc) {
   ConditionalInfo info;
-  mlir::Location loc = getLoc(e->getSourceRange());
+  cir::Location loc = getLoc(e->getSourceRange());
   CIRGenBuilderTy &builder = getBuilder();
 
-  mlir::Value condV = emitOpOnBoolExpr(loc, e->getCond());
+  cir::Value condV = emitOpOnBoolExpr(loc, e->getCond());
 
   ConditionalEvaluation eval(*this, loc);
 
-  auto emitBranch = [&](mlir::OpBuilder &b, mlir::Location loc,
-                        const Expr *expr, std::optional<LValue> &resultLV) {
+  auto emitBranch = [&](cir::OpBuilder &b, cir::Location loc, const Expr *expr,
+                        std::optional<LValue> &resultLV) {
     CIRGenFunction::LexicalScope lexScope{*this, loc, b.getInsertionBlock()};
     curLexScope->setAsTernary();
 
-    mlir::Value resultPtr;
+    cir::Value resultPtr;
     {
       // Emit any cleanups that were needed on this branch so we can spill
       // and reload the return value.
@@ -3548,7 +3509,7 @@ CIRGenFunction::emitConditionalBlocks(const AbstractConditionalOperator *e,
       assert(!cir::MissingFeatures::incrementProfileCounter());
       eval.beginEvaluation();
       resultLV = branchGenFunc(*this, expr);
-      resultPtr = resultLV ? resultLV->getPointer() : mlir::Value();
+      resultPtr = resultLV ? resultLV->getPointer() : cir::Value();
       eval.endEvaluation();
       branchCleanups.forceCleanup({&resultPtr});
     }
@@ -3562,11 +3523,11 @@ CIRGenFunction::emitConditionalBlocks(const AbstractConditionalOperator *e,
   cir::TernaryOp ternary = cir::TernaryOp::create(
       builder, loc, condV,
       /*trueBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         emitBranch(b, loc, e->getTrueExpr(), info.lhs);
       },
       /*falseBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         emitBranch(b, loc, e->getFalseExpr(), info.rhs);
       });
 
@@ -3632,9 +3593,9 @@ LValue CIRGenFunction::emitConditionalOperatorLValue(
                         survivingLV.getTBAAInfo());
 }
 
-/// An LValue is a candidate for having its loads and stores be made atomic if
-/// we are operating under /volatile:ms *and* the LValue itself is volatile and
-/// performing such an operation can be performed without a libcall.
+// An LValue is a candidate for having its loads and stores be made atomic if
+// we are operating under /volatile:ms *and* the LValue itself is volatile and
+// performing such an operation can be performed without a libcall.
 bool CIRGenFunction::isLValueSuitableForInlineAtomic(LValue lv) {
   if (!cgm.getLangOpts().MSVolatile)
     return false;

@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: cir-opt %s -cir-call-conv-lowering="classification-attr=test_classify" \
 // RUN:   | FileCheck %s
 

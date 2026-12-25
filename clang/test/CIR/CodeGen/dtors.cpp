@@ -95,7 +95,7 @@ bool test_temp_or() { return make_temp(1) || make_temp(2); }
 // LLVM:   %[[MAKE_TEMP1:.*]] = call {{.*}} i1 @_Z9make_tempRK1B(ptr {{.*}} %[[REF_TMP1]])
 // LLVM:   br label %[[RESULT_BLOCK]]
 // LLVM: [[RESULT_BLOCK]]:
-// LLVM:   %[[RESULT:.*]] = phi i1 [ %[[MAKE_TEMP1]], %[[TERN_FALSE]] ], [ true, %[[TERN_TRUE]] ]
+// LLVM:   %[[RESULT:.*]] = phi i1 [ true, %[[TERN_TRUE]] ], [ %[[MAKE_TEMP1]], %[[TERN_FALSE]] ]
 // LLVM:   %[[FLAG_BYTE:.*]] = load i8, ptr %[[CLEANUP_COND]]
 // LLVM:   %[[FLAG:.*]] = trunc i8 %[[FLAG_BYTE]] to i1
 // LLVM:   br i1 %[[FLAG]], label %[[DTOR1:.*]], label %[[DONE:.*]]
@@ -193,7 +193,7 @@ bool test_temp_and() { return make_temp(1) && make_temp(2); }
 // LLVM: [[TERN_FALSE]]:
 // LLVM:   br label %[[RESULT_BLOCK]]
 // LLVM: [[RESULT_BLOCK]]:
-// LLVM:   %[[RESULT:.*]] = phi i1 [ false, %[[TERN_FALSE]] ], [ %[[MAKE_TEMP1]], %[[TERN_TRUE]] ]
+// LLVM:   %[[RESULT:.*]] = phi i1 [ %[[MAKE_TEMP1]], %[[TERN_TRUE]] ], [ false, %[[TERN_FALSE]] ]
 // LLVM:   %[[FLAG_BYTE:.*]] = load i8, ptr %[[CLEANUP_COND]]
 // LLVM:   %[[FLAG:.*]] = trunc i8 %[[FLAG_BYTE]] to i1
 // LLVM:   br i1 %[[FLAG]], label %[[DTOR1:.*]], label %[[DONE:.*]]
@@ -364,35 +364,24 @@ int test_temp_in_condition(G &obj) {
 // LLVM:   %[[REF_TMP1:.*]] = alloca %struct.G
 // LLVM:   %[[TMP_RESULT:.*]] = alloca i8
 // LLVM:   store ptr %[[ARG0]], ptr %[[OBJ]]
-// LLVM:   br label %[[SCOPE_BEGIN:.*]]
-// LLVM: [[SCOPE_BEGIN]]:
 // LLVM:   %[[LOAD_OBJ:.*]] = load ptr, ptr %[[OBJ]]
 // LLVM:   call void @_ZNK1G4copyEv(ptr {{.*}} sret(%struct.G) {{.*}} %[[REF_TMP0]], ptr {{.*}} %[[LOAD_OBJ]])
-// LLVM:   br label %[[CLEAN_SCOPE_ONE:.*]]
-// LLVM: [[CLEAN_SCOPE_ONE]]:
 // LLVM:   call void @_ZN1GC1Ei(ptr {{.*}} %[[REF_TMP1]], i32 {{.*}} 1)
-// LLVM:   br label %[[CLEAN_SCOPE_TWO:.*]]
-// LLVM: [[CLEAN_SCOPE_TWO]]:
 // LLVM:   %[[EQUAL:.*]] = call noundef zeroext i1 @_ZNK1GeqERKS_(ptr {{.*}} %[[REF_TMP0]], ptr {{.*}} %[[REF_TMP1]])
 // LLVM:   %[[ZEXT:.*]] = zext i1 %[[EQUAL]] to i8
 // LLVM:   store i8 %[[ZEXT]], ptr %[[TMP_RESULT]]
-// LLVM:   br label %[[CLEAN_SCOPE_TWO_CLEANUP:.*]]
-// LLVM: [[CLEAN_SCOPE_TWO_CLEANUP]]:
 // LLVM:   call void @_ZN1GD1Ev(ptr {{.*}} %[[REF_TMP1]])
-// LLVM:   br label %[[CLEAN_SCOPE_ONE_CLEANUP:.*]]
-// LLVM: [[CLEAN_SCOPE_ONE_CLEANUP]]:
 // LLVM:   call void @_ZN1GD1Ev(ptr {{.*}} %[[REF_TMP0]])
-// LLVM:   br label %[[SCOPE_CONTINUE:.*]]
-// LLVM: [[SCOPE_CONTINUE]]:
 // LLVM:   %[[LOAD_RESULT:.*]] = load i8, ptr %[[TMP_RESULT]]
 // LLVM:   %[[TRUNC:.*]] = trunc i8 %[[LOAD_RESULT]] to i1
 // LLVM:   br i1 %[[TRUNC]], label %[[TRUE_BLOCK:.*]], label %[[FALSE_BLOCK:.*]]
 // LLVM: [[TRUE_BLOCK]]:
 // LLVM:   store i32 1, ptr %[[RET_ADDR]]
-// LLVM:   %[[RETVAL:.*]] = load i32, ptr %[[RET_ADDR]]
-// LLVM:   ret i32 %[[RETVAL]]
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[FALSE_BLOCK]]:
 // LLVM:   store i32 0, ptr %[[RET_ADDR]]
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   %[[RETVAL:.*]] = load i32, ptr %[[RET_ADDR]]
 // LLVM:   ret i32 %[[RETVAL]]
 

@@ -30,6 +30,10 @@
 // RUN: FileCheck --input-file=%t-hwasan-std.cir --check-prefix=NOHWASAN %s
 // RUN: %clang_cc1 -triple aarch64-unknown-linux-gnu -fexperimental-relative-c++-abi-vtables -fsanitize=address -fclangir -emit-cir %s -o %t-asan.cir
 // RUN: FileCheck --input-file=%t-asan.cir --check-prefix=NOHWASAN %s
+// RUN: %clang_cc1 -triple i686-unknown-linux-gnu -fexperimental-relative-c++-abi-vtables -fclangir -emit-llvm %s -o - | FileCheck --check-prefix=X86-32 %s
+// RUN: %clang_cc1 -triple i686-unknown-linux-gnu -fexperimental-relative-c++-abi-vtables -emit-llvm %s -o - | FileCheck --check-prefix=X86-32 %s
+
+// X86-32: @_ZTV1A.local = {{.*}} { [4 x i32] } { [4 x i32] [i32 0, i32 sub (i32 ptrtoint (ptr @_ZTI1A.rtti_proxy to i32),
 
 
 struct A {

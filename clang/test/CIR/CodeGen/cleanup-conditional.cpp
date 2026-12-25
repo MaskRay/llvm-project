@@ -48,8 +48,6 @@ void test_ternary_temporary(bool c, int x) {
 // LLVMCIR:         %[[RESULT_TMP:.*]] = alloca i32
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTIVE]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[TRUE_BR:.*]], label %[[FALSE_BR:.*]]
 // LLVMCIR:       [[TRUE_BR]]:
@@ -61,12 +59,8 @@ void test_ternary_temporary(bool c, int x) {
 // LLVMCIR:         %[[XVAL:.*]] = load i32, ptr %{{.*}}
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[XVAL]], %[[FALSE_BR]] ], [ %[[GET_RESULT]], %[[TRUE_BR]] ]
-// LLVMCIR:         br label %[[STORE:.*]]
-// LLVMCIR:       [[STORE]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[GET_RESULT]], %[[TRUE_BR]] ], [ %[[XVAL]], %[[FALSE_BR]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RESULT_TMP]]
-// LLVMCIR:         br label %[[CLEANUP:.*]]
-// LLVMCIR:       [[CLEANUP]]:
 // LLVMCIR:         %[[ACTIVE_BYTE:.*]] = load i8, ptr %[[ACTIVE]]
 // LLVMCIR:         %[[ACTIVE_BOOL:.*]] = trunc i8 %[[ACTIVE_BYTE]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL]], label %[[DTOR:.*]], label %[[SKIP_DTOR:.*]]
@@ -162,8 +156,6 @@ void test_ternary_both_branches(bool c) {
 // LLVMCIR:         %[[RESULT_TMP:.*]] = alloca i32
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTA]]
 // LLVMCIR:         store i8 0, ptr %[[ACTB]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[CONSTRUCT_A:.*]], label %[[CONSTRUCT_B:.*]]
@@ -178,12 +170,8 @@ void test_ternary_both_branches(bool c) {
 // LLVMCIR:         %[[CALLB:.*]] = call {{.*}} i32 @_ZN1B3getEv({{.*}} %[[TMPB]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLB]], %[[CONSTRUCT_B]] ], [ %[[CALLA]], %[[CONSTRUCT_A]] ]
-// LLVMCIR:         br label %[[STORE:.*]]
-// LLVMCIR:       [[STORE]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLA]], %[[CONSTRUCT_A]] ], [ %[[CALLB]], %[[CONSTRUCT_B]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RESULT_TMP]]
-// LLVMCIR:         br label %[[CLEANUP_B:.*]]
-// LLVMCIR:       [[CLEANUP_B]]:
 // LLVMCIR:         %[[ACTIVE_BYTE_B:.*]] = load i8, ptr %[[ACTB]]
 // LLVMCIR:         %[[ACTIVE_BOOL_B:.*]] = trunc i8 %[[ACTIVE_BYTE_B]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL_B]], label %[[DTOR_B:.*]], label %[[SKIP_DTOR_B:.*]]
@@ -282,8 +270,6 @@ int test_return_ternary(bool c) {
 // LLVMCIR:         %[[ACTB:.*]] = alloca i8
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTA]]
 // LLVMCIR:         store i8 0, ptr %[[ACTB]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[CONSTRUCT_A:.*]], label %[[CONSTRUCT_B:.*]]
@@ -298,12 +284,8 @@ int test_return_ternary(bool c) {
 // LLVMCIR:         %[[CALLB:.*]] = call noundef i32 @_ZN1B3getEv({{.*}} %[[TMPB]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLB]], %[[CONSTRUCT_B]] ], [ %[[CALLA]], %[[CONSTRUCT_A]] ]
-// LLVMCIR:         br label %[[STORE_RET:.*]]
-// LLVMCIR:       [[STORE_RET]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLA]], %[[CONSTRUCT_A]] ], [ %[[CALLB]], %[[CONSTRUCT_B]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RETVAL]]
-// LLVMCIR:         br label %[[CLEANUP_B:.*]]
-// LLVMCIR:       [[CLEANUP_B]]:
 // LLVMCIR:         %[[ACTIVE_BYTE_B:.*]] = load i8, ptr %[[ACTB]]
 // LLVMCIR:         %[[ACTIVE_BOOL_B:.*]] = trunc i8 %[[ACTIVE_BYTE_B]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL_B]], label %[[DTOR_B:.*]], label %[[SKIP_DTOR_B:.*]]
@@ -383,16 +365,10 @@ int test_false_positive_conditional(bool c) {
 // LLVMCIR-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.S
 // LLVMCIR:         call void @_ZN1SC1Ev({{.*}} %[[TMP]])
-// LLVMCIR:         br label %[[BODY:.*]]
-// LLVMCIR:       [[BODY]]:
 // LLVMCIR:         %[[VAL:.*]] = call {{.*}} i32 @_ZN1S3getEv({{.*}} %[[TMP]])
 // LLVMCIR:         %[[CMP:.*]] = icmp ne i32 %[[VAL]], 0
 // LLVMCIR:         %[[SEL:.*]] = select i1 %[[CMP]], i32 1, i32 2
-// LLVMCIR:         br label %[[DTOR:.*]]
-// LLVMCIR:       [[DTOR]]:
 // LLVMCIR:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
-// LLVMCIR:         br label %[[EXIT:.*]]
-// LLVMCIR:       [[EXIT]]:
 // LLVMCIR:         ret i32 %[[SEL]]
 
 // OGCG-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
@@ -503,14 +479,10 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM:         br label %[[OUTER_MERGE1:.*]]
 // LLVM:       [[T4]]:
 // LLVM:         call void @_ZN1TC1Ei({{.*}} %[[RESULT]], i32 {{.*}} 4)
-// LLVM:         br label %[[OUTER_MERGE1]]
-// LLVM:       [[OUTER_MERGE1]]:
 // LLVM:         br label %[[OUTER_MERGE2:.*]]
 // LLVM:       [[FALSE]]:
 // LLVM:         call void @_ZN1TC1Ei({{.*}} %[[RESULT]], i32 {{.*}} 5)
-// LLVM:         br label %[[OUTER_MERGE2]]
 // Cleanup: destroy ref.tmp, then result.
-// LLVM:       [[OUTER_MERGE2]]:
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 
@@ -721,7 +693,7 @@ void test_lvalue_reload(bool c) {
 // LLVMCIR:         %[[CALL_F:.*]] = call {{.*}} ptr @_Z5pickRRK1R({{.*}} %[[TMP1]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi ptr [ %[[CALL_F]], %[[BR_F]] ], [ %[[CALL_T]], %[[BR_T]] ]
+// LLVMCIR:         %[[PHI:.*]] = phi ptr [ %[[CALL_T]], %[[BR_T]] ], [ %[[CALL_F]], %[[BR_F]] ]
 // LLVMCIR:         %[[GEP:.*]] = getelementptr {{.*}} i8, ptr %[[PHI]]
 // LLVMCIR:         store ptr %[[GEP]], ptr %[[SPILL]]
 // Cleanup checks happen between the spill and the reload.
@@ -813,7 +785,7 @@ _Complex float test_complex_cond_cleanup(bool b, _Complex float x) {
 // LLVMCIR:         %[[XV:.*]] = load { float, float }, ptr %{{.*}}
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %{{.*}} = phi { float, float } [ %[[XV]], %[[FALSE_BR]] ], [ %[[CCPLX]], %[[TRUE_BR]] ]
+// LLVMCIR:         %{{.*}} = phi { float, float } [ %[[CCPLX]], %[[TRUE_BR]] ], [ %[[XV]], %[[FALSE_BR]] ]
 // LLVMCIR:         %[[ACT:.*]] = load i8, ptr %[[ACTIVE]]
 // LLVMCIR:         %[[ACT_B:.*]] = trunc i8 %[[ACT]] to i1
 // LLVMCIR:         br i1 %[[ACT_B]], label %[[DTOR:.*]], label %[[SKIP:.*]]
@@ -958,7 +930,7 @@ void test_combined_cleanups(bool c) {
 // LLVMCIR:   store i8 1, ptr %[[ACT_B]]
 // LLVMCIR:   call {{.*}} i32 @_ZN1B3getEv(ptr {{.*}} %[[TMP_B]])
 // LLVMCIR: [[F]]:
-// LLVMCIR:   phi i32 [ 0, %[[F]] ], [ %{{.*}}, %[[T]] ]
+// LLVMCIR:   phi i32 [ %{{.*}}, %[[T]] ], [ 0, %[[F]] ]
 // LLVMCIR:   call void @_ZN2LEC1Ei(ptr {{.*}} %[[TMP_LE]], i32 {{.*}})
 // LLVMCIR:   store ptr %[[TMP_LE]], ptr %[[SPILL]]
 // B is constructed after S, so the conditional ~B runs before ~S.

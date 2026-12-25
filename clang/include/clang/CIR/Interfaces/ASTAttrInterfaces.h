@@ -12,8 +12,10 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/CIR/IR/Attrs.h"
 
-/// Include the generated interface declarations.
-#include "clang/CIR/Interfaces/ASTAttrInterfaces.h.inc"
+// Include the generated interface declarations.
+#define GET_ATTR_INTERFACE_DECLS
+#include "clang/CIR/Interfaces/CIRTypeInterfaces.inc"
 
 #endif // CLANG_CIR_INTERFACES_ASTATTRINTERFACES_H

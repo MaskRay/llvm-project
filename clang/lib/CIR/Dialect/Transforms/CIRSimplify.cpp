@@ -6,36 +6,21 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/Dialect/Func/IR/FuncOps.h"
-#include "mlir/IR/Block.h"
-#include "mlir/IR/Dominance.h"
-#include "mlir/IR/Operation.h"
-#include "mlir/IR/PatternMatch.h"
-#include "mlir/IR/Region.h"
-#include "mlir/Support/LogicalResult.h"
-#include "mlir/Transforms/GreedyPatternRewriteDriver.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/Passes.h"
-#include "llvm/ADT/SmallVector.h"
+#include "clang/CIR/IR/Dominance.h"
+#include "clang/CIR/IR/Rewriter.h"
+#include "clang/CIR/MissingFeatures.h"
 
-using namespace mlir;
 using namespace cir;
 
-#define GEN_PASS_DEF_CIRSIMPLIFY
-#include "clang/CIR/Dialect/Passes.h.inc"
-
-//===----------------------------------------------------------------------===//
-// Rewrite patterns
-//===----------------------------------------------------------------------===//
-
 namespace {
-
-/// Dominance information that stays coherent while patterns rewrite the IR.
-/// DominanceInfo caches per region and never notices IR edits, so this doubles
-/// as the rewrite listener and drops a region's cached tree whenever its block
-/// list changes. Successor edits would need notifyOperationModified as well; no
-/// pattern here makes any.
-class RewriteDominanceInfo final : public RewriterBase::Listener {
+// Dominance information that stays coherent while patterns rewrite the IR.
+// DominanceInfo caches per region and never notices IR edits, so this doubles
+// as the rewrite listener and drops a region's cached tree whenever its block
+// list changes. Successor edits would need notifyOperationModified as well; no
+// pattern here makes any.
+class RewriteDominanceInfo final : public Rewriter::Listener {
 public:
   DominanceInfo &getDominanceInfo() { return domInfo; }
 
@@ -54,34 +39,36 @@ private:
   DominanceInfo domInfo;
 };
 
-/// Find the `cir.store` operation that stores to the given alloca and dominates
-/// the given load operation. Dominance calculation is done through the given
-/// DominanceInfo object.
-///
-/// Return nullptr if no such store operation exists or if multiple store
-/// operations satisfy the criteria.
-cir::StoreOp findDominatingInitOp(cir::AllocaOp alloca, cir::LoadOp load,
-                                  const DominanceInfo &domInfo) {
-  cir::StoreOp result;
+} // namespace
+
+// Find the `cir.store` operation that stores to the given alloca and dominates
+// the given load operation. Dominance calculation is done through the given
+// DominanceInfo object.
+//
+// Return null if no such store operation exists or if multiple store
+// operations satisfy the criteria.
+static StoreOp findDominatingInitOp(AllocaOp alloca, LoadOp load,
+                                    const DominanceInfo &domInfo) {
+  StoreOp result;
 
   // Walk through all uses of the alloca and visit the store operations that
   // store to the alloca
-  for (const mlir::OpOperand &use : alloca->getUses()) {
-    auto store = mlir::dyn_cast<cir::StoreOp>(use.getOwner());
+  for (OpOperand &use : alloca.getResult().getUses()) {
+    auto store = dyn_cast<StoreOp>(use.getOwner());
     if (!store)
       continue;
 
     // `cir.store` has two operands, we're only interested if the store is
     // storing into the alloca, not if the store is storing the address of the
     // alloca slot into somewhere else
-    if (use.getOperandNumber() != cir::StoreOp::odsIndex_addr)
+    if (&use != &store.getAddrMutable())
       continue;
 
     if (domInfo.dominates(store, load)) {
       if (result) {
         // If we have already found a dominating store, then there are multiple
         // dominating stores, we intentionally don't simplify the load.
-        return nullptr;
+        return {};
       }
       result = store;
     }
@@ -90,103 +77,100 @@ cir::StoreOp findDominatingInitOp(cir::AllocaOp alloca, cir::LoadOp load,
   return result;
 }
 
-/// Simplify `cir.load` that loads from an alloca marked as "constant".
-///
-/// For example:
-///
-///   %0 = cir.alloca "x" align(4) const : !cir.ptr<!s32i>
-///   cir.store %init, %0 : !s32i, !cir.ptr<!s32i>
-///   %1 = cir.load %0 : !cir.ptr<!s32i>
-///
-/// All uses of the load above could be replaced with the SSA value `%init`.
-struct SimplifyConstantLoad final : public OpRewritePattern<LoadOp> {
-  SimplifyConstantLoad(MLIRContext *context, RewriteDominanceInfo &domInfo)
-      : OpRewritePattern(context), domInfo(domInfo) {}
+namespace {
+// Simplify `cir.load` that loads from an alloca marked as "constant".
+//
+// For example:
+//
+//   %0 = cir.alloca "x" align(4) const : !cir.ptr<!s32i>
+//   cir.store %init, %0 : !s32i, !cir.ptr<!s32i>
+//   %1 = cir.load %0 : !cir.ptr<!s32i>
+//
+// All uses of the load above could be replaced with the SSA value `%init`.
+struct SimplifyConstantLoad final : OpRewritePattern<LoadOp> {
+  SimplifyConstantLoad(RewriteDominanceInfo &domInfo) : domInfo(domInfo) {}
 
-  LogicalResult matchAndRewrite(LoadOp op,
-                                PatternRewriter &rewriter) const override {
+  LogicalResult matchAndRewrite(LoadOp op, Rewriter &rewriter) const override {
     if (op.isVolatileOrAtomic())
-      return mlir::failure();
+      return failure();
 
-    auto allocaOp = op.getAddr().getDefiningOp<cir::AllocaOp>();
+    auto allocaOp = op.getAddr().getDefiningOp<AllocaOp>();
     if (!allocaOp || !allocaOp.getConstant())
-      return mlir::failure();
+      return failure();
 
-    cir::StoreOp initStoreOp =
+    StoreOp initStoreOp =
         findDominatingInitOp(allocaOp, op, domInfo.getDominanceInfo());
     if (!initStoreOp)
-      return mlir::failure();
+      return failure();
     if (initStoreOp.isVolatileOrAtomic()) {
       // We intentionally act conservatively here and we don't want to simplify
       // the load if the corresponding store is either volatile or atomic.
-      return mlir::failure();
+      return failure();
     }
 
     rewriter.replaceOp(op, initStoreOp.getValue());
-    return mlir::success();
+    return success();
   }
 
 private:
   RewriteDominanceInfo &domInfo;
 };
 
-/// Simplify suitable ternary operations into select operations.
-///
-/// For now we only simplify those ternary operations whose true and false
-/// branches directly yield a value or a constant. That is, both of the true and
-/// the false branch must either contain a cir.yield operation as the only
-/// operation in the branch, or contain a cir.const operation followed by a
-/// cir.yield operation that yields the constant value.
-///
-/// For example, we will simplify the following ternary operation:
-///
-///   %0 = ...
-///   %1 = cir.ternary (%condition, true {
-///     %2 = cir.const ...
-///     cir.yield %2
-///   } false {
-///     cir.yield %0
-///
-/// into the following sequence of operations:
-///
-///   %1 = cir.const ...
-///   %0 = cir.select if %condition then %1 else %2
-struct SimplifyTernary final : public OpRewritePattern<TernaryOp> {
-  using OpRewritePattern<TernaryOp>::OpRewritePattern;
-
+// Simplify suitable ternary operations into select operations.
+//
+// For now we only simplify those ternary operations whose true and false
+// branches directly yield a value or a constant. That is, both of the true and
+// the false branch must either contain a cir.yield operation as the only
+// operation in the branch, or contain a cir.const operation followed by a
+// cir.yield operation that yields the constant value.
+//
+// For example, we will simplify the following ternary operation:
+//
+//   %0 = ...
+//   %1 = cir.ternary (%condition, true {
+//     %2 = cir.const ...
+//     cir.yield %2
+//   } false {
+//     cir.yield %0
+//
+// into the following sequence of operations:
+//
+//   %1 = cir.const ...
+//   %0 = cir.select if %condition then %1 else %2
+struct SimplifyTernary final : OpRewritePattern<TernaryOp> {
   LogicalResult matchAndRewrite(TernaryOp op,
-                                PatternRewriter &rewriter) const override {
+                                Rewriter &rewriter) const override {
     if (op->getNumResults() != 1)
-      return mlir::failure();
+      return failure();
 
     if (!isSimpleTernaryBranch(op.getTrueRegion()) ||
         !isSimpleTernaryBranch(op.getFalseRegion()))
-      return mlir::failure();
+      return failure();
 
-    cir::YieldOp trueBranchYieldOp =
-        mlir::cast<cir::YieldOp>(op.getTrueRegion().front().getTerminator());
-    cir::YieldOp falseBranchYieldOp =
-        mlir::cast<cir::YieldOp>(op.getFalseRegion().front().getTerminator());
-    mlir::Value trueValue = trueBranchYieldOp.getArgs()[0];
-    mlir::Value falseValue = falseBranchYieldOp.getArgs()[0];
+    YieldOp trueBranchYieldOp =
+        cast<YieldOp>(op.getTrueRegion().front().getTerminator());
+    YieldOp falseBranchYieldOp =
+        cast<YieldOp>(op.getFalseRegion().front().getTerminator());
+    Value trueValue = trueBranchYieldOp.getArgs()[0];
+    Value falseValue = falseBranchYieldOp.getArgs()[0];
 
     rewriter.inlineBlockBefore(&op.getTrueRegion().front(), op);
     rewriter.inlineBlockBefore(&op.getFalseRegion().front(), op);
     rewriter.eraseOp(trueBranchYieldOp);
     rewriter.eraseOp(falseBranchYieldOp);
-    rewriter.replaceOpWithNewOp<cir::SelectOp>(op, op.getCond(), trueValue,
-                                               falseValue);
+    rewriter.replaceOpWithNewOp<SelectOp>(op, op.getCond(), trueValue,
+                                          falseValue);
 
-    return mlir::success();
+    return success();
   }
 
 private:
-  bool isSimpleTernaryBranch(mlir::Region &region) const {
+  bool isSimpleTernaryBranch(Region &region) const {
     if (!region.hasOneBlock())
       return false;
 
-    mlir::Block &onlyBlock = region.front();
-    mlir::Block::OpListType &ops = onlyBlock.getOperations();
+    Block &onlyBlock = region.front();
+    Block::OpListType &ops = onlyBlock.getOperations();
 
     // The region/block could only contain at most 2 operations.
     if (ops.size() > 2)
@@ -199,108 +183,102 @@ private:
 
     // Check whether the region/block contains a cir.const followed by a
     // cir.yield that yields the value.
-    auto yieldOp = mlir::cast<cir::YieldOp>(onlyBlock.getTerminator());
-    auto yieldValueDefOp =
-        yieldOp.getArgs()[0].getDefiningOp<cir::ConstantOp>();
+    auto yieldOp = cast<YieldOp>(onlyBlock.getTerminator());
+    auto yieldValueDefOp = yieldOp.getArgs()[0].getDefiningOp<ConstantOp>();
     return yieldValueDefOp && yieldValueDefOp->getBlock() == &onlyBlock;
   }
 };
 
-/// Simplify select operations with boolean constants into simpler forms.
-///
-/// This pattern simplifies select operations where both true and false values
-/// are boolean constants. Two specific cases are handled:
-///
-/// 1. When selecting between true and false based on a condition,
-///    the operation simplifies to just the condition itself:
-///
-///    %0 = cir.select if %condition then true else false
-///    ->
-///    (replaced with %condition directly)
-///
-/// 2. When selecting between false and true based on a condition,
-///    the operation simplifies to the logical negation of the condition:
-///
-///    %0 = cir.select if %condition then false else true
-///    ->
-///    %0 = cir.not %condition
-struct SimplifySelect : public OpRewritePattern<SelectOp> {
-  using OpRewritePattern<SelectOp>::OpRewritePattern;
-
+// Simplify select operations with boolean constants into simpler forms.
+//
+// This pattern simplifies select operations where both true and false values
+// are boolean constants. Two specific cases are handled:
+//
+// 1. When selecting between true and false based on a condition,
+//    the operation simplifies to just the condition itself:
+//
+//    %0 = cir.select if %condition then true else false
+//    ->
+//    (replaced with %condition directly)
+//
+// 2. When selecting between false and true based on a condition,
+//    the operation simplifies to the logical negation of the condition:
+//
+//    %0 = cir.select if %condition then false else true
+//    ->
+//    %0 = cir.not %condition
+struct SimplifySelect final : OpRewritePattern<SelectOp> {
   LogicalResult matchAndRewrite(SelectOp op,
-                                PatternRewriter &rewriter) const final {
-    auto trueValueOp = op.getTrueValue().getDefiningOp<cir::ConstantOp>();
-    auto falseValueOp = op.getFalseValue().getDefiningOp<cir::ConstantOp>();
+                                Rewriter &rewriter) const override {
+    auto trueValueOp = op.getTrueValue().getDefiningOp<ConstantOp>();
+    auto falseValueOp = op.getFalseValue().getDefiningOp<ConstantOp>();
     if (!trueValueOp || !falseValueOp)
-      return mlir::failure();
+      return failure();
 
-    auto trueValue = trueValueOp.getValueAttr<cir::BoolAttr>();
-    auto falseValue = falseValueOp.getValueAttr<cir::BoolAttr>();
+    auto trueValue = trueValueOp.getValueAttr<BoolAttr>();
+    auto falseValue = falseValueOp.getValueAttr<BoolAttr>();
     if (!trueValue || !falseValue)
-      return mlir::failure();
+      return failure();
 
     // cir.select if %0 then #true else #false -> %0
     if (trueValue.getValue() && !falseValue.getValue()) {
-      rewriter.replaceAllUsesWith(op, op.getCondition());
-      rewriter.eraseOp(op);
-      return mlir::success();
+      rewriter.replaceOp(op, op.getCondition());
+      return success();
     }
 
     // cir.select if %0 then #false else #true -> cir.not %0
     if (!trueValue.getValue() && falseValue.getValue()) {
-      rewriter.replaceOpWithNewOp<cir::NotOp>(op, op.getCondition());
-      return mlir::success();
+      rewriter.replaceOpWithNewOp<NotOp>(op, op.getCondition());
+      return success();
     }
 
-    return mlir::failure();
+    return failure();
   }
 };
 
-/// Simplify `cir.switch` operations by folding cascading cases
-/// into a single `cir.case` with the `anyof` kind.
-///
-/// This pattern identifies cascading cases within a `cir.switch` operation.
-/// Cascading cases are defined as consecutive `cir.case` operations of kind
-/// `equal`, each containing a single `cir.yield` operation in their body.
-///
-/// The pattern merges these cascading cases into a single `cir.case` operation
-/// with kind `anyof`, aggregating all the case values.
-///
-/// The merging process continues until a `cir.case` with a different body
-/// (e.g., containing `cir.break` or compound stmt) is encountered, which
-/// breaks the chain.
-///
-/// Example:
-///
-/// Before:
-///   cir.case equal, [#cir.int<0> : !s32i] {
-///     cir.yield
-///   }
-///   cir.case equal, [#cir.int<1> : !s32i] {
-///     cir.yield
-///   }
-///   cir.case equal, [#cir.int<2> : !s32i] {
-///     cir.break
-///   }
-///
-/// After applying SimplifySwitch:
-///   cir.case anyof, [#cir.int<0> : !s32i, #cir.int<1> : !s32i, #cir.int<2> :
-///   !s32i] {
-///     cir.break
-///   }
-struct SimplifySwitch : public OpRewritePattern<SwitchOp> {
-  using OpRewritePattern<SwitchOp>::OpRewritePattern;
+// Simplify `cir.switch` operations by folding cascading cases
+// into a single `cir.case` with the `anyof` kind.
+//
+// This pattern identifies cascading cases within a `cir.switch` operation.
+// Cascading cases are defined as consecutive `cir.case` operations of kind
+// `equal`, each containing a single `cir.yield` operation in their body.
+//
+// The pattern merges these cascading cases into a single `cir.case` operation
+// with kind `anyof`, aggregating all the case values.
+//
+// The merging process continues until a `cir.case` with a different body
+// (e.g., containing `cir.break` or compound stmt) is encountered, which
+// breaks the chain.
+//
+// Example:
+//
+// Before:
+//   cir.case equal, [#cir.int<0> : !s32i] {
+//     cir.yield
+//   }
+//   cir.case equal, [#cir.int<1> : !s32i] {
+//     cir.yield
+//   }
+//   cir.case equal, [#cir.int<2> : !s32i] {
+//     cir.break
+//   }
+//
+// After applying SimplifySwitch:
+//   cir.case anyof, [#cir.int<0> : !s32i, #cir.int<1> : !s32i, #cir.int<2> :
+//   !s32i] {
+//     cir.break
+//   }
+struct SimplifySwitch final : OpRewritePattern<SwitchOp> {
   LogicalResult matchAndRewrite(SwitchOp op,
-                                PatternRewriter &rewriter) const override {
-
-    LogicalResult changed = mlir::failure();
+                                Rewriter &rewriter) const override {
+    LogicalResult changed = failure();
     SmallVector<CaseOp, 8> cases;
     SmallVector<CaseOp, 4> cascadingCases;
-    SmallVector<mlir::Attribute, 4> cascadingCaseValues;
+    SmallVector<Attribute, 4> cascadingCaseValues;
 
     op.collectCases(cases);
     if (cases.empty())
-      return mlir::failure();
+      return failure();
 
     auto resetMergeState = [&]() {
       cascadingCases.clear();
@@ -318,14 +296,14 @@ struct SimplifySwitch : public OpRewritePattern<SwitchOp> {
         target.setValueAttr(rewriter.getArrayAttr(cascadingCaseValues));
         target.setKind(CaseOpKind::Anyof);
       });
-      changed = mlir::success();
+      changed = success();
     };
 
     // Merge all pending cascading cases into the last one collected, which
     // survives as a distinct `cir.case`; the rest are erased since their
     // values have been folded into it.
     auto mergeLastCascadingAndFlush = [&]() {
-      assert(!cir::MissingFeatures::foldRangeCase());
+      assert(!MissingFeatures::foldRangeCase());
       CaseOp lastCascadingCase = cascadingCases.back();
       mergeCascadingInto(lastCascadingCase);
       cascadingCases.pop_back();
@@ -349,18 +327,18 @@ struct SimplifySwitch : public OpRewritePattern<SwitchOp> {
           resetMergeState();
       }
 
-      cir::CaseOpKind kind = c.getKind();
-      if (kind == cir::CaseOpKind::Equal &&
+      CaseOpKind kind = c.getKind();
+      if (kind == CaseOpKind::Equal &&
           isa<YieldOp>(c.getCaseRegion().front().front())) {
         // If the case contains only a YieldOp, collect it for cascading merge
         cascadingCases.push_back(c);
         cascadingCaseValues.push_back(c.getValue()[0]);
-      } else if (kind == cir::CaseOpKind::Equal && !cascadingCases.empty()) {
+      } else if (kind == CaseOpKind::Equal && !cascadingCases.empty()) {
         // merge previously collected cascading cases
         cascadingCaseValues.push_back(c.getValue()[0]);
         mergeCascadingInto(c);
         flushMergedOps();
-      } else if (kind != cir::CaseOpKind::Equal && cascadingCases.size() > 1) {
+      } else if (kind != CaseOpKind::Equal && cascadingCases.size() > 1) {
         // If a Default, Anyof or Range case is found and there are previous
         // cascading cases, merge all of them into the last cascading case.
         // We don't currently fold case range statements with other case
@@ -379,83 +357,58 @@ struct SimplifySwitch : public OpRewritePattern<SwitchOp> {
   }
 };
 
-struct SimplifyVecSplat : public OpRewritePattern<VecSplatOp> {
-  using OpRewritePattern<VecSplatOp>::OpRewritePattern;
+struct SimplifyVecSplat final : OpRewritePattern<VecSplatOp> {
   LogicalResult matchAndRewrite(VecSplatOp op,
-                                PatternRewriter &rewriter) const override {
-    mlir::Value splatValue = op.getValue();
-    auto constant = splatValue.getDefiningOp<cir::ConstantOp>();
+                                Rewriter &rewriter) const override {
+    Value splatValue = op.getValue();
+    auto constant = splatValue.getDefiningOp<ConstantOp>();
     if (!constant)
-      return mlir::failure();
+      return failure();
 
     auto value = constant.getValue();
-    if (!mlir::isa_and_nonnull<cir::IntAttr>(value) &&
-        !mlir::isa_and_nonnull<cir::FPAttr>(value))
-      return mlir::failure();
+    if (!isa_and_present<IntAttr>(value) && !isa_and_present<FPAttr>(value))
+      return failure();
 
     // FIXME(CIR): We should consider making a matrix constant attribute so that
     // we can simplify it here too.
     assert(!MissingFeatures::matrixType());
-    auto resultType = mlir::dyn_cast<cir::VectorType>(op.getResult().getType());
+    auto resultType = dyn_cast<VectorType>(op.getResult().getType());
     if (!resultType || resultType.isScalable())
-      return mlir::failure();
-    SmallVector<mlir::Attribute, 16> elements(resultType.getFixedSize(), value);
-    auto constVecAttr = cir::ConstVectorAttr::get(
-        resultType, mlir::ArrayAttr::get(getContext(), elements));
+      return failure();
+    SmallVector<Attribute, 16> elements(resultType.getFixedSize(), value);
+    auto constVecAttr =
+        ConstVectorAttr::get(resultType, rewriter.getArrayAttr(elements));
 
-    rewriter.replaceOpWithNewOp<cir::ConstantOp>(op, constVecAttr);
-    return mlir::success();
+    rewriter.replaceOpWithNewOp<ConstantOp>(op, constVecAttr);
+    return success();
   }
 };
 
-//===----------------------------------------------------------------------===//
-// CIRSimplifyPass
-//===----------------------------------------------------------------------===//
-
-struct CIRSimplifyPass : public impl::CIRSimplifyBase<CIRSimplifyPass> {
-  using CIRSimplifyBase::CIRSimplifyBase;
-
-  void runOnOperation() override;
+struct CIRSimplifyPass : Pass {
+  CIRSimplifyPass() : Pass("CIRSimplify", "cir-simplify") {}
+  void runOnModule() override;
 };
+} // namespace
 
-void populateMergeCleanupPatterns(RewritePatternSet &patterns,
-                                  RewriteDominanceInfo &domInfo) {
-  // clang-format off
-  patterns.add<
-    SimplifyTernary,
-    SimplifySelect,
-    SimplifySwitch,
-    SimplifyVecSplat
-  >(patterns.getContext());
-  // clang-format on
-  patterns.add<SimplifyConstantLoad>(patterns.getContext(), domInfo);
-}
-
-void CIRSimplifyPass::runOnOperation() {
-  // Collect rewrite patterns. SimplifyConstantLoad queries dominance, so the
-  // dominance info doubles as the driver's listener to stay coherent.
-  RewriteDominanceInfo domInfo;
-  RewritePatternSet patterns(&getContext());
-  populateMergeCleanupPatterns(patterns, domInfo);
-
-  // Collect operations to apply patterns.
-  llvm::SmallVector<Operation *, 16> ops;
-  getOperation()->walk([&](Operation *op) {
+void CIRSimplifyPass::runOnModule() {
+  SmallVector<Operation *, 16> ops;
+  getModule().walk([&](Operation *op) {
     if (isa<TernaryOp, SelectOp, SwitchOp, VecSplatOp, LoadOp>(op))
       ops.push_back(op);
   });
 
-  // Apply patterns. Scope the rewrite to the body region, which encloses
-  // the common ancestor the driver would otherwise search for.
-  GreedyRewriteConfig config;
-  config.setScope(&getOperation()->getRegion(0));
-  config.setListener(&domInfo);
-  if (applyOpPatternsGreedily(ops, std::move(patterns), config).failed())
-    signalPassFailure();
+  RewriteDominanceInfo domInfo;
+  SimplifyTernary simplifyTernary;
+  SimplifySelect simplifySelect;
+  SimplifySwitch simplifySwitch;
+  SimplifyVecSplat simplifyVecSplat;
+  SimplifyConstantLoad simplifyConstantLoad(domInfo);
+  applyPatternsGreedily(ops, getModule().getBodyRegion(),
+                        {&simplifyTernary, &simplifySelect, &simplifySwitch,
+                         &simplifyVecSplat, &simplifyConstantLoad},
+                        &domInfo);
 }
 
-} // namespace
-
-std::unique_ptr<Pass> mlir::createCIRSimplifyPass() {
+std::unique_ptr<Pass> cir::createCIRSimplifyPass() {
   return std::make_unique<CIRSimplifyPass>();
 }

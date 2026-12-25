@@ -775,7 +775,7 @@ void foo27(bool cond, int _Complex a, int _Complex b) {
 // LLVM:  %[[TMP_B:.*]] = load { i32, i32 }, ptr %[[COMPLEX_B]], align 4
 // LLVM:  br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVM: %[[RESULT_VAL:.*]] = phi { i32, i32 } [ %[[TMP_B]], %[[FALSE_BB]] ], [ %[[TMP_A]], %[[TRUE_BB]] ]
+// LLVM: %[[RESULT_VAL:.*]] = phi { i32, i32 } [ %[[TMP_A]], %[[TRUE_BB]] ], [ %[[TMP_B]], %[[FALSE_BB]] ]
 // LLVM: store { i32, i32 } %[[RESULT_VAL]], ptr %[[RESULT]], align 4
 
 // OGCG: %[[COMPLEX_A:.*]] = alloca { i32, i32 }, align 4
@@ -957,7 +957,7 @@ void foo33(__builtin_va_list a) {
 // LLVM: [[MEM_BB]]:
 // LLVM: br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVM: %[[COMPLEX_ADDR:.*]] = phi ptr [ %{{.*}}, %[[MEM_BB]] ], [ %[[COMPLEX]], %[[REG_BB]] ]
+// LLVM: %[[COMPLEX_ADDR:.*]] = phi ptr [ %[[COMPLEX]], %[[REG_BB]] ], [ %{{.*}}, %[[MEM_BB]] ]
 // LLVM: %[[COMPLEX_V:.*]] = load { float, float }, ptr %[[COMPLEX_ADDR]], align 4
 // LLVM: store { float, float } %[[COMPLEX_V]], ptr %[[B_ADDR]], align 4
 

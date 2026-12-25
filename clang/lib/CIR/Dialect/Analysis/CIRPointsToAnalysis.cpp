@@ -7,11 +7,12 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/CIR/Dialect/Analysis/CIRPointsToAnalysis.h"
-#include "mlir/IR/Remarks.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
-#include "llvm/ADT/STLExtras.h"
+#include "clang/CIR/IR/Remark.h"
+#include "llvm/ADT/SmallVectorExtras.h"
 #include "llvm/ADT/TypeSwitch.h"
 #include "llvm/Support/DebugLog.h"
+#include "llvm/Support/FormatVariadic.h"
 
 #include <algorithm>
 
@@ -19,32 +20,20 @@
 
 using namespace cir;
 
-/// The name used to print `object`: the name of the cir.alloca allocating it.
-static llvm::StringRef getObjectName(mlir::Value object) {
-  llvm::StringRef name = object.getDefiningOp<cir::AllocaOp>().getName();
+// The name used to print `object`: the name of the cir.alloca allocating it.
+static llvm::StringRef getObjectName(Value object) {
+  llvm::StringRef name = object.getDefiningOp<AllocaOp>().getName();
   return name.empty() ? "<unnamed>" : name;
 }
 
-/// The options of every remark emitted for the analysis of `root`.
-static mlir::remark::RemarkOpts getRemarkOpts(llvm::StringRef name,
-                                              mlir::Operation *root,
-                                              llvm::StringRef subCategory) {
-  mlir::remark::RemarkOpts opts = mlir::remark::RemarkOpts::name(name)
-                                      .category("points-to")
-                                      .subCategory(subCategory);
-  if (auto func = mlir::dyn_cast<cir::FuncOp>(root))
-    opts = opts.function(func.getSymName());
-  return opts;
-}
-
-/// Walk the operations nested in `op`, without `op` itself.
-static mlir::WalkResult
-walkNested(mlir::Operation *op,
-           llvm::function_ref<mlir::WalkResult(mlir::Operation *)> callback) {
-  for (mlir::Region &region : op->getRegions())
+// Walk the operations nested in `op`, without `op` itself.
+static WalkResult
+walkNested(Operation *op,
+           llvm::function_ref<WalkResult(Operation *)> callback) {
+  for (Region &region : op->getRegions())
     if (region.walk(callback).wasInterrupted())
-      return mlir::WalkResult::interrupt();
-  return mlir::WalkResult::advance();
+      return WalkResult::interrupt();
+  return WalkResult::advance();
 }
 
 //===----------------------------------------------------------------------===//
@@ -87,35 +76,32 @@ void PointsToSet::dump() const {
 // PointsToAnalysis
 //===----------------------------------------------------------------------===//
 
-PointsToAnalysis::PointsToAnalysis(mlir::Operation *op,
-                                   const PointsToLimits &limits)
+PointsToAnalysis::PointsToAnalysis(Operation *op, const PointsToLimits &limits)
     : root(op), limits(limits) {
   unknownSet.insertUnknown();
   compute(op);
 }
 
-void PointsToAnalysis::compute(mlir::Operation *op) {
+void PointsToAnalysis::compute(Operation *op) {
   // Create the sets of the values the analysis computes before solving, so a
   // value never changes from "not analyzed", which reads as "unknown", to a set
   // with fewer members. Each cir.alloca result points to the object it
   // allocates, each cir.load result starts out pointing to nothing, and a null
   // pointer constant points to nothing.
   uint64_t numOperations = 0;
-  mlir::WalkResult tooLarge = walkNested(op, [&](mlir::Operation *nested) {
+  WalkResult tooLarge = walkNested(op, [&](Operation *nested) {
     if (++numOperations > limits.maxOperations)
-      return mlir::WalkResult::interrupt();
-    llvm::TypeSwitch<mlir::Operation *>(nested)
-        .Case([&](cir::AllocaOp alloca) {
+      return WalkResult::interrupt();
+    llvm::TypeSwitch<Operation *>(nested)
+        .Case([&](AllocaOp alloca) {
           valuePointsTo[alloca.getResult()].insert(alloca.getResult());
         })
-        .Case([&](cir::LoadOp load) {
-          valuePointsTo.try_emplace(load.getResult());
-        })
-        .Case([&](cir::ConstantOp constant) {
+        .Case([&](LoadOp load) { valuePointsTo.try_emplace(load.getResult()); })
+        .Case([&](ConstantOp constant) {
           if (constant.isNullPtr())
             valuePointsTo.try_emplace(constant.getResult());
         });
-    return mlir::WalkResult::advance();
+    return WalkResult::advance();
   });
   if (tooLarge.wasInterrupted()) {
     dropAllSets();
@@ -132,11 +118,11 @@ void PointsToAnalysis::compute(mlir::Operation *op) {
   bool changed;
   do {
     changed = false;
-    mlir::WalkResult result = walkNested(op, [&](mlir::Operation *nested) {
+    WalkResult result = walkNested(op, [&](Operation *nested) {
       if (++work > budget)
-        return mlir::WalkResult::interrupt();
+        return WalkResult::interrupt();
       changed |= visit(nested);
-      return mlir::WalkResult::advance();
+      return WalkResult::advance();
     });
     if (result.wasInterrupted()) {
       dropAllSets();
@@ -149,41 +135,43 @@ void PointsToAnalysis::compute(mlir::Operation *op) {
 }
 
 void PointsToAnalysis::emitRemarks(llvm::StringRef subCategory) const {
-  if (!root->getContext()->getRemarkEngine())
-    return;
+  constexpr llvm::StringLiteral category = "points-to";
+  llvm::StringRef function;
+  if (auto func = llvm::dyn_cast<FuncOp>(root))
+    function = func.getSymName();
+  auto emit = [&](Location loc, RemarkKind kind, llvm::StringRef name,
+                  auto &&message) {
+    emitRemark(loc, kind, {name, category, subCategory, function},
+               {{"Remark", message.str()}});
+  };
 
-  if (operationLimitHit)
-    mlir::remark::missed(root->getLoc(),
-                         getRemarkOpts("OperationLimit", root, subCategory))
-        << mlir::remark::add("gave up: more than {0} operations",
-                             limits.maxOperations);
-  if (workLimitHit)
-    mlir::remark::missed(root->getLoc(),
-                         getRemarkOpts("WorkLimit", root, subCategory))
-        << mlir::remark::add("gave up: more than {0} operation visits",
-                             workLimitHit);
-  for (auto [object, op] : escaped)
-    mlir::remark::missed(op->getLoc(),
-                         getRemarkOpts("Escaped", root, subCategory))
-        << mlir::remark::add("the address of {0} escapes",
-                             getObjectName(object));
-  for (auto [op, size] : sizeLimitHits)
-    mlir::remark::missed(op->getLoc(),
-                         getRemarkOpts("SizeLimit", root, subCategory))
-        << mlir::remark::add(
-               "a set of {0} objects is replaced by unknown, the limit is {1}",
-               size, limits.maxSetSize);
-
-  root->walk([&](cir::LoadOp load) {
-    if (!mlir::isa<cir::PointerType>(load.getType()))
-      return;
-    mlir::remark::analysis(load.getLoc(),
-                           getRemarkOpts("PointsTo", root, subCategory))
-        << mlir::remark::add("points to {0}", getPointsTo(load.getResult()));
-  });
+  if (isRemarkEnabled(RemarkKind::Missed, category)) {
+    if (operationLimitHit)
+      emit(root->getLoc(), RemarkKind::Missed, "OperationLimit",
+           llvm::formatv("gave up: more than {0} operations",
+                         limits.maxOperations));
+    if (workLimitHit)
+      emit(root->getLoc(), RemarkKind::Missed, "WorkLimit",
+           llvm::formatv("gave up: more than {0} operation visits",
+                         workLimitHit));
+    for (auto [object, op] : escaped)
+      emit(op->getLoc(), RemarkKind::Missed, "Escaped",
+           llvm::formatv("the address of {0} escapes", getObjectName(object)));
+    for (auto [op, size] : sizeLimitHits)
+      emit(op->getLoc(), RemarkKind::Missed, "SizeLimit",
+           llvm::formatv("a set of {0} objects is replaced by unknown, the "
+                         "limit is {1}",
+                         size, limits.maxSetSize));
+  }
+  if (isRemarkEnabled(RemarkKind::Analysis, category))
+    root->walk([&](LoadOp load) {
+      if (llvm::isa<PointerType>(load.getType()))
+        emit(load.getLoc(), RemarkKind::Analysis, "PointsTo",
+             llvm::formatv("points to {0}", getPointsTo(load.getResult())));
+    });
 }
 
-const PointsToSet &PointsToAnalysis::getPointsTo(mlir::Value value) const {
+const PointsToSet &PointsToAnalysis::getPointsTo(Value value) const {
   auto it = valuePointsTo.find(value);
   if (it == valuePointsTo.end())
     return unknownSet;
@@ -200,7 +188,7 @@ void PointsToAnalysis::dropAllSets() {
 }
 
 bool PointsToAnalysis::addTo(PointsToSet &to, const PointsToSet &from,
-                             mlir::Operation *op) {
+                             Operation *op) {
   // A set that hit the size limit no longer names its objects, so the objects
   // added to it are lost. Make them escape, so that dropping them is
   // conservative.
@@ -214,7 +202,7 @@ bool PointsToAnalysis::addTo(PointsToSet &to, const PointsToSet &from,
   // The objects the set held are lost too. They would escape when the
   // operations that added them are visited again, but making them escape here
   // doesn't depend on the order operations are visited in.
-  llvm::SmallVector<mlir::Value> objects(to.getObjects());
+  llvm::SmallVector<Value> objects(to.getObjects());
   sizeLimitHits.emplace_back(op, objects.size());
   to.replaceWithUnknown();
   // `to` may be an element of memoryPointsTo, which markEscaped() can grow, so
@@ -223,46 +211,46 @@ bool PointsToAnalysis::addTo(PointsToSet &to, const PointsToSet &from,
   return true;
 }
 
-bool PointsToAnalysis::markEscaped(llvm::ArrayRef<mlir::Value> objects,
-                                   mlir::Operation *op) {
+bool PointsToAnalysis::markEscaped(llvm::ArrayRef<Value> objects,
+                                   Operation *op) {
   bool changed = false;
-  llvm::SmallVector<mlir::Value> worklist;
-  for (mlir::Value object : objects)
+  llvm::SmallVector<Value> worklist;
+  for (Value object : objects)
     if (escaped.insert({object, op}).second)
       worklist.push_back(object);
 
   while (!worklist.empty()) {
-    mlir::Value object = worklist.pop_back_val();
+    Value object = worklist.pop_back_val();
     changed = true;
 
     // Code the analysis cannot see may store any address it can reach into an
     // escaped object, and may follow the addresses already stored there.
     PointsToSet &memory = memoryPointsTo[object];
     memory.insertUnknown();
-    for (mlir::Value inner : memory.getObjects())
+    for (Value inner : memory.getObjects())
       if (escaped.insert({inner, op}).second)
         worklist.push_back(inner);
   }
   return changed;
 }
 
-bool PointsToAnalysis::visit(mlir::Operation *op) {
+bool PointsToAnalysis::visit(Operation *op) {
   // The analysis does not know what any other operation does with an address
   // it receives, so the objects it points to escape. The results of such an
   // operation have no set, and so point to "unknown".
   auto escapeOperands = [&] {
     bool changed = false;
-    for (mlir::Value operand : op->getOperands())
+    for (Value operand : op->getOperands())
       changed |= markEscaped(getPointsTo(operand).getObjects(), op);
     return changed;
   };
 
-  return llvm::TypeSwitch<mlir::Operation *, bool>(op)
-      .Case([&](cir::StoreOp store) {
+  return llvm::TypeSwitch<Operation *, bool>(op)
+      .Case([&](StoreOp store) {
         const PointsToSet &addr = getPointsTo(store.getAddr());
         const PointsToSet &value = getPointsTo(store.getValue());
         bool changed = false;
-        for (mlir::Value object : addr.getObjects()) {
+        for (Value object : addr.getObjects()) {
           changed |= addTo(memoryPointsTo[object], value, op);
           if (escaped.contains(object))
             changed |= markEscaped(value.getObjects(), op);
@@ -273,10 +261,10 @@ bool PointsToAnalysis::visit(mlir::Operation *op) {
           changed |= markEscaped(value.getObjects(), op);
         return changed;
       })
-      .Case([&](cir::LoadOp load) {
+      .Case([&](LoadOp load) {
         const PointsToSet &addr = getPointsTo(load.getAddr());
         PointsToSet loaded;
-        for (mlir::Value object : addr.getObjects()) {
+        for (Value object : addr.getObjects()) {
           auto it = memoryPointsTo.find(object);
           if (it != memoryPointsTo.end())
             loaded.merge(it->second);
@@ -287,15 +275,14 @@ bool PointsToAnalysis::visit(mlir::Operation *op) {
       })
       // Comparing addresses or testing one for null gives a boolean, from
       // which no code can get back to an object, so nothing escapes.
-      .Case([&](cir::CmpOp) { return false; })
-      .Case([&](cir::CastOp cast) {
-        if (cast.getKind() == cir::CastKind::ptr_to_bool)
+      .Case([&](CmpOp) { return false; })
+      .Case([&](CastOp cast) {
+        if (cast.getKind() == CastKind::ptr_to_bool)
           return false;
         return escapeOperands();
       })
       // Lifetime markers only say when the storage of an object is live, and
       // give its address to no code.
-      .Case<cir::LifetimeStartOp, cir::LifetimeEndOp>(
-          [&](auto) { return false; })
-      .Default([&](mlir::Operation *) { return escapeOperands(); });
+      .Case<LifetimeStartOp, LifetimeEndOp>([&](auto) { return false; })
+      .Default([&](Operation *) { return escapeOperands(); });
 }

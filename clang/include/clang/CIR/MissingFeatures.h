@@ -256,7 +256,6 @@ struct MissingFeatures {
   static bool openMPRequiresUnifiedSharedMemory() { return false; }
   static bool opTBAA() { return false; }
   static bool tbaaNewStructPath() { return false; }
-  static bool peepholeProtection() { return false; }
   static bool pgoUse() { return false; }
   static bool pointerAuthentication() { return false; }
   static bool pointerFieldProtection() { return false; }

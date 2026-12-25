@@ -45,7 +45,7 @@ float _Complex h = a * b;
 // LLVMCIR: %[[COERCED:.*]] = call <2 x float> @__mulsc3(float %{{.+}}, float %{{.+}}, float %{{.+}}, float %{{.+}})
 // LLVMCIR: store <2 x float> %[[COERCED]], ptr %[[SLOT]], align 8
 // LLVMCIR: %[[CALLED:.+]] = load { float, float }, ptr %[[SLOT]], align 4
-// LLVMCIR: %[[RESULT:.+]] = phi { float, float } [ %{{.+}}, %{{.+}} ], [ %[[CALLED]], %[[THEN]] ]
+// LLVMCIR: %[[RESULT:.+]] = phi { float, float } [ %[[CALLED]], %[[THEN]] ], [ %{{.+}}, %{{.+}} ]
 // LLVMCIR: store { float, float } %[[RESULT]], ptr @h, align 4
 
 // OGCG: call noundef <2 x float> @__mulsc3(float noundef %{{.+}}, float noundef %{{.+}}, float noundef %{{.+}}, float noundef %{{.+}})

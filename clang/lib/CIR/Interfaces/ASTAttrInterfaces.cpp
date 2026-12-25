@@ -11,8 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/CIR/Interfaces/ASTAttrInterfaces.h"
+#include "clang/CIR/Dialect/IR/CIRAttrs.h"
 
-using namespace cir;
-
-/// Include the generated attribute interfaces.
-#include "clang/CIR/Interfaces/ASTAttrInterfaces.cpp.inc"
+#define GET_ATTR_INTERFACE_DEFS
+#include "clang/CIR/Interfaces/CIRTypeInterfaces.inc"

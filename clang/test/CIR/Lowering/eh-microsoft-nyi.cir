@@ -1,0 +1,24 @@
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering -verify-diagnostics
+
+module attributes {cir.triple = "x86_64-pc-windows-msvc"} {
+  cir.func private @f()
+  cir.func private @g() attributes {nothrow}
+
+  // Nothing to catch.
+  cir.func @no_eh() {
+    cir.call @f() : () -> ()
+    cir.return
+  }
+
+  // expected-error @below {{exception handling is not yet implemented for the Microsoft ABI}}
+  cir.func @cleanup() {
+    cir.cleanup.scope {
+      cir.call @f() : () -> ()
+      cir.yield
+    } cleanup eh {
+      cir.call @g() nothrow : () -> ()
+      cir.yield
+    }
+    cir.return
+  }
+}

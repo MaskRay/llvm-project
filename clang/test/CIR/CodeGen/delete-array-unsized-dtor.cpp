@@ -87,8 +87,6 @@ void test(Dtor *ptr) {
 // LLVM:   call void @_ZN4DtorD1Ev(ptr %[[PREV]])
 // LLVM:   br label %[[LOOP_COND]]
 // LLVM: [[LOOP_END]]:
-// LLVM:   br label %[[CALL_DELETE]]
-// LLVM: [[CALL_DELETE]]:
 // LLVM:   call void @_ZdaPv(ptr allocptr noundef %[[ALLOC_PTR]])
 // LLVM:   br label %[[DONE]]
 // LLVM: [[DONE]]:

@@ -33,28 +33,27 @@ public:
   CommonSPIRTargetCIRGenInfo(CIRGenTypes &cgt)
       : TargetCIRGenInfo(std::make_unique<CommonSPIRABIInfo>(cgt)) {}
 
-  mlir::ptr::MemorySpaceAttrInterface
-  getCIRAllocaAddressSpace() const override {
+  cir::ptr::MemorySpaceAttrInterface getCIRAllocaAddressSpace() const override {
     return cir::LangAddressSpaceAttr::get(
-        &getABIInfo().cgt.getMLIRContext(),
+        &getABIInfo().cgt.getCIRContext(),
         cir::LangAddressSpace::OffloadPrivate);
   }
 
-  mlir::ptr::MemorySpaceAttrInterface
+  cir::ptr::MemorySpaceAttrInterface
   getGlobalCIRAddressSpace(LangAS as) const override {
     // The cir::LangAddressSpace fold loses the SPIRDefIsGenMap split between
     // cuda_constant and opencl_constant, so use the target map like classic.
     if (as == LangAS::cuda_device || as == LangAS::cuda_constant ||
         as == LangAS::cuda_shared)
       return cir::TargetAddressSpaceAttr::get(
-          &getABIInfo().cgt.getMLIRContext(),
+          &getABIInfo().cgt.getCIRContext(),
           getABIInfo().cgt.getASTContext().getTargetAddressSpace(as));
     return TargetCIRGenInfo::getGlobalCIRAddressSpace(as);
   }
 
-  void setTargetAttributes(const clang::Decl *decl, mlir::Operation *global,
+  void setTargetAttributes(const clang::Decl *decl, cir::Operation *global,
                            CIRGenModule &cgm) const override {
-    auto func = mlir::dyn_cast<cir::FuncOp>(global);
+    auto func = cir::dyn_cast<cir::FuncOp>(global);
     if (!func || func.isDeclaration())
       return;
 
@@ -73,7 +72,7 @@ public:
 
     // Only x carries the flat WG size, reverse translated for AMDGPU targets.
     func->setAttr(
-        cir::CIRDialect::getMaxWorkGroupSizeAttrName(),
+        cir::AttrName::MaxWorkGroupSize,
         cir::MaxWorkGroupSizeAttr::get(func.getContext(), n, /*y=*/1, /*z=*/1));
   }
 
@@ -93,18 +92,18 @@ public:
           ft, ft->getExtInfo().withCallingConv(CC_DeviceKernel));
   }
 
-  mlir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
-                             QualType qt, mlir::Location loc) const override;
+  cir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
+                            QualType qt, cir::Location loc) const override;
 };
 
 } // namespace
 
 // The bit pattern of null in non-generic AS is unspecified for SPIR(-V), so
 // materialize it via an address space cast from null in generic AS.
-mlir::Value
-CommonSPIRTargetCIRGenInfo::getNullPointer(CIRGenModule &cgm,
-                                           cir::PointerType ptrTy, QualType qt,
-                                           mlir::Location loc) const {
+cir::Value CommonSPIRTargetCIRGenInfo::getNullPointer(CIRGenModule &cgm,
+                                                      cir::PointerType ptrTy,
+                                                      QualType qt,
+                                                      cir::Location loc) const {
   CIRGenBuilderTy &builder = cgm.getBuilder();
   if (!CodeGenUtils::spirNullPointerNeedsGenericCast(qt, cgm.getTriple()))
     return builder.getNullPtr(ptrTy, loc);

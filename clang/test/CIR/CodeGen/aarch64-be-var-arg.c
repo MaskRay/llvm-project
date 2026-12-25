@@ -22,7 +22,7 @@ int va_int(__builtin_va_list args) {
 // LLVM:   %[[NEW_STACK:.*]] = getelementptr inbounds i8, ptr %[[STACK]], i64 8
 // LLVM:   store ptr %[[NEW_STACK]], ptr %[[STACK_P]], align 8
 // LLVM:  %[[STACK_ADDR:.*]] = getelementptr inbounds i8, ptr %[[STACK]], i64 4
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK_ADDR]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK_ADDR]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK_ADDR]], %{{.*}} ]
 // LLVM:   %{{.*}} = load i32, ptr %[[ADDR]], align 4
 
@@ -41,7 +41,7 @@ V2F va_v2f(__builtin_va_list args) {
 // LLVM:  %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %[[SLOT]], i64 8
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK]], i64 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   %{{.*}} = load <2 x float>, ptr %[[ADDR]], align 8
 
@@ -64,7 +64,7 @@ struct HFA2 va_hfa2(__builtin_va_list args) {
 // LLVM:   load float, ptr %[[SRC1]], align 4
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK]], i64 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %{{.*}}, ptr align 4 %[[ADDR]], i64 8, i1 false)
 
@@ -82,7 +82,7 @@ struct HFA1 va_hfa1(__builtin_va_list args) {
 // LLVM:  %[[SLOT:.*]] = getelementptr inbounds i8, ptr %[[VR_TOP]], i{{32|64}} %{{.*}}
 // LLVM:  %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %[[SLOT]], i64 12
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %{{.*}}, ptr align 4 %[[ADDR]], i64 4, i1 false)
 
@@ -99,6 +99,6 @@ struct Small va_small(__builtin_va_list args) {
 // LLVM:   %[[GR_TOP:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:  %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %[[GR_TOP]], i{{32|64}} %{{.*}}
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %{{.*}}, ptr align 8 %[[ADDR]], i64 1, i1 false)

@@ -195,9 +195,7 @@ struct coro_nt_t {
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
 // LLVM: switch i8 %{{.*}}, label %{{.*}} [
 // LLVM-NEXT:   i8 0, label %{{.*}}
-// LLVM-NEXT:   i8 1, label %[[AWAIT_CLEANUP:[0-9]+]]
-// LLVM: [[AWAIT_CLEANUP]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP:[0-9]+]]
+// LLVM-NEXT:   i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} sret(%struct.NT) {{.*}} %[[TMP:[0-9]+]], ptr
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
@@ -233,8 +231,6 @@ coro_t discard_nontrivial() { co_await AwaitNT{}; }
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z3usei(i32 noundef 1)
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[TMP]])
 
 // OGCG-LABEL: define dso_local void @_Z16comma_nontrivialv
@@ -261,8 +257,6 @@ coro_t comma_nontrivial() { (co_await AwaitNT{}, use(1)); }
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z7consume2NT(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
 
 // OGCG-LABEL: define dso_local void @_Z16byval_nontrivialv
@@ -322,9 +316,7 @@ coro_t byval_nontrivial() { consume(co_await AwaitNT{}); }
 // argument (slot 1) before the coroutine cleanup.
 // LLVM-LABEL: define dso_local void @_Z19two_args_nontrivialv
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
-// LLVM: i8 1, label %[[AWAIT1_CLEANUP:[0-9]+]]
-// LLVM: [[AWAIT1_CLEANUP]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP:[0-9]+]]
+// LLVM: i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[A0:[0-9]+]], ptr
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
 // LLVM: i8 1, label %[[AWAIT2_CLEANUP:[0-9]+]]
@@ -335,21 +327,14 @@ coro_t byval_nontrivial() { consume(co_await AwaitNT{}); }
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z8consume22NTS_(ptr {{.*}} %[[A0]], ptr {{.*}} %[[A1]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[A1]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: store i32 0, ptr %[[SLOT]], align 4
 // LLVM-NEXT: br label %[[A0_DTOR]]
 // LLVM: [[A0_DTOR]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[A0]])
-// LLVM: switch i32 %{{.*}}, label %{{.*}} [
+// LLVM: switch i32 %{{.*}}, label %[[CORO_CLEANUP]] [
 // LLVM-NEXT:   i32 0, label %{{.*}}
-// LLVM-NEXT:   i32 1, label %[[DESTROY:[0-9]+]]
 // LLVM-NEXT: ]
-// LLVM: [[DESTROY]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP]]
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT: call ptr @llvm.coro.free(
 
@@ -386,11 +371,7 @@ coro_t two_args_nontrivial() { consume2(co_await AwaitNT{}, co_await AwaitNT{});
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_ZN9coro_nt_t12promise_type12return_valueE2NT(ptr {{.*}}, ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: call void @_ZN9coro_nt_t12promise_type13final_suspendEv(
 
 // OGCG-LABEL: define dso_local void @_Z27coreturn_coyield_nontrivialv
@@ -477,14 +458,8 @@ coro_t cond_discard_nontrivial(bool c) { c ? (void)co_await AwaitNT{} : (void)0;
 // LLVM-NEXT: %[[X_ADDR:.*]] = getelementptr inbounds nuw i8, ptr %[[V]], i64 0
 // LLVM-NEXT: %[[X:.*]] = load i32, ptr %[[X_ADDR]], align 4
 // LLVM-NEXT: call void @_Z3usei(i32 noundef %[[X]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[V]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: call void @_ZN6coro_t12promise_type11return_voidEv(
-// LLVM-NEXT: br label %[[BB4:[0-9]+]]
-// LLVM: [[BB4]]:
 // LLVM-NEXT: call void @_ZN6coro_t12promise_type13final_suspendEv(
 
 // OGCG-LABEL: define dso_local void @_Z19var_init_nontrivialv
@@ -527,11 +502,7 @@ bool check(NT);
 // LLVM-NEXT: %[[CHECK:.*]] = call {{.*}} i1 @_Z5check2NT(ptr {{.*}} %[[ARG]])
 // LLVM-NEXT: %[[EXT:.*]] = zext i1 %[[CHECK]] to i8
 // LLVM-NEXT: store i8 %[[EXT]], ptr %[[SPILL:[0-9]+]], align 1
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: load i8, ptr %[[SPILL]], align 1
 
 // OGCG-LABEL: define dso_local void @_Z20loop_cond_nontrivialv

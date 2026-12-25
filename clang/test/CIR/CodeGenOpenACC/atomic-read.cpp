@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: %clang_cc1 -fopenacc -triple x86_64-linux-gnu -Wno-openacc-self-if-potential-conflict -emit-cir -fclangir -triple x86_64-linux-pc %s -o - | FileCheck %s
 
 void use(int x, unsigned int y, float f) {

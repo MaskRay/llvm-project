@@ -16,14 +16,12 @@
 #include "CIRGenConstantEmitter.h"
 #include "CIRGenFunction.h"
 
-#include "mlir/Dialect/LLVMIR/LLVMDialectDecl.h"
-#include "mlir/Dialect/OpenMP/Utils/Utils.h"
-#include "mlir/IR/SymbolTable.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/Attrs.inc"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclOpenACC.h"
+#include "clang/AST/DeclOpenMP.h"
 #include "clang/AST/GlobalDecl.h"
 #include "clang/AST/Mangle.h"
 #include "clang/AST/RecordLayout.h"
@@ -35,11 +33,14 @@
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIROpsEnums.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/ParamAttrs.h"
+#include "clang/CIR/IR/SymbolTable.h"
 #include "clang/CIR/Interfaces/CIROpInterfaces.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/ModuleUtils.h"
 #include "clang/CodeGenUtils/RecordLayoutUtils.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVectorExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSwitch.h"
@@ -48,13 +49,11 @@
 
 #include "CIRGenFunctionInfo.h"
 #include "TargetInfo.h"
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/Location.h"
-#include "mlir/IR/MLIRContext.h"
-#include "mlir/IR/Operation.h"
-#include "mlir/IR/Verifier.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Context.h"
+#include "clang/CIR/IR/Hooks.h"
+#include "clang/CIR/IR/Module.h"
+#include "clang/CIR/IR/Operation.h"
 
 using namespace clang;
 using namespace clang::CIRGen;
@@ -85,14 +84,14 @@ static CIRGenCXXABI *createCXXABI(CIRGenModule &cgm) {
   llvm_unreachable("invalid C++ ABI kind");
 }
 
-CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
+CIRGenModule::CIRGenModule(cir::Context &cirContext,
                            clang::ASTContext &astContext,
                            const clang::CodeGenOptions &cgo,
                            DiagnosticsEngine &diags)
-    : builder(mlirContext, *this), astContext(astContext),
+    : builder(cirContext, *this), astContext(astContext),
       langOpts(astContext.getLangOpts()), atomicOpts(astContext.getLangOpts()),
       codeGenOpts(cgo),
-      theModule{mlir::ModuleOp::create(mlir::UnknownLoc::get(&mlirContext))},
+      theModule{cir::Module::create(cir::UnknownLoc::get(&cirContext))},
       diags(diags), target(astContext.getTargetInfo()),
       abi(createCXXABI(*this)), genTypes(*this), vtables(*this) {
 
@@ -108,27 +107,27 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
       getCXXABI().getMangleContext().getKind() == MangleContext::MK_Itanium;
 
   // Initialize cached types
-  voidTy = cir::VoidType::get(&getMLIRContext());
+  voidTy = cir::VoidType::get(&getCIRContext());
   voidPtrTy = cir::PointerType::get(voidTy);
-  sInt8Ty = cir::IntType::get(&getMLIRContext(), 8, /*isSigned=*/true);
-  sInt16Ty = cir::IntType::get(&getMLIRContext(), 16, /*isSigned=*/true);
-  sInt32Ty = cir::IntType::get(&getMLIRContext(), 32, /*isSigned=*/true);
-  sInt64Ty = cir::IntType::get(&getMLIRContext(), 64, /*isSigned=*/true);
-  sInt128Ty = cir::IntType::get(&getMLIRContext(), 128, /*isSigned=*/true);
-  uInt8Ty = cir::IntType::get(&getMLIRContext(), 8, /*isSigned=*/false);
+  sInt8Ty = cir::IntType::get(&getCIRContext(), 8, /*isSigned=*/true);
+  sInt16Ty = cir::IntType::get(&getCIRContext(), 16, /*isSigned=*/true);
+  sInt32Ty = cir::IntType::get(&getCIRContext(), 32, /*isSigned=*/true);
+  sInt64Ty = cir::IntType::get(&getCIRContext(), 64, /*isSigned=*/true);
+  sInt128Ty = cir::IntType::get(&getCIRContext(), 128, /*isSigned=*/true);
+  uInt8Ty = cir::IntType::get(&getCIRContext(), 8, /*isSigned=*/false);
   uInt8PtrTy = cir::PointerType::get(uInt8Ty);
   cirAllocaAddressSpace = getTargetCIRGenInfo().getCIRAllocaAddressSpace();
-  uInt16Ty = cir::IntType::get(&getMLIRContext(), 16, /*isSigned=*/false);
-  uInt32Ty = cir::IntType::get(&getMLIRContext(), 32, /*isSigned=*/false);
-  uInt64Ty = cir::IntType::get(&getMLIRContext(), 64, /*isSigned=*/false);
-  uInt128Ty = cir::IntType::get(&getMLIRContext(), 128, /*isSigned=*/false);
-  fP16Ty = cir::FP16Type::get(&getMLIRContext());
-  bFloat16Ty = cir::BF16Type::get(&getMLIRContext());
-  floatTy = cir::SingleType::get(&getMLIRContext());
-  doubleTy = cir::DoubleType::get(&getMLIRContext());
-  fP80Ty = cir::FP80Type::get(&getMLIRContext());
-  fP128Ty = cir::FP128Type::get(&getMLIRContext());
-  mFloat8Ty = cir::MFloat8Type::get(&getMLIRContext());
+  uInt16Ty = cir::IntType::get(&getCIRContext(), 16, /*isSigned=*/false);
+  uInt32Ty = cir::IntType::get(&getCIRContext(), 32, /*isSigned=*/false);
+  uInt64Ty = cir::IntType::get(&getCIRContext(), 64, /*isSigned=*/false);
+  uInt128Ty = cir::IntType::get(&getCIRContext(), 128, /*isSigned=*/false);
+  fP16Ty = cir::FP16Type::get(&getCIRContext());
+  bFloat16Ty = cir::BF16Type::get(&getCIRContext());
+  floatTy = cir::SingleType::get(&getCIRContext());
+  doubleTy = cir::DoubleType::get(&getCIRContext());
+  fP80Ty = cir::FP80Type::get(&getCIRContext());
+  fP128Ty = cir::FP128Type::get(&getCIRContext());
+  mFloat8Ty = cir::MFloat8Type::get(&getCIRContext());
 
   allocaInt8PtrTy = cir::PointerType::get(uInt8Ty, cirAllocaAddressSpace);
 
@@ -139,41 +138,41 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
           .getQuantity();
 
   const unsigned charSize = target.getCharWidth();
-  uCharTy = cir::IntType::get(&getMLIRContext(), charSize, /*isSigned=*/false);
+  uCharTy = cir::IntType::get(&getCIRContext(), charSize, /*isSigned=*/false);
 
   const unsigned sizeTypeSize = target.getTypeWidth(target.getSizeType());
   SizeSizeInBytes = sizeTypeSize / charSize;
   // In CIRGenTypeCache, UIntPtrTy and SizeType are fields of the same union
   uIntPtrTy =
-      cir::IntType::get(&getMLIRContext(), sizeTypeSize, /*isSigned=*/false);
+      cir::IntType::get(&getCIRContext(), sizeTypeSize, /*isSigned=*/false);
   ptrDiffTy =
-      cir::IntType::get(&getMLIRContext(), sizeTypeSize, /*isSigned=*/true);
+      cir::IntType::get(&getCIRContext(), sizeTypeSize, /*isSigned=*/true);
 
   std::optional<cir::SourceLanguage> sourceLanguage = getCIRSourceLanguage();
   if (sourceLanguage)
     getModule()->setAttr(
-        cir::CIRDialect::getSourceLanguageAttrName(),
-        cir::SourceLanguageAttr::get(&mlirContext, *sourceLanguage));
+        cir::AttrName::SourceLanguage,
+        cir::SourceLanguageAttr::get(&cirContext, *sourceLanguage));
   if (langOpts.OpenCL || (langOpts.CUDAIsDevice && getTriple().isSPIRV())) {
     // CUDA and HIP use OpenCL 2.0 metadata when targeting SPIR-V.
     unsigned version =
         langOpts.OpenCL ? langOpts.getOpenCLCompatibleVersion() : 200;
-    setOpenCLVersionAttr(cir::CIRDialect::getOpenCLVersionAttrName(), version);
+    setOpenCLVersionAttr(cir::AttrName::OpenCLVersion, version);
     if (langOpts.OpenCLCPlusPlus)
-      setOpenCLVersionAttr(cir::CIRDialect::getOpenCLCXXVersionAttrName(),
+      setOpenCLVersionAttr(cir::AttrName::OpenCLCXXVersion,
                            langOpts.OpenCLCPlusPlusVersion);
     // SPIR v2.0 s2.12 requires opencl.spir.version.
     if (getTriple().isSPIR()) {
       unsigned spirMajor = version / 100;
-      getModule()->setAttr(cir::CIRDialect::getOpenCLSPIRVersionAttrName(),
-                           cir::OpenCLVersionAttr::get(&getMLIRContext(),
+      getModule()->setAttr(cir::AttrName::OpenCLSPIRVersion,
+                           cir::OpenCLVersionAttr::get(&getCIRContext(),
                                                        spirMajor,
                                                        spirMajor > 1 ? 0 : 2));
     }
   }
-  getModule()->setAttr(cir::CIRDialect::getTripleAttrName(),
+  getModule()->setAttr(cir::AttrName::Triple,
                        builder.getStringAttr(getTriple().str()));
-  getModule()->setAttr(cir::CIRDialect::getTargetABIAttrName(),
+  getModule()->setAttr(cir::AttrName::TargetABI,
                        builder.getStringAttr(getTarget().getABI()));
 
   // Assign the target-cpu and target-features as attributes to the module. This
@@ -187,30 +186,30 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
   // If cxxabi was overridden via -fc++-abi, record it.
   if (langOpts.CXXABI)
     getModule()->setAttr(
-        cir::CIRDialect::getCXXABIAttrName(),
+        cir::AttrName::CXXABI,
         builder.getStringAttr(TargetCXXABI::getSpelling(*langOpts.CXXABI)));
 
   if (llvm::VersionTuple sdkVersion = getTarget().getSDKVersion();
       !sdkVersion.empty())
-    getModule()->setAttr(cir::CIRDialect::getSDKVersionAttrName(),
+    getModule()->setAttr(cir::AttrName::SDKVersion,
                          builder.getStringAttr(sdkVersion.getAsString()));
   if (langOpts.CUDA && !langOpts.CUID.empty())
-    getModule()->setAttr(cir::CIRDialect::getCUIDHashAttrName(),
+    getModule()->setAttr(cir::AttrName::CUIDHash,
                          builder.getStringAttr(astContext.getCUIDHash()));
   // TODO(CIR): These attributes should eventually be replaced by
   // TypeSizeInfoAttr once it is upstreamed.
-  getModule()->setAttr(cir::CIRDialect::getSizeTypeWidthAttrName(),
+  getModule()->setAttr(cir::AttrName::SizeTypeWidth,
                        builder.getI32IntegerAttr(sizeTypeSize));
-  getModule()->setAttr(cir::CIRDialect::getIntTypeWidthAttrName(),
+  getModule()->setAttr(cir::AttrName::IntTypeWidth,
                        builder.getI32IntegerAttr(target.getIntWidth()));
 
   // Serialize the lowering-relevant LangOptions and CodeGenOptions onto the
   // ModuleOp so a reloaded .cir is self-describing and lowers the same way it
   // was compiled, without a live clang::LangOptions or clang::CodeGenOptions.
   getModule()->setAttr(
-      cir::CIRDialect::getLoweringOptionsAttrName(),
+      cir::AttrName::LoweringOptions,
       cir::LoweringOptionsAttr::get(
-          &mlirContext,
+          &cirContext,
           /*exceptions=*/langOpts.Exceptions,
           /*threadsafe_statics=*/langOpts.ThreadsafeStatics,
           /*cuda=*/langOpts.CUDA,
@@ -236,38 +235,37 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
           /*loop_alignment=*/cgo.LoopAlignment));
 
   if (cgo.OptimizationLevel > 0 || cgo.OptimizeSize > 0)
-    getModule()->setAttr(cir::CIRDialect::getOptInfoAttrName(),
-                         cir::OptInfoAttr::get(&mlirContext,
+    getModule()->setAttr(cir::AttrName::OptInfo,
+                         cir::OptInfoAttr::get(&cirContext,
                                                cgo.OptimizationLevel,
                                                cgo.OptimizeSize));
 
   getModule()->setAttr(
-      cir::CIRDialect::getDefaultTlsModelAttrName(),
-      cir::TLSModelAttr::get(&mlirContext, getDefaultCIRTLSModel()));
+      cir::AttrName::DefaultTlsModel,
+      cir::TLSModelAttr::get(&cirContext, getDefaultCIRTLSModel()));
 
-  if (langOpts.OpenMP) {
-    mlir::omp::OffloadModuleOpts ompOpts(
-        langOpts.OpenMPTargetDebug, langOpts.OpenMPTeamSubscription,
-        langOpts.OpenMPThreadSubscription, langOpts.OpenMPNoThreadState,
-        langOpts.OpenMPNoNestedParallelism, langOpts.OpenMPIsTargetDevice,
-        getTriple().isGPU(), langOpts.OpenMPForceUSM, langOpts.OpenMP,
-        langOpts.OMPHostIRFile, langOpts.OMPTargetTriples, langOpts.NoGPULib);
-    mlir::omp::setOffloadModuleInterfaceAttributes(getModule(), ompOpts);
-    mlir::omp::setOpenMPVersionAttribute(getModule(), langOpts.OpenMP);
-  }
+  if (langOpts.OpenMPIsTargetDevice)
+    loadOMPHostEntries();
 
   if (langOpts.CUDA)
     createCUDARuntime();
-  if (langOpts.OpenMP)
-    createOpenMPRuntime();
 
   // Enable TBAA unless it's suppressed.
   assert(!cir::MissingFeatures::sanitizers());
   assert(!cir::MissingFeatures::tbaaNewStructPath());
   if (!codeGenOpts.RelaxedAliasing && codeGenOpts.OptimizationLevel > 0 &&
       !codeGenOpts.NewStructPathTBAA)
-    tbaa = std::make_unique<CIRGenTBAA>(mlirContext, astContext, getCXXABI(),
+    tbaa = std::make_unique<CIRGenTBAA>(cirContext, astContext, getCXXABI(),
                                         genTypes, codeGenOpts, langOpts);
+
+  cirContext.sourceLocResolver =
+      [&ctx = cirContext,
+       &sm = astContext.getSourceManager()](unsigned raw) -> cir::Location {
+    PresumedLoc pLoc =
+        sm.getPresumedLoc(SourceLocation::getFromRawEncoding(raw));
+    return cir::FileLineColLoc::get(&ctx, pLoc.getFilename(), pLoc.getLine(),
+                                    pLoc.getColumn());
+  };
 
   // Set the module name to be the name of the main file. TranslationUnitDecl
   // often contains invalid source locations and isn't a reliable source for the
@@ -278,9 +276,9 @@ CIRGenModule::CIRGenModule(mlir::MLIRContext &mlirContext,
   StringRef path = mainFile.tryGetRealPathName();
   if (!path.empty()) {
     getModule().setSymName(path);
-    getModule()->setLoc(mlir::FileLineColLoc::get(&mlirContext, path,
-                                                  /*line=*/0,
-                                                  /*column=*/0));
+    getModule()->setLoc(cir::FileLineColLoc::get(&cirContext, path,
+                                                 /*line=*/0,
+                                                 /*column=*/0));
   }
 }
 
@@ -305,7 +303,7 @@ TBAAAccessInfo CIRGenModule::getTBAAAccessInfo(QualType accessType) {
   return tbaa->getAccessInfo(accessType);
 }
 
-mlir::ArrayAttr CIRGenModule::getTBAAStructInfo(QualType qty) {
+cir::ArrayAttr CIRGenModule::getTBAAStructInfo(QualType qty) {
   if (!tbaa)
     return {};
   return tbaa->getTBAAStructInfo(qty);
@@ -346,7 +344,7 @@ CIRGenModule::mergeTBAAInfoForConditionalOperator(TBAAAccessInfo infoA,
 
 void CIRGenModule::setOpenCLVersionAttr(StringRef attrName, unsigned version) {
   getModule()->setAttr(
-      attrName, cir::OpenCLVersionAttr::get(&getMLIRContext(), version / 100,
+      attrName, cir::OpenCLVersionAttr::get(&getCIRContext(), version / 100,
                                             (version % 100) / 10));
 }
 
@@ -354,14 +352,10 @@ void CIRGenModule::createCUDARuntime() {
   cudaRuntime.reset(createNVCUDARuntime(*this));
 }
 
-void CIRGenModule::createOpenMPRuntime() {
-  openMPRuntime = std::make_unique<CIRGenOpenMPRuntime>(*this);
-}
-
-/// FIXME: this could likely be a common helper and not necessarily related
-/// with codegen.
-/// Return the best known alignment for an unknown pointer to a
-/// particular class.
+// FIXME: this could likely be a common helper and not necessarily related
+// with codegen.
+// Return the best known alignment for an unknown pointer to a
+// particular class.
 CharUnits CIRGenModule::getClassPointerAlignment(const CXXRecordDecl *rd) {
   if (!rd->hasDefinition())
     return CharUnits::One(); // Hopefully won't be used anywhere.
@@ -503,25 +497,21 @@ const TargetCIRGenInfo &CIRGenModule::getTargetCIRGenInfo() {
   }
 }
 
-mlir::Location CIRGenModule::getLoc(SourceLocation cLoc) {
+cir::Location CIRGenModule::getLoc(SourceLocation cLoc) {
   assert(cLoc.isValid() && "expected valid source location");
-  const SourceManager &sm = astContext.getSourceManager();
-  PresumedLoc pLoc = sm.getPresumedLoc(cLoc);
-  StringRef filename = pLoc.getFilename();
-  return mlir::FileLineColLoc::get(builder.getStringAttr(filename),
-                                   pLoc.getLine(), pLoc.getColumn());
+  return cir::SourceLoc::get(builder.getContext(), cLoc.getRawEncoding(),
+                             cLoc.getRawEncoding());
 }
 
-mlir::Location CIRGenModule::getLoc(SourceRange cRange) {
+cir::Location CIRGenModule::getLoc(SourceRange cRange) {
   assert(cRange.isValid() && "expected a valid source range");
-  mlir::Location begin = getLoc(cRange.getBegin());
-  mlir::Location end = getLoc(cRange.getEnd());
-  mlir::Attribute metadata;
-  return mlir::FusedLoc::get({begin, end}, metadata, builder.getContext());
+  return cir::SourceLoc::get(builder.getContext(),
+                             cRange.getBegin().getRawEncoding(),
+                             cRange.getEnd().getRawEncoding());
 }
 
-mlir::Operation *
-CIRGenModule::getAddrOfGlobal(GlobalDecl gd, ForDefinition_t isForDefinition) {
+cir::Operation *CIRGenModule::getAddrOfGlobal(GlobalDecl gd,
+                                              ForDefinition_t isForDefinition) {
   const Decl *d = gd.getDecl();
 
   if (isa<CXXConstructorDecl>(d) || isa<CXXDestructorDecl>(d))
@@ -552,7 +542,7 @@ void CIRGenModule::emitGlobalDecl(const clang::GlobalDecl &d) {
   // order to get a Value with exactly the type we need, not something that
   // might have been created for another decl with the same mangled name but
   // different type.
-  mlir::Operation *op = getAddrOfGlobal(d, ForDefinition);
+  cir::Operation *op = getAddrOfGlobal(d, ForDefinition);
 
   // In case of different address spaces, we may still get a cast, even with
   // IsForDefinition equal to ForDefinition. Query mangled names table to get
@@ -567,8 +557,8 @@ void CIRGenModule::emitGlobalDecl(const clang::GlobalDecl &d) {
   // multiple times, and second, decls can end up with definitions in unusual
   // ways (e.g. by an extern inline function acquiring a strong function
   // redefinition). Just ignore those cases.
-  // TODO: Not sure what to map this to for MLIR
-  mlir::Operation *globalValueOp = op;
+  // TODO: Not sure what to map this to for CIR
+  cir::Operation *globalValueOp = op;
   if (auto gv = dyn_cast<cir::GetGlobalOp>(op)) {
     globalValueOp = getGlobalValue(gv.getName());
     assert(globalValueOp && "expected a valid global op");
@@ -703,7 +693,7 @@ static bool shouldSkipAliasEmission(const CIRGenModule &cgm,
 
 void CIRGenModule::emitGlobal(clang::GlobalDecl gd) {
   if (const auto *cd = dyn_cast<clang::OpenACCConstructDecl>(gd.getDecl())) {
-    emitGlobalOpenACCDecl(cd);
+    errorNYI(cd->getSourceRange(), "OpenACC declaration");
     return;
   }
 
@@ -726,21 +716,13 @@ void CIRGenModule::emitGlobal(clang::GlobalDecl gd) {
   if (langOpts.CUDA && !getASTContext().shouldEmitCUDADecl(global))
     return;
 
-  if (langOpts.OpenMP) {
-    // If this is OpenMP, check if it is legal to emit this global normally.
-    if (openMPRuntime && openMPRuntime->emitTargetGlobal(gd))
-      return;
-    if (auto *drd = dyn_cast<OMPDeclareReductionDecl>(global)) {
-      if (mustBeEmitted(global))
-        emitOMPDeclareReduction(drd);
-      return;
-    }
-    if (auto *dmd = dyn_cast<OMPDeclareMapperDecl>(global)) {
-      if (mustBeEmitted(global))
-        emitOMPDeclareMapper(dmd);
-      return;
-    }
-  }
+  // The constructs that use a reduction have its initializer and combiner, and
+  // those that use a mapper emit it.
+  if (isa<OMPDeclareReductionDecl, OMPDeclareMapperDecl>(global))
+    return;
+
+  if (langOpts.OpenMP && !langOpts.OpenMPSimd && handleOMPGlobal(gd))
+    return;
 
   if (const auto *fd = dyn_cast<FunctionDecl>(global)) {
     // Update deferred annotations with the latest declaration if the function
@@ -813,7 +795,7 @@ void CIRGenModule::emitGlobal(clang::GlobalDecl gd) {
 }
 
 void CIRGenModule::emitGlobalFunctionDefinition(clang::GlobalDecl gd,
-                                                mlir::Operation *op) {
+                                                cir::Operation *op) {
   auto const *funcDecl = cast<FunctionDecl>(gd.getDecl());
   const CIRGenFunctionInfo &fi = getTypes().arrangeGlobalDeclaration(gd);
   cir::FuncType funcType = getTypes().getFunctionType(fi);
@@ -836,7 +818,7 @@ void CIRGenModule::emitGlobalFunctionDefinition(clang::GlobalDecl gd,
   CIRGenFunction cgf(*this, builder);
   curCGF = &cgf;
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     cgf.generateCode(gd, funcOp, funcType);
   }
   curCGF = nullptr;
@@ -859,11 +841,14 @@ void CIRGenModule::emitGlobalFunctionDefinition(clang::GlobalDecl gd,
   if (funcDecl->getAttr<AnnotateAttr>())
     deferredAnnotations[getMangledName(gd)] = funcDecl;
 
-  if (getLangOpts().OpenMP && funcDecl->hasAttr<OMPDeclareTargetDeclAttr>())
-    getOpenMPRuntime().emitDeclareTargetFunction(funcDecl, funcOp);
+  if (getLangOpts().OpenMP)
+    if (std::optional<OMPDeclareTargetDeclAttr *> attr =
+            OMPDeclareTargetDeclAttr::getActiveAttr(funcDecl);
+        attr && ((*attr)->getIndirect() || (*attr)->getIndirectExpr()))
+      errorNYI(funcDecl->getSourceRange(), "OpenMP clause indirect");
 }
 
-/// Track functions to be called before main() runs.
+// Track functions to be called before main() runs.
 void CIRGenModule::addGlobalCtor(cir::FuncOp ctor,
                                  std::optional<int> priority) {
   assert(!cir::MissingFeatures::globalCtorLexOrder());
@@ -877,7 +862,7 @@ void CIRGenModule::addGlobalCtor(cir::FuncOp ctor,
   ctor.setGlobalCtorPriority(priority);
 }
 
-/// Add a function to the list that will be called when the module is unloaded.
+// Add a function to the list that will be called when the module is unloaded.
 void CIRGenModule::addGlobalDtor(cir::FuncOp dtor,
                                  std::optional<int> priority) {
   if (codeGenOpts.RegisterGlobalDtorsWithAtExit &&
@@ -903,21 +888,19 @@ void CIRGenModule::handleCXXStaticMemberVarInstantiation(VarDecl *vd) {
   emitTopLevelDecl(vd);
 }
 
-mlir::Operation *CIRGenModule::getGlobalValue(StringRef name) {
+cir::Operation *CIRGenModule::getGlobalValue(StringRef name) {
   auto it = symbolLookupCache.find(name);
   return it != symbolLookupCache.end() ? it->second : nullptr;
 }
 
-cir::GlobalOp
-CIRGenModule::createGlobalOp(mlir::Location loc, StringRef name, mlir::Type t,
-                             bool isConstant,
-                             mlir::ptr::MemorySpaceAttrInterface addrSpace,
-                             mlir::Operation *insertPoint) {
+cir::GlobalOp CIRGenModule::createGlobalOp(
+    cir::Location loc, StringRef name, cir::Type t, bool isConstant,
+    cir::ptr::MemorySpaceAttrInterface addrSpace, cir::Operation *insertPoint) {
   cir::GlobalOp g;
   CIRGenBuilderTy &builder = getBuilder();
 
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
 
     // If an insertion point is provided, we're replacing an existing global,
     // otherwise, create the new global immediately after the last gloabl we
@@ -937,21 +920,21 @@ CIRGenModule::createGlobalOp(mlir::Location loc, StringRef name, mlir::Type t,
       lastGlobalOp = g;
 
     // Default to private until we can judge based on the initializer,
-    // since MLIR doesn't allow public declarations.
-    mlir::SymbolTable::setSymbolVisibility(
-        g, mlir::SymbolTable::Visibility::Private);
+    // since the verifier doesn't allow public declarations.
+    cir::SymbolTable::setSymbolVisibility(
+        g, cir::SymbolTable::Visibility::Private);
   }
   symbolLookupCache[g.getSymNameAttr()] = g;
   return g;
 }
 
-void CIRGenModule::setCommonAttributes(GlobalDecl gd, mlir::Operation *gv) {
+void CIRGenModule::setCommonAttributes(GlobalDecl gd, cir::Operation *gv) {
   const Decl *d = gd.getDecl();
-  if (isa_and_nonnull<NamedDecl>(d))
+  if (isa_and_present<NamedDecl>(d))
     setGVProperties(gv, dyn_cast<NamedDecl>(d));
   assert(!cir::MissingFeatures::defaultVisibility());
 
-  if (auto gvi = mlir::dyn_cast<cir::CIRGlobalValueInterface>(gv)) {
+  if (auto gvi = cir::dyn_cast<cir::CIRGlobalValueInterface>(gv)) {
     if (d && d->hasAttr<UsedAttr>())
       addUsedOrCompilerUsedGlobal(gvi);
 
@@ -966,7 +949,7 @@ void CIRGenModule::setCommonAttributes(GlobalDecl gd, mlir::Operation *gv) {
   }
 }
 
-/// Get the feature delta from the default feature map for the given target CPU.
+// Get the feature delta from the default feature map for the given target CPU.
 static std::vector<std::string>
 getFeatureDeltaFromDefault(const CIRGenModule &cgm, llvm::StringRef targetCPU,
                            llvm::StringMap<bool> &featureMap) {
@@ -1063,11 +1046,11 @@ bool CIRGenModule::getCPUAndFeaturesAttributes(
   }
 
   if (!targetCPU.empty()) {
-    attrs[cir::CIRDialect::getTargetCPUAttrName()] = targetCPU.str();
+    attrs[cir::AttrName::TargetCPU] = targetCPU.str();
     addedAttr = true;
   }
   if (!tuneCPU.empty()) {
-    attrs[cir::CIRDialect::getTuneCPUAttrName()] = tuneCPU.str();
+    attrs[cir::AttrName::TuneCPU] = tuneCPU.str();
     addedAttr = true;
   }
   if (!features.empty() && setTargetFeatures) {
@@ -1078,8 +1061,7 @@ bool CIRGenModule::getCPUAndFeaturesAttributes(
     });
     if (!features.empty()) {
       llvm::sort(features);
-      attrs[cir::CIRDialect::getTargetFeaturesAttrName()] =
-          llvm::join(features, ",");
+      attrs[cir::AttrName::TargetFeatures] = llvm::join(features, ",");
       addedAttr = true;
     }
   }
@@ -1088,12 +1070,12 @@ bool CIRGenModule::getCPUAndFeaturesAttributes(
   return addedAttr;
 }
 
-void CIRGenModule::setNonAliasAttributes(GlobalDecl gd, mlir::Operation *op) {
+void CIRGenModule::setNonAliasAttributes(GlobalDecl gd, cir::Operation *op) {
   setCommonAttributes(gd, op);
 
   const Decl *d = gd.getDecl();
   if (d) {
-    if (auto gvi = mlir::dyn_cast<cir::CIRGlobalValueInterface>(op)) {
+    if (auto gvi = cir::dyn_cast<cir::CIRGlobalValueInterface>(op)) {
       if (const auto *sa = d->getAttr<SectionAttr>())
         gvi.setSection(builder.getStringAttr(sa->getName()));
       if (d->hasAttr<RetainAttr>())
@@ -1109,9 +1091,8 @@ void CIRGenModule::setNonAliasAttributes(GlobalDecl gd, mlir::Operation *op) {
           // its result supersedes anything an earlier one wrote.  Clear first:
           // setAttr alone would leave a name this call no longer produces.
           for (llvm::StringRef name :
-               {cir::CIRDialect::getTargetCPUAttrName(),
-                cir::CIRDialect::getTuneCPUAttrName(),
-                cir::CIRDialect::getTargetFeaturesAttrName()})
+               {cir::AttrName::TargetCPU, cir::AttrName::TuneCPU,
+                cir::AttrName::TargetFeatures})
             func->removeAttr(name);
           for (const auto &[key, val] : attrs)
             func->setAttr(key, builder.getStringAttr(val));
@@ -1198,19 +1179,17 @@ static void setLinkageForFunction(CIRGenModule &cgm, cir::FuncOp &func,
       (nd->hasAttr<WeakAttr>() || nd->isWeakImported())) {
     auto linkage = cir::GlobalLinkageKind::ExternalWeakLinkage;
     func.setLinkage(linkage);
-    func.setLinkageAttr(
-        cir::GlobalLinkageKindAttr::get(&cgm.getMLIRContext(), linkage));
-    // Declarations must keep 'private' MLIR visibility; only update for defs.
+    // Declarations must keep 'private' symbol visibility; only update for defs.
     if (!func.isDeclaration())
-      mlir::SymbolTable::setSymbolVisibility(
-          func, cgm.getMLIRVisibilityFromCIRLinkage(linkage));
+      cir::SymbolTable::setSymbolVisibility(
+          func, cgm.getSymbolVisibilityFromLinkage(linkage));
   }
 }
 
-static llvm::SmallVector<int64_t> indexesOfArrayAttr(mlir::ArrayAttr indexes) {
+static llvm::SmallVector<int64_t> indexesOfArrayAttr(cir::ArrayAttr indexes) {
   llvm::SmallVector<int64_t> inds;
-  for (mlir::Attribute i : indexes) {
-    auto ind = mlir::cast<mlir::IntegerAttr>(i);
+  for (cir::Attribute i : indexes) {
+    auto ind = cir::cast<cir::IntegerAttr>(i);
     inds.push_back(ind.getValue().getSExtValue());
   }
   return inds;
@@ -1220,10 +1199,10 @@ static bool isViewOnGlobal(cir::GlobalOp glob, cir::GlobalViewAttr view) {
   return view.getSymbol().getValue() == glob.getSymName();
 }
 
-static mlir::Attribute createNewGlobalView(CIRGenModule &cgm,
-                                           cir::GlobalOp newGlob,
-                                           cir::GlobalViewAttr attr,
-                                           mlir::Type oldTy) {
+static cir::Attribute createNewGlobalView(CIRGenModule &cgm,
+                                          cir::GlobalOp newGlob,
+                                          cir::GlobalViewAttr attr,
+                                          cir::Type oldTy) {
   // If the attribute does not require indexes or it is not a global view on
   // the global we're replacing, keep the original attribute.
   if (!attr.getIndices() || !isViewOnGlobal(newGlob, attr))
@@ -1232,8 +1211,8 @@ static mlir::Attribute createNewGlobalView(CIRGenModule &cgm,
   llvm::SmallVector<int64_t> oldInds = indexesOfArrayAttr(attr.getIndices());
   llvm::SmallVector<int64_t> newInds;
   CIRGenBuilderTy &bld = cgm.getBuilder();
-  const cir::CIRDataLayout &layout = cgm.getDataLayout();
-  mlir::Type newTy = newGlob.getSymType();
+  const cir::DataLayout &layout = cgm.getDataLayout();
+  cir::Type newTy = newGlob.getSymType();
 
   uint64_t offset =
       bld.computeOffsetFromGlobalViewIndices(layout, oldTy, oldInds);
@@ -1259,51 +1238,49 @@ static mlir::Attribute createNewGlobalView(CIRGenModule &cgm,
   return {};
 }
 
-static mlir::Attribute getNewInitValue(CIRGenModule &cgm, cir::GlobalOp newGlob,
-                                       mlir::Type oldTy,
-                                       mlir::Attribute oldInit) {
-  if (auto oldView = mlir::dyn_cast<cir::GlobalViewAttr>(oldInit))
+static cir::Attribute getNewInitValue(CIRGenModule &cgm, cir::GlobalOp newGlob,
+                                      cir::Type oldTy, cir::Attribute oldInit) {
+  if (auto oldView = cir::dyn_cast<cir::GlobalViewAttr>(oldInit))
     return createNewGlobalView(cgm, newGlob, oldView, oldTy);
 
   // A byte offset from a symbol doesn't depend on the symbol's type, so it
   // remains valid when the global is replaced.
-  if (mlir::isa<cir::GlobalOffsetAttr>(oldInit))
+  if (cir::isa<cir::GlobalOffsetAttr>(oldInit))
     return oldInit;
 
-  auto getNewInitElements =
-      [&](mlir::ArrayAttr oldElements) -> mlir::ArrayAttr {
-    llvm::SmallVector<mlir::Attribute> newElements;
-    for (mlir::Attribute elt : oldElements) {
-      if (auto view = mlir::dyn_cast<cir::GlobalViewAttr>(elt))
+  auto getNewInitElements = [&](cir::ArrayAttr oldElements) -> cir::ArrayAttr {
+    llvm::SmallVector<cir::Attribute> newElements;
+    for (cir::Attribute elt : oldElements) {
+      if (auto view = cir::dyn_cast<cir::GlobalViewAttr>(elt))
         newElements.push_back(createNewGlobalView(cgm, newGlob, view, oldTy));
-      else if (mlir::isa<cir::ConstArrayAttr, cir::ConstRecordAttr>(elt))
+      else if (cir::isa<cir::ConstArrayAttr, cir::ConstRecordAttr>(elt))
         newElements.push_back(getNewInitValue(cgm, newGlob, oldTy, elt));
       else
         newElements.push_back(elt);
     }
-    return mlir::ArrayAttr::get(cgm.getBuilder().getContext(), newElements);
+    return cir::ArrayAttr::get(cgm.getBuilder().getContext(), newElements);
   };
 
-  if (auto oldArray = mlir::dyn_cast<cir::ConstArrayAttr>(oldInit)) {
+  if (auto oldArray = cir::dyn_cast<cir::ConstArrayAttr>(oldInit)) {
     // ConstArrayAttr::verify guarantees the elements are either an ArrayAttr or
     // a StringAttr.  A StringAttr is a string-literal initializer: raw 8-bit
     // character bytes with no nested global references, so there is nothing to
     // rewrite and it is returned unchanged.  The ArrayAttr case recurses to
     // rewrite any nested global views.
-    mlir::Attribute oldElts = oldArray.getElts();
-    if (mlir::isa<mlir::StringAttr>(oldElts))
+    cir::Attribute oldElts = oldArray.getElts();
+    if (cir::isa<cir::StringAttr>(oldElts))
       return oldInit;
-    mlir::Attribute newElements =
-        getNewInitElements(mlir::cast<mlir::ArrayAttr>(oldElts));
+    cir::Attribute newElements =
+        getNewInitElements(cir::cast<cir::ArrayAttr>(oldElts));
     return cgm.getBuilder().getConstArray(
-        newElements, mlir::cast<cir::ArrayType>(oldArray.getType()));
+        newElements, cir::cast<cir::ArrayType>(oldArray.getType()));
   }
-  if (auto oldTypeInfo = mlir::dyn_cast<cir::TypeInfoAttr>(oldInit))
+  if (auto oldTypeInfo = cir::dyn_cast<cir::TypeInfoAttr>(oldInit))
     return cgm.getBuilder().getTypeInfo(
         getNewInitElements(oldTypeInfo.getData()));
-  if (auto oldRecord = mlir::dyn_cast<cir::ConstRecordAttr>(oldInit)) {
-    mlir::ArrayAttr newMembers = getNewInitElements(oldRecord.getMembers());
-    auto recordTy = mlir::cast<cir::RecordType>(oldRecord.getType());
+  if (auto oldRecord = cir::dyn_cast<cir::ConstRecordAttr>(oldInit)) {
+    cir::ArrayAttr newMembers = getNewInitElements(oldRecord.getMembers());
+    auto recordTy = cir::cast<cir::RecordType>(oldRecord.getType());
     return cgm.getBuilder().getConstRecordOrZeroAttr(newMembers, recordTy);
   }
 
@@ -1319,8 +1296,8 @@ static mlir::Attribute getNewInitValue(CIRGenModule &cgm, cir::GlobalOp newGlob,
 void CIRGenModule::replaceGlobal(cir::GlobalOp oldGV, cir::GlobalOp newGV) {
   assert(oldGV.getSymName() == newGV.getSymName() && "symbol names must match");
 
-  mlir::Type oldTy = oldGV.getSymType();
-  mlir::Type newTy = newGV.getSymType();
+  cir::Type oldTy = oldGV.getSymType();
+  cir::Type newTy = newGV.getSymType();
 
   assert(!cir::MissingFeatures::addressSpace());
 
@@ -1328,36 +1305,34 @@ void CIRGenModule::replaceGlobal(cir::GlobalOp oldGV, cir::GlobalOp newGV) {
   assert(oldTy != newTy && "expected type change in replaceGlobal");
 
   // Visit all uses and add handling to fix up the types.
-  std::optional<mlir::SymbolTable::UseRange> oldSymUses =
-      oldGV.getSymbolUses(getModule());
-  for (mlir::SymbolTable::SymbolUse use : *oldSymUses) {
-    mlir::Operation *userOp = use.getUser();
+  for (cir::SymbolTable::SymbolUse use : oldGV.getSymbolUses(getModule())) {
+    cir::Operation *userOp = use.getUser();
     assert(
-        (mlir::isa<cir::GetGlobalOp, cir::GlobalOp, cir::ConstantOp>(userOp)) &&
+        (cir::isa<cir::GetGlobalOp, cir::GlobalOp, cir::ConstantOp>(userOp)) &&
         "Unexpected user for global op");
 
     if (auto getGlobalOp = dyn_cast<cir::GetGlobalOp>(use.getUser())) {
-      mlir::Value useOpResultValue = getGlobalOp.getAddr();
+      cir::Value useOpResultValue = getGlobalOp.getAddr();
       useOpResultValue.setType(cir::PointerType::get(newTy));
 
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointAfter(getGlobalOp);
-      mlir::Type ptrTy = builder.getPointerTo(oldTy);
-      mlir::Value cast =
+      cir::Type ptrTy = builder.getPointerTo(oldTy);
+      cir::Value cast =
           builder.createBitcast(getGlobalOp->getLoc(), useOpResultValue, ptrTy);
       useOpResultValue.replaceAllUsesExcept(cast, cast.getDefiningOp());
     } else if (auto glob = dyn_cast<cir::GlobalOp>(userOp)) {
       if (auto init = glob.getInitialValue()) {
-        mlir::Attribute nw = getNewInitValue(*this, newGV, oldTy, init.value());
+        cir::Attribute nw = getNewInitValue(*this, newGV, oldTy, init.value());
         glob.setInitialValueAttr(nw);
       }
     } else if (auto c = dyn_cast<cir::ConstantOp>(userOp)) {
-      mlir::Attribute init = getNewInitValue(*this, newGV, oldTy, c.getValue());
-      auto typedAttr = mlir::cast<mlir::TypedAttr>(init);
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::Attribute init = getNewInitValue(*this, newGV, oldTy, c.getValue());
+      auto typedAttr = cir::cast<cir::TypedAttr>(init);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointAfter(c);
       auto newUser = cir::ConstantOp::create(builder, c.getLoc(), typedAttr);
-      c.replaceAllUsesWith(newUser.getOperation());
+      c->replaceAllUsesWith(newUser);
       c.erase();
     }
   }
@@ -1373,27 +1348,27 @@ void CIRGenModule::replaceGlobal(cir::GlobalOp oldGV, cir::GlobalOp newGV) {
   oldGV.erase();
 }
 
-/// If the specified mangled name is not in the module,
-/// create and return an mlir GlobalOp with the specified type (TODO(cir):
-/// address space).
-///
-/// TODO(cir):
-/// 1. If there is something in the module with the specified name, return
-/// it potentially bitcasted to the right type.
-///
-/// 2. If \p d is non-null, it specifies a decl that correspond to this.  This
-/// is used to set the attributes on the global when it is first created.
-///
-/// 3. If \p isForDefinition is true, it is guaranteed that an actual global
-/// with type \p ty will be returned, not conversion of a variable with the same
-/// mangled name but some other type.
+// If the specified mangled name is not in the module,
+// create and return an cir.global with the specified type (TODO(cir):
+// address space).
+//
+// TODO(cir):
+// 1. If there is something in the module with the specified name, return
+// it potentially bitcasted to the right type.
+//
+// 2. If \p d is non-null, it specifies a decl that correspond to this.  This
+// is used to set the attributes on the global when it is first created.
+//
+// 3. If \p isForDefinition is true, it is guaranteed that an actual global
+// with type \p ty will be returned, not conversion of a variable with the same
+// mangled name but some other type.
 cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
-    StringRef mangledName, mlir::Type ty, LangAS langAS, mlir::Location loc,
+    StringRef mangledName, cir::Type ty, LangAS langAS, cir::Location loc,
     const VarDecl *d, ForDefinition_t isForDefinition) {
 
   // Lookup the entry, lazily creating it if necessary.
   cir::GlobalOp entry;
-  if (mlir::Operation *v = getGlobalValue(mangledName)) {
+  if (cir::Operation *v = getGlobalValue(mangledName)) {
     if (!isa<cir::GlobalOp>(v)) {
       errorNYI(loc, "getOrCreateCIRGlobal: global with non-GlobalOp type");
       return nullptr;
@@ -1402,16 +1377,13 @@ cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
   }
 
   if (entry) {
-    mlir::ptr::MemorySpaceAttrInterface entryCIRAS = entry.getAddrSpaceAttr();
+    cir::ptr::MemorySpaceAttrInterface entryCIRAS = entry.getAddrSpaceAttr();
 
     // A weakref's target is only weak until something else names it.
     if (weakRefReferences.erase(entry) && d && !d->hasAttr<WeakAttr>())
       entry.setLinkage(cir::GlobalLinkageKind::ExternalLinkage);
 
     assert(!cir::MissingFeatures::setDLLStorageClass());
-
-    if (langOpts.OpenMP && !langOpts.OpenMPSimd && d)
-      getOpenMPRuntime().registerTargetGlobalVariable(d);
 
     if (entry.getSymType() == ty &&
         cir::normalizeDefaultAddressSpace(entryCIRAS) ==
@@ -1421,7 +1393,7 @@ cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
     // If there are two attempts to define the same mangled name, issue an
     // error.
     //
-    // TODO(cir): look at mlir::GlobalValue::isDeclaration for all aspects of
+    // TODO(cir): look at cir::GlobalValue::isDeclaration for all aspects of
     // recognizing the global as a declaration, for now only check if
     // initializer is present.
     if (isForDefinition && !entry.isDeclaration()) {
@@ -1457,10 +1429,10 @@ cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
                                             /*ExcludeDtor=*/!needsDtor);
   }
 
-  mlir::ptr::MemorySpaceAttrInterface declCIRAS =
+  cir::ptr::MemorySpaceAttrInterface declCIRAS =
       getGlobalCIRAddressSpace(getGlobalVarAddressSpace(d));
 
-  // mlir::SymbolTable::Visibility::Public is the default, no need to explicitly
+  // cir::SymbolTable::Visibility::Public is the default, no need to explicitly
   // mark it as such.
   cir::GlobalOp gv = createGlobalOp(loc, mangledName, ty, isConstant, declCIRAS,
                                     /*insertPoint=*/entry.getOperation());
@@ -1483,9 +1455,6 @@ cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
 
   // Handle things which are present even on external declarations.
   if (d) {
-    if (langOpts.OpenMP && !langOpts.OpenMPSimd)
-      getOpenMPRuntime().registerTargetGlobalVariable(d);
-
     gv.setAlignment(astContext.getDeclAlign(d).getQuantity());
 
     setLinkageForGV(gv, d);
@@ -1538,12 +1507,12 @@ cir::GlobalOp CIRGenModule::getOrCreateCIRGlobal(
   return gv;
 }
 
-mlir::Operation *CIRGenModule::getWeakRefReference(const ValueDecl *vd) {
+cir::Operation *CIRGenModule::getWeakRefReference(const ValueDecl *vd) {
   const auto *aa = vd->getAttr<AliasAttr>();
   assert(aa && "No alias?");
 
   // See if there is already something with the target's name in the module.
-  if (mlir::Operation *entry = getGlobalValue(aa->getAliasee())) {
+  if (cir::Operation *entry = getGlobalValue(aa->getAliasee())) {
     // Classic codegen is able to just treat whatever value it gets as the
     // 'right' type.  This needs to introduce SOME sort of conversion it seems.
     // For now, reject any cases that don't match.
@@ -1562,7 +1531,7 @@ mlir::Operation *CIRGenModule::getWeakRefReference(const ValueDecl *vd) {
     return nullptr;
   }
 
-  mlir::Operation *aliasee;
+  cir::Operation *aliasee;
   if (const auto *fd = dyn_cast<FunctionDecl>(vd)) {
     cir::FuncOp fn =
         getOrCreateCIRFunction(aa->getAliasee(), convertType(fd->getType()),
@@ -1583,7 +1552,7 @@ mlir::Operation *CIRGenModule::getWeakRefReference(const ValueDecl *vd) {
 }
 
 cir::GlobalOp
-CIRGenModule::getOrCreateCIRGlobal(const VarDecl *d, mlir::Type ty,
+CIRGenModule::getOrCreateCIRGlobal(const VarDecl *d, cir::Type ty,
                                    ForDefinition_t isForDefinition) {
   assert(d->hasGlobalStorage() && "Not a global variable");
   QualType astTy = d->getType();
@@ -1595,14 +1564,14 @@ CIRGenModule::getOrCreateCIRGlobal(const VarDecl *d, mlir::Type ty,
                               getLoc(d->getSourceRange()), d, isForDefinition);
 }
 
-/// Return the mlir::Value for the address of the given global variable. If
-/// \p ty is non-null and if the global doesn't exist, then it will be created
-/// with the specified type instead of whatever the normal requested type would
-/// be. If \p isForDefinition is true, it is guaranteed that an actual global
-/// with type \p ty will be returned, not conversion of a variable with the same
-/// mangled name but some other type.
-mlir::Value CIRGenModule::getAddrOfGlobalVar(const VarDecl *d, mlir::Type ty,
-                                             ForDefinition_t isForDefinition) {
+// Return the cir::Value for the address of the given global variable. If
+// \p ty is non-null and if the global doesn't exist, then it will be created
+// with the specified type instead of whatever the normal requested type would
+// be. If \p isForDefinition is true, it is guaranteed that an actual global
+// with type \p ty will be returned, not conversion of a variable with the same
+// mangled name but some other type.
+cir::Value CIRGenModule::getAddrOfGlobalVar(const VarDecl *d, cir::Type ty,
+                                            ForDefinition_t isForDefinition) {
   assert(d->hasGlobalStorage() && "Not a global variable");
   QualType astTy = d->getType();
   if (!ty)
@@ -1610,22 +1579,22 @@ mlir::Value CIRGenModule::getAddrOfGlobalVar(const VarDecl *d, mlir::Type ty,
 
   bool tlsAccess = d->getTLSKind() != VarDecl::TLS_None;
   cir::GlobalOp g = getOrCreateCIRGlobal(d, ty, isForDefinition);
-  mlir::Type ptrTy = builder.getPointerTo(g.getSymType(), g.getAddrSpaceAttr());
-  mlir::Value addr = cir::GetGlobalOp::create(
-      builder, getLoc(d->getSourceRange()), ptrTy, g.getSymNameAttr(),
-      tlsAccess,
+  cir::Type ptrTy = builder.getPointerTo(g.getSymType(), g.getAddrSpaceAttr());
+  cir::Value addr = cir::GetGlobalOp::create(
+      builder, getLoc(d->getSourceRange()), ptrTy,
+      cir::SymbolRefAttr::get(g.getSymNameAttr()), tlsAccess,
       /*static_local=*/g.getDynamicInitGuard().has_value() &&
           d->isLocalVarDecl());
   return castGlobalToDeclAddrSpace(addr, *d);
 }
 
-mlir::Value CIRGenModule::castGlobalToDeclAddrSpace(mlir::Value addr,
-                                                    const VarDecl &vd) {
+cir::Value CIRGenModule::castGlobalToDeclAddrSpace(cir::Value addr,
+                                                   const VarDecl &vd) {
   // A global may live in a different address space than its declared type,
   // e.g. a CUDA __shared__ variable. Like classic CodeGen, cast once where
   // the address is formed so every user sees the declared type.
-  auto ptrTy = mlir::cast<cir::PointerType>(addr.getType());
-  mlir::ptr::MemorySpaceAttrInterface declAS =
+  auto ptrTy = cir::cast<cir::PointerType>(addr.getType());
+  cir::ptr::MemorySpaceAttrInterface declAS =
       getTypes().getPointerAddressSpace(vd.getType());
   if (ptrTy.getAddrSpace() == declAS)
     return addr;
@@ -1635,7 +1604,7 @@ mlir::Value CIRGenModule::castGlobalToDeclAddrSpace(mlir::Value addr,
 
 cir::GlobalViewAttr CIRGenModule::getAddrOfGlobalVarAttr(const VarDecl *d) {
   assert(d->hasGlobalStorage() && "Not a global variable");
-  mlir::Type ty = getTypes().convertTypeForMem(d->getType());
+  cir::Type ty = getTypes().convertTypeForMem(d->getType());
 
   cir::GlobalOp globalOp = getOrCreateCIRGlobal(d, ty, NotForDefinition);
   cir::PointerType ptrTy =
@@ -1644,7 +1613,7 @@ cir::GlobalViewAttr CIRGenModule::getAddrOfGlobalVarAttr(const VarDecl *d) {
 }
 
 void CIRGenModule::addUsedGlobal(cir::CIRGlobalValueInterface gv) {
-  assert((mlir::isa<cir::FuncOp>(gv.getOperation()) ||
+  assert((cir::isa<cir::FuncOp>(gv.getOperation()) ||
           !gv.isDeclarationForLinker()) &&
          "Only globals with definition can force usage.");
   llvmUsed.emplace_back(gv);
@@ -1657,7 +1626,7 @@ void CIRGenModule::addCompilerUsedGlobal(cir::CIRGlobalValueInterface gv) {
 
 void CIRGenModule::addUsedOrCompilerUsedGlobal(
     cir::CIRGlobalValueInterface gv) {
-  assert((mlir::isa<cir::FuncOp>(gv.getOperation()) ||
+  assert((cir::isa<cir::FuncOp>(gv.getOperation()) ||
           !gv.isDeclarationForLinker()) &&
          "Only globals with definition can force usage.");
   if (getTriple().isOSBinFormatELF())
@@ -1672,25 +1641,25 @@ static void emitUsed(CIRGenModule &cgm, StringRef name,
     return;
 
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
   cir::PointerType voidPtrTy = builder.getVoidPtrTy(
       cgm.getTypes().getPointerAddressSpace(cgm.getASTContext().VoidTy));
 
-  llvm::SmallVector<mlir::Attribute> usedArray;
+  llvm::SmallVector<cir::Attribute> usedArray;
   usedArray.resize(list.size());
   for (auto [i, op] : llvm::enumerate(list)) {
     usedArray[i] = cir::GlobalViewAttr::get(
-        voidPtrTy, mlir::FlatSymbolRefAttr::get(op.getNameAttr()));
+        voidPtrTy, cir::SymbolRefAttr::get(op.getNameAttr()));
   }
 
   cir::ArrayType arrayTy = cir::ArrayType::get(voidPtrTy, usedArray.size());
 
   cir::ConstArrayAttr initAttr = cir::ConstArrayAttr::get(
-      arrayTy, mlir::ArrayAttr::get(&cgm.getMLIRContext(), usedArray));
+      arrayTy, cir::ArrayAttr::get(&cgm.getCIRContext(), usedArray));
 
   cir::GlobalOp gv = cgm.createGlobalOp(
       loc, name, arrayTy, /*isConstant=*/false,
-      cgm.getDataLayout().getDefaultGlobalsAddrSpace(&cgm.getMLIRContext()));
+      cgm.getDataLayout().getDefaultGlobalsAddrSpace(&cgm.getCIRContext()));
   gv.setLinkage(cir::GlobalLinkageKind::AppendingLinkage);
   gv.setInitialValueAttr(initAttr);
   gv.setSectionAttr(builder.getStringAttr("llvm.metadata"));
@@ -1708,12 +1677,6 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
   if (getLangOpts().OpenCL && vd->getType()->isSamplerT())
     return;
 
-  if (getLangOpts().OpenMPIsTargetDevice) {
-    errorNYI(vd->getSourceRange(),
-             "emitGlobalVarDefinition: emit OpenMP global variable");
-    return;
-  }
-
   // Whether the definition of the variable is available externally.
   // If yes, we shouldn't emit the GloablCtor and GlobalDtor for the variable
   // since this is the job for its original source.
@@ -1730,7 +1693,7 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
        !vd->getType().isConstantStorage(astContext, true, true)))
     return;
 
-  mlir::Attribute init;
+  cir::Attribute init;
   bool needsGlobalCtor = false;
   bool needsGlobalDtor =
       !isDefinitionAvailableExternally &&
@@ -1777,7 +1740,7 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
     init = emitNullConstantAttr(vd->getType());
   } else {
     emitter.emplace(*this);
-    mlir::Attribute initializer = emitter->tryEmitForInitializer(*initDecl);
+    cir::Attribute initializer = emitter->tryEmitForInitializer(*initDecl);
     if (!initializer) {
       QualType qt = initExpr->getType();
       if (vd->getType()->isReferenceType())
@@ -1803,18 +1766,18 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
     }
   }
 
-  mlir::Type initType;
-  if (mlir::isa<mlir::SymbolRefAttr>(init)) {
+  cir::Type initType;
+  if (cir::isa<cir::SymbolRefAttr>(init)) {
     errorNYI(
         vd->getSourceRange(),
         "emitGlobalVarDefinition: global initializer is a symbol reference");
     return;
   } else {
-    assert(mlir::isa<mlir::TypedAttr>(init) && "This should have a type");
-    auto typedInitAttr = mlir::cast<mlir::TypedAttr>(init);
+    assert(cir::isa<cir::TypedAttr>(init) && "This should have a type");
+    auto typedInitAttr = cir::cast<cir::TypedAttr>(init);
     initType = typedInitAttr.getType();
   }
-  assert(!mlir::isa<mlir::NoneType>(initType) && "Should have a type by now");
+  assert(initType && "Should have a type by now");
 
   cir::GlobalOp gv =
       getOrCreateCIRGlobal(vd, initType, ForDefinition_t(!isTentative));
@@ -1830,6 +1793,8 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
 
   if (vd->hasAttr<AnnotateAttr>())
     addGlobalAnnotations(vd, gv);
+  if (langOpts.OpenMP)
+    registerOMPVariable(vd, gv);
 
   // Set CIR's linkage type as appropriate.
   cir::GlobalLinkageKind linkage = getCIRLinkageVarDefinition(vd);
@@ -1851,7 +1816,7 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
            vd->getType()->isCUDADeviceBuiltinSurfaceType() ||
            vd->getType()->isCUDADeviceBuiltinTextureType())) {
         gv->setAttr(cir::CUDAExternallyInitializedAttr::getMnemonic(),
-                    cir::CUDAExternallyInitializedAttr::get(&getMLIRContext()));
+                    cir::CUDAExternallyInitializedAttr::get(&getCIRContext()));
       }
     } else {
       // Adjust linkage of shadow variables in host compilation
@@ -1885,8 +1850,9 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
 
   // Set CIR linkage and DLL storage class.
   gv.setLinkage(linkage);
-  // FIXME(cir): setLinkage should likely set MLIR's visibility automatically.
-  gv.setVisibility(getMLIRVisibilityFromCIRLinkage(linkage));
+  // FIXME(cir): setLinkage should likely set the symbol visibility
+  // automatically.
+  gv.setVisibility(getSymbolVisibilityFromLinkage(linkage));
   assert(!cir::MissingFeatures::opGlobalDLLImportExport());
   if (linkage == cir::GlobalLinkageKind::CommonLinkage) {
     // common vars aren't constant even if declared const.
@@ -1895,7 +1861,7 @@ void CIRGenModule::emitGlobalVarDefinition(const clang::VarDecl *vd,
     // non-zero null pointers. In this case they should have weak linkage
     // since common linkage must have zero initializer and must not have
     // explicit section therefore cannot have non-zero initial value.
-    std::optional<mlir::Attribute> initializer = gv.getInitialValue();
+    std::optional<cir::Attribute> initializer = gv.getInitialValue();
     if (initializer && !getBuilder().isNullValue(*initializer))
       gv.setLinkage(cir::GlobalLinkageKind::WeakAnyLinkage);
   }
@@ -1973,7 +1939,7 @@ bool CIRGenModule::shouldEmitFunction(GlobalDecl gd) {
 }
 
 void CIRGenModule::emitGlobalDefinition(clang::GlobalDecl gd,
-                                        mlir::Operation *op) {
+                                        cir::Operation *op) {
   const auto *decl = cast<ValueDecl>(gd.getDecl());
   if (const auto *fd = dyn_cast<FunctionDecl>(decl)) {
     if (!shouldEmitFunction(gd))
@@ -2007,7 +1973,7 @@ void CIRGenModule::emitGlobalDefinition(clang::GlobalDecl gd,
   llvm_unreachable("Invalid argument to CIRGenModule::emitGlobalDefinition");
 }
 
-mlir::Attribute
+cir::Attribute
 CIRGenModule::getConstantArrayFromStringLiteral(const StringLiteral *e) {
   assert(!e->getType()->isPointerType() && "Strings are always arrays");
 
@@ -2022,13 +1988,13 @@ CIRGenModule::getConstantArrayFromStringLiteral(const StringLiteral *e) {
     uint64_t finalSize = cat->getZExtSize();
     str.resize(finalSize);
 
-    mlir::Type eltTy = convertType(cat->getElementType());
+    cir::Type eltTy = convertType(cat->getElementType());
     return builder.getString(str, eltTy, finalSize, /*ensureNullTerm=*/false);
   }
 
-  auto arrayTy = mlir::cast<cir::ArrayType>(convertType(e->getType()));
+  auto arrayTy = cir::cast<cir::ArrayType>(convertType(e->getType()));
 
-  auto arrayEltTy = mlir::cast<cir::IntType>(arrayTy.getElementType());
+  auto arrayEltTy = cir::cast<cir::IntType>(arrayTy.getElementType());
 
   uint64_t arraySize = arrayTy.getSize();
   unsigned literalSize = e->getLength();
@@ -2049,13 +2015,13 @@ CIRGenModule::getConstantArrayFromStringLiteral(const StringLiteral *e) {
     return cir::ZeroAttr::get(arrayTy);
 
   // Otherwise emit a constant array holding the characters.
-  SmallVector<mlir::Attribute> elements;
+  SmallVector<cir::Attribute> elements;
   elements.reserve(arraySize);
   for (unsigned i = 0; i < literalSize; ++i)
     elements.push_back(cir::IntAttr::get(
         arrayEltTy, llvm::APInt(arrayEltTy.getWidth(), e->getCodeUnit(i))));
 
-  auto elementsAttr = mlir::ArrayAttr::get(&getMLIRContext(), elements);
+  auto elementsAttr = cir::ArrayAttr::get(&getCIRContext(), elements);
   return builder.getConstArray(elementsAttr, arrayTy);
 }
 
@@ -2063,7 +2029,7 @@ bool CIRGenModule::supportsCOMDAT() const {
   return getTriple().supportsCOMDAT();
 }
 
-void CIRGenModule::maybeSetTrivialComdat(const Decl &d, mlir::Operation *op) {
+void CIRGenModule::maybeSetTrivialComdat(const Decl &d, cir::Operation *op) {
   if (!CodeGenUtils::shouldBeInCOMDAT(getASTContext(), d))
     return;
   if (auto globalOp = dyn_cast_or_null<cir::GlobalOp>(op)) {
@@ -2079,15 +2045,15 @@ void CIRGenModule::updateCompletedType(const TagDecl *td) {
   genTypes.updateCompletedType(td);
 }
 
-void CIRGenModule::addReplacement(StringRef name, mlir::Operation *op) {
+void CIRGenModule::addReplacement(StringRef name, cir::Operation *op) {
   replacements[name] = op;
 }
 
 #ifndef NDEBUG
-static bool verifyPointerTypeArgs(llvm::ArrayRef<mlir::Operation *> users,
+static bool verifyPointerTypeArgs(llvm::ArrayRef<cir::Operation *> users,
                                   cir::FuncOp newF) {
-  for (mlir::Operation *user : users) {
-    auto call = mlir::dyn_cast<cir::CallOp>(user);
+  for (cir::Operation *user : users) {
+    auto call = cir::dyn_cast<cir::CallOp>(user);
     if (!call)
       continue;
 
@@ -2106,43 +2072,21 @@ void CIRGenModule::applyReplacements() {
   if (replacements.empty())
     return;
 
-  // Collect the users of the functions being replaced in one walk. Skip CIR
-  // types. None can hold a symbol reference (see CIRTypes.td), and walking
-  // them descends into every nested struct of every signature.
-  llvm::DenseMap<mlir::StringAttr, llvm::SetVector<mlir::Operation *>> users;
+  // Collect the users of the functions being replaced in one walk.
+  llvm::DenseMap<cir::StringAttr, llvm::SetVector<cir::Operation *>> users;
   for (auto &i : replacements)
-    users.try_emplace(mlir::StringAttr::get(&getMLIRContext(), i.first));
-
-  mlir::ModuleOp module = getModule();
-  module->walk<mlir::WalkOrder::PreOrder>([&](mlir::Operation *op) {
-    auto collect = [&](mlir::Attribute attr) {
-      attr.walk<mlir::WalkOrder::PreOrder>(
-          [&](mlir::SymbolRefAttr ref) {
-            auto it = users.find(ref.getRootReference());
-            if (it != users.end())
-              it->second.insert(op);
-            return mlir::WalkResult::skip();
-          },
-          [&](mlir::Type type) {
-            return mlir::isa<cir::CIRDialect>(type.getDialect())
-                       ? mlir::WalkResult::skip()
-                       : mlir::WalkResult::advance();
-          });
-    };
-    collect(op->getRawDictionaryAttrs());
-    op->getName().walkInherentAttrs(
-        op, [&](llvm::StringRef, mlir::Attribute &attr) { collect(attr); });
-    // Like mlir::SymbolUserMap, don't look into nested symbol tables.
-    if (op != module.getOperation() &&
-        op->hasTrait<mlir::OpTrait::SymbolTable>())
-      return mlir::WalkResult::skip();
-    return mlir::WalkResult::advance();
-  });
+    users.try_emplace(cir::StringAttr::get(&getCIRContext(), i.first));
+  for (cir::SymbolTable::SymbolUse use :
+       cir::SymbolTable::getSymbolUses(getModule())) {
+    auto it = users.find(use.getSymbolRef().getAttr());
+    if (it != users.end())
+      it->second.insert(use.getUser());
+  }
 
   for (auto &i : replacements) {
     StringRef mangledName = i.first;
-    mlir::Operation *replacement = i.second;
-    mlir::Operation *entry = getGlobalValue(mangledName);
+    cir::Operation *replacement = i.second;
+    cir::Operation *entry = getGlobalValue(mangledName);
     if (!entry)
       continue;
     assert(isa<cir::FuncOp>(entry) && "expected function");
@@ -2156,14 +2100,13 @@ void CIRGenModule::applyReplacements() {
 
     auto oldIt = users.find(oldF.getSymNameAttr());
     assert(oldIt != users.end() && "replaced function was not collected");
-    llvm::ArrayRef<mlir::Operation *> oldUsers = oldIt->second.getArrayRef();
+    llvm::ArrayRef<cir::Operation *> oldUsers = oldIt->second.getArrayRef();
     assert(verifyPointerTypeArgs(oldUsers, newF) &&
            "call argument types do not match replacement function");
 
     // Replace old with new, but keep the old order.
-    for (mlir::Operation *user : oldUsers)
-      (void)mlir::SymbolTable::replaceAllSymbolUses(oldF, newF.getSymNameAttr(),
-                                                    user);
+    for (cir::Operation *user : oldUsers)
+      cir::SymbolTable::replaceAllSymbolUses(oldF, newF.getSymNameAttr(), user);
     // These users now name newF. Keep them in case newF is replaced later.
     auto newIt = users.find(newF.getSymNameAttr());
     if (newIt != users.end())
@@ -2176,9 +2119,9 @@ void CIRGenModule::applyReplacements() {
 }
 
 cir::GlobalOp CIRGenModule::createOrReplaceCXXRuntimeVariable(
-    mlir::Location loc, StringRef name, mlir::Type ty,
+    cir::Location loc, StringRef name, cir::Type ty,
     cir::GlobalLinkageKind linkage, clang::CharUnits alignment) {
-  auto oldGV = mlir::dyn_cast_or_null<cir::GlobalOp>(getGlobalValue(name));
+  auto oldGV = cir::dyn_cast_or_null<cir::GlobalOp>(getGlobalValue(name));
 
   if (oldGV) {
     // Check if the variable has the right type.
@@ -2201,10 +2144,9 @@ cir::GlobalOp CIRGenModule::createOrReplaceCXXRuntimeVariable(
     replaceGlobal(oldGV, gv);
 
   // Set up extra information and add to the module
-  gv.setLinkageAttr(
-      cir::GlobalLinkageKindAttr::get(&getMLIRContext(), linkage));
-  mlir::SymbolTable::setSymbolVisibility(gv,
-                                         CIRGenModule::getMLIRVisibility(gv));
+  gv.setLinkage(linkage);
+  cir::SymbolTable::setSymbolVisibility(gv,
+                                        CIRGenModule::getSymbolVisibility(gv));
 
   if (supportsCOMDAT() && cir::isWeakForLinker(linkage) &&
       !gv.hasAvailableExternallyLinkage()) {
@@ -2212,7 +2154,7 @@ cir::GlobalOp CIRGenModule::createOrReplaceCXXRuntimeVariable(
   }
 
   gv.setAlignment(alignment.getQuantity());
-  setDSOLocal(static_cast<mlir::Operation *>(gv));
+  setDSOLocal(static_cast<cir::Operation *>(gv));
   return gv;
 }
 
@@ -2290,18 +2232,18 @@ CIRGenModule::getCIRLinkageForDeclarator(const DeclaratorDecl *dd,
   return cir::GlobalLinkageKind::ExternalLinkage;
 }
 
-/// This function is called when we implement a function with no prototype, e.g.
-/// "int foo() {}". If there are existing call uses of the old function in the
-/// module, this adjusts them to call the new function directly.
-///
-/// This is not just a cleanup: the always_inline pass requires direct calls to
-/// functions to be able to inline them.  If there is a bitcast in the way, it
-/// won't inline them. Instcombine normally deletes these calls, but it isn't
-/// run at -O0.
+// This function is called when we implement a function with no prototype, e.g.
+// "int foo() {}". If there are existing call uses of the old function in the
+// module, this adjusts them to call the new function directly.
+//
+// This is not just a cleanup: the always_inline pass requires direct calls to
+// functions to be able to inline them.  If there is a bitcast in the way, it
+// won't inline them. Instcombine normally deletes these calls, but it isn't
+// run at -O0.
 void CIRGenModule::replaceUsesOfNonProtoTypeWithRealFunction(
-    mlir::Operation *old, cir::FuncOp newFn) {
+    cir::Operation *old, cir::FuncOp newFn) {
   // If we're redefining a global as a function, don't transform it.
-  auto oldFn = mlir::dyn_cast<cir::FuncOp>(old);
+  auto oldFn = cir::dyn_cast<cir::FuncOp>(old);
   if (!oldFn)
     return;
 
@@ -2317,21 +2259,16 @@ void CIRGenModule::replaceUsesOfNonProtoTypeWithRealFunction(
   newFn.setNoProto(oldFn.getNoProto());
 
   // Iterate through all calls of the no-proto function.
-  std::optional<mlir::SymbolTable::UseRange> symUses =
-      oldFn.getSymbolUses(oldFn->getParentOp());
+  for (const cir::SymbolTable::SymbolUse &use :
+       oldFn.getSymbolUses(oldFn->getParentOp())) {
+    cir::OpBuilder::InsertionGuard guard(builder);
 
-  if (!symUses)
-    return;
-
-  for (const mlir::SymbolTable::SymbolUse &use : symUses.value()) {
-    mlir::OpBuilder::InsertionGuard guard(builder);
-
-    if (auto noProtoCallOp = mlir::dyn_cast<cir::CallOp>(use.getUser())) {
+    if (auto noProtoCallOp = cir::dyn_cast<cir::CallOp>(use.getUser())) {
       builder.setInsertionPoint(noProtoCallOp);
 
       // Patch call type with the real function type.
       cir::FuncType newFnType = newFn.getFunctionType();
-      mlir::OperandRange callOperands = noProtoCallOp.getOperands();
+      cir::OperandRange callOperands = noProtoCallOp.getOperands();
       bool returnTypeMatches =
           newFnType.hasVoidReturn()
               ? noProtoCallOp.getNumResults() == 0
@@ -2365,45 +2302,47 @@ void CIRGenModule::replaceUsesOfNonProtoTypeWithRealFunction(
                                      origFnType.getReturnType(),
                                      /*isVarArg=*/false)
                 : origFnType;
-        mlir::Value addr = cir::GetGlobalOp::create(
+        cir::Value addr = cir::GetGlobalOp::create(
             builder, noProtoCallOp.getLoc(), cir::PointerType::get(newFnType),
             newFn.getSymName());
-        mlir::Value casted =
+        cir::Value casted =
             builder.createBitcast(addr, cir::PointerType::get(callFnType));
         realCallOp = builder.createIndirectCallOp(
             noProtoCallOp.getLoc(), casted, callFnType, callOperands);
       }
       // The argument and result types are unchanged, so preserve their
       // attributes and the call semantics. The new callee is already set.
-      for (mlir::NamedAttribute attr : noProtoCallOp->getAttrs())
-        if (attr.getName() != cir::CIRDialect::getCalleeAttrName())
-          realCallOp->setAttr(attr.getName(), attr.getValue());
+      cir::SymbolRefAttr callee = realCallOp.getCalleeAttr();
+      std::copy_n(noProtoCallOp->getSlots(), noProtoCallOp->getInfo().numSlots,
+                  realCallOp->getSlots());
+      realCallOp.setCalleeAttr(callee);
+      realCallOp->setAttrs(noProtoCallOp->getAttrs());
 
       // Replace old no proto call with fixed call.
-      noProtoCallOp.replaceAllUsesWith(realCallOp);
+      noProtoCallOp->replaceAllUsesWith(realCallOp);
       noProtoCallOp.erase();
     } else if (auto getGlobalOp =
-                   mlir::dyn_cast<cir::GetGlobalOp>(use.getUser())) {
+                   cir::dyn_cast<cir::GetGlobalOp>(use.getUser())) {
       // The GetGlobal was emitted with the no-proto FuncType. Uses of this
       // operation (cir.store, cir.cast) were built for that pointer type. When
       // we re-type the result to the real FuncType, we need to add a bit the
       // old pointer type so those uses are still valid. This can lead to
       // some redundant bitcast chains, but those will be cleaned up by the
       // canonicalizer.
-      mlir::Value res = getGlobalOp.getAddr();
-      const mlir::Type oldResTy = res.getType();
+      cir::Value res = getGlobalOp.getAddr();
+      const cir::Type oldResTy = res.getType();
       const auto newPtrTy = cir::PointerType::get(
           newFn.getFunctionType(),
-          mlir::cast<cir::PointerType>(oldResTy).getAddrSpace());
+          cir::cast<cir::PointerType>(oldResTy).getAddrSpace());
       if (oldResTy != newPtrTy) {
         res.setType(newPtrTy);
         builder.setInsertionPointAfter(getGlobalOp.getOperation());
-        mlir::Value castRes =
+        cir::Value castRes =
             cir::CastOp::create(builder, getGlobalOp.getLoc(), oldResTy,
                                 cir::CastKind::bitcast, res);
         res.replaceAllUsesExcept(castRes, castRes.getDefiningOp());
       }
-    } else if (mlir::isa<cir::GlobalOp>(use.getUser())) {
+    } else if (cir::isa<cir::GlobalOp>(use.getUser())) {
       // Function addresses in global initializers use GlobalViewAttrs typed to
       // the initializer context (e.g. struct field type), not the FuncOp type,
       // so no update is required when the no-proto FuncOp is replaced.
@@ -2431,13 +2370,14 @@ cir::GlobalLinkageKind CIRGenModule::getFunctionLinkage(GlobalDecl gd) {
   return getCIRLinkageForDeclarator(d, linkage);
 }
 
-static cir::GlobalOp
-generateStringLiteral(mlir::Location loc, mlir::TypedAttr c,
-                      cir::GlobalLinkageKind lt, CIRGenModule &cgm,
-                      StringRef globalName, CharUnits alignment) {
+static cir::GlobalOp generateStringLiteral(cir::Location loc, cir::TypedAttr c,
+                                           cir::GlobalLinkageKind lt,
+                                           CIRGenModule &cgm,
+                                           StringRef globalName,
+                                           CharUnits alignment) {
   LangAS as = CodeGenUtils::getGlobalConstantAddressSpace(cgm.getLangOpts(),
                                                           cgm.getTarget());
-  mlir::ptr::MemorySpaceAttrInterface addrSpace =
+  cir::ptr::MemorySpaceAttrInterface addrSpace =
       cgm.getGlobalCIRAddressSpace(as);
 
   // Create a global variable for this string
@@ -2448,8 +2388,7 @@ generateStringLiteral(mlir::Location loc, mlir::TypedAttr c,
 
   // Set up extra information and add to the module
   gv.setAlignment(alignment.getQuantity());
-  gv.setLinkageAttr(
-      cir::GlobalLinkageKindAttr::get(cgm.getBuilder().getContext(), lt));
+  gv.setLinkage(lt);
   assert(!cir::MissingFeatures::opGlobalThreadLocal());
   gv.setUnnamedAddr(true);
   CIRGenModule::setInitializer(gv, c);
@@ -2457,7 +2396,7 @@ generateStringLiteral(mlir::Location loc, mlir::TypedAttr c,
     assert(cgm.supportsCOMDAT() && "Only COFF uses weak string literals");
     gv.setSelfComdat();
   }
-  cgm.setDSOLocal(static_cast<mlir::Operation *>(gv));
+  cgm.setDSOLocal(static_cast<cir::Operation *>(gv));
   return gv;
 }
 
@@ -2467,7 +2406,7 @@ generateStringLiteral(mlir::Location loc, mlir::TypedAttr c,
 // a mechanism to generate a unique name in advance.
 //
 // For now, this mechanism is only used in cases where we know that the
-// name is compiler-generated, so we don't use the MLIR symbol table for
+// name is compiler-generated, so we don't use the symbol table for
 // the lookup.
 std::string CIRGenModule::getUniqueGlobalName(const std::string &baseName) {
   // If this is the first time we've generated a name for this basename, use
@@ -2485,13 +2424,13 @@ std::string CIRGenModule::getUniqueGlobalName(const std::string &baseName) {
   return result;
 }
 
-/// Return a pointer to a constant array for the given string literal.
+// Return a pointer to a constant array for the given string literal.
 cir::GlobalOp CIRGenModule::getGlobalForStringLiteral(const StringLiteral *s,
                                                       StringRef name) {
   CharUnits alignment =
       astContext.getAlignOfGlobalVarInChars(s->getType(), /*VD=*/nullptr);
 
-  mlir::Attribute c = getConstantArrayFromStringLiteral(s);
+  cir::Attribute c = getConstantArrayFromStringLiteral(s);
 
   cir::GlobalOp gv;
   if (!getLangOpts().WritableStrings && constantStringMap.count(c)) {
@@ -2515,14 +2454,13 @@ cir::GlobalOp CIRGenModule::getGlobalForStringLiteral(const StringLiteral *s,
     std::string uniqueName = getUniqueGlobalName(name.str());
     // Synthetic string literals (e.g., from SourceLocExpr) may not have valid
     // source locations. Use unknown location in those cases.
-    mlir::Location loc = s->getBeginLoc().isValid()
-                             ? getLoc(s->getSourceRange())
-                             : builder.getUnknownLoc();
-    auto typedC = llvm::cast<mlir::TypedAttr>(c);
+    cir::Location loc = s->getBeginLoc().isValid() ? getLoc(s->getSourceRange())
+                                                   : builder.getUnknownLoc();
+    auto typedC = llvm::cast<cir::TypedAttr>(c);
     gv = generateStringLiteral(loc, typedC,
                                cir::GlobalLinkageKind::PrivateLinkage, *this,
                                uniqueName, alignment);
-    setDSOLocal(static_cast<mlir::Operation *>(gv));
+    setDSOLocal(static_cast<cir::Operation *>(gv));
     constantStringMap[c] = gv;
 
     assert(!cir::MissingFeatures::sanitizers());
@@ -2530,12 +2468,12 @@ cir::GlobalOp CIRGenModule::getGlobalForStringLiteral(const StringLiteral *s,
   return gv;
 }
 
-/// Return a pointer to a constant array for the given string literal.
+// Return a pointer to a constant array for the given string literal.
 cir::GlobalViewAttr
 CIRGenModule::getAddrOfConstantStringFromLiteral(const StringLiteral *s,
                                                  StringRef name) {
   cir::GlobalOp gv = getGlobalForStringLiteral(s, name);
-  auto arrayTy = mlir::dyn_cast<cir::ArrayType>(gv.getSymType());
+  auto arrayTy = cir::dyn_cast<cir::ArrayType>(gv.getSymType());
   assert(arrayTy && "String literal must be array");
   cir::PointerType ptrTy = getBuilder().getPointerTo(
       arrayTy.getElementType(),
@@ -2544,20 +2482,20 @@ CIRGenModule::getAddrOfConstantStringFromLiteral(const StringLiteral *s,
   return builder.getGlobalViewAttr(ptrTy, gv);
 }
 
-cir::GlobalOp CIRGenModule::createGlobalString(mlir::Location loc,
-                                               StringRef str, StringRef name) {
-  mlir::Attribute init = builder.getString(str, convertType(astContext.CharTy),
-                                           /*size=*/std::nullopt);
+cir::GlobalOp CIRGenModule::createGlobalString(cir::Location loc, StringRef str,
+                                               StringRef name) {
+  cir::Attribute init = builder.getString(str, convertType(astContext.CharTy),
+                                          /*size=*/std::nullopt);
 
   // Unlike LLVM IR, CIR doesn't automatically unique names for globals, so
   // we need to do that explicitly.
-  return generateStringLiteral(loc, mlir::cast<mlir::TypedAttr>(init),
+  return generateStringLiteral(loc, cir::cast<cir::TypedAttr>(init),
                                cir::GlobalLinkageKind::PrivateLinkage, *this,
                                getUniqueGlobalName(name.str()),
                                CharUnits::One());
 }
 
-mlir::ptr::MemorySpaceAttrInterface
+cir::ptr::MemorySpaceAttrInterface
 CIRGenModule::getGlobalCIRAddressSpace(LangAS as) {
   return getTargetCIRGenInfo().getGlobalCIRAddressSpace(as);
 }
@@ -2591,27 +2529,27 @@ void CIRGenModule::emitExplicitCastExprType(const ExplicitCastExpr *e,
          "emitExplicitCastExprType");
 }
 
-mlir::TypedAttr CIRGenModule::emitNullMemberAttr(QualType destTy,
-                                                 const MemberPointerType *mpt) {
+cir::TypedAttr CIRGenModule::emitNullMemberAttr(QualType destTy,
+                                                const MemberPointerType *mpt) {
   if (mpt->isMemberFunctionPointerType()) {
-    auto ty = mlir::cast<cir::MethodType>(convertType(destTy));
+    auto ty = cir::cast<cir::MethodType>(convertType(destTy));
     return builder.getNullMethodAttr(ty);
   }
 
-  auto ty = mlir::cast<cir::DataMemberType>(convertType(destTy));
+  auto ty = cir::cast<cir::DataMemberType>(convertType(destTy));
   return builder.getNullDataMemberAttr(ty);
 }
 
-mlir::Value CIRGenModule::emitMemberPointerConstant(const UnaryOperator *e) {
+cir::Value CIRGenModule::emitMemberPointerConstant(const UnaryOperator *e) {
   assert(!cir::MissingFeatures::cxxABI());
 
-  mlir::Location loc = getLoc(e->getSourceRange());
+  cir::Location loc = getLoc(e->getSourceRange());
 
   const ValueDecl *decl = cast<DeclRefExpr>(e->getSubExpr())->getDecl();
 
   // A member function pointer.
   if (const auto *methodDecl = dyn_cast<CXXMethodDecl>(decl)) {
-    auto ty = mlir::cast<cir::MethodType>(convertType(e->getType()));
+    auto ty = cir::cast<cir::MethodType>(convertType(e->getType()));
     if (methodDecl->isVirtual())
       return cir::ConstantOp::create(
           builder, loc, getCXXABI().buildVirtualMethodAttr(ty, methodDecl));
@@ -2625,7 +2563,7 @@ mlir::Value CIRGenModule::emitMemberPointerConstant(const UnaryOperator *e) {
   }
 
   // Otherwise, a member data pointer.
-  auto ty = mlir::cast<cir::DataMemberType>(convertType(e->getType()));
+  auto ty = cir::cast<cir::DataMemberType>(convertType(e->getType()));
   const auto *mpt = e->getType()->castAs<MemberPointerType>();
   const auto *destClass = mpt->getMostRecentCXXRecordDecl();
 
@@ -2859,32 +2797,29 @@ void CIRGenModule::emitTopLevelDecl(Decl *decl) {
           emitGlobal(holdingVar);
     break;
   }
-  case Decl::OpenACCRoutine:
-    emitGlobalOpenACCRoutineDecl(cast<OpenACCRoutineDecl>(decl));
-    break;
-  case Decl::OpenACCDeclare:
-    emitGlobalOpenACCDeclareDecl(cast<OpenACCDeclareDecl>(decl));
-    break;
   case Decl::OMPThreadPrivate:
-    emitOMPThreadPrivateDecl(cast<OMPThreadPrivateDecl>(decl));
-    break;
-  case Decl::OMPGroupPrivate:
-    emitOMPGroupPrivateDecl(cast<OMPGroupPrivateDecl>(decl));
-    break;
-  case Decl::OMPAllocate:
-    emitOMPAllocateDecl(cast<OMPAllocateDecl>(decl));
-    break;
-  case Decl::OMPCapturedExpr:
-    emitOMPCapturedExpr(cast<OMPCapturedExprDecl>(decl));
-    break;
-  case Decl::OMPDeclareReduction:
-    emitOMPDeclareReduction(cast<OMPDeclareReductionDecl>(decl));
-    break;
-  case Decl::OMPDeclareMapper:
-    emitOMPDeclareMapper(cast<OMPDeclareMapperDecl>(decl));
+    if (!langOpts.OpenMPUseTLS || !getTarget().isTLSSupported())
+      errorNYI(decl->getSourceRange(), "OpenMP threadprivate without TLS");
     break;
   case Decl::OMPRequires:
-    emitOMPRequiresDecl(cast<OMPRequiresDecl>(decl));
+    for (const OMPClause *c : cast<OMPRequiresDecl>(decl)->clauselists())
+      if (const auto *order = dyn_cast<OMPAtomicDefaultMemOrderClause>(c))
+        ompAtomicOrder = order->getAtomicDefaultMemOrderKind();
+      else if (c->getClauseKind() == llvm::omp::OMPC_unified_shared_memory)
+        getModule()->setAttr(
+            cir::OmpUnifiedSharedMemoryAttr::getMnemonic(),
+            cir::OmpUnifiedSharedMemoryAttr::get(&getCIRContext()));
+    break;
+  case Decl::OMPCapturedExpr:
+  case Decl::OMPDeclareReduction:
+  case Decl::OMPDeclareMapper:
+    break;
+  case Decl::OpenACCRoutine:
+  case Decl::OpenACCDeclare:
+  case Decl::OMPGroupPrivate:
+  case Decl::OMPAllocate:
+    errorNYI(decl->getSourceRange(),
+             std::string("emitTopLevelDecl: ") + decl->getDeclKindName());
     break;
   case Decl::Enum:
   case Decl::Using:          // using X; [C++]
@@ -2956,7 +2891,7 @@ void CIRGenModule::emitTopLevelDecl(Decl *decl) {
   }
 }
 
-void CIRGenModule::setInitializer(cir::GlobalOp &op, mlir::Attribute value) {
+void CIRGenModule::setInitializer(cir::GlobalOp &op, cir::Attribute value) {
   // Recompute visibility when updating initializer.
   op.setInitialValueAttr(value);
   assert(!cir::MissingFeatures::opGlobalVisibility());
@@ -2991,7 +2926,7 @@ std::pair<cir::FuncType, cir::FuncOp> CIRGenModule::getAddrAndTypeOfCXXStructor(
 }
 
 cir::FuncOp CIRGenModule::getAddrOfFunction(clang::GlobalDecl gd,
-                                            mlir::Type funcType, bool forVTable,
+                                            cir::Type funcType, bool forVTable,
                                             bool dontDefer,
                                             ForDefinition_t isForDefinition) {
   assert(!cast<FunctionDecl>(gd.getDecl())->isConsteval() &&
@@ -3020,14 +2955,14 @@ cir::FuncOp CIRGenModule::getAddrOfFunction(clang::GlobalDecl gd,
   // Returns kernel handle for HIP kernel stub function.
   if (langOpts.CUDA && !langOpts.CUDAIsDevice &&
       cast<FunctionDecl>(gd.getDecl())->hasAttr<CUDAGlobalAttr>()) {
-    mlir::Operation *handle = getCUDARuntime().getKernelHandle(func, gd);
+    cir::Operation *handle = getCUDARuntime().getKernelHandle(func, gd);
 
     // For HIP the kernel handle is a GlobalOp, which cannot be cast to
     // FuncOp. Return the stub directly in that case.
-    bool isHIPHandle = mlir::isa<cir::GlobalOp>(*handle);
+    bool isHIPHandle = cir::isa<cir::GlobalOp>(*handle);
     if (isForDefinition || isHIPHandle)
       return func;
-    return mlir::dyn_cast<cir::FuncOp>(*handle);
+    return cir::dyn_cast<cir::FuncOp>(*handle);
   }
   return func;
 }
@@ -3089,71 +3024,6 @@ static std::string getMangledNameImpl(CIRGenModule &cgm, GlobalDecl gd,
   return std::string(out.str());
 }
 
-static FunctionDecl *
-createOpenACCBindTempFunction(ASTContext &ctx, const IdentifierInfo *bindName,
-                              const FunctionDecl *protoFunc) {
-  // If this is a C no-prototype function, we can take the 'easy' way out and
-  // just create a function with no arguments/functions, etc.
-  if (!protoFunc->hasPrototype())
-    return FunctionDecl::Create(
-        ctx, /*DC=*/ctx.getTranslationUnitDecl(),
-        /*StartLoc=*/SourceLocation{}, /*NLoc=*/SourceLocation{}, bindName,
-        protoFunc->getType(), /*TInfo=*/nullptr, StorageClass::SC_None);
-
-  QualType funcTy = protoFunc->getType();
-  auto *fpt = cast<FunctionProtoType>(protoFunc->getType());
-
-  // If this is a member function, add an explicit 'this' to the function type.
-  if (auto *methodDecl = dyn_cast<CXXMethodDecl>(protoFunc);
-      methodDecl && methodDecl->isImplicitObjectMemberFunction()) {
-    llvm::SmallVector<QualType> paramTypes{fpt->getParamTypes()};
-    paramTypes.insert(paramTypes.begin(), methodDecl->getThisType());
-
-    funcTy = ctx.getFunctionType(fpt->getReturnType(), paramTypes,
-                                 fpt->getExtProtoInfo());
-    fpt = cast<FunctionProtoType>(funcTy);
-  }
-
-  auto *tempFunc =
-      FunctionDecl::Create(ctx, /*DC=*/ctx.getTranslationUnitDecl(),
-                           /*StartLoc=*/SourceLocation{},
-                           /*NLoc=*/SourceLocation{}, bindName, funcTy,
-                           /*TInfo=*/nullptr, StorageClass::SC_None);
-
-  SmallVector<ParmVarDecl *> params;
-  params.reserve(fpt->getNumParams());
-
-  // Add all of the parameters.
-  for (unsigned i = 0, e = fpt->getNumParams(); i != e; ++i) {
-    ParmVarDecl *parm = ParmVarDecl::Create(
-        ctx, tempFunc, /*StartLoc=*/SourceLocation{},
-        /*IdLoc=*/SourceLocation{},
-        /*Id=*/nullptr, fpt->getParamType(i), /*TInfo=*/nullptr,
-        StorageClass::SC_None, /*DefArg=*/nullptr);
-    parm->setScopeInfo(0, i);
-    params.push_back(parm);
-  }
-
-  tempFunc->setParams(params);
-
-  return tempFunc;
-}
-
-std::string
-CIRGenModule::getOpenACCBindMangledName(const IdentifierInfo *bindName,
-                                        const FunctionDecl *attachedFunction) {
-  FunctionDecl *tempFunc = createOpenACCBindTempFunction(
-      getASTContext(), bindName, attachedFunction);
-
-  std::string ret = getMangledNameImpl(*this, GlobalDecl(tempFunc), tempFunc);
-
-  // This does nothing (it is a do-nothing function), since this is a
-  // slab-allocator, but leave a call in to immediately destroy this in case we
-  // ever come up with a way of getting allocations back.
-  getASTContext().Deallocate(tempFunc);
-  return ret;
-}
-
 StringRef CIRGenModule::getMangledName(GlobalDecl gd) {
   GlobalDecl canonicalGd = gd.getCanonicalDecl();
 
@@ -3189,7 +3059,7 @@ void CIRGenModule::emitTentativeDefinition(const VarDecl *d) {
   assert(!d->getInit() && "Cannot emit definite definitions here!");
 
   StringRef mangledName = getMangledName(d);
-  mlir::Operation *gv = getGlobalValue(mangledName);
+  cir::Operation *gv = getGlobalValue(mangledName);
 
   // If we already have a definition, not declaration, with the same mangled
   // name, emitting of declaration is not required (and would actually overwrite
@@ -3408,7 +3278,7 @@ void CIRGenModule::setGlobalVisibility(cir::CIRGlobalValueInterface gv,
       d->getAttr<OMPDeclareTargetDeclAttr>()->getDevType() !=
           OMPDeclareTargetDeclAttr::DT_NoHost &&
       lv.getVisibility() == HiddenVisibility) {
-    llvm_unreachable("setGlobalVisibility: OpenMP is NYI");
+    gv.setGlobalVisibility(cir::VisibilityKind::Protected);
     return;
   }
 
@@ -3450,25 +3320,25 @@ void CIRGenModule::setDSOLocal(cir::CIRGlobalValueInterface gv) const {
   gv.setDSOLocal(shouldAssumeDSOLocal(*this, gv));
 }
 
-void CIRGenModule::setDSOLocal(mlir::Operation *op) const {
+void CIRGenModule::setDSOLocal(cir::Operation *op) const {
   if (auto globalValue = dyn_cast<cir::CIRGlobalValueInterface>(op))
     setDSOLocal(globalValue);
 }
 
-void CIRGenModule::setGVProperties(mlir::Operation *op,
+void CIRGenModule::setGVProperties(cir::Operation *op,
                                    const NamedDecl *d) const {
   assert(!cir::MissingFeatures::opGlobalDLLImportExport());
   setGVPropertiesAux(op, d);
 }
 
-void CIRGenModule::setGVPropertiesAux(mlir::Operation *op,
+void CIRGenModule::setGVPropertiesAux(cir::Operation *op,
                                       const NamedDecl *d) const {
   setGlobalVisibility(cast<cir::CIRGlobalValueInterface>(op), d);
   setDSOLocal(op);
   setPartition(op);
 }
 
-void CIRGenModule::setPartition(mlir::Operation *op) const {
+void CIRGenModule::setPartition(cir::Operation *op) const {
   if (getCodeGenOpts().SymbolPartition.empty())
     return;
   if (auto globalValue = dyn_cast<cir::CIRGlobalValueInterface>(op))
@@ -3506,7 +3376,7 @@ cir::TLSModel CIRGenModule::getDefaultCIRTLSModel() const {
   llvm_unreachable("Invalid TLS model!");
 }
 
-void CIRGenModule::setTLSMode(mlir::Operation *op, const VarDecl &d,
+void CIRGenModule::setTLSMode(cir::Operation *op, const VarDecl &d,
                               bool isExtendingDecl) {
   assert(d.getTLSKind() && "setting TLS mode on non-TLS var!");
 
@@ -3544,22 +3414,21 @@ void CIRGenModule::setCIRFunctionAttributes(GlobalDecl globalDecl,
   // with nothing.
   assert(!cir::MissingFeatures::opFuncExtraAttrs());
   // Initialize PAL with existing attributes to merge attributes.
-  mlir::NamedAttrList pal{};
-  std::vector<mlir::NamedAttrList> argAttrs(info.arguments().size());
-  mlir::NamedAttrList retAttrs{};
+  cir::NamedAttrList pal{};
+  std::vector<cir::NamedAttrList> argAttrs(info.arguments().size());
+  cir::NamedAttrList retAttrs{};
   constructAttributeList(func.getName(), info, globalDecl, pal, argAttrs,
                          retAttrs, callingConv,
                          /*attrOnCallSite=*/false, isThunk);
 
-  for (mlir::NamedAttribute attr : pal)
-    func->setAttr(attr.getName(), attr.getValue());
+  func->addAttrs(pal);
 
-  llvm::for_each(llvm::enumerate(argAttrs), [func](auto idx_arg_pair) {
-    mlir::function_interface_impl::setArgAttrs(func, idx_arg_pair.index(),
-                                               idx_arg_pair.value());
-  });
+  func.setAllArgAttrs(
+      llvm::map_to_vector(argAttrs, [&](const cir::NamedAttrList &attrs) {
+        return attrs.getDictionary(&getCIRContext());
+      }));
   if (!retAttrs.empty())
-    mlir::function_interface_impl::setResultAttrs(func, 0, retAttrs);
+    func.setAllResultAttrs(retAttrs.getDictionary(&getCIRContext()));
 
   // TODO(cir): Check X86_VectorCall incompatibility wiht WinARM64EC
 
@@ -3586,8 +3455,8 @@ void CIRGenModule::setFunctionAttributes(GlobalDecl globalDecl,
   // GCC and does not actually return "this".
   if (!isThunk && getCXXABI().hasThisReturn(globalDecl) &&
       !(getTriple().isiOS() && getTriple().isOSVersionLT(6)))
-    func.setArgAttr(0, mlir::LLVM::LLVMDialect::getReturnedAttrName(),
-                    mlir::UnitAttr::get(&getMLIRContext()));
+    func.setArgAttr(0, cir::ParamAttrName::Returned,
+                    cir::UnitAttr::get(&getCIRContext()));
 
   if (!isIncompleteFunction && func.isDeclaration())
     getTargetCIRGenInfo().setTargetAttributes(funcDecl, func, *this);
@@ -3596,13 +3465,13 @@ void CIRGenModule::setFunctionAttributes(GlobalDecl globalDecl,
   // CodeGenModule::SetFunctionAttributes's "dontcall-error"/"dontcall-warn".
   if (const auto *errorAttr = funcDecl->getAttr<ErrorAttr>()) {
     if (errorAttr->isError())
-      func->setAttr(cir::CIRDialect::getDontCallErrorAttrName(),
-                    mlir::StringAttr::get(&getMLIRContext(),
-                                          errorAttr->getUserDiagnostic()));
+      func->setAttr(cir::AttrName::DontCallError,
+                    cir::StringAttr::get(&getCIRContext(),
+                                         errorAttr->getUserDiagnostic()));
     else if (errorAttr->isWarning())
-      func->setAttr(cir::CIRDialect::getDontCallWarnAttrName(),
-                    mlir::StringAttr::get(&getMLIRContext(),
-                                          errorAttr->getUserDiagnostic()));
+      func->setAttr(cir::AttrName::DontCallWarn,
+                    cir::StringAttr::get(&getCIRContext(),
+                                         errorAttr->getUserDiagnostic()));
   }
 
   // Mirrors setLinkageForGV in CodeGenModule::SetFunctionAttributes.
@@ -3844,12 +3713,12 @@ void CIRGenModule::emitOpenCLKernelArgMetadata(cir::FuncOp func,
 
   // Create arrays that represent the kernel argument metadata. Each array has
   // one value per kernel argument, in source order.
-  SmallVector<mlir::Attribute> addressQuals;
-  SmallVector<mlir::Attribute> accessQuals;
-  SmallVector<mlir::Attribute> argTypeNames;
-  SmallVector<mlir::Attribute> argBaseTypeNames;
-  SmallVector<mlir::Attribute> argTypeQuals;
-  SmallVector<mlir::Attribute> argNames;
+  SmallVector<cir::Attribute> addressQuals;
+  SmallVector<cir::Attribute> accessQuals;
+  SmallVector<cir::Attribute> argTypeNames;
+  SmallVector<cir::Attribute> argBaseTypeNames;
+  SmallVector<cir::Attribute> argTypeQuals;
+  SmallVector<cir::Attribute> argNames;
 
   for (const ParmVarDecl *param : fd->parameters()) {
     argNames.push_back(builder.getStringAttr(param->getName()));
@@ -3884,7 +3753,7 @@ void CIRGenModule::emitOpenCLKernelArgMetadata(cir::FuncOp func,
     if (type->isPointerType()) {
       QualType pointeeType = type->getPointeeType();
       addressQuals.push_back(cir::LangAddressSpaceAttr::get(
-          &getMLIRContext(),
+          &getCIRContext(),
           getOpenCLKernelArgAddressSpace(pointeeType.getAddressSpace())));
 
       argTypeNames.push_back(
@@ -3901,7 +3770,7 @@ void CIRGenModule::emitOpenCLKernelArgMetadata(cir::FuncOp func,
         typeQuals += typeQuals.empty() ? "volatile" : " volatile";
     } else {
       addressQuals.push_back(cir::LangAddressSpaceAttr::get(
-          &getMLIRContext(), cir::LangAddressSpace::Default));
+          &getCIRContext(), cir::LangAddressSpace::Default));
 
       argTypeNames.push_back(builder.getStringAttr(getTypeSpelling(type)));
       argBaseTypeNames.push_back(
@@ -3911,41 +3780,27 @@ void CIRGenModule::emitOpenCLKernelArgMetadata(cir::FuncOp func,
     argTypeQuals.push_back(builder.getStringAttr(typeQuals));
   }
 
-  mlir::ArrayAttr names;
+  cir::ArrayAttr names;
   if (getCodeGenOpts().EmitOpenCLArgMetadata)
     names = builder.getArrayAttr(argNames);
 
-  mlir::Attribute metadata = cir::OpenCLKernelArgMetadataAttr::get(
+  cir::Attribute metadata = cir::OpenCLKernelArgMetadataAttr::get(
       func.getContext(), builder.getArrayAttr(addressQuals),
       builder.getArrayAttr(accessQuals), builder.getArrayAttr(argTypeNames),
       builder.getArrayAttr(argBaseTypeNames),
       builder.getArrayAttr(argTypeQuals), names);
-  func->setAttr(cir::CIRDialect::getOpenCLKernelArgMetadataAttrName(),
-                metadata);
+  func->setAttr(cir::AttrName::OpenCLKernelArgMetadata, metadata);
 }
 
 cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
-    StringRef mangledName, mlir::Type funcType, GlobalDecl gd, bool forVTable,
+    StringRef mangledName, cir::Type funcType, GlobalDecl gd, bool forVTable,
     bool dontDefer, bool isThunk, ForDefinition_t isForDefinition,
-    mlir::NamedAttrList extraAttrs) {
+    cir::NamedAttrList extraAttrs) {
   const Decl *d = gd.getDecl();
 
   if (const auto *fd = cast_or_null<FunctionDecl>(d)) {
-    // For the device, mark the function as one that should be emitted.
-    if (getLangOpts().OpenMPIsTargetDevice && openMPRuntime &&
-        !getOpenMPRuntime().markAsGlobalTarget(gd) && fd->isDefined() &&
-        !dontDefer && !isForDefinition) {
-      if (const FunctionDecl *fdDef = fd->getDefinition()) {
-        GlobalDecl gdDef;
-        if (const auto *cd = dyn_cast<CXXConstructorDecl>(fdDef))
-          gdDef = GlobalDecl(cd, gd.getCtorType());
-        else if (const auto *dd = dyn_cast<CXXDestructorDecl>(fdDef))
-          gdDef = GlobalDecl(dd, gd.getDtorType());
-        else
-          gdDef = GlobalDecl(fdDef);
-        emitGlobal(gdDef);
-      }
-    }
+    if (getLangOpts().OpenMPIsTargetDevice && !isForDefinition && !dontDefer)
+      emitOMPDeviceFunction(gd);
 
     // Any attempts to use a MultiVersion function should result in retrieving
     // the iFunc instead. Name mangling will handle the rest of the changes.
@@ -3954,9 +3809,9 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
   }
 
   // Lookup the entry, lazily creating it if necessary.
-  mlir::Operation *entry = getGlobalValue(mangledName);
+  cir::Operation *entry = getGlobalValue(mangledName);
   if (entry) {
-    assert(mlir::isa<cir::FuncOp>(entry));
+    assert(cir::isa<cir::FuncOp>(entry));
 
     // A weakref's target is only weak until something else names it.
     if (weakRefReferences.erase(entry)) {
@@ -4008,10 +3863,10 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
                     funcDecl->getSourceRange().getEnd().isInvalid();
   cir::FuncOp funcOp = createCIRFunction(
       invalidLoc ? theModule->getLoc() : getLoc(funcDecl->getSourceRange()),
-      mangledName, mlir::cast<cir::FuncType>(funcType), funcDecl);
+      mangledName, cir::cast<cir::FuncType>(funcType), funcDecl);
 
   if (funcDecl && funcDecl->hasAttr<AnnotateAttr>())
-    deferredAnnotations[mangledName] = funcDecl;
+    deferredAnnotations[funcOp.getSymName()] = funcDecl;
 
   // If we already created a function with the same mangled name (but different
   // type) before, take its name and add it to the list of functions to be
@@ -4021,17 +3876,13 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
   // then a definition of a different type (e.g. "int f(int x)").
   if (entry) {
 
-    // Fetch a generic symbol-defining operation and its uses.
-    auto symbolOp = mlir::cast<mlir::SymbolOpInterface>(entry);
-
     // This might be an implementation of a function without a prototype, in
     // which case, try to do special replacement of calls which match the new
     // prototype. The really key thing here is that we also potentially drop
     // arguments from the call site so as to make a direct call, which makes the
     // inliner happier and suppresses a number of optimizer warnings (!) about
     // dropping arguments.
-    if (symbolOp.getSymbolUses(symbolOp->getParentOp()))
-      replaceUsesOfNonProtoTypeWithRealFunction(entry, funcOp);
+    replaceUsesOfNonProtoTypeWithRealFunction(entry, funcOp);
 
     // Obliterate no-proto declaration.
     eraseGlobalSymbol(entry);
@@ -4041,9 +3892,9 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
   if (d)
     setFunctionAttributes(gd, funcOp, /*isIncompleteFunction=*/false, isThunk);
   if (!extraAttrs.empty())
-    for (mlir::NamedAttribute attr : extraAttrs)
-      if (!funcOp->hasDiscardableAttr(attr.getName()))
-        funcOp->setDiscardableAttr(attr.getName(), attr.getValue());
+    for (cir::NamedAttribute attr : extraAttrs)
+      if (!funcOp->hasAttr(attr.getName()))
+        funcOp->setAttr(attr.getName(), attr.getValue());
 
   // 'dontDefer' actually means don't move this to the deferredDeclsToEmit list.
   if (dontDefer) {
@@ -4056,7 +3907,7 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
   // All MSVC dtors other than the base dtor are linkonce_odr and delegate to
   // each other bottoming out wiht the base dtor. Therefore we emit non-base
   // dtors on usage, even if there is no dtor definition in the TU.
-  if (isa_and_nonnull<CXXDestructorDecl>(d) &&
+  if (isa_and_present<CXXDestructorDecl>(d) &&
       getCXXABI().useThunkForDtorVariant(cast<CXXDestructorDecl>(d),
                                          gd.getDtorType()))
     errorNYI(d->getSourceRange(), "getOrCreateCIRFunction: dtor");
@@ -4100,12 +3951,12 @@ cir::FuncOp CIRGenModule::getOrCreateCIRFunction(
 }
 
 cir::FuncOp
-CIRGenModule::createCIRFunction(mlir::Location loc, StringRef name,
+CIRGenModule::createCIRFunction(cir::Location loc, StringRef name,
                                 cir::FuncType funcType,
                                 const clang::FunctionDecl *funcDecl) {
   cir::FuncOp func;
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
 
     // Functions always belong at module scope, but the ambient insertion
     // point may be inside another op's region, e.g. a thunk body or a
@@ -4125,10 +3976,9 @@ CIRGenModule::createCIRFunction(mlir::Location loc, StringRef name,
 
     // A declaration gets private visibility by default, but external linkage
     // as the default linkage.
-    func.setLinkageAttr(cir::GlobalLinkageKindAttr::get(
-        &getMLIRContext(), cir::GlobalLinkageKind::ExternalLinkage));
-    mlir::SymbolTable::setSymbolVisibility(
-        func, mlir::SymbolTable::Visibility::Private);
+    func.setLinkage(cir::GlobalLinkageKind::ExternalLinkage);
+    cir::SymbolTable::setSymbolVisibility(
+        func, cir::SymbolTable::Visibility::Private);
 
     assert(!cir::MissingFeatures::opFuncExtraAttrs());
 
@@ -4136,20 +3986,15 @@ CIRGenModule::createCIRFunction(mlir::Location loc, StringRef name,
     // library entity.
     setFuncInfoAttr(func, funcDecl);
 
-    if (funcDecl && this->getLangOpts().OpenACC) {
-      // We only have to handle this attribute, since OpenACCAnnotAttrs are
-      // handled via the end-of-TU work.
-      for (const auto *attr :
-           funcDecl->specific_attrs<OpenACCRoutineDeclAttr>())
-        emitOpenACCRoutineDecl(funcDecl, func, attr->getLocation(),
-                               attr->Clauses);
-    }
+    if (funcDecl && getLangOpts().OpenACC &&
+        funcDecl->hasAttr<OpenACCRoutineDeclAttr>())
+      errorNYI(funcDecl->getSourceRange(), "OpenACC routine");
   }
   return func;
 }
 
 cir::FuncOp
-CIRGenModule::createCIRBuiltinFunction(mlir::Location loc, StringRef name,
+CIRGenModule::createCIRBuiltinFunction(cir::Location loc, StringRef name,
                                        cir::FuncType ty,
                                        const clang::FunctionDecl *fd) {
   cir::FuncOp fnOp = createCIRFunction(loc, name, ty, fd);
@@ -4233,7 +4078,7 @@ void CIRGenModule::setFuncInfoAttr(cir::FuncOp funcOp,
   if (!kind)
     return;
 
-  funcOp.setFuncInfoAttr(cir::FuncIdentityAttr::get(&getMLIRContext(), *kind));
+  funcOp.setFuncInfoAttr(cir::FuncIdentityAttr::get(&getCIRContext(), *kind));
 }
 
 static void setWindowsItaniumDLLImport(CIRGenModule &cgm, bool isLocal,
@@ -4253,7 +4098,7 @@ static void setWindowsItaniumDLLImport(CIRGenModule &cgm, bool isLocal,
 
 cir::FuncOp CIRGenModule::createRuntimeFunction(cir::FuncType ty,
                                                 StringRef name,
-                                                mlir::NamedAttrList extraAttrs,
+                                                cir::NamedAttrList extraAttrs,
                                                 bool isLocal,
                                                 bool assumeConvergent) {
   if (assumeConvergent)
@@ -4268,27 +4113,27 @@ cir::FuncOp CIRGenModule::createRuntimeFunction(cir::FuncType ty,
     assert(!cir::MissingFeatures::setLLVMFunctionFEnvAttributes());
     assert(!cir::MissingFeatures::opFuncCallingConv());
     setWindowsItaniumDLLImport(*this, isLocal, entry, name);
-    setDSOLocal(static_cast<mlir::Operation *>(entry));
+    setDSOLocal(static_cast<cir::Operation *>(entry));
   }
 
   return entry;
 }
 
-mlir::SymbolTable::Visibility
-CIRGenModule::getMLIRVisibility(cir::GlobalOp op) {
-  // MLIR doesn't accept public symbols declarations (only
+cir::SymbolTable::Visibility
+CIRGenModule::getSymbolVisibility(cir::GlobalOp op) {
+  // The verifier doesn't accept public symbols declarations (only
   // definitions).
   if (op.isDeclaration())
-    return mlir::SymbolTable::Visibility::Private;
-  return getMLIRVisibilityFromCIRLinkage(op.getLinkage());
+    return cir::SymbolTable::Visibility::Private;
+  return getSymbolVisibilityFromLinkage(op.getLinkage());
 }
 
-mlir::SymbolTable::Visibility
-CIRGenModule::getMLIRVisibilityFromCIRLinkage(cir::GlobalLinkageKind glk) {
+cir::SymbolTable::Visibility
+CIRGenModule::getSymbolVisibilityFromLinkage(cir::GlobalLinkageKind glk) {
   switch (glk) {
   case cir::GlobalLinkageKind::InternalLinkage:
   case cir::GlobalLinkageKind::PrivateLinkage:
-    return mlir::SymbolTable::Visibility::Private;
+    return cir::SymbolTable::Visibility::Private;
   case cir::GlobalLinkageKind::ExternalLinkage:
   case cir::GlobalLinkageKind::ExternalWeakLinkage:
   case cir::GlobalLinkageKind::LinkOnceODRLinkage:
@@ -4296,7 +4141,7 @@ CIRGenModule::getMLIRVisibilityFromCIRLinkage(cir::GlobalLinkageKind glk) {
   case cir::GlobalLinkageKind::CommonLinkage:
   case cir::GlobalLinkageKind::WeakAnyLinkage:
   case cir::GlobalLinkageKind::WeakODRLinkage:
-    return mlir::SymbolTable::Visibility::Public;
+    return cir::SymbolTable::Visibility::Public;
   default: {
     llvm::errs() << "visibility not implemented for '"
                  << stringifyGlobalLinkageKind(glk) << "'\n";
@@ -4329,7 +4174,7 @@ void CIRGenModule::release() {
   emitVTablesOpportunistically();
   applyReplacements();
 
-  getModule()->setAttr(cir::CIRDialect::getModuleLevelAsmAttrName(),
+  getModule()->setAttr(cir::AttrName::ModuleLevelAsm,
                        builder.getArrayAttr(globalScopeAsm));
 
   emitGlobalAnnotations();
@@ -4337,53 +4182,56 @@ void CIRGenModule::release() {
   if (std::optional<cir::FramePointerKind> kind =
           getFramePointerKind(codeGenOpts.getFramePointer()))
     getModule()->setAttr(
-        cir::CIRDialect::getModuleFramePointerAttrName(),
-        cir::FramePointerKindAttr::get(&getMLIRContext(), *kind));
+        cir::AttrName::ModuleFramePointer,
+        cir::FramePointerKindAttr::get(&getCIRContext(), *kind));
+
+  if (langOpts.OpenMP && !langOpts.OpenMPSimd)
+    getModule()->setAttr(cir::AttrName::OpenMPVersion,
+                         builder.getI32IntegerAttr(langOpts.OpenMP));
 
   if (codeGenOpts.WholeProgramVTables)
     getModule()->setAttr(
-        cir::CIRDialect::getVirtualFunctionElimAttrName(),
-        builder.getBoolAttr(codeGenOpts.VirtualFunctionElimination));
+        cir::AttrName::VirtualFunctionElim,
+        builder.getIntegerAttr(cir::IntegerType::get(&getCIRContext(), 1),
+                               codeGenOpts.VirtualFunctionElimination));
 
   // Lowered to the "Code Model" and "Large Data Threshold" module flags, which
   // classic codegen sets with setCodeModel and setLargeDataThreshold.
   if (std::optional<cir::CodeModel> codeModel =
           cir::symbolizeCodeModel(getCodeGenOpts().CodeModel)) {
-    getModule()->setAttr(
-        cir::CIRDialect::getCodeModelAttrName(),
-        cir::CodeModelAttr::get(&getMLIRContext(), *codeModel));
+    getModule()->setAttr(cir::AttrName::CodeModel,
+                         cir::CodeModelAttr::get(&getCIRContext(), *codeModel));
 
     if ((*codeModel == cir::CodeModel::Medium ||
          *codeModel == cir::CodeModel::Large) &&
         astContext.getTargetInfo().getTriple().getArch() ==
             llvm::Triple::x86_64) {
       getModule()->setAttr(
-          cir::CIRDialect::getLargeDataThresholdAttrName(),
+          cir::AttrName::LargeDataThreshold,
           builder.getI64IntegerAttr(getCodeGenOpts().LargeDataThreshold));
     }
   }
 
   if (!recordLayoutEntries.empty())
     getModule()->setAttr(
-        cir::CIRDialect::getRecordLayoutsAttrName(),
-        mlir::DictionaryAttr::get(&getMLIRContext(), recordLayoutEntries));
+        cir::AttrName::RecordLayouts,
+        cir::DictionaryAttr::get(&getCIRContext(), recordLayoutEntries));
 
   if (getTriple().isAMDGPU() ||
       (getTriple().isSPIRV() && getTriple().getVendor() == llvm::Triple::AMD))
     emitAMDGPUMetadata();
 
   if (tbaa)
-    getModule()->setAttr(cir::CIRDialect::getErrnoTBAAAttrName(),
-                         tbaa->getErrnoAccessTag());
+    getModule()->setAttr(cir::AttrName::ErrnoTBAA, tbaa->getErrnoAccessTag());
 
   if (getLangOpts().HIP) {
     // Emit a unique ID so that host and device binaries from the same
     // compilation unit can be associated.
     std::string cuidName =
         ("__hip_cuid_" + getASTContext().getCUIDHash()).str();
-    auto int8Ty = cir::IntType::get(&getMLIRContext(), 8, /*isSigned=*/false);
+    auto int8Ty = cir::IntType::get(&getCIRContext(), 8, /*isSigned=*/false);
     auto loc = builder.getUnknownLoc();
-    mlir::ptr::MemorySpaceAttrInterface addrSpace =
+    cir::ptr::MemorySpaceAttrInterface addrSpace =
         getGlobalCIRAddressSpace(getGlobalVarAddressSpace(nullptr));
 
     auto gv = createGlobalOp(loc, cuidName, int8Ty,
@@ -4393,8 +4241,8 @@ void CIRGenModule::release() {
     auto zeroAttr = cir::IntAttr::get(int8Ty, 0);
     gv.setInitialValueAttr(zeroAttr);
     // External linkage requires public visibility
-    mlir::SymbolTable::setSymbolVisibility(
-        gv, mlir::SymbolTable::Visibility::Public);
+    cir::SymbolTable::setSymbolVisibility(gv,
+                                          cir::SymbolTable::Visibility::Public);
     disableSanitizerForGlobal(gv);
 
     addCompilerUsedGlobal(gv);
@@ -4418,26 +4266,26 @@ void CIRGenModule::release() {
     bool isInterfaceUnit = primary && !primary->isModuleImplementation();
     if (isInterfaceUnit)
       getModule()->setAttr(
-          cir::CIRDialect::getCXXModuleInitFnNameAttrName(),
+          cir::AttrName::CXXModuleInitFnName,
           builder.getStringAttr(getModuleInitializerName(primary)));
 
     // The imported modules whose initializers the global init function of
     // this translation unit calls first, selected as in classic CodeGen.
-    llvm::SmallVector<mlir::Attribute> importedInits;
+    llvm::SmallVector<cir::Attribute> importedInits;
     for (clang::Module *mod : CodeGenUtils::importedModulesToInitialize(
              primary, importedModules.getArrayRef())) {
       // A module that only the interface unit's export or import lists name
       // takes the location of the module declaration.
       auto importLoc = moduleImportLocs.find(mod);
-      mlir::Location loc =
+      cir::Location loc =
           getLoc(importLoc != moduleImportLocs.end() ? importLoc->second
                                                      : primary->DefinitionLoc);
       importedInits.push_back(cir::CXXModuleInitAttr::get(
-          &getMLIRContext(),
-          builder.getStringAttr(getModuleInitializerName(mod)), loc));
+          &getCIRContext(),
+          builder.getStringAttr(getModuleInitializerName(mod)), loc.resolve()));
     }
     if (!importedInits.empty())
-      getModule()->setAttr(cir::CIRDialect::getCXXModuleImportedInitsAttrName(),
+      getModule()->setAttr(cir::AttrName::CXXModuleImportedInits,
                            builder.getArrayAttr(importedInits));
   }
 
@@ -4466,9 +4314,9 @@ void CIRGenModule::emitAliasDefinition(GlobalDecl gd) {
 
   // If there is a definition in the module, then it wins over the alias.
   // This is dubious, but allow it to be safe. Just ignore the alias.
-  mlir::Operation *entry = getGlobalValue(mangledName);
+  cir::Operation *entry = getGlobalValue(mangledName);
   if (entry) {
-    auto entryGV = mlir::dyn_cast<cir::CIRGlobalValueInterface>(entry);
+    auto entryGV = cir::dyn_cast<cir::CIRGlobalValueInterface>(entry);
     if (entryGV && entryGV.isDefinition())
       return;
   }
@@ -4477,11 +4325,11 @@ void CIRGenModule::emitAliasDefinition(GlobalDecl gd) {
   assert(!cir::MissingFeatures::checkAliases());
   aliases.push_back(gd);
 
-  mlir::Location loc = getLoc(d->getSourceRange());
+  cir::Location loc = getLoc(d->getSourceRange());
   bool isFunction = isa<FunctionDecl>(d);
 
   // Get the linkage and the type of the alias.
-  mlir::Type declTy;
+  cir::Type declTy;
   cir::GlobalLinkageKind linkage;
   if (isFunction) {
     declTy = getTypes().getFunctionType(gd);
@@ -4495,12 +4343,12 @@ void CIRGenModule::emitAliasDefinition(GlobalDecl gd) {
   // Create the alias op.
   // TODO(cir): Make GlobalAlias a separate op.
   cir::CIRGlobalValueInterface alias =
-      isFunction ? mlir::cast<cir::CIRGlobalValueInterface>(
+      isFunction ? cir::cast<cir::CIRGlobalValueInterface>(
                        createCIRFunction(loc, mangledName,
-                                         mlir::cast<cir::FuncType>(declTy),
+                                         cir::cast<cir::FuncType>(declTy),
                                          cast<FunctionDecl>(d))
                            .getOperation())
-                 : mlir::cast<cir::CIRGlobalValueInterface>(
+                 : cir::cast<cir::CIRGlobalValueInterface>(
                        createGlobalOp(loc, mangledName, declTy).getOperation());
 
   // Create the alias op. If there is an existing declaration with the same
@@ -4511,7 +4359,7 @@ void CIRGenModule::emitAliasDefinition(GlobalDecl gd) {
   if (entry) {
     if (isFunction)
       replaceUsesOfNonProtoTypeWithRealFunction(
-          entry, mlir::cast<cir::FuncOp>(alias.getOperation()));
+          entry, cir::cast<cir::FuncOp>(alias.getOperation()));
     eraseGlobalSymbol(entry);
     entry->erase();
   }
@@ -4521,21 +4369,21 @@ void CIRGenModule::emitAliasDefinition(GlobalDecl gd) {
       d->isWeakImported())
     linkage = cir::GlobalLinkageKind::WeakAnyLinkage;
 
-  // Aliases are always definitions, so the MLIR visibility should match the
+  // Aliases are always definitions, so the symbol visibility should match the
   // linkage rather than defaulting to private.
-  mlir::SymbolTable::Visibility visibility =
-      getMLIRVisibilityFromCIRLinkage(linkage);
+  cir::SymbolTable::Visibility visibility =
+      getSymbolVisibilityFromLinkage(linkage);
 
   alias.setAliasee(aa->getAliasee());
   alias.setLinkage(linkage);
-  mlir::SymbolTable::setSymbolVisibility(alias, visibility);
+  cir::SymbolTable::setSymbolVisibility(alias, visibility);
   assert(!cir::MissingFeatures::opGlobalThreadLocal());
   setCommonAttributes(gd, alias);
   assert(!cir::MissingFeatures::generateDebugInfo());
 }
 
 cir::FuncOp CIRGenModule::emitAliasForGlobal(StringRef mangledName,
-                                             mlir::Operation *op,
+                                             cir::Operation *op,
                                              GlobalDecl aliasGD,
                                              cir::FuncOp aliasee,
                                              cir::GlobalLinkageKind linkage) {
@@ -4555,11 +4403,11 @@ cir::FuncOp CIRGenModule::emitAliasForGlobal(StringRef mangledName,
                         mangledName, fnType, aliasFD);
   alias.setAliasee(aliasee.getName());
   alias.setLinkage(linkage);
-  // Declarations cannot have public MLIR visibility, just mark them private
+  // Declarations cannot have public symbol visibility, just mark them private
   // but this really should have no meaning since CIR should not be using
   // this information to derive linkage information.
-  mlir::SymbolTable::setSymbolVisibility(
-      alias, mlir::SymbolTable::Visibility::Private);
+  cir::SymbolTable::setSymbolVisibility(alias,
+                                        cir::SymbolTable::Visibility::Private);
 
   if (op) {
     // Any existing users of the existing function declaration will be
@@ -4580,7 +4428,7 @@ cir::FuncOp CIRGenModule::emitAliasForGlobal(StringRef mangledName,
   return alias;
 }
 
-mlir::Type CIRGenModule::convertType(QualType type) {
+cir::Type CIRGenModule::convertType(QualType type) {
   return genTypes.convertType(type);
 }
 
@@ -4588,11 +4436,11 @@ bool CIRGenModule::verifyModule() const {
   // Verify the module after we have finished constructing it, this will
   // check the structural properties of the IR and invoke any specific
   // verifiers we have on the CIR operations.
-  return mlir::verify(getModule()).succeeded();
+  return cir::verify(getModule()).succeeded();
 }
 
-mlir::Attribute CIRGenModule::getAddrOfRTTIDescriptor(mlir::Location loc,
-                                                      QualType ty, bool forEh) {
+cir::Attribute CIRGenModule::getAddrOfRTTIDescriptor(cir::Location loc,
+                                                     QualType ty, bool forEh) {
   // Return a bogus pointer if RTTI is disabled, unless it's for EH.
   // FIXME: should we even be calling this method if RTTI is disabled
   // and it's not for EH?
@@ -4651,7 +4499,7 @@ void CIRGenModule::error(SourceLocation loc, StringRef error) {
   getDiags().Report(astContext.getFullLoc(loc), diagID) << error;
 }
 
-/// Print out an error that codegen doesn't support the specified stmt yet.
+// Print out an error that codegen doesn't support the specified stmt yet.
 void CIRGenModule::errorUnsupported(const Stmt *s, llvm::StringRef type) {
   unsigned diagId = diags.getCustomDiagID(DiagnosticsEngine::Error,
                                           "cannot compile this %0 yet");
@@ -4659,14 +4507,14 @@ void CIRGenModule::errorUnsupported(const Stmt *s, llvm::StringRef type) {
       << type << s->getSourceRange();
 }
 
-/// Print out an error that codegen doesn't support the specified decl yet.
+// Print out an error that codegen doesn't support the specified decl yet.
 void CIRGenModule::errorUnsupported(const Decl *d, llvm::StringRef type) {
   unsigned diagId = diags.getCustomDiagID(DiagnosticsEngine::Error,
                                           "cannot compile this %0 yet");
   diags.Report(astContext.getFullLoc(d->getLocation()), diagId) << type;
 }
 
-mlir::Operation *
+cir::Operation *
 CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
                                        const Expr *init) {
   assert((mte->getStorageDuration() == SD_Static ||
@@ -4686,7 +4534,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
     materializedType = mte->getType();
 
   CharUnits align = getASTContext().getTypeAlignInChars(materializedType);
-  mlir::Location loc = getLoc(mte->getSourceRange());
+  cir::Location loc = getLoc(mte->getSourceRange());
 
   // FIXME: If an externally-visible declaration extends multiple temporaries,
   // we need to give each temporary the same name in every translation unit (and
@@ -4698,7 +4546,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
 
   auto insertResult = materializedGlobalTemporaryMap.insert({mte, nullptr});
   if (!insertResult.second) {
-    mlir::Type type = getTypes().convertTypeForMem(materializedType);
+    cir::Type type = getTypes().convertTypeForMem(materializedType);
     // We've seen this before: either we already created it or we're in the
     // process of doing so.
     if (!insertResult.first->second) {
@@ -4729,9 +4577,9 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
   assert(!cir::MissingFeatures::addressSpace());
 
   std::optional<ConstantEmitter> emitter;
-  mlir::Attribute initialValue = nullptr;
+  cir::Attribute initialValue = nullptr;
   bool isConstant = false;
-  mlir::Type type;
+  cir::Type type;
 
   if (value) {
     emitter.emplace(*this);
@@ -4740,7 +4588,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
     isConstant = materializedType.isConstantStorage(
         getASTContext(), /*ExcludeCtor=*/value, /*ExcludeDtor=*/false);
 
-    type = mlir::cast<mlir::TypedAttr>(initialValue).getType();
+    type = cir::cast<cir::TypedAttr>(initialValue).getType();
   } else {
     // No initializer, the initialization will be provided when we initialize
     // the declaration which performed lifetime extension.
@@ -4765,7 +4613,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
   cir::GlobalOp gv = createGlobalOp(loc, name, type, isConstant);
   gv.setInitialValueAttr(initialValue);
   gv.setLinkage(linkage);
-  gv.setVisibility(getMLIRVisibilityFromCIRLinkage(linkage));
+  gv.setVisibility(getSymbolVisibilityFromLinkage(linkage));
 
   if (emitter)
     emitter->finalize(gv);
@@ -4780,7 +4628,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
     gv.setSelfComdat();
   if (varDecl->getTLSKind())
     setTLSMode(gv, *varDecl, /*isExtendingDecl=*/true);
-  mlir::Operation *cv = gv;
+  cir::Operation *cv = gv;
 
   assert(!cir::MissingFeatures::addressSpace());
 
@@ -4789,7 +4637,7 @@ CIRGenModule::getAddrOfGlobalTemporary(const MaterializeTemporaryExpr *mte,
   // references would have been correct. We still do a 'replaceAllUsesWith' in
   // case some sort of expression formed a reference to the placeholder
   // temporary.
-  mlir::Operation *&entry = materializedGlobalTemporaryMap[mte];
+  cir::Operation *&entry = materializedGlobalTemporaryMap[mte];
   if (entry) {
     entry->replaceAllUsesWith(cv);
     eraseGlobalSymbol(entry);
@@ -4814,8 +4662,8 @@ cir::GlobalOp CIRGenModule::getAddrOfUnnamedGlobalConstantDecl(
   assert(!value.isAbsent());
   assert(!cir::MissingFeatures::addressSpace() &&
          "emitForInitializer should take gcd->getType().getAddressSpace()");
-  mlir::Attribute init = emitter.emitForInitializer(value, gcd->getType());
-  auto typedInit = dyn_cast<mlir::TypedAttr>(init);
+  cir::Attribute init = emitter.emitForInitializer(value, gcd->getType());
+  auto typedInit = dyn_cast<cir::TypedAttr>(init);
 
   if (!typedInit)
     errorNYI(gcd->getSourceRange(),
@@ -4851,13 +4699,13 @@ CIRGenModule::getAddrOfTemplateParamObject(const TemplateParamObjectDecl *tpo) {
   CharUnits alignment = getNaturalTypeAlignment(tpo->getType());
 
   if (auto globalOp =
-          mlir::dyn_cast_or_null<cir::GlobalOp>(getGlobalValue(name)))
+          cir::dyn_cast_or_null<cir::GlobalOp>(getGlobalValue(name)))
     return globalOp;
 
   ConstantEmitter emitter(*this);
   assert(!cir::MissingFeatures::addressSpace() &&
          "emitForInitializer should take tpo->getType().getAddressSpace()");
-  mlir::Attribute init =
+  cir::Attribute init =
       emitter.emitForInitializer(tpo->getValue(), tpo->getType());
 
   if (!init) {
@@ -4865,7 +4713,7 @@ CIRGenModule::getAddrOfTemplateParamObject(const TemplateParamObjectDecl *tpo) {
     return {};
   }
 
-  mlir::TypedAttr typedInit = cast<mlir::TypedAttr>(init);
+  cir::TypedAttr typedInit = cast<cir::TypedAttr>(init);
 
   cir::GlobalLinkageKind linkage =
       isExternallyVisible(tpo->getLinkageAndVisibility().getLinkage())
@@ -4892,7 +4740,7 @@ CIRGenModule::getAddrOfTemplateParamObject(const TemplateParamObjectDecl *tpo) {
 // Annotations
 //===----------------------------------------------------------------------===//
 
-mlir::ArrayAttr
+cir::ArrayAttr
 CIRGenModule::getOrCreateAnnotationArgs(const AnnotateAttr *attr) {
   ArrayRef<Expr *> exprs = {attr->args_begin(), attr->args_size()};
   // Return a null attr for no-args annotations so OptionalParameter omits
@@ -4904,11 +4752,11 @@ CIRGenModule::getOrCreateAnnotationArgs(const AnnotateAttr *attr) {
   for (Expr *e : exprs)
     id.Add(cast<clang::ConstantExpr>(e)->getAPValueResult());
 
-  mlir::ArrayAttr &lookup = annotationArgs[id.computeHash()];
+  cir::ArrayAttr &lookup = annotationArgs[id.computeHash()];
   if (lookup)
     return lookup;
 
-  llvm::SmallVector<mlir::Attribute> args;
+  llvm::SmallVector<cir::Attribute> args;
   args.reserve(exprs.size());
   for (Expr *e : exprs) {
     if (auto *strE = dyn_cast<clang::StringLiteral>(e->IgnoreParenCasts())) {
@@ -4926,17 +4774,17 @@ CIRGenModule::getOrCreateAnnotationArgs(const AnnotateAttr *attr) {
 }
 
 cir::AnnotationAttr CIRGenModule::emitAnnotateAttr(const AnnotateAttr *aa) {
-  mlir::StringAttr annoGV = builder.getStringAttr(aa->getAnnotation());
-  mlir::ArrayAttr args = getOrCreateAnnotationArgs(aa);
-  return cir::AnnotationAttr::get(&getMLIRContext(), annoGV, args);
+  cir::StringAttr annoGV = builder.getStringAttr(aa->getAnnotation());
+  cir::ArrayAttr args = getOrCreateAnnotationArgs(aa);
+  return cir::AnnotationAttr::get(&getCIRContext(), annoGV, args);
 }
 
 void CIRGenModule::addGlobalAnnotations(const ValueDecl *d,
-                                        mlir::Operation *gv) {
+                                        cir::Operation *gv) {
   assert(d->hasAttr<AnnotateAttr>() && "no annotate attribute");
   assert((isa<cir::GlobalOp>(gv) || isa<cir::FuncOp>(gv)) &&
          "annotation only on globals");
-  llvm::SmallVector<mlir::Attribute> annotations;
+  llvm::SmallVector<cir::Attribute> annotations;
   for (const auto *i : d->specific_attrs<AnnotateAttr>())
     annotations.push_back(emitAnnotateAttr(i));
   if (auto global = dyn_cast<cir::GlobalOp>(gv))
@@ -4947,7 +4795,7 @@ void CIRGenModule::addGlobalAnnotations(const ValueDecl *d,
 
 void CIRGenModule::emitGlobalAnnotations() {
   for (const auto &[mangledName, vd] : deferredAnnotations) {
-    mlir::Operation *gv = getGlobalValue(mangledName);
+    cir::Operation *gv = getGlobalValue(mangledName);
     if (gv)
       addGlobalAnnotations(vd, gv);
   }

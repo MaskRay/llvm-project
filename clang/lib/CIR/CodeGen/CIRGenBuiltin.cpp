@@ -15,9 +15,6 @@
 #include "CIRGenFunction.h"
 #include "CIRGenModule.h"
 #include "CIRGenValue.h"
-#include "mlir/IR/BuiltinAttributes.h"
-#include "mlir/IR/Value.h"
-#include "mlir/Support/LLVM.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/GlobalDecl.h"
@@ -25,6 +22,9 @@
 #include "clang/Basic/DiagnosticFrontend.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Operation.h"
+#include "clang/CIR/IR/Support.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/FunctionUtils.h"
 #include "clang/CodeGenUtils/TargetUtils.h"
@@ -61,19 +61,19 @@ static bool shouldEmitBuiltinAsIR(unsigned builtinID,
 }
 
 static RValue emitLibraryCall(CIRGenFunction &cgf, const FunctionDecl *fd,
-                              const CallExpr *e, mlir::Operation *calleeValue) {
+                              const CallExpr *e, cir::Operation *calleeValue) {
   CIRGenCallee callee = CIRGenCallee::forDirect(calleeValue, GlobalDecl(fd));
   return cgf.emitCall(e->getCallee()->getType(), callee, e, ReturnValueSlot());
 }
 
 template <typename Op, typename... Args>
-static mlir::Value createBuiltinBitOp(CIRGenFunction &cgf, const CallExpr *e,
-                                      mlir::Value arg, Args... args) {
+static cir::Value createBuiltinBitOp(CIRGenFunction &cgf, const CallExpr *e,
+                                     cir::Value arg, Args... args) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
   auto op = Op::create(builder, loc, arg, args...);
-  mlir::Value result = op.getResult();
-  mlir::Type resultTy = cgf.convertType(e->getType());
+  cir::Value result = op.getResult();
+  cir::Type resultTy = cgf.convertType(e->getType());
   if (resultTy != result.getType())
     result = builder.createIntCast(result, resultTy);
   return result;
@@ -82,23 +82,23 @@ static mlir::Value createBuiltinBitOp(CIRGenFunction &cgf, const CallExpr *e,
 template <typename Op, typename... Args>
 static RValue emitBuiltinBitOp(CIRGenFunction &cgf, const CallExpr *e,
                                Args... args) {
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
   return RValue::get(createBuiltinBitOp<Op>(cgf, e, arg, args...));
 }
 
 template <typename Op>
 static RValue emitBuiltinVectorReduction(CIRGenFunction &cgf,
                                          const CallExpr *e) {
-  mlir::Value input = cgf.emitScalarExpr(e->getArg(0));
+  cir::Value input = cgf.emitScalarExpr(e->getArg(0));
   return RValue::get(
       Op::create(cgf.getBuilder(), cgf.getLoc(e->getExprLoc()), input)
           .getResult());
 }
 
-/// Emit a clz/ctz bit op with optional fallback for __builtin_c[lt]zg and
-/// __builtin_elementwise_c[lt]zg.
-/// When a fallback is present, the result is the fallback value if the input is
-/// zero, otherwise the bit count.
+// Emit a clz/ctz bit op with optional fallback for __builtin_c[lt]zg and
+// __builtin_elementwise_c[lt]zg.
+// When a fallback is present, the result is the fallback value if the input is
+// zero, otherwise the bit count.
 template <typename Op>
 static RValue emitBuiltinBitOpWithFallback(CIRGenFunction &cgf,
                                            const CallExpr *e,
@@ -114,18 +114,18 @@ static RValue emitBuiltinBitOpWithFallback(CIRGenFunction &cgf,
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
   QualType argTy = e->getArg(0)->getType();
-  mlir::Value arg = builder.createIntCast(
+  cir::Value arg = builder.createIntCast(
       cgf.emitScalarExpr(e->getArg(0)),
       cgf.convertType(cgf.getContext().getCorrespondingUnsignedType(argTy)));
-  mlir::Value result = createBuiltinBitOp<Op>(cgf, e, arg, poisonZero);
+  cir::Value result = createBuiltinBitOp<Op>(cgf, e, arg, poisonZero);
   if (!hasFallback)
     return RValue::get(result);
 
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value zero = builder.getNullValue(arg.getType(), loc);
-  mlir::Value fallbackValue = cgf.emitScalarExpr(e->getArg(1));
-  mlir::Value isZero;
-  if (auto vecTy = mlir::dyn_cast<cir::VectorType>(arg.getType())) {
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value zero = builder.getNullValue(arg.getType(), loc);
+  cir::Value fallbackValue = cgf.emitScalarExpr(e->getArg(1));
+  cir::Value isZero;
+  if (auto vecTy = cir::dyn_cast<cir::VectorType>(arg.getType())) {
     auto boolVecTy = cir::VectorType::get(builder.getBoolTy(), vecTy.getSize(),
                                           vecTy.getKind());
     isZero =
@@ -159,23 +159,23 @@ template <typename Op, typename... Args>
 static RValue emitStdcFirstBit(CIRGenFunction &cgf, const CallExpr *e,
                                bool invertArg, Args... args) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  auto argTy = mlir::cast<cir::IntType>(arg.getType());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  auto argTy = cir::cast<cir::IntType>(arg.getType());
   if (!isStdcBitOpWidthSupported(argTy))
     return errorStdcBitOpWidthNYI(cgf, e);
 
-  mlir::Value actualArg = invertArg ? builder.createNot(loc, arg) : arg;
-  mlir::Value count = Op::create(builder, loc, actualArg, args...).getResult();
+  cir::Value actualArg = invertArg ? builder.createNot(loc, arg) : arg;
+  cir::Value count = Op::create(builder, loc, actualArg, args...).getResult();
 
-  mlir::Value zero = builder.getNullValue(argTy, loc);
-  mlir::Value one = builder.getConstInt(loc, argTy, 1);
-  mlir::Value countPlusOne = builder.createAdd(loc, count, one);
-  mlir::Value isZero =
+  cir::Value zero = builder.getNullValue(argTy, loc);
+  cir::Value one = builder.getConstInt(loc, argTy, 1);
+  cir::Value countPlusOne = builder.createAdd(loc, count, one);
+  cir::Value isZero =
       builder.createCompare(loc, cir::CmpOpKind::eq, actualArg, zero);
-  mlir::Value result = builder.createSelect(loc, isZero, zero, countPlusOne);
+  cir::Value result = builder.createSelect(loc, isZero, zero, countPlusOne);
 
-  mlir::Type resultTy = cgf.convertType(e->getType());
+  cir::Type resultTy = cgf.convertType(e->getType());
   if (result.getType() != resultTy)
     result = builder.createIntCast(result, resultTy);
 
@@ -184,25 +184,24 @@ static RValue emitStdcFirstBit(CIRGenFunction &cgf, const CallExpr *e,
 
 static RValue emitStdcBitCeil(CIRGenFunction &cgf, const CallExpr *e) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  auto argTy = mlir::cast<cir::IntType>(arg.getType());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  auto argTy = cir::cast<cir::IntType>(arg.getType());
   if (!isStdcBitOpWidthSupported(argTy))
     return errorStdcBitOpWidthNYI(cgf, e);
 
-  mlir::Value one = builder.getConstInt(loc, argTy, 1);
-  mlir::Value argMinusOne = builder.createSub(loc, arg, one);
-  mlir::Value lz =
+  cir::Value one = builder.getConstInt(loc, argTy, 1);
+  cir::Value argMinusOne = builder.createSub(loc, arg, one);
+  cir::Value lz =
       cir::BitClzOp::create(builder, loc, argMinusOne, /*poisonZero=*/false)
           .getResult();
-  mlir::Value widthMinusOne =
+  cir::Value widthMinusOne =
       builder.getConstInt(loc, argTy, argTy.getWidth() - 1);
-  mlir::Value shiftAmt = builder.createSub(loc, widthMinusOne, lz);
-  mlir::Value isLeOne =
-      builder.createCompare(loc, cir::CmpOpKind::le, arg, one);
-  mlir::Value two = builder.createShiftLeft(loc, one, one);
-  mlir::Value ceil = builder.createShiftLeft(loc, two, shiftAmt);
-  mlir::Value result = builder.createSelect(loc, isLeOne, one, ceil);
+  cir::Value shiftAmt = builder.createSub(loc, widthMinusOne, lz);
+  cir::Value isLeOne = builder.createCompare(loc, cir::CmpOpKind::le, arg, one);
+  cir::Value two = builder.createShiftLeft(loc, one, one);
+  cir::Value ceil = builder.createShiftLeft(loc, two, shiftAmt);
+  cir::Value result = builder.createSelect(loc, isLeOne, one, ceil);
   return RValue::get(result);
 }
 
@@ -213,14 +212,14 @@ template <typename Op, typename... Args>
 static RValue emitStdcCountOp(CIRGenFunction &cgf, const CallExpr *e,
                               bool invertArg, Args... args) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  if (!isStdcBitOpWidthSupported(mlir::cast<cir::IntType>(arg.getType())))
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  if (!isStdcBitOpWidthSupported(cir::cast<cir::IntType>(arg.getType())))
     return errorStdcBitOpWidthNYI(cgf, e);
-  mlir::Value actualArg = invertArg ? builder.createNot(loc, arg) : arg;
-  mlir::Value result = Op::create(builder, loc, actualArg, args...).getResult();
+  cir::Value actualArg = invertArg ? builder.createNot(loc, arg) : arg;
+  cir::Value result = Op::create(builder, loc, actualArg, args...).getResult();
 
-  mlir::Type resultTy = cgf.convertType(e->getType());
+  cir::Type resultTy = cgf.convertType(e->getType());
   if (result.getType() != resultTy)
     result = builder.createIntCast(result, resultTy);
   return RValue::get(result);
@@ -232,17 +231,17 @@ template <typename Op, typename... Args>
 static RValue emitStdcBitWidthMinus(CIRGenFunction &cgf, const CallExpr *e,
                                     Args... args) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  auto argTy = mlir::cast<cir::IntType>(arg.getType());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  auto argTy = cir::cast<cir::IntType>(arg.getType());
   if (!isStdcBitOpWidthSupported(argTy))
     return errorStdcBitOpWidthNYI(cgf, e);
 
-  mlir::Value cnt = Op::create(builder, loc, arg, args...).getResult();
-  mlir::Value width = builder.getConstInt(loc, argTy, argTy.getWidth());
-  mlir::Value result = builder.createSub(loc, width, cnt);
+  cir::Value cnt = Op::create(builder, loc, arg, args...).getResult();
+  cir::Value width = builder.getConstInt(loc, argTy, argTy.getWidth());
+  cir::Value result = builder.createSub(loc, width, cnt);
 
-  mlir::Type resultTy = cgf.convertType(e->getType());
+  cir::Type resultTy = cgf.convertType(e->getType());
   if (result.getType() != resultTy)
     result = builder.createIntCast(result, resultTy);
 
@@ -251,67 +250,66 @@ static RValue emitStdcBitWidthMinus(CIRGenFunction &cgf, const CallExpr *e,
 
 static RValue emitStdcHasSingleBit(CIRGenFunction &cgf, const CallExpr *e) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  if (!isStdcBitOpWidthSupported(mlir::cast<cir::IntType>(arg.getType())))
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  if (!isStdcBitOpWidthSupported(cir::cast<cir::IntType>(arg.getType())))
     return errorStdcBitOpWidthNYI(cgf, e);
 
-  mlir::Value popCount =
+  cir::Value popCount =
       cir::BitPopcountOp::create(builder, loc, arg).getResult();
-  mlir::Value one = builder.getConstInt(loc, popCount.getType(), 1);
-  mlir::Value result =
+  cir::Value one = builder.getConstInt(loc, popCount.getType(), 1);
+  cir::Value result =
       builder.createCompare(loc, cir::CmpOpKind::eq, popCount, one);
   return RValue::get(result);
 }
 
 static RValue emitStdcBitFloor(CIRGenFunction &cgf, const CallExpr *e) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Value arg = cgf.emitScalarExpr(e->getArg(0));
-  auto argTy = mlir::cast<cir::IntType>(arg.getType());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Value arg = cgf.emitScalarExpr(e->getArg(0));
+  auto argTy = cir::cast<cir::IntType>(arg.getType());
   if (!isStdcBitOpWidthSupported(argTy))
     return errorStdcBitOpWidthNYI(cgf, e);
 
-  mlir::Value widthMinusOne =
+  cir::Value widthMinusOne =
       builder.getConstInt(loc, argTy, argTy.getWidth() - 1);
-  mlir::Value one = builder.getConstInt(loc, argTy, 1);
-  mlir::Value lz =
+  cir::Value one = builder.getConstInt(loc, argTy, 1);
+  cir::Value lz =
       cir::BitClzOp::create(builder, loc, arg, /*poisonZero=*/true).getResult();
-  mlir::Value shiftAmt = builder.createSub(loc, widthMinusOne, lz);
-  mlir::Value zero = builder.getNullValue(argTy, loc);
-  mlir::Value isZero =
-      builder.createCompare(loc, cir::CmpOpKind::eq, arg, zero);
-  mlir::Value floor = builder.createShiftLeft(loc, one, shiftAmt);
-  mlir::Value result = builder.createSelect(loc, isZero, zero, floor);
+  cir::Value shiftAmt = builder.createSub(loc, widthMinusOne, lz);
+  cir::Value zero = builder.getNullValue(argTy, loc);
+  cir::Value isZero = builder.createCompare(loc, cir::CmpOpKind::eq, arg, zero);
+  cir::Value floor = builder.createShiftLeft(loc, one, shiftAmt);
+  cir::Value result = builder.createSelect(loc, isZero, zero, floor);
   return RValue::get(result);
 }
 
-/// Emit the conversions required to turn the given value into an
-/// integer of the given size.
-static mlir::Value emitToInt(CIRGenFunction &cgf, mlir::Value v, QualType t,
-                             cir::IntType intType) {
+// Emit the conversions required to turn the given value into an
+// integer of the given size.
+static cir::Value emitToInt(CIRGenFunction &cgf, cir::Value v, QualType t,
+                            cir::IntType intType) {
   v = cgf.emitToMemory(v, t);
 
-  if (mlir::isa<cir::PointerType>(v.getType()))
+  if (cir::isa<cir::PointerType>(v.getType()))
     return cgf.getBuilder().createPtrToInt(v, intType);
 
   assert(v.getType() == intType);
   return v;
 }
 
-static mlir::Value emitFromInt(CIRGenFunction &cgf, mlir::Value v, QualType t,
-                               mlir::Type resultType) {
+static cir::Value emitFromInt(CIRGenFunction &cgf, cir::Value v, QualType t,
+                              cir::Type resultType) {
   v = cgf.emitFromMemory(v, t);
 
-  if (mlir::isa<cir::PointerType>(resultType))
+  if (cir::isa<cir::PointerType>(resultType))
     return cgf.getBuilder().createIntToPtr(v, resultType);
 
   assert(v.getType() == resultType);
   return v;
 }
 
-static mlir::Value emitSignBit(mlir::Location loc, CIRGenFunction &cgf,
-                               mlir::Value val) {
+static cir::Value emitSignBit(cir::Location loc, CIRGenFunction &cgf,
+                              cir::Value val) {
   assert(!::cir::MissingFeatures::isPPC_FP128Ty());
   cir::SignBitOp returnValue = cgf.getBuilder().createSignBit(loc, val);
   return returnValue->getResult(0);
@@ -321,7 +319,7 @@ static Address checkAtomicAlignment(CIRGenFunction &cgf, const CallExpr *e) {
   ASTContext &astContext = cgf.getContext();
   Address ptr = cgf.emitPointerWithAlignment(e->getArg(0));
   unsigned bytes =
-      mlir::isa<cir::PointerType>(ptr.getElementType())
+      cir::isa<cir::PointerType>(ptr.getElementType())
           ? astContext.getTypeSizeInChars(astContext.VoidPtrTy).getQuantity()
           : cgf.cgm.getDataLayout().getTypeSizeInBits(ptr.getElementType()) /
                 cgf.cgm.getASTContext().getCharWidth();
@@ -336,13 +334,13 @@ static Address checkAtomicAlignment(CIRGenFunction &cgf, const CallExpr *e) {
   return ptr;
 }
 
-/// Utility to insert an atomic instruction based on Intrinsic::ID
-/// and the expression node.
-mlir::Value CIRGenFunction::makeBinaryAtomicValue(cir::AtomicFetchKind kind,
-                                                  const CallExpr *expr,
-                                                  mlir::Type *originalArgType,
-                                                  mlir::Value *emittedArgValue,
-                                                  cir::MemOrder ordering) {
+// Utility to insert an atomic instruction based on Intrinsic::ID
+// and the expression node.
+cir::Value CIRGenFunction::makeBinaryAtomicValue(cir::AtomicFetchKind kind,
+                                                 const CallExpr *expr,
+                                                 cir::Type *originalArgType,
+                                                 cir::Value *emittedArgValue,
+                                                 cir::MemOrder ordering) {
   CIRGenFunction &cgf = *this;
 
   QualType type = expr->getType();
@@ -357,9 +355,9 @@ mlir::Value CIRGenFunction::makeBinaryAtomicValue(cir::AtomicFetchKind kind,
   Address destAddr = checkAtomicAlignment(cgf, expr);
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
-  mlir::Value val = cgf.emitScalarExpr(expr->getArg(1));
-  mlir::Type valueType = val.getType();
-  mlir::Value destValue = destAddr.emitRawPointer();
+  cir::Value val = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Type valueType = val.getType();
+  cir::Value destValue = destAddr.emitRawPointer();
 
   if (ptrType->getPointeeType()->isPointerType()) {
     // Pointer to pointer
@@ -392,7 +390,7 @@ mlir::Value CIRGenFunction::makeBinaryAtomicValue(cir::AtomicFetchKind kind,
 
   auto rmwi = cir::AtomicFetchOp::create(
       builder, cgf.getLoc(expr->getSourceRange()), destValue, val, kind,
-      ordering, cir::SyncScopeKind::System, /*alignment=*/nullptr,
+      ordering, cir::SyncScopeKind::System, /*alignment=*/{},
       /*is_volatile=*/false, /*fetch_first=*/true);
   return rmwi->getResult(0);
 }
@@ -407,10 +405,10 @@ template <typename BinOp>
 static RValue emitBinaryAtomicPost(CIRGenFunction &cgf,
                                    cir::AtomicFetchKind atomicOpkind,
                                    const CallExpr *e, bool invert = false) {
-  mlir::Value emittedArgValue;
-  mlir::Type originalArgType;
+  cir::Value emittedArgValue;
+  cir::Type originalArgType;
   clang::QualType typ = e->getType();
-  mlir::Value result = cgf.makeBinaryAtomicValue(
+  cir::Value result = cgf.makeBinaryAtomicValue(
       atomicOpkind, e, &originalArgType, &emittedArgValue);
   clang::CIRGen::CIRGenBuilderTy &builder = cgf.getBuilder();
   result = BinOp::create(builder, result.getLoc(), result, emittedArgValue);
@@ -422,67 +420,61 @@ static RValue emitBinaryAtomicPost(CIRGenFunction &cgf,
   return RValue::get(result);
 }
 
-mlir::Value CIRGenFunction::emitAtomicCmpXchg(const CallExpr *e,
-                                              bool returnBool,
-                                              cir::MemOrder successOrder,
-                                              cir::MemOrder failureOrder,
-                                              cir::SyncScopeKind scope) {
+cir::Value CIRGenFunction::emitAtomicCmpXchg(const CallExpr *e, bool returnBool,
+                                             cir::MemOrder successOrder,
+                                             cir::MemOrder failureOrder,
+                                             cir::SyncScopeKind scope) {
   Address destAddr = checkAtomicAlignment(*this, e);
   CIRGenBuilderTy &builder = getBuilder();
-  mlir::Value destValue = destAddr.emitRawPointer();
-  mlir::Value expected = emitScalarExpr(e->getArg(1));
-  mlir::Value desired = emitScalarExpr(e->getArg(2));
+  cir::Value destValue = destAddr.emitRawPointer();
+  cir::Value expected = emitScalarExpr(e->getArg(1));
+  cir::Value desired = emitScalarExpr(e->getArg(2));
 
   auto cmpxchg = cir::AtomicCmpXchgOp::create(
       builder, getLoc(e->getSourceRange()), destValue, expected, desired,
       successOrder, failureOrder, scope,
-      /*alignment=*/nullptr, /*weak=*/false, /*is_volatile=*/false);
+      /*alignment=*/{}, /*weak=*/false, /*is_volatile=*/false);
 
   if (returnBool)
     return cmpxchg.getSuccess();
   return cmpxchg.getOld();
 }
 
-/// Emit a `cir.atomic.xchg` for __sync_swap_N and __sync_lock_test_and_set_N.
+// Emit a `cir.atomic.xchg` for __sync_swap_N and __sync_lock_test_and_set_N.
 static RValue emitAtomicXchg(CIRGenFunction &cgf, const CallExpr *e,
                              cir::MemOrder ordering) {
   Address destAddr = checkAtomicAlignment(cgf, e);
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value destValue = destAddr.emitRawPointer();
-  mlir::Value val = cgf.emitScalarExpr(e->getArg(1));
+  cir::Value destValue = destAddr.emitRawPointer();
+  cir::Value val = cgf.emitScalarExpr(e->getArg(1));
 
   auto xchg = cir::AtomicXchgOp::create(
       builder, cgf.getLoc(e->getSourceRange()), destValue, val, ordering,
-      cir::SyncScopeKind::System, /*alignment=*/nullptr,
+      cir::SyncScopeKind::System, /*alignment=*/{},
       /*is_volatile=*/false);
   return RValue::get(xchg.getResult());
 }
 
-/// Emit a release store of 0 for __sync_lock_release_N.
+// Emit a release store of 0 for __sync_lock_release_N.
 static void emitAtomicLockRelease(CIRGenFunction &cgf, const CallExpr *e) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
   Address destAddr = checkAtomicAlignment(cgf, e);
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  mlir::Type elemTy = destAddr.getElementType();
-  mlir::Value zero = builder.getConstant(loc, builder.getZeroInitAttr(elemTy));
-  auto orderAttr =
-      cir::MemOrderAttr::get(&cgf.getMLIRContext(), cir::MemOrder::Release);
-  auto scopeAttr = cir::SyncScopeKindAttr::get(&cgf.getMLIRContext(),
-                                               cir::SyncScopeKind::System);
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Type elemTy = destAddr.getElementType();
+  cir::Value zero = builder.getConstant(loc, builder.getZeroInitAttr(elemTy));
+  auto scopeAttr = cir::SyncScopeKind::System;
   builder.createStore(loc, zero, destAddr, /*isVolatile=*/false,
                       /*isNontemporal=*/false,
-                      /*align=*/mlir::IntegerAttr{}, scopeAttr, orderAttr);
+                      /*align=*/{}, scopeAttr, cir::MemOrder::Release);
 }
 
 static void emitAtomicFenceOp(CIRGenFunction &cgf, const CallExpr *expr,
                               cir::SyncScopeKind syncScope) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getSourceRange());
+  cir::Location loc = cgf.getLoc(expr->getSourceRange());
 
   auto emitAtomicOpCallBackFn = [&](cir::MemOrder memOrder) {
-    cir::AtomicFenceOp::create(
-        builder, loc, memOrder,
-        cir::SyncScopeKindAttr::get(&cgf.getMLIRContext(), syncScope));
+    cir::AtomicFenceOp::create(builder, loc, memOrder, syncScope);
   };
 
   CIRGenFunction::EmittedOrderOrScope order(cgf, expr->getArg(0));
@@ -497,11 +489,11 @@ static void emitAtomicFenceOp(CIRGenFunction &cgf, const CallExpr *expr,
 static RValue emitAtomicIsLockFree(CIRGenFunction &cgf, const CallExpr *e,
                                    unsigned builtinID) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getExprLoc());
+  cir::Location loc = cgf.getLoc(e->getExprLoc());
 
-  mlir::Type sizeTy = cgf.convertType(cgf.getContext().getSizeType());
-  mlir::Value size = cgf.emitScalarExpr(e->getArg(0));
-  mlir::Value ptr;
+  cir::Type sizeTy = cgf.convertType(cgf.getContext().getSizeType());
+  cir::Value size = cgf.emitScalarExpr(e->getArg(0));
+  cir::Value ptr;
   if (builtinID == Builtin::BI__atomic_is_lock_free)
     ptr = builder.createBitcast(cgf.emitScalarExpr(e->getArg(1)),
                                 builder.getVoidPtrTy());
@@ -514,7 +506,7 @@ static RValue emitAtomicIsLockFree(CIRGenFunction &cgf, const CallExpr *e,
   // TODO(cir): set the runtime calling convention to this call.
   assert(!cir::MissingFeatures::opFuncCallingConv());
   return RValue::get(
-      builder.createCallOp(loc, func, mlir::ValueRange{size, ptr}).getResult());
+      builder.createCallOp(loc, func, cir::ValueRange{size, ptr}).getResult());
 }
 
 namespace {
@@ -535,12 +527,12 @@ getIntegerWidthAndSignedness(const clang::ASTContext &astContext,
   return {width, isSigned};
 }
 
-/// Create a checked overflow arithmetic op and return its result and overflow
-/// flag.
+// Create a checked overflow arithmetic op and return its result and overflow
+// flag.
 template <typename OpTy>
-static std::pair<mlir::Value, mlir::Value>
-emitOverflowOp(CIRGenBuilderTy &builder, mlir::Location loc,
-               mlir::Type resultTy, mlir::Value lhs, mlir::Value rhs) {
+static std::pair<cir::Value, cir::Value>
+emitOverflowOp(CIRGenBuilderTy &builder, cir::Location loc, cir::Type resultTy,
+               cir::Value lhs, cir::Value rhs) {
   auto op = OpTy::create(builder, loc, resultTy, lhs, rhs);
   return {op.getResult(), op.getOverflow()};
 }
@@ -567,8 +559,8 @@ EncompassingIntegerType(ArrayRef<struct WidthAndSignedness> types) {
 }
 
 RValue CIRGenFunction::emitRotate(const CallExpr *e, bool isRotateLeft) {
-  mlir::Value input = emitScalarExpr(e->getArg(0));
-  mlir::Value amount = emitScalarExpr(e->getArg(1));
+  cir::Value input = emitScalarExpr(e->getArg(0));
+  cir::Value amount = emitScalarExpr(e->getArg(1));
 
   if (amount.getType() != input.getType())
     amount = builder.createIntCast(amount, input.getType());
@@ -581,7 +573,7 @@ RValue CIRGenFunction::emitRotate(const CallExpr *e, bool isRotateLeft) {
 template <class Operation>
 static RValue emitUnaryMaybeConstrainedFPBuiltin(CIRGenFunction &cgf,
                                                  const CallExpr &e) {
-  mlir::Value arg = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg = cgf.emitScalarExpr(e.getArg(0));
 
   CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, &e);
 
@@ -592,7 +584,7 @@ static RValue emitUnaryMaybeConstrainedFPBuiltin(CIRGenFunction &cgf,
 
 template <class Operation>
 static RValue emitUnaryFPBuiltin(CIRGenFunction &cgf, const CallExpr &e) {
-  mlir::Value arg = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg = cgf.emitScalarExpr(e.getArg(0));
   auto call = Operation::create(cgf.getBuilder(), arg.getLoc(), arg);
   return RValue::get(call->getResult(0));
 }
@@ -600,8 +592,8 @@ static RValue emitUnaryFPBuiltin(CIRGenFunction &cgf, const CallExpr &e) {
 template <typename Op>
 static RValue emitUnaryMaybeConstrainedFPToIntBuiltin(CIRGenFunction &cgf,
                                                       const CallExpr &e) {
-  mlir::Type resultType = cgf.convertType(e.getType());
-  mlir::Value src = cgf.emitScalarExpr(e.getArg(0));
+  cir::Type resultType = cgf.convertType(e.getType());
+  cir::Value src = cgf.emitScalarExpr(e.getArg(0));
 
   CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, &e);
 
@@ -612,10 +604,10 @@ static RValue emitUnaryMaybeConstrainedFPToIntBuiltin(CIRGenFunction &cgf,
 
 template <typename Op>
 static RValue emitBinaryFPBuiltin(CIRGenFunction &cgf, const CallExpr &e) {
-  mlir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
-  mlir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
+  cir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
 
-  mlir::Location loc = cgf.getLoc(e.getExprLoc());
+  cir::Location loc = cgf.getLoc(e.getExprLoc());
   auto call = Op::create(cgf.getBuilder(), loc, arg0, arg1);
 
   return RValue::get(call->getResult(0));
@@ -624,12 +616,12 @@ static RValue emitBinaryFPBuiltin(CIRGenFunction &cgf, const CallExpr &e) {
 template <typename Op>
 static RValue emitTernarySameTypeBuiltin(CIRGenFunction &cgf,
                                          const CallExpr &e) {
-  mlir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
-  mlir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
-  mlir::Value arg2 = cgf.emitScalarExpr(e.getArg(2));
+  cir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
+  cir::Value arg2 = cgf.emitScalarExpr(e.getArg(2));
 
-  mlir::Location loc = cgf.getLoc(e.getExprLoc());
-  mlir::Type ty = cgf.convertType(e.getType());
+  cir::Location loc = cgf.getLoc(e.getExprLoc());
+  cir::Type ty = cgf.convertType(e.getType());
   auto call = Op::create(cgf.getBuilder(), loc, ty, arg0, arg1, arg2);
 
   return RValue::get(call->getResult(0));
@@ -640,28 +632,28 @@ static RValue emitTernaryMaybeConstrainedFPBuiltin(CIRGenFunction &cgf,
                                                    const CallExpr &e) {
   CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, &e);
 
-  mlir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
-  mlir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
-  mlir::Value arg2 = cgf.emitScalarExpr(e.getArg(2));
+  cir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
+  cir::Value arg2 = cgf.emitScalarExpr(e.getArg(2));
 
-  mlir::Location loc = cgf.getLoc(e.getExprLoc());
-  mlir::Type ty = cgf.convertType(e.getType());
+  cir::Location loc = cgf.getLoc(e.getExprLoc());
+  cir::Type ty = cgf.convertType(e.getType());
 
   auto call = Op::create(cgf.getBuilder(), loc, ty, arg0, arg1, arg2,
                          cgf.getBuilder().getConstrainedFPAttr(),
-                         cgf.getBuilder().getFastMathFlagsAttr());
+                         cgf.getBuilder().getFastMathFlagsOrNone());
   return RValue::get(call->getResult(0));
 }
 
 template <typename Op>
-static mlir::Value emitBinaryMaybeConstrainedFPBuiltin(CIRGenFunction &cgf,
-                                                       const CallExpr &e) {
-  mlir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
-  mlir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
+static cir::Value emitBinaryMaybeConstrainedFPBuiltin(CIRGenFunction &cgf,
+                                                      const CallExpr &e) {
+  cir::Value arg0 = cgf.emitScalarExpr(e.getArg(0));
+  cir::Value arg1 = cgf.emitScalarExpr(e.getArg(1));
 
   CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, &e);
 
-  mlir::Location loc = cgf.getLoc(e.getExprLoc());
+  cir::Location loc = cgf.getLoc(e.getExprLoc());
   auto call = Op::create(cgf.getBuilder(), loc, arg0, arg1,
                          cgf.getBuilder().getConstrainedFPAttr());
   return call->getResult(0);
@@ -691,7 +683,7 @@ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
          builtinID == Builtin::BIalloca || builtinID == Builtin::BI_alloca);
 
   // Get alloca size input
-  mlir::Value size = cgf.emitScalarExpr(e->getArg(0));
+  cir::Value size = cgf.emitScalarExpr(e->getArg(0));
 
   // The alignment of the alloca should correspond to __BIGGEST_ALIGNMENT__.
   const TargetInfo &ti = cgf.getContext().getTargetInfo();
@@ -705,7 +697,7 @@ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
   // pointer of type `void *`. This will require a change to the allocaOp
   // verifier.
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value allocaAddr = builder.createAlloca(
+  cir::Value allocaAddr = builder.createAlloca(
       cgf.getLoc(e->getSourceRange()), builder.getUInt8PtrTy(),
       builder.getUInt8Ty(), "bi_alloca", suitableAlignmentInBytes, size);
 
@@ -1161,10 +1153,10 @@ static RValue tryEmitFPMathIntrinsic(CIRGenFunction &cgf, const CallExpr *e,
 }
 
 // FIXME: Remove cgf parameter when all descriptor kinds are implemented
-static mlir::Type
+static cir::Type
 decodeFixedType(CIRGenFunction &cgf,
                 ArrayRef<llvm::Intrinsic::IITDescriptor> &infos,
-                ArrayRef<mlir::Type> overloadTys, mlir::MLIRContext *context) {
+                ArrayRef<cir::Type> overloadTys, cir::Context *context) {
   using namespace llvm::Intrinsic;
 
   IITDescriptor descriptor = infos.front();
@@ -1195,19 +1187,19 @@ decodeFixedType(CIRGenFunction &cgf,
     return cir::IntType::get(context, descriptor.IntegerWidth,
                              /*isSigned=*/true);
   case IITDescriptor::Vector: {
-    mlir::Type elementType = decodeFixedType(cgf, infos, overloadTys, context);
+    cir::Type elementType = decodeFixedType(cgf, infos, overloadTys, context);
     unsigned numElements = descriptor.VectorWidth.getFixedValue();
     return cir::VectorType::getFixed(elementType, numElements);
   }
   case IITDescriptor::Struct: {
-    SmallVector<mlir::Type, 8> members;
+    SmallVector<cir::Type, 8> members;
     for (unsigned i = 0; i < descriptor.StructNumElements; ++i)
       members.push_back(decodeFixedType(cgf, infos, overloadTys, context));
     return cgf.getBuilder().getAnonRecordTy(
         members, /*packed=*/false, cir::RecordType::getAllDataKinds(members));
   }
   case IITDescriptor::Pointer: {
-    mlir::Builder builder(context);
+    cir::Builder builder(context);
     auto addrSpace = cir::TargetAddressSpaceAttr::get(
         context, descriptor.PointerAddressSpace);
     return cir::PointerType::get(cir::VoidType::get(context), addrSpace);
@@ -1218,11 +1210,11 @@ decodeFixedType(CIRGenFunction &cgf,
   }
 }
 
-/// Helper function to correct integer signedness for intrinsic arguments and
-/// return type. IIT always returns signed integers, but the actual intrinsic
-/// may expect unsigned integers based on the AST FunctionDecl parameter types.
-static mlir::Type correctIntegerSignedness(mlir::Type iitType, QualType astType,
-                                           mlir::MLIRContext *context) {
+// Helper function to correct integer signedness for intrinsic arguments and
+// return type. IIT always returns signed integers, but the actual intrinsic
+// may expect unsigned integers based on the AST FunctionDecl parameter types.
+static cir::Type correctIntegerSignedness(cir::Type iitType, QualType astType,
+                                          cir::Context *context) {
   auto intTy = dyn_cast<cir::IntType>(iitType);
   if (!intTy)
     return iitType;
@@ -1233,32 +1225,32 @@ static mlir::Type correctIntegerSignedness(mlir::Type iitType, QualType astType,
   return iitType;
 }
 
-/// Helper function to correct the return type for intrinsic calls. This is
-/// needed because the AST FunctionDecl may have a different return type than
-/// the intrinsic's IIT descriptor. For example, builtins may need their
-/// signedness corrected, or a builtin may return a bool while the intrinsic
-/// returns an i1.
-static mlir::Type correctReturnType(mlir::Type iitType,
-                                    const FunctionDecl *funcDecl,
-                                    mlir::MLIRContext *context) {
+// Helper function to correct the return type for intrinsic calls. This is
+// needed because the AST FunctionDecl may have a different return type than
+// the intrinsic's IIT descriptor. For example, builtins may need their
+// signedness corrected, or a builtin may return a bool while the intrinsic
+// returns an i1.
+static cir::Type correctReturnType(cir::Type iitType,
+                                   const FunctionDecl *funcDecl,
+                                   cir::Context *context) {
   if (!funcDecl)
     return iitType;
   QualType astType = funcDecl->getReturnType();
 
   // Relabel the return type to cir.bool if the builtin returns a bool and
   // the intrinsic returns an i1.
-  auto intTy = mlir::dyn_cast<cir::IntType>(iitType);
+  auto intTy = cir::dyn_cast<cir::IntType>(iitType);
   if (intTy && intTy.getWidth() == 1 && astType->isBooleanType())
     return cir::BoolType::get(context);
 
   return correctIntegerSignedness(iitType, astType, context);
 }
 
-static mlir::Value getCorrectedPtr(mlir::Value argValue, mlir::Type expectedTy,
-                                   CIRGenBuilderTy &builder) {
-  auto ptrType = mlir::cast<cir::PointerType>(argValue.getType());
+static cir::Value getCorrectedPtr(cir::Value argValue, cir::Type expectedTy,
+                                  CIRGenBuilderTy &builder) {
+  auto ptrType = cir::cast<cir::PointerType>(argValue.getType());
 
-  auto expectedPtrType = mlir::cast<cir::PointerType>(expectedTy);
+  auto expectedPtrType = cir::cast<cir::PointerType>(expectedTy);
   assert(ptrType != expectedPtrType && "types should not match");
 
   if (ptrType.getAddrSpace() != expectedPtrType.getAddrSpace()) {
@@ -1274,16 +1266,16 @@ static mlir::Value getCorrectedPtr(mlir::Value argValue, mlir::Type expectedTy,
 
 cir::FuncType
 CIRGenFunction::getIntrinsicType(llvm::Intrinsic::ID id,
-                                 ArrayRef<mlir::Type> overloadTys) {
+                                 ArrayRef<cir::Type> overloadTys) {
   using namespace llvm::Intrinsic;
 
-  mlir::MLIRContext *context = &getMLIRContext();
+  cir::Context *context = &getCIRContext();
   SmallVector<IITDescriptor, 8> table;
   auto [tableRef, _, isVarArg] = getIntrinsicInfoTableEntries(id, table);
 
-  mlir::Type resultTy = decodeFixedType(*this, tableRef, overloadTys, context);
+  cir::Type resultTy = decodeFixedType(*this, tableRef, overloadTys, context);
 
-  SmallVector<mlir::Type, 8> argTypes;
+  SmallVector<cir::Type, 8> argTypes;
   while (!tableRef.empty())
     argTypes.push_back(decodeFixedType(*this, tableRef, overloadTys, context));
 
@@ -1312,7 +1304,7 @@ void CIRGenFunction::checkTargetFeatures(SourceLocation loc,
 RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
                                        const CallExpr *e,
                                        ReturnValueSlot returnValue) {
-  mlir::Location loc = getLoc(e->getSourceRange());
+  cir::Location loc = getLoc(e->getSourceRange());
 
   // See if we can constant fold this builtin.  If so, don't emit it at all.
   // TODO: Extend this handling to all builtin calls that we can constant-fold.
@@ -1336,7 +1328,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
       // type. We feel it should be Ok to use expression type because it is
       // hard to imagine a builtin function evaluates to a value that
       // over/underflows its own defined type.
-      mlir::Type type = convertType(e->getType());
+      cir::Type type = convertType(e->getType());
       return RValue::get(builder.getConstFP(loc, type, result.Val.getFloat()));
     }
   }
@@ -1375,9 +1367,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_va_start:
   case Builtin::BI__va_start:
   case Builtin::BI__builtin_c23_va_start: {
-    mlir::Value vaList = builtinID == Builtin::BI__va_start
-                             ? emitScalarExpr(e->getArg(0))
-                             : emitVAListRef(e->getArg(0)).getPointer();
+    cir::Value vaList = builtinID == Builtin::BI__va_start
+                            ? emitScalarExpr(e->getArg(0))
+                            : emitVAListRef(e->getArg(0)).getPointer();
     emitVAStart(vaList);
     return {};
   }
@@ -1386,8 +1378,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     emitVAEnd(emitVAListRef(e->getArg(0)).getPointer());
     return {};
   case Builtin::BI__builtin_va_copy: {
-    mlir::Value dstPtr = emitVAListRef(e->getArg(0)).getPointer();
-    mlir::Value srcPtr = emitVAListRef(e->getArg(1)).getPointer();
+    cir::Value dstPtr = emitVAListRef(e->getArg(0)).getPointer();
+    cir::Value srcPtr = emitVAListRef(e->getArg(1)).getPointer();
     cir::VACopyOp::create(builder, dstPtr.getLoc(), dstPtr, srcPtr);
     return {};
   }
@@ -1399,8 +1391,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_labs:
   case Builtin::BI__builtin_llabs: {
     bool sanitizeOverflow = sanOpts.has(SanitizerKind::SignedIntegerOverflow);
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
-    mlir::Value result;
+    cir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value result;
     switch (getLangOpts().getSignedOverflowBehavior()) {
     case LangOptions::SOB_Defined:
       result = cir::AbsOp::create(builder, loc, arg.getType(), arg,
@@ -1421,9 +1413,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
 
   case Builtin::BI__builtin_complex: {
-    mlir::Value real = emitScalarExpr(e->getArg(0));
-    mlir::Value imag = emitScalarExpr(e->getArg(1));
-    mlir::Value complex = builder.createComplexCreate(loc, real, imag);
+    cir::Value real = emitScalarExpr(e->getArg(0));
+    cir::Value imag = emitScalarExpr(e->getArg(1));
+    cir::Value complex = builder.createComplexCreate(loc, real, imag);
     return RValue::getComplex(complex);
   }
 
@@ -1433,8 +1425,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BIconj:
   case Builtin::BIconjf:
   case Builtin::BIconjl: {
-    mlir::Value complex = emitComplexExpr(e->getArg(0));
-    mlir::Value conj = builder.createComplexConj(loc, complex);
+    cir::Value complex = emitComplexExpr(e->getArg(0));
+    cir::Value conj = builder.createComplexConj(loc, complex);
     return RValue::getComplex(conj);
   }
 
@@ -1444,8 +1436,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BIcreal:
   case Builtin::BIcrealf:
   case Builtin::BIcreall: {
-    mlir::Value complex = emitComplexExpr(e->getArg(0));
-    mlir::Value real = builder.createComplexReal(loc, complex);
+    cir::Value complex = emitComplexExpr(e->getArg(0));
+    cir::Value real = builder.createComplexReal(loc, complex);
     return RValue::get(real);
   }
 
@@ -1455,8 +1447,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BIcimag:
   case Builtin::BIcimagf:
   case Builtin::BIcimagl: {
-    mlir::Value complex = emitComplexExpr(e->getArg(0));
-    mlir::Value imag = builder.createComplexImag(loc, complex);
+    cir::Value complex = emitComplexExpr(e->getArg(0));
+    cir::Value imag = builder.createComplexImag(loc, complex);
     return RValue::get(imag);
   }
 
@@ -1525,13 +1517,13 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
   case Builtin::BI__builtin_expect:
   case Builtin::BI__builtin_expect_with_probability: {
-    mlir::Value argValue = emitScalarExpr(e->getArg(0));
+    cir::Value argValue = emitScalarExpr(e->getArg(0));
     // The expected value can have side effects even when we omit the hint.
-    mlir::Value expectedValue = emitScalarExpr(e->getArg(1));
+    cir::Value expectedValue = emitScalarExpr(e->getArg(1));
     if (cgm.getCodeGenOpts().OptimizationLevel == 0)
       return RValue::get(argValue);
 
-    mlir::FloatAttr probAttr;
+    std::optional<double> expectedProbability;
     if (builtinIDIfNoAsmLabel == Builtin::BI__builtin_expect_with_probability) {
       llvm::APFloat probability(0.0);
       const Expr *probArg = e->getArg(2);
@@ -1542,19 +1534,19 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
       bool loseInfo = false; // ignored
       probability.convert(llvm::APFloat::IEEEdouble(),
                           llvm::RoundingMode::Dynamic, &loseInfo);
-      probAttr = mlir::FloatAttr::get(mlir::Float64Type::get(&getMLIRContext()),
-                                      probability);
+      expectedProbability = probability.convertToDouble();
     }
 
-    auto result = cir::ExpectOp::create(builder, loc, argValue.getType(),
-                                        argValue, expectedValue, probAttr);
+    auto result =
+        cir::ExpectOp::create(builder, loc, argValue.getType(), argValue,
+                              expectedValue, expectedProbability);
     return RValue::get(result);
   }
 
   case Builtin::BI__builtin_assume_aligned: {
     const Expr *ptrExpr = e->getArg(0);
-    mlir::Value ptrValue = emitScalarExpr(ptrExpr);
-    mlir::Value offsetValue =
+    cir::Value ptrValue = emitScalarExpr(ptrExpr);
+    cir::Value offsetValue =
         (e->getNumArgs() > 2) ? emitScalarExpr(e->getArg(2)) : nullptr;
 
     std::optional<llvm::APSInt> alignment =
@@ -1563,33 +1555,33 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
            "the second argument to __builtin_assume_aligned must be an "
            "integral constant expression");
 
-    mlir::Value result =
+    cir::Value result =
         emitAlignmentAssumption(ptrValue, ptrExpr, ptrExpr->getExprLoc(),
                                 alignment->getSExtValue(), offsetValue);
     return RValue::get(result);
   }
 
   case Builtin::BI__builtin_assume_dereferenceable: {
-    mlir::Value ptrValue = emitScalarExpr(e->getArg(0));
-    mlir::Value sizeValue = emitScalarExpr(e->getArg(1));
+    cir::Value ptrValue = emitScalarExpr(e->getArg(0));
+    cir::Value sizeValue = emitScalarExpr(e->getArg(1));
     // The `dereferenceable` operand bundle expects a pointer-sized unsigned
     // integer; widen/narrow as needed.
-    mlir::Type uintPtrTy = convertType(getContext().getUIntPtrType());
+    cir::Type uintPtrTy = convertType(getContext().getUIntPtrType());
     if (sizeValue.getType() != uintPtrTy)
       sizeValue = builder.createIntCast(sizeValue, uintPtrTy);
-    mlir::Value cond = builder.getBool(true, loc);
+    cir::Value cond = builder.getBool(true, loc);
     cir::AssumeOp::create(builder, loc, cond,
                           cir::AssumeBundleKind::Dereferenceable,
-                          mlir::ValueRange{ptrValue, sizeValue});
+                          cir::ValueRange{ptrValue, sizeValue});
     return RValue::get(nullptr);
   }
 
   case Builtin::BI__builtin_annotation: {
-    mlir::Value value = emitScalarExpr(e->getArg(0));
+    cir::Value value = emitScalarExpr(e->getArg(0));
     StringRef str =
         cast<StringLiteral>(e->getArg(1)->IgnoreParenCasts())->getString();
     auto annotation = cir::AnnotationAttr::get(
-        &getMLIRContext(), builder.getStringAttr(str), /*args=*/{});
+        &getCIRContext(), builder.getStringAttr(str), /*args=*/{});
     return RValue::get(cir::AnnotationOp::create(
         builder, getLoc(e->getExprLoc()), value, annotation));
   }
@@ -1599,19 +1591,19 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     if (e->getArg(0)->HasSideEffects(getContext()))
       return RValue::get(nullptr);
 
-    mlir::Value argValue = emitCheckedArgForAssume(e->getArg(0));
+    cir::Value argValue = emitCheckedArgForAssume(e->getArg(0));
     cir::AssumeOp::create(builder, loc, argValue, cir::AssumeBundleKind::None,
-                          mlir::ValueRange{});
+                          cir::ValueRange{});
     return RValue::get(nullptr);
   }
 
   case Builtin::BI__builtin_assume_separate_storage: {
-    mlir::Value value0 = emitScalarExpr(e->getArg(0));
-    mlir::Value value1 = emitScalarExpr(e->getArg(1));
-    mlir::Value cond = builder.getBool(true, loc);
+    cir::Value value0 = emitScalarExpr(e->getArg(0));
+    cir::Value value1 = emitScalarExpr(e->getArg(1));
+    cir::Value cond = builder.getBool(true, loc);
     cir::AssumeOp::create(builder, loc, cond,
                           cir::AssumeBundleKind::SeparateStorage,
-                          mlir::ValueRange{value0, value1});
+                          cir::ValueRange{value0, value1});
     return RValue::get(nullptr);
   }
 
@@ -1629,13 +1621,13 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
 
   case Builtin::BI__builtin_bswapg: {
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value arg = emitScalarExpr(e->getArg(0));
     // CIR models bool as cir.bool rather than an integer, so peel it off
     // before the cast below.  Like classic codegen's i1 case, it byte-swaps
     // to itself.
-    if (mlir::isa<cir::BoolType>(arg.getType()))
+    if (cir::isa<cir::BoolType>(arg.getType()))
       return RValue::get(arg);
-    auto argTy = mlir::cast<cir::IntType>(arg.getType());
+    auto argTy = cir::cast<cir::IntType>(arg.getType());
     // A single bit or a single byte byte-swaps to itself.
     if (argTy.getWidth() == 1 || argTy.getWidth() == 8)
       return RValue::get(arg);
@@ -1655,7 +1647,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI_byteswap_ushort:
   case Builtin::BI_byteswap_ulong:
   case Builtin::BI_byteswap_uint64: {
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value arg = emitScalarExpr(e->getArg(0));
     return RValue::get(cir::ByteSwapOp::create(builder, loc, arg));
   }
 
@@ -1663,7 +1655,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_bitreverse16:
   case Builtin::BI__builtin_bitreverse32:
   case Builtin::BI__builtin_bitreverse64: {
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value arg = emitScalarExpr(e->getArg(0));
     return RValue::get(cir::BitReverseOp::create(builder, loc, arg));
   }
 
@@ -1819,7 +1811,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BIstdc_memreverse8u16:
   case Builtin::BIstdc_memreverse8u32:
   case Builtin::BIstdc_memreverse8u64: {
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value arg = emitScalarExpr(e->getArg(0));
     return RValue::get(cir::ByteSwapOp::create(builder, loc, arg));
   }
   case Builtin::BIstdc_memreverse8:
@@ -1832,12 +1824,12 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
         return RValue::get(nullptr);
       }
       if (size == 2 || size == 4 || size == 8) {
-        mlir::Location loc = getLoc(e->getSourceRange());
+        cir::Location loc = getLoc(e->getSourceRange());
         Address ptrAddr = emitPointerWithAlignment(e->getArg(1));
-        mlir::Type intTy = builder.getUIntNTy(size * 8);
+        cir::Type intTy = builder.getUIntNTy(size * 8);
         Address addr = builder.createElementBitCast(loc, ptrAddr, intTy);
-        mlir::Value val = builder.createLoad(loc, addr);
-        mlir::Value swapped = cir::ByteSwapOp::create(builder, loc, val);
+        cir::Value val = builder.createLoad(loc, addr);
+        cir::Value swapped = cir::ByteSwapOp::create(builder, loc, val);
         builder.createStore(loc, swapped, addr);
         return RValue::get(nullptr);
       }
@@ -1847,7 +1839,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
 
   case Builtin::BI__builtin_constant_p: {
-    mlir::Type resultType = convertType(e->getType());
+    cir::Type resultType = convertType(e->getType());
 
     const Expr *arg = e->getArg(0);
     QualType argType = arg->getType();
@@ -1857,20 +1849,18 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
         !argType->isObjCObjectPointerType() && !argType->isBlockPointerType()) {
       // Per the GCC documentation, only numeric constants are recognized after
       // inlining.
-      return RValue::get(
-          builder.getConstInt(getLoc(e->getSourceRange()),
-                              mlir::cast<cir::IntType>(resultType), 0));
+      return RValue::get(builder.getConstInt(
+          getLoc(e->getSourceRange()), cir::cast<cir::IntType>(resultType), 0));
     }
 
     if (arg->HasSideEffects(getContext())) {
       // The argument is unevaluated, so be conservative if it might have
       // side-effects.
-      return RValue::get(
-          builder.getConstInt(getLoc(e->getSourceRange()),
-                              mlir::cast<cir::IntType>(resultType), 0));
+      return RValue::get(builder.getConstInt(
+          getLoc(e->getSourceRange()), cir::cast<cir::IntType>(resultType), 0));
     }
 
-    mlir::Value argValue = emitScalarExpr(arg);
+    cir::Value argValue = emitScalarExpr(arg);
     if (argType->isObjCObjectPointerType()) {
       cgm.errorNYI(e->getSourceRange(),
                    "__builtin_constant_p: Obj-C object pointer");
@@ -1878,7 +1868,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     }
     argValue = builder.createBitcast(argValue, convertType(argType));
 
-    mlir::Value result = cir::IsConstantOp::create(
+    cir::Value result = cir::IsConstantOp::create(
         builder, getLoc(e->getSourceRange()), argValue);
     // IsConstantOp returns a bool, but __builtin_constant_p returns an int.
     result = builder.createBoolToInt(result, resultType);
@@ -1888,7 +1878,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_object_size: {
     unsigned type =
         e->getArg(1)->EvaluateKnownConstInt(getContext()).getZExtValue();
-    auto resType = mlir::cast<cir::IntType>(convertType(e->getType()));
+    auto resType = cir::cast<cir::IntType>(convertType(e->getType()));
 
     // We pass this builtin onto the optimizer so that it can figure out the
     // object size in more complex cases.
@@ -1914,7 +1904,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     if (e->getNumArgs() > 2)
       locality = evaluateOperandAsInt(e->getArg(2));
 
-    mlir::Value address = emitScalarExpr(e->getArg(0));
+    cir::Value address = emitScalarExpr(e->getArg(0));
     cir::PrefetchOp::create(builder, loc, address, locality, isWrite);
     return RValue::get(nullptr);
   }
@@ -1925,9 +1915,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return RValue::get(builder.emitIntrinsicCallOp(
         getLoc(e->getExprLoc()), "readsteadycounter", builder.getUInt64Ty()));
   case Builtin::BI__builtin___clear_cache: {
-    mlir::Value begin =
+    cir::Value begin =
         builder.createPtrBitcast(emitScalarExpr(e->getArg(0)), cgm.voidTy);
-    mlir::Value end =
+    cir::Value end =
         builder.createPtrBitcast(emitScalarExpr(e->getArg(1)), cgm.voidTy);
     cir::ClearCacheOp::create(builder, getLoc(e->getSourceRange()), begin, end);
     return RValue::get(nullptr);
@@ -1947,23 +1937,23 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_powi:
   case Builtin::BI__builtin_powif:
   case Builtin::BI__builtin_powil: {
-    mlir::Value src0 = emitScalarExpr(e->getArg(0));
-    mlir::Value src1 = emitScalarExpr(e->getArg(1));
+    cir::Value src0 = emitScalarExpr(e->getArg(0));
+    cir::Value src1 = emitScalarExpr(e->getArg(1));
     return RValue::get(builder.emitIntrinsicCallOp(
         getLoc(e->getExprLoc()), "powi", src0.getType(),
-        mlir::ValueRange{src0, src1}));
+        cir::ValueRange{src0, src1}));
   }
   case Builtin::BI__builtin_frexpl:
   case Builtin::BI__builtin_frexp:
   case Builtin::BI__builtin_frexpf:
   case Builtin::BI__builtin_frexpf128:
   case Builtin::BI__builtin_frexpf16: {
-    mlir::Value val = emitScalarExpr(e->getArg(0));
-    mlir::Value ptr = emitScalarExpr(e->getArg(1));
-    mlir::Type fpTy = val.getType();
+    cir::Value val = emitScalarExpr(e->getArg(0));
+    cir::Value ptr = emitScalarExpr(e->getArg(1));
+    cir::Type fpTy = val.getType();
     QualType intQualTy = e->getArg(1)->getType()->getPointeeType();
-    mlir::Type intTy = convertType(intQualTy);
-    mlir::Location callLoc = getLoc(e->getExprLoc());
+    cir::Type intTy = convertType(intQualTy);
+    cir::Location callLoc = getLoc(e->getExprLoc());
     auto frexpOp = cir::FrexpOp::create(builder, callLoc, fpTy, intTy, val);
     LValue lv = makeNaturalAlignAddrLValue(ptr, intQualTy);
     emitStoreOfScalar(frexpOp.getExp(), lv, /*isInit=*/false);
@@ -1975,10 +1965,10 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_modf:
   case Builtin::BI__builtin_modff:
   case Builtin::BI__builtin_modfl: {
-    mlir::Value val = emitScalarExpr(e->getArg(0));
-    mlir::Value ptr = emitScalarExpr(e->getArg(1));
-    mlir::Type fpTy = val.getType();
-    mlir::Location callLoc = getLoc(e->getExprLoc());
+    cir::Value val = emitScalarExpr(e->getArg(0));
+    cir::Value ptr = emitScalarExpr(e->getArg(1));
+    cir::Type fpTy = val.getType();
+    cir::Location callLoc = getLoc(e->getExprLoc());
     auto modfOp = cir::ModfOp::create(builder, callLoc, fpTy, fpTy, val);
     QualType destPtrTy = e->getArg(1)->getType()->getPointeeType();
     LValue lv = makeNaturalAlignAddrLValue(ptr, destPtrTy);
@@ -1992,12 +1982,12 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_islessgreater:
   case Builtin::BI__builtin_isunordered: {
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Value lhs = emitScalarExpr(e->getArg(0));
-    mlir::Value rhs = emitScalarExpr(e->getArg(1));
-    mlir::Location loc = getLoc(e->getBeginLoc());
-    mlir::Type intTy = convertType(e->getType());
+    cir::Value lhs = emitScalarExpr(e->getArg(0));
+    cir::Value rhs = emitScalarExpr(e->getArg(1));
+    cir::Location loc = getLoc(e->getBeginLoc());
+    cir::Type intTy = convertType(e->getType());
 
-    mlir::Value cmpResult;
+    cir::Value cmpResult;
     switch (builtinID) {
     case Builtin::BI__builtin_isgreater:
       cmpResult = builder.createFCompare(loc, cir::FCmpOpKind::ogt, lhs, rhs);
@@ -2030,8 +2020,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   //  any of data classes, specified by the second argument.
   case Builtin::BI__builtin_isnan: {
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Nan),
         convertType(e->getType())));
@@ -2039,8 +2029,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
   case Builtin::BI__builtin_issignaling: {
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::SignalingNaN),
         convertType(e->getType())));
@@ -2048,8 +2038,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
   case Builtin::BI__builtin_isinf: {
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Infinity),
         convertType(e->getType())));
@@ -2061,32 +2051,32 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BIfinitel:
   case Builtin::BI__finitel:
   case Builtin::BI__builtin_isfinite: {
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Finite),
         convertType(e->getType())));
   }
 
   case Builtin::BI__builtin_isnormal: {
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Normal),
         convertType(e->getType())));
   }
 
   case Builtin::BI__builtin_issubnormal: {
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Subnormal),
         convertType(e->getType())));
   }
 
   case Builtin::BI__builtin_iszero: {
-    mlir::Value v = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest::Zero),
         convertType(e->getType())));
@@ -2097,28 +2087,28 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
       break;
 
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Value v = emitScalarExpr(e->getArg(0));
     uint64_t test = result.Val.getInt().getLimitedValue();
-    mlir::Location loc = getLoc(e->getBeginLoc());
+    cir::Location loc = getLoc(e->getBeginLoc());
     return RValue::get(builder.createBoolToInt(
         builder.createIsFPClass(loc, v, cir::FPClassTest(test)),
         convertType(e->getType())));
   }
   case Builtin::BI__builtin_nondeterministic_value: {
-    mlir::Type ty = convertType(e->getArg(0)->getType());
-    mlir::Value result =
+    cir::Type ty = convertType(e->getArg(0)->getType());
+    cir::Value result =
         cir::ConstantOp::create(builder, loc, ty, cir::PoisonAttr::get(ty));
     result = cir::FreezeOp::create(builder, loc, result);
     return RValue::get(result);
   }
   case Builtin::BI__builtin_elementwise_abs: {
-    mlir::Type cirTy = convertType(e->getArg(0)->getType());
+    cir::Type cirTy = convertType(e->getArg(0)->getType());
     bool isIntTy = cir::isIntOrVectorOfIntType(cirTy);
     if (!isIntTy)
       return emitUnaryFPBuiltin<cir::FAbsOp>(*this, *e);
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
-    mlir::Value result = cir::AbsOp::create(builder, getLoc(e->getExprLoc()),
-                                            arg.getType(), arg, false);
+    cir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value result = cir::AbsOp::create(builder, getLoc(e->getExprLoc()),
+                                           arg.getType(), arg, false);
     return RValue::get(result);
   }
   case Builtin::BI__builtin_elementwise_bitreverse:
@@ -2145,12 +2135,12 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
                    "saturating add/sub on a boolean operand");
       return RValue::get(nullptr);
     }
-    mlir::Location loc = getLoc(e->getExprLoc());
-    mlir::Value op0 = emitScalarExpr(e->getArg(0));
-    mlir::Value op1 = emitScalarExpr(e->getArg(1));
+    cir::Location loc = getLoc(e->getExprLoc());
+    cir::Value op0 = emitScalarExpr(e->getArg(0));
+    cir::Value op1 = emitScalarExpr(e->getArg(1));
     assert(cir::isIntOrVectorOfIntType(op0.getType()) &&
            "elementwise saturating add/sub requires integer operands");
-    mlir::Value val =
+    cir::Value val =
         builtinIDIfNoAsmLabel == Builtin::BI__builtin_elementwise_add_sat
             ? builder.createAddSat(loc, op0, op1)
             : builder.createSubSat(loc, op0, op1);
@@ -2158,9 +2148,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
   case Builtin::BI__builtin_elementwise_max: {
     if (cir::isIntOrVectorOfIntType(convertType(e->getArg(0)->getType()))) {
-      mlir::Location loc = getLoc(e->getExprLoc());
-      mlir::Value op0 = emitScalarExpr(e->getArg(0));
-      mlir::Value op1 = emitScalarExpr(e->getArg(1));
+      cir::Location loc = getLoc(e->getExprLoc());
+      cir::Value op0 = emitScalarExpr(e->getArg(0));
+      cir::Value op1 = emitScalarExpr(e->getArg(1));
       return RValue::get(builder.createMax(loc, op0, op1));
     }
     return RValue::get(
@@ -2168,9 +2158,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
   case Builtin::BI__builtin_elementwise_min: {
     if (cir::isIntOrVectorOfIntType(convertType(e->getArg(0)->getType()))) {
-      mlir::Location loc = getLoc(e->getExprLoc());
-      mlir::Value op0 = emitScalarExpr(e->getArg(0));
-      mlir::Value op1 = emitScalarExpr(e->getArg(1));
+      cir::Location loc = getLoc(e->getExprLoc());
+      cir::Value op0 = emitScalarExpr(e->getArg(0));
+      cir::Value op1 = emitScalarExpr(e->getArg(1));
       return RValue::get(builder.createMin(loc, op0, op1));
     }
     return RValue::get(
@@ -2201,8 +2191,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     else if (type->isSizelessVectorType())
       type = type->getSizelessVectorEltType(getContext());
 
-    mlir::Value input = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getExprLoc());
+    cir::Value input = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getExprLoc());
     const bool isMax = builtinIDIfNoAsmLabel == Builtin::BI__builtin_reduce_max;
 
     if (type->isSignedIntegerType()) {
@@ -2222,8 +2212,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     }
 
     assert(type->isFloatingType() && "must have a float here");
-    cir::FastMathFlagsAttr fastMath =
-        getFastMathFlagsAttr(getCurrentFastMathFlags());
+    std::optional<cir::FastMathFlags> fastMath =
+        builder.fastMathFlagsOrNone(getCurrentFastMathFlags());
     if (isMax)
       return RValue::get(
           cir::VecReduceFMaxOp::create(builder, loc, input, fastMath)
@@ -2254,11 +2244,11 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     assert((isAssociative ? e->getNumArgs() == 1 || e->getNumArgs() == 2
                           : e->getNumArgs() == 2) &&
            "invalid argument count for floating-point reduction");
-    mlir::Value vector = emitScalarExpr(e->getArg(0));
+    cir::Value vector = emitScalarExpr(e->getArg(0));
     auto vectorTy = cast<cir::VectorType>(vector.getType());
-    mlir::Type scalarTy = vectorTy.getElementType();
-    mlir::Location loc = getLoc(e->getExprLoc());
-    mlir::Value startValue;
+    cir::Type scalarTy = vectorTy.getElementType();
+    cir::Location loc = getLoc(e->getExprLoc());
+    cir::Value startValue;
     if (e->getNumArgs() == 2) {
       startValue = emitScalarExpr(e->getArg(1));
       if (startValue.getType() != scalarTy)
@@ -2277,22 +2267,23 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     cir::FastMathFlags fastMathFlags = getCurrentFastMathFlags();
     if (isAssociative)
       fastMathFlags |= cir::FastMathFlags::reassoc;
-    cir::FastMathFlagsAttr fastMath = getFastMathFlagsAttr(fastMathFlags);
+    std::optional<cir::FastMathFlags> fastMath =
+        builder.fastMathFlagsOrNone(fastMathFlags);
 
     auto reduction = cir::VecReduceFAddOp::create(builder, loc, startValue,
                                                   vector, fastMath);
     return RValue::get(reduction.getResult());
   }
   case Builtin::BI__builtin_matrix_transpose: {
-    mlir::Value matrix = emitScalarExpr(e->getArg(0));
-    mlir::Value result = builder.createMatrixTranspose(loc, matrix);
+    cir::Value matrix = emitScalarExpr(e->getArg(0));
+    cir::Value result = builder.createMatrixTranspose(loc, matrix);
     return RValue::get(result);
   }
   case Builtin::BI__builtin_matrix_column_major_load: {
     // Emit everything that isn't dependent on the first parameter type
-    mlir::Value stride = emitScalarExpr(e->getArg(3));
+    cir::Value stride = emitScalarExpr(e->getArg(3));
     const QualType resultTy = e->getType();
-    mlir::Type resultType = convertType(resultTy);
+    cir::Type resultType = convertType(resultTy);
     auto *ptrTy = e->getArg(0)->getType()->getAs<PointerType>();
     assert(ptrTy && "arg0 must be of pointer type");
     bool isVolatile = ptrTy->getPointeeType().isVolatileQualified();
@@ -2300,15 +2291,15 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     emitNonNullArgCheck(RValue::get(src.emitRawPointer()),
                         e->getArg(0)->getType(), e->getArg(0)->getExprLoc(), fd,
                         0);
-    mlir::Value dataPtr = src.emitRawPointer();
-    mlir::Value result = builder.createMatrixColumnMajorLoad(
+    cir::Value dataPtr = src.emitRawPointer();
+    cir::Value result = builder.createMatrixColumnMajorLoad(
         loc, resultType, dataPtr, stride, isVolatile);
     return RValue::get(result);
   }
   case Builtin::BI__builtin_matrix_column_major_store: {
-    mlir::Value matrix = emitScalarExpr(e->getArg(0));
+    cir::Value matrix = emitScalarExpr(e->getArg(0));
     Address dst = emitPointerWithAlignment(e->getArg(1));
-    mlir::Value stride = emitScalarExpr(e->getArg(2));
+    cir::Value stride = emitScalarExpr(e->getArg(2));
 
     auto *ptrTy = e->getArg(1)->getType()->getAs<PointerType>();
     assert(ptrTy && "arg1 must be of pointer type");
@@ -2341,24 +2332,24 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return errorBuiltinNYI(*this, e, builtinID);
   case Builtin::BI__builtin_isinf_sign: {
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, e);
-    mlir::Location loc = getLoc(e->getBeginLoc());
-    mlir::Value arg = emitScalarExpr(e->getArg(0));
-    mlir::Value isInf =
+    cir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value arg = emitScalarExpr(e->getArg(0));
+    cir::Value isInf =
         builder.createIsFPClass(loc, arg, cir::FPClassTest::Infinity);
-    mlir::Value isNeg = emitSignBit(loc, *this, arg);
-    mlir::Type intTy = convertType(e->getType());
+    cir::Value isNeg = emitSignBit(loc, *this, arg);
+    cir::Type intTy = convertType(e->getType());
     cir::ConstantOp zero = builder.getNullValue(intTy, loc);
     cir::ConstantOp one = builder.getConstant(loc, cir::IntAttr::get(intTy, 1));
     cir::ConstantOp negativeOne =
         builder.getConstant(loc, cir::IntAttr::get(intTy, -1));
-    mlir::Value signResult = builder.createSelect(loc, isNeg, negativeOne, one);
-    mlir::Value result = builder.createSelect(loc, isInf, signResult, zero);
+    cir::Value signResult = builder.createSelect(loc, isNeg, negativeOne, one);
+    cir::Value result = builder.createSelect(loc, isInf, signResult, zero);
     return RValue::get(result);
   }
   case Builtin::BI__builtin_flt_rounds: {
-    mlir::Location loc = getLoc(e->getExprLoc());
-    mlir::Type resultType = convertType(e->getType());
-    mlir::Value result =
+    cir::Location loc = getLoc(e->getExprLoc());
+    cir::Type resultType = convertType(e->getType());
+    cir::Value result =
         builder.emitIntrinsicCallOp(loc, "get.rounding", resultType);
     if (result.getType() != resultType)
       result =
@@ -2366,17 +2357,17 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return RValue::get(result);
   }
   case Builtin::BI__builtin_set_flt_rounds: {
-    mlir::Location loc = getLoc(e->getExprLoc());
-    mlir::Value v = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getExprLoc());
+    cir::Value v = emitScalarExpr(e->getArg(0));
     builder.emitIntrinsicCallOp(loc, "set.rounding", builder.getVoidTy(),
-                                mlir::ValueRange{v});
+                                cir::ValueRange{v});
     return RValue::get(nullptr);
   }
   case Builtin::BI__builtin_fpclassify: {
     CIRGenFunction::CIRGenFPOptionsRAII fPOptsRAII(*this, e);
-    mlir::Location loc = getLoc(e->getBeginLoc());
-    mlir::Value value = emitScalarExpr(e->getArg(5));
-    mlir::Type resultTy = convertType(e->getType());
+    cir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value value = emitScalarExpr(e->getArg(5));
+    cir::Type resultTy = convertType(e->getType());
     // if isZero then
     //     result = FP_ZERO
     // elseif isNan then
@@ -2389,53 +2380,53 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     //     result = FP_SUBNORMAL
     auto isZero =
         cir::IsFPClassOp::create(builder, loc, value, cir::FPClassTest::Zero);
-    mlir::Value result =
+    cir::Value result =
         cir::TernaryOp::create(
             builder, loc, isZero,
             /*thenBuilder=*/
-            [&](mlir::OpBuilder &opBuilder, mlir::Location location) {
-              mlir::Value zeroLiteral = emitScalarExpr(e->getArg(4));
+            [&](cir::OpBuilder &opBuilder, cir::Location location) {
+              cir::Value zeroLiteral = emitScalarExpr(e->getArg(4));
               cir::YieldOp::create(opBuilder, location, zeroLiteral);
             },
             /*elseBuilder=*/
-            [&](mlir::OpBuilder &opBuilder, mlir::Location location) {
+            [&](cir::OpBuilder &opBuilder, cir::Location location) {
               auto isNan = cir::IsFPClassOp::create(opBuilder, location, value,
                                                     cir::FPClassTest::Nan);
-              mlir::Value nanResult =
+              cir::Value nanResult =
                   cir::TernaryOp::create(
                       opBuilder, location, isNan,
                       /*thenBuilder=*/
-                      [&](mlir::OpBuilder &opBuilder, mlir::Location location) {
-                        mlir::Value nanLiteral = emitScalarExpr(e->getArg(0));
+                      [&](cir::OpBuilder &opBuilder, cir::Location location) {
+                        cir::Value nanLiteral = emitScalarExpr(e->getArg(0));
                         cir::YieldOp::create(opBuilder, location, nanLiteral);
                       },
                       /*elseBuilder=*/
-                      [&](mlir::OpBuilder &opBuilder, mlir::Location location) {
+                      [&](cir::OpBuilder &opBuilder, cir::Location location) {
                         auto isInfinity = cir::IsFPClassOp::create(
                             opBuilder, location, value,
                             cir::FPClassTest::Infinity);
-                        mlir::Value infResult =
+                        cir::Value infResult =
                             cir::TernaryOp::create(
                                 opBuilder, location, isInfinity,
                                 /*thenBuilder=*/
-                                [&](mlir::OpBuilder &opBuilder,
-                                    mlir::Location location) {
-                                  mlir::Value infinityLiteral =
+                                [&](cir::OpBuilder &opBuilder,
+                                    cir::Location location) {
+                                  cir::Value infinityLiteral =
                                       emitScalarExpr(e->getArg(1));
                                   cir::YieldOp::create(opBuilder, location,
                                                        infinityLiteral);
                                 },
                                 /*elseBuilder=*/
-                                [&](mlir::OpBuilder &opBuilder,
-                                    mlir::Location location) {
+                                [&](cir::OpBuilder &opBuilder,
+                                    cir::Location location) {
                                   auto isNormal = cir::IsFPClassOp::create(
                                       opBuilder, location, value,
                                       cir::FPClassTest::Normal);
-                                  mlir::Value fpNormal =
+                                  cir::Value fpNormal =
                                       emitScalarExpr(e->getArg(2));
-                                  mlir::Value fpSubnormal =
+                                  cir::Value fpSubnormal =
                                       emitScalarExpr(e->getArg(3));
-                                  mlir::Value returnValue =
+                                  cir::Value returnValue =
                                       cir::SelectOp::create(
                                           opBuilder, location, resultTy,
                                           isNormal, fpNormal, fpSubnormal);
@@ -2462,11 +2453,11 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return errorBuiltinNYI(*this, e, builtinID);
   case Builtin::BIbzero:
   case Builtin::BI__builtin_bzero: {
-    mlir::Location loc = getLoc(e->getSourceRange());
+    cir::Location loc = getLoc(e->getSourceRange());
     Address destPtr = emitPointerWithAlignment(e->getArg(0));
     Address destPtrCast = destPtr.withElementType(builder, cgm.voidTy);
-    mlir::Value size = emitScalarExpr(e->getArg(1));
-    mlir::Value zero = builder.getNullValue(builder.getUInt8Ty(), loc);
+    cir::Value size = emitScalarExpr(e->getArg(1));
+    cir::Value zero = builder.getNullValue(builder.getUInt8Ty(), loc);
     assert(!cir::MissingFeatures::sanitizers());
     builder.createMemSet(loc, destPtrCast, zero, size);
     assert(!cir::MissingFeatures::generateDebugInfo());
@@ -2476,7 +2467,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_bcopy: {
     Address src = emitPointerWithAlignment(e->getArg(0));
     Address dest = emitPointerWithAlignment(e->getArg(1));
-    mlir::Value sizeVal = emitScalarExpr(e->getArg(2));
+    cir::Value sizeVal = emitScalarExpr(e->getArg(2));
     emitNonNullArgCheck(RValue::get(src.getPointer()), e->getArg(0)->getType(),
                         e->getArg(0)->getExprLoc(), fd, 0);
     emitNonNullArgCheck(RValue::get(dest.getPointer()), e->getArg(1)->getType(),
@@ -2488,10 +2479,10 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_memcpy:
   case Builtin::BImempcpy:
   case Builtin::BI__builtin_mempcpy: {
-    mlir::Location loc = getLoc(e->getSourceRange());
+    cir::Location loc = getLoc(e->getSourceRange());
     Address dest = emitPointerWithAlignment(e->getArg(0));
     Address src = emitPointerWithAlignment(e->getArg(1));
-    mlir::Value sizeVal = emitScalarExpr(e->getArg(2));
+    cir::Value sizeVal = emitScalarExpr(e->getArg(2));
     Address destCast = dest.withElementType(builder, cgm.voidTy);
     Address srcCast = src.withElementType(builder, cgm.voidTy);
     assert(!cir::MissingFeatures::sanitizers());
@@ -2499,9 +2490,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     assert(!cir::MissingFeatures::generateDebugInfo());
     if (builtinID == Builtin::BImempcpy ||
         builtinID == Builtin::BI__builtin_mempcpy) {
-      mlir::Value destPtr = destCast.getPointer();
-      mlir::Value end = builder.createPtrStride(loc, destPtr, sizeVal,
-                                                cir::PtrOffsetFlags::InBounds);
+      cir::Value destPtr = destCast.getPointer();
+      cir::Value end = builder.createPtrStride(loc, destPtr, sizeVal,
+                                               cir::PtrOffsetFlags::InBounds);
       return RValue::get(end);
     }
     return RValue::get(dest.getPointer());
@@ -2511,12 +2502,12 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_char_memchr:
   case Builtin::BI__builtin_memchr: {
     Address srcPtr = emitPointerWithAlignment(e->getArg(0));
-    mlir::Value src =
+    cir::Value src =
         builder.createBitcast(srcPtr.getPointer(), builder.getVoidPtrTy());
-    mlir::Value pattern = emitScalarExpr(e->getArg(1));
-    mlir::Value len = emitScalarExpr(e->getArg(2));
-    mlir::Value res = cir::MemChrOp::create(builder, getLoc(e->getExprLoc()),
-                                            src, pattern, len);
+    cir::Value pattern = emitScalarExpr(e->getArg(1));
+    cir::Value len = emitScalarExpr(e->getArg(2));
+    cir::Value res = cir::MemChrOp::create(builder, getLoc(e->getExprLoc()),
+                                           src, pattern, len);
     // builtin_char_memchr needs its type converted to 'char', but MemChrOp is a
     // 'void' result type.
     res = builder.createBitcast(res, convertType(e->getType()));
@@ -2529,14 +2520,14 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_trivially_relocate:
   case Builtin::BImemmove:
   case Builtin::BI__builtin_memmove: {
-    mlir::Location loc = getLoc(e->getSourceRange());
+    cir::Location loc = getLoc(e->getSourceRange());
     Address dest = emitPointerWithAlignment(e->getArg(0));
     Address src = emitPointerWithAlignment(e->getArg(1));
-    mlir::Value sizeVal = emitScalarExpr(e->getArg(2));
+    cir::Value sizeVal = emitScalarExpr(e->getArg(2));
     if (builtinIDIfNoAsmLabel == Builtin::BI__builtin_trivially_relocate) {
       QualType eltTy = e->getArg(0)->getType()->getPointeeType();
       CharUnits eltSize = getContext().getTypeSizeInChars(eltTy);
-      mlir::Value eltSizeVal =
+      cir::Value eltSizeVal =
           builder.getConstInt(loc, sizeVal.getType(), eltSize.getQuantity());
       sizeVal = builder.createMul(loc, sizeVal, eltSizeVal);
     }
@@ -2554,9 +2545,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BImemset:
   case Builtin::BI__builtin_memset: {
     Address dest = emitPointerWithAlignment(e->getArg(0));
-    mlir::Value byteVal = builder.createIntCast(emitScalarExpr(e->getArg(1)),
-                                                builder.getUInt8Ty());
-    mlir::Value sizeVal = emitScalarExpr(e->getArg(2));
+    cir::Value byteVal = builder.createIntCast(emitScalarExpr(e->getArg(1)),
+                                               builder.getUInt8Ty());
+    cir::Value sizeVal = emitScalarExpr(e->getArg(2));
     emitNonNullArgCheck(RValue::get(dest.getPointer()), e->getArg(0)->getType(),
                         e->getArg(0)->getExprLoc(), fd, 0);
     builder.createMemSet(getLoc(e->getSourceRange()), dest, byteVal, sizeVal);
@@ -2583,8 +2574,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   }
   case Builtin::BI__builtin_frame_address: {
     llvm::APSInt level = e->getArg(0)->EvaluateKnownConstInt(getContext());
-    mlir::Location loc = getLoc(e->getExprLoc());
-    mlir::Value addr = cir::FrameAddrOp::create(
+    cir::Location loc = getLoc(e->getExprLoc());
+    cir::Value addr = cir::FrameAddrOp::create(
         builder, loc, allocaInt8PtrTy,
         builder.getConstAPInt(loc, builder.getUInt32Ty(), level));
     addr = builder.createBitcast(
@@ -2601,7 +2592,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return errorBuiltinNYI(*this, e, builtinID);
   case Builtin::BI__builtin_setjmp: {
     Address buf = emitPointerWithAlignment(e->getArg(0));
-    mlir::Location loc = getLoc(e->getExprLoc());
+    cir::Location loc = getLoc(e->getExprLoc());
 
     cir::PointerType voidPtrTy = builder.getVoidPtrTy();
     cir::PointerType ppTy = builder.getPointerTo(voidPtrTy);
@@ -2613,14 +2604,14 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
       return {};
     }
 
-    mlir::Value frameAddress =
+    cir::Value frameAddress =
         cir::FrameAddrOp::create(builder, loc, voidPtrTy,
-                                 mlir::ValueRange{builder.getUInt32(0, loc)})
+                                 cir::ValueRange{builder.getUInt32(0, loc)})
             .getResult();
 
     builder.createStore(loc, frameAddress, castBuf);
 
-    mlir::Value stacksave =
+    cir::Value stacksave =
         cir::StackSaveOp::create(builder, loc, voidPtrTy).getResult();
     cir::PtrStrideOp stackSaveSlot =
         cir::PtrStrideOp::create(builder, loc, ppTy, castBuf.getPointer(),
@@ -2635,8 +2626,8 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     return RValue::get(op);
   }
   case Builtin::BI__builtin_longjmp: {
-    mlir::Value buf = emitScalarExpr(e->getArg(0));
-    mlir::Location loc = getLoc(e->getExprLoc());
+    cir::Value buf = emitScalarExpr(e->getArg(0));
+    cir::Location loc = getLoc(e->getExprLoc());
 
     cir::EhLongjmpOp::create(builder, loc, buf);
     cir::UnreachableOp::create(builder, loc);
@@ -2645,32 +2636,31 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_launder: {
     const Expr *arg = e->getArg(0);
     QualType argTy = arg->getType()->getPointeeType();
-    mlir::Value ptr = emitScalarExpr(arg);
+    cir::Value ptr = emitScalarExpr(arg);
 
     if (cgm.getCodeGenOpts().StrictVTablePointers &&
         argTy.requiresBuiltinLaunder(cgm.getASTContext())) {
-      mlir::Location loc = getLoc(e->getExprLoc());
+      cir::Location loc = getLoc(e->getExprLoc());
       ptr = cir::LaunderOp::create(builder, loc, ptr).getResult();
     }
     return RValue::get(ptr);
   }
   case Builtin::BI__builtin_clear_padding: {
     Address addr = emitPointerWithAlignment(e->getArg(0));
-    mlir::Location loc = getLoc(e->getExprLoc());
+    cir::Location loc = getLoc(e->getExprLoc());
     QualType pointeeTy = e->getArg(0)->getType()->getPointeeType();
 
     llvm::ArrayRef<ASTContext::BitInterval> padding =
         cgm.getASTContext().getPaddingIntervals(pointeeTy);
 
-    llvm::SmallVector<mlir::Attribute> paddingLocs;
+    llvm::SmallVector<cir::Attribute> paddingLocs;
     for (const auto &interval : padding)
       paddingLocs.push_back(cir::OffsetPairAttr::get(
-          &getMLIRContext(), interval.First, interval.Last));
+          &getCIRContext(), interval.First, interval.Last));
 
     cir::ClearPaddingOp::create(
-        builder, loc, addr.getPointer(),
-        builder.getAlignmentAttr(addr.getAlignment()),
-        mlir::ArrayAttr::get(&getMLIRContext(), paddingLocs));
+        builder, loc, addr.getPointer(), addr.getAlignment().getQuantity(),
+        cir::ArrayAttr::get(&getCIRContext(), paddingLocs));
     return RValue::get(nullptr);
   }
   case Builtin::BI__sync_fetch_and_add:
@@ -2818,11 +2808,9 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     // any way to safely use it... but in practice, it mostly works
     // to use it with non-atomic loads and stores to get acquire/release
     // semantics.
-    cir::AtomicFenceOp::create(
-        builder, getLoc(e->getSourceRange()),
-        cir::MemOrder::SequentiallyConsistent,
-        cir::SyncScopeKindAttr::get(&getMLIRContext(),
-                                    cir::SyncScopeKind::System));
+    cir::AtomicFenceOp::create(builder, getLoc(e->getSourceRange()),
+                               cir::MemOrder::SequentiallyConsistent,
+                               cir::SyncScopeKind::System);
     return RValue::get(nullptr);
   }
   case Builtin::BI__builtin_nontemporal_load: {
@@ -2830,11 +2818,11 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     LValue lv = makeAddrLValue(addr, e->getType(),
                                LValueBaseInfo(AlignmentSource::Type));
     lv.setNontemporal(true);
-    mlir::Value val = emitLoadOfScalar(lv, e->getExprLoc());
+    cir::Value val = emitLoadOfScalar(lv, e->getExprLoc());
     return RValue::get(val);
   }
   case Builtin::BI__builtin_nontemporal_store: {
-    mlir::Value val = emitScalarExpr(e->getArg(0));
+    cir::Value val = emitScalarExpr(e->getArg(0));
     Address addr = emitPointerWithAlignment(e->getArg(1));
     val = emitToMemory(val, e->getArg(0)->getType());
     LValue lv = makeAddrLValue(addr, e->getArg(0)->getType(),
@@ -2867,11 +2855,11 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_signbitf:
   case Builtin::BI__builtin_signbitl: {
     CIRGenFunction::CIRGenFPOptionsRAII fPOptsRAII(*this, e);
-    mlir::Location loc = getLoc(e->getBeginLoc());
-    mlir::Value value = emitScalarExpr(e->getArg(0));
-    mlir::Operation *signBitOp = cir::SignBitOp::create(builder, loc, value);
-    mlir::Value result = builder.createBoolToInt(signBitOp->getResult(0),
-                                                 convertType(e->getType()));
+    cir::Location loc = getLoc(e->getBeginLoc());
+    cir::Value value = emitScalarExpr(e->getArg(0));
+    cir::Operation *signBitOp = cir::SignBitOp::create(builder, loc, value);
+    cir::Value result = builder.createBoolToInt(signBitOp->getResult(0),
+                                                convertType(e->getType()));
     return RValue::get(result);
   }
   case Builtin::BI__warn_memset_zero_len:
@@ -2895,13 +2883,13 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     //   *carryout = carry1 | carry2
     // All operands and the result share the builtin's integer type, so no
     // encompassing-type widening is needed.
-    mlir::Value x = emitScalarExpr(e->getArg(0));
-    mlir::Value y = emitScalarExpr(e->getArg(1));
-    mlir::Value carryin = emitScalarExpr(e->getArg(2));
+    cir::Value x = emitScalarExpr(e->getArg(0));
+    cir::Value y = emitScalarExpr(e->getArg(1));
+    cir::Value carryin = emitScalarExpr(e->getArg(2));
     Address carryOutPtr = emitPointerWithAlignment(e->getArg(3));
 
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Type resultTy = convertType(e->getType());
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Type resultTy = convertType(e->getType());
 
     static constexpr unsigned addcBuiltins[] = {
         Builtin::BI__builtin_addcb, Builtin::BI__builtin_addcs,
@@ -2909,7 +2897,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
         Builtin::BI__builtin_addcll};
     bool isAdd = llvm::is_contained(addcBuiltins, builtinID);
 
-    mlir::Value sum1, carry1, sum2, carry2;
+    cir::Value sum1, carry1, sum2, carry2;
     if (isAdd) {
       std::tie(sum1, carry1) =
           emitOverflowOp<cir::AddOverflowOp>(builder, loc, resultTy, x, y);
@@ -2923,7 +2911,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
     }
 
     // Combine the two carry bits, then widen to the result integer type.
-    mlir::Value carryOut = builder.createBoolToInt(
+    cir::Value carryOut = builder.createBoolToInt(
         builder.createOr(loc, carry1, carry2), resultTy);
     builder.createStore(loc, carryOut, carryOutPtr);
     return RValue::get(sum2);
@@ -2953,31 +2941,31 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
         EncompassingIntegerType({leftInfo, rightInfo, resultInfo});
 
     auto encompassingCIRTy = cir::IntType::get(
-        &getMLIRContext(), encompassingInfo.width, encompassingInfo.isSigned);
-    mlir::Type resultCIRTy = cgm.convertType(resultQTy);
+        &getCIRContext(), encompassingInfo.width, encompassingInfo.isSigned);
+    cir::Type resultCIRTy = cgm.convertType(resultQTy);
 
-    mlir::Value x = emitScalarExpr(leftArg);
-    mlir::Value y = emitScalarExpr(rightArg);
+    cir::Value x = emitScalarExpr(leftArg);
+    cir::Value y = emitScalarExpr(rightArg);
     Address resultPtr = emitPointerWithAlignment(resultArg);
 
     // Extend each operand to the encompassing type, if necessary.
     if (x.getType() != encompassingCIRTy) {
-      x = builder.createCast(mlir::isa<cir::BoolType>(x.getType())
+      x = builder.createCast(cir::isa<cir::BoolType>(x.getType())
                                  ? cir::CastKind::bool_to_int
                                  : cir::CastKind::integral,
                              x, encompassingCIRTy);
     }
 
     if (y.getType() != encompassingCIRTy) {
-      y = builder.createCast(mlir::isa<cir::BoolType>(y.getType())
+      y = builder.createCast(cir::isa<cir::BoolType>(y.getType())
                                  ? cir::CastKind::bool_to_int
                                  : cir::CastKind::integral,
                              y, encompassingCIRTy);
     }
 
     // Perform the operation on the extended values.
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Value result, overflow;
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Value result, overflow;
     switch (builtinID) {
     default:
       llvm_unreachable("Unknown overflow builtin id.");
@@ -3032,19 +3020,19 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_smull_overflow:
   case Builtin::BI__builtin_smulll_overflow: {
     // Scalarize our inputs.
-    mlir::Value x = emitScalarExpr(e->getArg(0));
-    mlir::Value y = emitScalarExpr(e->getArg(1));
+    cir::Value x = emitScalarExpr(e->getArg(0));
+    cir::Value y = emitScalarExpr(e->getArg(1));
 
     const clang::Expr *resultArg = e->getArg(2);
     Address resultPtr = emitPointerWithAlignment(resultArg);
 
     clang::QualType resultQTy =
         resultArg->getType()->castAs<clang::PointerType>()->getPointeeType();
-    auto resultCIRTy = mlir::cast<cir::IntType>(cgm.convertType(resultQTy));
+    auto resultCIRTy = cir::cast<cir::IntType>(cgm.convertType(resultQTy));
 
     // Create the appropriate overflow-checked arithmetic operation.
-    mlir::Location loc = getLoc(e->getSourceRange());
-    mlir::Value result, overflow;
+    cir::Location loc = getLoc(e->getSourceRange());
+    cir::Value result, overflow;
     switch (builtinID) {
     default:
       llvm_unreachable("Unknown overflow builtin id.");
@@ -3233,7 +3221,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   case Builtin::BI__builtin_coro_end:
     return RValue::get(emitCoroEndBuiltinCall(e).getResult());
   case Builtin::BI__builtin_coro_suspend: {
-    mlir::Value result = emitCoroSuspendBuiltinCall(e).getResult();
+    cir::Value result = emitCoroSuspendBuiltinCall(e).getResult();
     return RValue::get(
         builder.createIntCast(result, convertType(e->getType())));
   }
@@ -3348,29 +3336,29 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
     cir::FuncType intrinsicType = getIntrinsicType(intrinsicID);
 
-    SmallVector<mlir::Value> args;
+    SmallVector<cir::Value> args;
     const FunctionDecl *fd = e->getDirectCallee();
     for (unsigned i = 0; i < e->getNumArgs(); i++) {
-      mlir::Value argValue =
+      cir::Value argValue =
           emitScalarOrConstFoldImmArg(iceArguments, i, e->getArg(i));
       // If the intrinsic arg type is different from the builtin arg type
       // we need to do a bit cast.
-      mlir::Type argType = argValue.getType();
-      mlir::Type expectedTy = intrinsicType.getInput(i);
+      cir::Type argType = argValue.getType();
+      cir::Type expectedTy = intrinsicType.getInput(i);
 
       // Correct integer signedness based on AST parameter type
-      mlir::Type correctedExpectedTy = expectedTy;
+      cir::Type correctedExpectedTy = expectedTy;
       if (fd && i < fd->getNumParams()) {
         correctedExpectedTy = correctIntegerSignedness(
-            expectedTy, fd->getParamDecl(i)->getType(), &getMLIRContext());
+            expectedTy, fd->getParamDecl(i)->getType(), &getCIRContext());
       }
 
-      if (mlir::isa<cir::PointerType>(expectedTy)) {
-        bool argIsPointer = mlir::isa<cir::PointerType>(argType);
+      if (cir::isa<cir::PointerType>(expectedTy)) {
+        bool argIsPointer = cir::isa<cir::PointerType>(argType);
         bool argIsVectorOfPointer = false;
-        if (auto vecTy = dyn_cast<mlir::VectorType>(argType))
+        if (auto vecTy = dyn_cast<cir::VectorType>(argType))
           argIsVectorOfPointer =
-              mlir::isa<cir::PointerType>(vecTy.getElementType());
+              cir::isa<cir::PointerType>(vecTy.getElementType());
 
         if (!argIsPointer && !argIsVectorOfPointer) {
           cgm.errorNYI(
@@ -3394,14 +3382,14 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
     // Correct the builtin type based on the AST function declaration's return
     // type, if available.
-    mlir::Type correctedReturnType =
-        correctReturnType(intrinsicType.getReturnType(), fd, &getMLIRContext());
+    cir::Type correctedReturnType =
+        correctReturnType(intrinsicType.getReturnType(), fd, &getCIRContext());
 
     cir::LLVMIntrinsicCallOp intrinsicCall = cir::LLVMIntrinsicCallOp::create(
         builder, getLoc(e->getExprLoc()), builder.getStringAttr(name),
         correctedReturnType, args);
 
-    mlir::Value intrinsicRes = intrinsicCall.getResult();
+    cir::Value intrinsicRes = intrinsicCall.getResult();
 
     if (isa<cir::VoidType>(correctedReturnType))
       return RValue::get(nullptr);
@@ -3422,12 +3410,12 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   // Now see if we can emit a target-specific builtin.
   // FIXME: This is a temporary mechanism (double-optional semantics) that will
   // go away once everything is implemented:
-  //   1. return `mlir::Value{}` for cases where we have issued the diagnostic.
+  //   1. return `cir::Value{}` for cases where we have issued the diagnostic.
   //   2. return `std::nullopt` in cases where we didn't issue a diagnostic
   //      but also didn't handle the builtin.
-  if (std::optional<mlir::Value> rst =
+  if (std::optional<cir::Value> rst =
           emitTargetBuiltinExpr(builtinID, e, returnValue)) {
-    mlir::Value v = rst.value();
+    cir::Value v = rst.value();
     // A null value means either a void builtin or an already diagnosed NYI.
     // In the case of a void builtin, getUndefRValue returns
     // `RValue::get(nullptr)`.
@@ -3436,7 +3424,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
 
     switch (evalKind) {
     case cir::TEK_Scalar:
-      if (mlir::isa<cir::VoidType>(v.getType()))
+      if (cir::isa<cir::VoidType>(v.getType()))
         return RValue::get(nullptr);
       return RValue::get(v);
     case cir::TEK_Aggregate:
@@ -3454,7 +3442,7 @@ RValue CIRGenFunction::emitBuiltinExpr(const GlobalDecl &gd, unsigned builtinID,
   return getUndefRValue(e->getType());
 }
 
-static std::optional<mlir::Value>
+static std::optional<cir::Value>
 emitTargetArchBuiltinExpr(CIRGenFunction *cgf, unsigned builtinID,
                           const CallExpr *e, ReturnValueSlot &returnValue,
                           llvm::Triple::ArchType arch) {
@@ -3525,7 +3513,7 @@ emitTargetArchBuiltinExpr(CIRGenFunction *cgf, unsigned builtinID,
   }
 }
 
-std::optional<mlir::Value>
+std::optional<cir::Value>
 CIRGenFunction::emitTargetBuiltinExpr(unsigned builtinID, const CallExpr *e,
                                       ReturnValueSlot &returnValue) {
   if (getContext().BuiltinInfo.isAuxBuiltinID(builtinID)) {
@@ -3539,9 +3527,9 @@ CIRGenFunction::emitTargetBuiltinExpr(unsigned builtinID, const CallExpr *e,
                                    getTarget().getTriple().getArch());
 }
 
-mlir::Value CIRGenFunction::emitScalarOrConstFoldImmArg(
+cir::Value CIRGenFunction::emitScalarOrConstFoldImmArg(
     const unsigned iceArguments, const unsigned idx, const Expr *argExpr) {
-  mlir::Value arg = {};
+  cir::Value arg = {};
   if ((iceArguments & (1 << idx)) == 0) {
     arg = emitScalarExpr(argExpr);
   } else {
@@ -3555,8 +3543,8 @@ mlir::Value CIRGenFunction::emitScalarOrConstFoldImmArg(
   return arg;
 }
 
-/// Given a builtin id for a function like "__builtin_fabsf", return a Function*
-/// for "fabsf".
+// Given a builtin id for a function like "__builtin_fabsf", return a Function*
+// for "fabsf".
 cir::FuncOp CIRGenModule::getBuiltinLibFunction(const FunctionDecl *fd,
                                                 unsigned builtinID) {
   assert(astContext.BuiltinInfo.isLibFunction(builtinID));
@@ -3580,12 +3568,12 @@ cir::FuncOp CIRGenModule::getBuiltinLibFunction(const FunctionDecl *fd,
   else
     name = astContext.BuiltinInfo.getName(builtinID).substr(10);
 
-  mlir::Type type = convertType(fd->getType());
+  cir::Type type = convertType(fd->getType());
   return getOrCreateCIRFunction(name, type, d, /*forVTable=*/false);
 }
 
-mlir::Value CIRGenFunction::emitCheckedArgForAssume(const Expr *e) {
-  mlir::Value argValue = evaluateExprAsBool(e);
+cir::Value CIRGenFunction::emitCheckedArgForAssume(const Expr *e) {
+  cir::Value argValue = evaluateExprAsBool(e);
   if (!sanOpts.has(SanitizerKind::Builtin))
     return argValue;
 
@@ -3595,32 +3583,32 @@ mlir::Value CIRGenFunction::emitCheckedArgForAssume(const Expr *e) {
   return {};
 }
 
-void CIRGenFunction::emitVAStart(mlir::Value vaList) {
+void CIRGenFunction::emitVAStart(cir::Value vaList) {
   // LLVM codegen casts to *i8, no real gain on doing this for CIRGen this
   // early, defer to LLVM lowering.
   cir::VAStartOp::create(builder, vaList.getLoc(), vaList);
 }
 
-void CIRGenFunction::emitVAEnd(mlir::Value vaList) {
+void CIRGenFunction::emitVAEnd(cir::Value vaList) {
   cir::VAEndOp::create(builder, vaList.getLoc(), vaList);
 }
 
 // FIXME(cir): This completely abstracts away the ABI with a generic CIR Op. By
 // default this lowers to llvm.va_arg which is incomplete and not ABI-compliant
 // on most targets so cir.va_arg will need some ABI handling in LoweringPrepare
-mlir::Value CIRGenFunction::emitVAArg(VAArgExpr *ve) {
+cir::Value CIRGenFunction::emitVAArg(VAArgExpr *ve) {
   assert(!cir::MissingFeatures::msabi());
   assert(!cir::MissingFeatures::vlas());
-  mlir::Location loc = cgm.getLoc(ve->getExprLoc());
-  mlir::Type type = convertType(ve->getType());
-  mlir::Value vaList = emitVAListRef(ve->getSubExpr()).getPointer();
+  cir::Location loc = cgm.getLoc(ve->getExprLoc());
+  cir::Type type = convertType(ve->getType());
+  cir::Value vaList = emitVAListRef(ve->getSubExpr()).getPointer();
   return cir::VAArgOp::create(builder, loc, type, vaList);
 }
 
-mlir::Value CIRGenFunction::emitBuiltinObjectSize(const Expr *e, unsigned type,
-                                                  cir::IntType resType,
-                                                  mlir::Value emittedE,
-                                                  bool isDynamic) {
+cir::Value CIRGenFunction::emitBuiltinObjectSize(const Expr *e, unsigned type,
+                                                 cir::IntType resType,
+                                                 cir::Value emittedE,
+                                                 bool isDynamic) {
   // If this is a pass_object_size parameter, load the implicit size arg.
   //
   // BOS type compatibility: a pass_object_size annotation with one type can
@@ -3666,8 +3654,8 @@ mlir::Value CIRGenFunction::emitBuiltinObjectSize(const Expr *e, unsigned type,
     return builder.getConstInt(getLoc(e->getSourceRange()), resType,
                                (type & 2) ? 0 : -1);
 
-  mlir::Value ptr = emittedE ? emittedE : emitScalarExpr(e);
-  assert(mlir::isa<cir::PointerType>(ptr.getType()) &&
+  cir::Value ptr = emittedE ? emittedE : emitScalarExpr(e);
+  assert(cir::isa<cir::PointerType>(ptr.getType()) &&
          "Non-pointer passed to __builtin_object_size?");
 
   assert(!cir::MissingFeatures::countedBySize());
@@ -3683,9 +3671,11 @@ mlir::Value CIRGenFunction::emitBuiltinObjectSize(const Expr *e, unsigned type,
   return op.getResult();
 }
 
-mlir::Value CIRGenFunction::evaluateOrEmitBuiltinObjectSize(
-    const Expr *e, unsigned type, cir::IntType resType, mlir::Value emittedE,
-    bool isDynamic) {
+cir::Value CIRGenFunction::evaluateOrEmitBuiltinObjectSize(const Expr *e,
+                                                           unsigned type,
+                                                           cir::IntType resType,
+                                                           cir::Value emittedE,
+                                                           bool isDynamic) {
   if (std::optional<uint64_t> objectSize =
           e->tryEvaluateObjectSize(getContext(), type))
     return builder.getConstInt(getLoc(e->getSourceRange()), resType,
@@ -3696,7 +3686,7 @@ mlir::Value CIRGenFunction::evaluateOrEmitBuiltinObjectSize(
 // Emit a device printf as a cir.offload.printf. Unlike classic codegen, which
 // emits each target's printf runtime interface here, CIR leaves that to the
 // target-specific lowering of the op.
-mlir::Value CIRGenFunction::emitDevicePrintfCallExpr(const CallExpr *expr) {
+cir::Value CIRGenFunction::emitDevicePrintfCallExpr(const CallExpr *expr) {
   assert(cgm.getTriple().isNVPTX() || cgm.getTriple().isAMDGCN() ||
          (cgm.getTriple().isSPIRV() &&
           cgm.getTriple().getVendor() == llvm::Triple::AMD));
@@ -3708,7 +3698,7 @@ mlir::Value CIRGenFunction::emitDevicePrintfCallExpr(const CallExpr *expr) {
                expr->getDirectCallee()->getType()->getAs<FunctionProtoType>(),
                expr->arguments(), expr->getDirectCallee());
 
-  mlir::Location loc = getLoc(expr->getBeginLoc());
+  cir::Location loc = getLoc(expr->getBeginLoc());
 
   // We don't know how to emit non-scalar varargs, nor scalars that
   // cir.offload.printf does not accept.
@@ -3716,9 +3706,9 @@ mlir::Value CIRGenFunction::emitDevicePrintfCallExpr(const CallExpr *expr) {
       llvm::any_of(llvm::drop_begin(args), [&](const CallArg &a) {
         if (a.hasLValue() || !a.getKnownRValue().isScalar())
           return true;
-        mlir::Type ty = a.getKnownRValue().getValue().getType();
-        return !mlir::isa<cir::IntType, cir::PointerType, cir::DataMemberType,
-                          cir::VectorType>(ty) &&
+        cir::Type ty = a.getKnownRValue().getValue().getType();
+        return !cir::isa<cir::IntType, cir::PointerType, cir::DataMemberType,
+                         cir::VectorType>(ty) &&
                !cir::isAnyFloatingPointType(ty);
       });
   if (hasNonScalar) {
@@ -3726,11 +3716,11 @@ mlir::Value CIRGenFunction::emitDevicePrintfCallExpr(const CallExpr *expr) {
     return builder.getConstInt(loc, builder.getSInt32Ty(), 0);
   }
 
-  llvm::SmallVector<mlir::Value, 8> callArgs;
+  llvm::SmallVector<cir::Value, 8> callArgs;
   for (const CallArg &a : args)
     callArgs.push_back(a.getKnownRValue().getValue());
 
   return cir::OffloadPrintfOp::create(builder, loc, builder.getSInt32Ty(),
                                       callArgs.front(),
-                                      llvm::drop_begin(callArgs));
+                                      llvm::ArrayRef(callArgs).drop_front());
 }

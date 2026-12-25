@@ -76,7 +76,7 @@ void test_ternary_temporary(bool c, int x) {
 // LLVM:         %[[XVAL:.*]] = load i32, ptr %{{.*}}
 // LLVM:         br label %[[MERGE]]
 // LLVM:       [[MERGE]]:
-// LLVM:         %[[PHI:.*]] = phi i32 [ %[[XVAL]], %[[FALSE_BR]] ], [ %[[GET_RESULT]], %[[GET_CONT]] ]
+// LLVM:         %[[PHI:.*]] = phi i32 [ %[[GET_RESULT]], %[[GET_CONT]] ], [ %[[XVAL]], %[[FALSE_BR]] ]
 // Normal cleanup: check active flag, conditionally run destructor.
 // LLVM:         %{{.*}} = load i8, ptr %[[ACTIVE]]
 // LLVM:         br i1 %{{.*}}, label %[[DTOR:.*]], label %[[SKIP_DTOR:.*]]
@@ -458,13 +458,13 @@ int test_false_positive_conditional(bool c) {
 // LLVM:         %[[SEL:.*]] = select i1 %[[CMP]], i32 1, i32 2
 // Normal path: unconditional destructor.
 // LLVM:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
+// LLVM:         ret i32 %[[SEL]]
 // EH path: landingpad + unconditional destructor + resume.
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
 // LLVM:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
 // LLVM:         resume { ptr, i32 }
-// LLVM:         ret i32 %[[SEL]]
 
 // OGCG-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
 // OGCG-SAME: personality ptr @__gxx_personality_v0
@@ -579,6 +579,8 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM-NEXT:            to label %[[COPY_CONT:.*]] unwind label %[[LPAD_S:.*]]
 // LLVM:       [[COPY_CONT]]:
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[S]])
+// LLVM:         %[[BOOL:.*]] = invoke {{.*}} i1 @_ZN1TcvbEv({{.*}} %[[REF_TMP]])
+// LLVM-NEXT:            to label %[[BOOL_CONT:.*]] unwind label %[[LPAD_REF:.*]]
 // EH cleanup for s: appears here in block order, before outer ternary.
 // LLVM:       [[LPAD_S]]:
 // LLVM:         landingpad { ptr, i32 }
@@ -586,8 +588,6 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[S]])
 // LLVM:         resume { ptr, i32 }
 // Outer ternary: operator bool() is invoke (ref.tmp cleanup is active).
-// LLVM:         %[[BOOL:.*]] = invoke {{.*}} i1 @_ZN1TcvbEv({{.*}} %[[REF_TMP]])
-// LLVM-NEXT:            to label %[[BOOL_CONT:.*]] unwind label %[[LPAD_REF:.*]]
 // LLVM:       [[BOOL_CONT]]:
 // LLVM:         br i1 %[[BOOL]], label %[[TRUE:.*]], label %[[FALSE:.*]]
 // LLVM:       [[TRUE]]:
@@ -603,14 +603,14 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM-NEXT:            to label %{{.*}} unwind label %[[LPAD_REF]]
 // Normal cleanup: destroy ref.tmp.
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
+// Result destructor on normal path.
+// LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 // EH cleanup for ref.tmp: landingpad + destroy ref.tmp + resume.
 // LLVM:       [[LPAD_REF]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
 // LLVM:         resume { ptr, i32 }
-// Result destructor on normal path.
-// LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 
 // OGCG-LABEL: define dso_local void @_Z15test_nested_ewcbb(
 // OGCG-SAME: personality ptr @__gxx_personality_v0
@@ -1083,7 +1083,7 @@ void init_capture(bool b) {
 
 // LLVM-LABEL: define {{.*}} void @_Z12init_captureb(
 // LLVM:         invoke void @_ZN3ObjC1Ec(ptr {{.*}} %[[TMP:.*]], i8 {{.*}} 116)
-// LLVM:         invoke {{.*}} i32 @"_ZZ12init_capturebENK3$_{{[0-9]+}}clEv"(
+// LLVM:         call {{.*}} i32 @"_ZZ12init_capturebENK3$_{{[0-9]+}}clEv"(
 // LLVM:         invoke {{.*}} i32 @_Z1gv()
 // LLVM:         invoke void @_Z7use_intii(
 // LLVM:         call void @"_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev"(

@@ -11,8 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/CIR/Interfaces/CIRTypeInterfaces.h"
+#include "clang/CIR/Dialect/IR/CIRTypes.h"
 
-using namespace cir;
-
-/// Include the generated interfaces.
-#include "clang/CIR/Interfaces/CIRTypeInterfaces.cpp.inc"
+#define GET_TYPE_INTERFACE_DEFS
+#include "clang/CIR/Interfaces/CIRTypeInterfaces.inc"

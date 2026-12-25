@@ -17,16 +17,15 @@ include "clang/CIR/Dialect/IR/CIRDialect.td"
 include "clang/CIR/Dialect/IR/CIREnumAttr.td"
 include "clang/CIR/Dialect/IR/CIRTypeConstraints.td"
 include "clang/CIR/Interfaces/CIRTypeInterfaces.td"
-include "mlir/Interfaces/DataLayoutInterfaces.td"
-include "mlir/IR/AttrTypeBase.td"
-include "mlir/IR/EnumAttr.td"
+include "clang/CIR/IR/Interfaces.td"
+include "clang/CIR/IR/Base.td"
 
 //===----------------------------------------------------------------------===//
 // CIR Types
 //===----------------------------------------------------------------------===//
 
 class CIR_Type<string name, string typeMnemonic, list<Trait> traits = [],
-               string baseCppClass = "::mlir::Type">
+               string baseCppClass = "::cir::Type">
     : TypeDef<CIR_Dialect, name, traits, baseCppClass> {
   let cppIncludes = ["clang/CIR/Dialect/IR/CIRTypes.h"];
   let mnemonic = typeMnemonic;
@@ -37,10 +36,9 @@ class CIR_Type<string name, string typeMnemonic, list<Trait> traits = [],
 //===----------------------------------------------------------------------===//
 
 def CIR_IntType : CIR_Type<"Int", "int", [
-    DeclareTypeInterfaceMethods<DataLayoutTypeInterface,
-        ["areCompatible", "verifyEntries"]>,
+    DeclareTypeInterfaceMethods<DataLayoutTypeInterface>,
     DeclareTypeInterfaceMethods<CIR_SizedTypeInterface>,
-    DeclareTypeInterfaceMethods<CIR_IntTypeInterface>,
+    CIR_IntTypeInterface,
 ]> {
   let summary = "Integer type with arbitrary precision up to a fixed limit";
   let description = [{
@@ -90,18 +88,6 @@ def CIR_IntType : CIR_Type<"Int", "int", [
       return isFundamentalUIntType(*this);
     }
 
-    /// Key of the data-layout entry that carries
-    /// TargetInfo::getBitIntMaxAlign(), in bits. The width is not a layout
-    /// input. Every _BitInt reads this one entry.
-    static IntType getBitIntMaxAlignKey(mlir::MLIRContext *ctx) {
-      return get(ctx, /*width=*/1, /*isSigned=*/false, /*isBitInt=*/true);
-    }
-
-    /// The _BitInt alignment cap, in bits, held by the #cir.bitint_spec entry
-    /// in \p params, or the default cap when there is no entry.
-    static uint64_t
-    getBitIntMaxAlignBits(mlir::DataLayoutEntryListRef params);
-
     /// The alignment, in bytes, that C requires of this _BitInt when the
     /// target caps _BitInt alignment at \p maxAlignBits bits.
     uint64_t getBitIntAlignRequirement(uint64_t maxAlignBits) const;
@@ -115,13 +101,13 @@ def CIR_IntType : CIR_Type<"Int", "int", [
     /// The bit-width of this integer type when stored via LLVM-IR. This
     /// is just sizeof(ty)*CHAR_BIT for all but _BitInt, which is represented as
     /// widened for layout.
-    unsigned getStorageTypeWidth(const mlir::DataLayout &dataLayout) const;
+    unsigned getStorageTypeWidth(const cir::DataLayout &dataLayout) const;
 
     /// Like getStorageTypeWidth, this gets the alignment of the type when
     /// lowered to LLVM-IR for the purposes of ensuring we get layout correct
     /// for record types (particularly around _BitInt, which has a different
     /// alignment in LLVM-IR vs the FE).
-    uint64_t getStorageTypeAlignment(const mlir::DataLayout &dataLayout) const;
+    uint64_t getStorageTypeAlignment(const cir::DataLayout &dataLayout) const;
   }];
   let genVerifyDecl = 1;
 }
@@ -270,7 +256,7 @@ def CIR_ComplexType : CIR_Type<"Complex", "complex", [
   let parameters = (ins CIR_AnyIntOrFloatType:$elementType);
 
   let builders = [
-    TypeBuilderWithInferredContext<(ins "mlir::Type":$elementType), [{
+    TypeBuilderWithInferredContext<(ins "cir::Type":$elementType), [{
       return $_get(elementType.getContext(), elementType);
     }]>,
   ];
@@ -285,7 +271,7 @@ def CIR_ComplexType : CIR_Type<"Complex", "complex", [
     }
 
     bool isIntegerComplex() const {
-      return mlir::isa<cir::IntType>(getElementType());
+      return cir::isa<cir::IntType>(getElementType());
     }
   }];
 }
@@ -295,9 +281,7 @@ def CIR_ComplexType : CIR_Type<"Complex", "complex", [
 //===----------------------------------------------------------------------===//
 
 def CIR_PointerType : CIR_Type<"Pointer", "ptr", [
-    DeclareTypeInterfaceMethods<DataLayoutTypeInterface,
-        ["getPreferredAlignment", "getIndexBitwidth", "areCompatible",
-         "verifyEntries"]>,
+    DeclareTypeInterfaceMethods<DataLayoutTypeInterface, ["getPreferredAlignment"]>,
     DeclareTypeInterfaceMethods<CIR_SizedTypeInterface>
 ]> {
   let summary = "CIR pointer type";
@@ -326,21 +310,21 @@ def CIR_PointerType : CIR_Type<"Pointer", "ptr", [
   let parameters = (ins
     CIR_DialectType:$pointee,
     OptionalParameter<
-        "mlir::ptr::MemorySpaceAttrInterface">:$addrSpace
+        "cir::ptr::MemorySpaceAttrInterface">:$addrSpace
   );
 
   let skipDefaultBuilders = 1;
   let builders = [
     TypeBuilderWithInferredContext<(ins
-      "mlir::Type":$pointee,
-       CArg<"mlir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace), [{
+      "cir::Type":$pointee,
+       CArg<"cir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace), [{
         // Drop default address space and replace with empty attribute.
         addrSpace = cir::normalizeDefaultAddressSpace(addrSpace);
         return $_get(pointee.getContext(), pointee, addrSpace);
     }]>,
     TypeBuilder<(ins
-      "mlir::Type":$pointee,
-      CArg<"mlir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace), [{
+      "cir::Type":$pointee,
+      CArg<"cir::ptr::MemorySpaceAttrInterface", "{}">:$addrSpace), [{
         // Drop default address space and replace with empty attribute.
         addrSpace = cir::normalizeDefaultAddressSpace(addrSpace);
         return $_get($_ctxt, pointee, addrSpace);
@@ -357,7 +341,7 @@ def CIR_PointerType : CIR_Type<"Pointer", "ptr", [
   let extraClassDeclaration = [{
     template <typename ...Types>
     bool isPtrTo() const {
-      return mlir::isa< Types... >(getPointee());
+      return cir::isa< Types... >(getPointee());
     }
 
     bool isVoidPtr() const {
@@ -366,17 +350,17 @@ def CIR_PointerType : CIR_Type<"Pointer", "ptr", [
 
     template <typename ...Types>
     bool isPtrToPtrTo() const {
-      if (auto ptrType = mlir::dyn_cast<cir::PointerType>(getPointee()))
+      if (auto ptrType = cir::dyn_cast<cir::PointerType>(getPointee()))
         return ptrType.isPtrTo<Types...>();
       return false;
     }
 
-    bool isPtrTo(mlir::Type type) const {
+    bool isPtrTo(cir::Type type) const {
       return getPointee() == type;
     }
 
-    bool isPtrToPtrTo(mlir::Type type) const {
-      if (auto ptrType = mlir::dyn_cast<cir::PointerType>(getPointee()))
+    bool isPtrToPtrTo(cir::Type type) const {
+      if (auto ptrType = cir::dyn_cast<cir::PointerType>(getPointee()))
         return ptrType.isPtrTo(type);
       return false;
     }
@@ -405,7 +389,7 @@ def CIR_DataMemberType : CIR_Type<"DataMember", "data_member", [
 
   let builders = [
     TypeBuilderWithInferredContext<(ins
-      "mlir::Type":$member_ty, "cir::RecordType":$class_ty
+      "cir::Type":$member_ty, "cir::RecordType":$class_ty
     ), [{
       return $_get(member_ty.getContext(), member_ty, class_ty);
     }]>,
@@ -452,8 +436,7 @@ def CIR_VPtrType : CIR_Type<"VPtr", "vptr", [
 
 def CIR_VTableEntryType : CIR_Type<"VTableEntry", "vtable_entry", [
     DeclareTypeInterfaceMethods<CIR_SizedTypeInterface>,
-    DeclareTypeInterfaceMethods<DataLayoutTypeInterface,
-        ["areCompatible", "verifyEntries"]>
+    DeclareTypeInterfaceMethods<DataLayoutTypeInterface>
 ]> {
   let summary = "CIR type of one entry of a vtable";
   let description = [{
@@ -467,7 +450,7 @@ def CIR_VTableEntryType : CIR_Type<"VTableEntry", "vtable_entry", [
     this type whose value is a `#cir.vtable_kind`, and the size of the type
     comes from it. A module without the entry has `standard` vtables.
 
-    ```mlir
+    ```
     #dlti.dl_spec<!cir.vtable_entry = #cir.vtable_kind<relative>>
     ```
 
@@ -482,9 +465,6 @@ def CIR_VTableEntryType : CIR_Type<"VTableEntry", "vtable_entry", [
   }];
 
   let extraClassDeclaration = [{
-    /// Whether \p entries, the data layout entries for this type, say that the
-    /// vtables have the relative layout.
-    static bool usesRelativeLayout(mlir::DataLayoutEntryListRef entries);
   }];
 }
 
@@ -551,7 +531,7 @@ def CIR_ArrayType : CIR_Type<"Array", "array", [
 
   let builders = [
     TypeBuilderWithInferredContext<(ins
-      "mlir::Type":$elementType, "uint64_t":$size
+      "cir::Type":$elementType, "uint64_t":$size
     ), [{
         return $_get(elementType.getContext(), elementType, size);
     }]>,
@@ -582,8 +562,7 @@ def CIR_VectorAbiKind : CIR_I32Enum<"VectorAbiKind", "vector ABI kind", [
 ]>;
 
 def CIR_VectorType : CIR_Type<"Vector", "vector", [
-    DeclareTypeInterfaceMethods<DataLayoutTypeInterface,
-        ["areCompatible", "verifyEntries"]>,
+    DeclareTypeInterfaceMethods<DataLayoutTypeInterface>,
     DeclareTypeInterfaceMethods<CIR_SizedTypeInterface, ["isSized"]>,
 ]> {
   let summary = "CIR vector type";
@@ -664,7 +643,7 @@ def CIR_VectorType : CIR_Type<"Vector", "vector", [
 
   let builders = [
     TypeBuilderWithInferredContext<(ins
-      "mlir::Type":$element_type, "llvm::ElementCount":$size,
+      "cir::Type":$element_type, "llvm::ElementCount":$size,
       CArg<"cir::VectorAbiKind", "cir::VectorAbiKind::Generic">:$kind
     ), [{
         return $_get(element_type.getContext(), element_type, size, kind);
@@ -686,14 +665,14 @@ def CIR_VectorType : CIR_Type<"Vector", "vector", [
 
     /// Return a fixed-width vector with the given element type, size, and
     /// kind.
-    static VectorType getFixed(mlir::Type elementType, uint64_t size,
+    static VectorType getFixed(cir::Type elementType, uint64_t size,
                                VectorAbiKind kind = VectorAbiKind::Generic) {
       return get(elementType, llvm::ElementCount::getFixed(size), kind);
     }
 
     /// Return a scalable vector with the given element type, minimum size,
     /// and kind.
-    static VectorType getScalable(mlir::Type elementType, uint64_t size,
+    static VectorType getScalable(cir::Type elementType, uint64_t size,
                                   VectorAbiKind kind) {
       return get(elementType, llvm::ElementCount::getScalable(size), kind);
     }
@@ -701,19 +680,6 @@ def CIR_VectorType : CIR_Type<"Vector", "vector", [
     /// The width of the integer a vector of `!cir.bool` is stored as: one bit
     /// per element, at least a byte.
     uint64_t getBoolStorageWidth() const;
-
-    /// Key of the data-layout entry that carries
-    /// TargetInfo::getMaxVectorAlign(), in bits. The element type and the
-    /// element count are not layout inputs. Every vector reads this one
-    /// entry.
-    static VectorType getMaxAlignKey(mlir::MLIRContext *ctx) {
-      return getFixed(IntType::get(ctx, /*width=*/8, /*isSigned=*/false),
-                      /*size=*/1);
-    }
-
-    /// The vector alignment cap, in bits, held by the #cir.vector_spec entry
-    /// in \p params, or 0 when there is no entry and the target sets no cap.
-    static uint64_t getMaxAlignBits(mlir::DataLayoutEntryListRef params);
   }];
 
   let extraClassDefinition = [{
@@ -835,7 +801,7 @@ def CIR_MatrixType : CIR_Type<"Matrix", "matrix", [
 
   let builders = [
     TypeBuilderWithInferredContext<(ins
-      "mlir::Type":$element_type, "uint64_t":$num_rows, "uint64_t":$num_columns
+      "cir::Type":$element_type, "uint64_t":$num_rows, "uint64_t":$num_columns
     ), [{
         return $_get(element_type.getContext(), element_type, num_rows, num_columns);
     }]>,
@@ -869,8 +835,8 @@ def CIR_FuncType : CIR_Type<"Func", "func"> {
     ```
   }];
 
-  let parameters = (ins ArrayRefParameter<"mlir::Type">:$inputs,
-                        OptionalParameter<"mlir::Type">:$optionalReturnType,
+  let parameters = (ins ArrayRefParameter<"cir::Type">:$inputs,
+                        OptionalParameter<"cir::Type">:$optionalReturnType,
                         "bool":$varArg);
   // Use a custom parser to handle argument types with variadic elipsis.
   let assemblyFormat = [{
@@ -878,15 +844,13 @@ def CIR_FuncType : CIR_Type<"Func", "func"> {
   }];
 
   let builders = [
-    // Create a FuncType, converting the return type from C-style to
-    // MLIR-style.  If the given return type is `cir::VoidType`, ignore it
-    // and create the FuncType with no return type, which is how MLIR
-    // represents function types.
+    // Creates a FuncType.  A return type of `cir::VoidType` is dropped: a
+    // function that returns nothing has no return type.
     TypeBuilderWithInferredContext<(ins
-      "llvm::ArrayRef<mlir::Type>":$inputs, "mlir::Type":$returnType,
+      "llvm::ArrayRef<cir::Type>":$inputs, "cir::Type":$returnType,
       CArg<"bool", "false">:$isVarArg), [{
         return $_get(returnType.getContext(), inputs,
-                     mlir::isa<cir::VoidType>(returnType) ? nullptr : returnType,
+                     cir::isa<cir::VoidType>(returnType) ? nullptr : returnType,
                      isVarArg);
     }]>
   ];
@@ -898,26 +862,26 @@ def CIR_FuncType : CIR_Type<"Func", "func"> {
     bool isVarArg() const { return getVarArg(); }
 
     /// Returns the `i`th input operand type. Asserts if out of bounds.
-    mlir::Type getInput(unsigned i) const { return getInputs()[i]; }
+    cir::Type getInput(unsigned i) const { return getInputs()[i]; }
 
     /// Returns the number of arguments to the function.
     unsigned getNumInputs() const { return getInputs().size(); }
 
     /// Get the C-style return type of the function, which is !cir.void if the
     /// function returns nothing and the actual return type otherwise.
-    mlir::Type getReturnType() const;
+    cir::Type getReturnType() const;
 
-    /// Get the MLIR-style return type of the function, which is an empty
+    /// Get the return type of the function as a list, which is an empty
     /// ArrayRef if the function returns nothing and a single-element ArrayRef
     /// with the actual return type otherwise.
-    llvm::ArrayRef<mlir::Type> getReturnTypes() const;
+    llvm::ArrayRef<cir::Type> getReturnTypes() const;
 
     /// Does the function type return nothing?
     bool hasVoidReturn() const;
 
     /// Returns a clone of this function type with the given argument
     /// and result types.
-    FuncType clone(mlir::TypeRange inputs, mlir::TypeRange results) const;
+    FuncType clone(cir::TypeRange inputs, cir::TypeRange results) const;
   }];
 }
 
@@ -1014,7 +978,7 @@ def CIR_BitFieldType : CIR_Type<"BitField", "bitfield", [
   }];
 
   let parameters = (ins
-    OptionalParameter<"mlir::Type">:$storage_type,
+    OptionalParameter<"cir::Type">:$storage_type,
     OptionalArrayRefParameter<"cir::BitFieldDeclAttr">:$fields
   );
 
@@ -1115,14 +1079,14 @@ def CIR_RecordMemberKind : CIR_I32Enum<
 class CIR_RecordTypeBase<string name, string typeMnemonic>
     : CIR_Type<name, typeMnemonic, [
         DeclareTypeInterfaceMethods<DataLayoutTypeInterface>,
-        DeclareTypeInterfaceMethods<CIR_SizedTypeInterface>,
+        DeclareTypeInterfaceMethods<CIR_SizedTypeInterface, ["isSized"]>,
         CIR_RecordTypeInterface,
         MutableType,
       ]> {
   // The parameters every record starts with.
   let parameters = (ins
-    OptionalArrayRefParameter<"mlir::Type">:$members,
-    OptionalParameter<"mlir::StringAttr">:$name,
+    OptionalArrayRefParameter<"cir::Type">:$members,
+    OptionalParameter<"cir::StringAttr">:$name,
     "bool":$incomplete,
     "bool":$packed
   );
@@ -1139,7 +1103,7 @@ class CIR_RecordTypeBase<string name, string typeMnemonic>
     bool isIncomplete() const;
 
     size_t getNumElements() const { return getMembers().size(); }
-    mlir::Type getElementType(size_t idx) const {
+    cir::Type getElementType(size_t idx) const {
       return getMembers()[idx];
     }
     std::string getPrefixedName() const {
@@ -1150,9 +1114,9 @@ class CIR_RecordTypeBase<string name, string typeMnemonic>
     template <typename RecordTy>
     friend llvm::LogicalResult
     completeRecord(RecordTy record,
-                   llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                   llvm::ArrayRef<mlir::Type> members, bool packed,
-                   mlir::Type padding,
+                   llvm::function_ref<cir::InFlightDiagnostic()> emitError,
+                   llvm::ArrayRef<cir::Type> members, bool packed,
+                   cir::Type padding,
                    llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
 
     // Checks the name of this record to check if it is a 'after' (or during)
@@ -1160,7 +1124,7 @@ class CIR_RecordTypeBase<string name, string typeMnemonic>
     bool isABIConvertedRecord() const;
 
     // Get the version of this record's name for use during cxx-abi conversion.
-    mlir::StringAttr getABIConvertedName() const;
+    cir::StringAttr getABIConvertedName() const;
 
     // This function should only be called after the CXXABILowering pass. It is
     // intended to do a 'fixup' of the name so that we don't end up with messy
@@ -1169,43 +1133,43 @@ class CIR_RecordTypeBase<string name, string typeMnemonic>
     // a conflict in RecordStorage because two types will have the same hash.
     void removeABIConversionNamePrefix();
 
-    bool isSized() const { return isComplete(); }
-
   private:
     static constexpr char abi_conversion_prefix[] = "__post_abi_";
   public:
   }];
 
   let extraClassDefinition = [{
-    llvm::ArrayRef<mlir::Type> $cppClass::getMembers() const {
-      return getImpl()->members;
+    llvm::ArrayRef<cir::Type> $cppClass::getMembers() const {
+      return getStorage()->members;
     }
-    mlir::StringAttr $cppClass::getName() const { return getImpl()->name; }
-    bool $cppClass::isIncomplete() const { return getImpl()->incomplete; }
-    bool $cppClass::getIncomplete() const { return getImpl()->incomplete; }
-    bool $cppClass::getPacked() const { return getImpl()->packed; }
+    cir::StringAttr $cppClass::getName() const { return getStorage()->name; }
+    bool $cppClass::isIncomplete() const { return getStorage()->incomplete; }
+    bool $cppClass::getIncomplete() const { return getStorage()->incomplete; }
+    bool $cppClass::getPacked() const { return getStorage()->packed; }
     llvm::ArrayRef<cir::RecordMemberKind> $cppClass::getMemberKinds() const {
-      return getImpl()->member_kinds;
+      return getStorage()->member_kinds;
     }
+
+    bool $cppClass::isSized() const { return isComplete(); }
 
     bool $cppClass::isABIConvertedRecord() const {
       return getName() &&
              getName().getValue().starts_with(abi_conversion_prefix);
     }
 
-    mlir::StringAttr $cppClass::getABIConvertedName() const {
+    cir::StringAttr $cppClass::getABIConvertedName() const {
       assert(!isABIConvertedRecord());
-      return mlir::StringAttr::get(getContext(),
+      return cir::StringAttr::get(getContext(),
                                    abi_conversion_prefix + getName().getValue());
     }
 
     void $cppClass::removeABIConversionNamePrefix() {
-      mlir::StringAttr recordName = getName();
+      cir::StringAttr recordName = getName();
       if (recordName &&
           recordName.getValue().starts_with(abi_conversion_prefix))
-        getImpl()->name = mlir::StringAttr::get(
-            recordName.getValue().drop_front(sizeof(abi_conversion_prefix) - 1),
-            recordName.getType());
+        getStorage()->name = cir::StringAttr::get(
+            getContext(),
+            recordName.getValue().drop_front(sizeof(abi_conversion_prefix) - 1));
     }
   }];
 }
@@ -1272,8 +1236,8 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
   let builders = [
     // Create an identified and complete struct/class type.
     TypeBuilder<(ins
-      "llvm::ArrayRef<mlir::Type>":$members,
-      "mlir::StringAttr":$name,
+      "llvm::ArrayRef<cir::Type>":$members,
+      "cir::StringAttr":$name,
       "bool":$packed,
       "bool":$is_class,
       "llvm::ArrayRef<cir::RecordMemberKind>":$member_kinds
@@ -1284,10 +1248,10 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
 
     // Create an identified and incomplete struct/class type.
     TypeBuilder<(ins
-      "mlir::StringAttr":$name,
+      "cir::StringAttr":$name,
       "bool":$is_class
     ), [{
-      return $_get($_ctxt, /*members=*/llvm::ArrayRef<mlir::Type>{}, name,
+      return $_get($_ctxt, /*members=*/llvm::ArrayRef<cir::Type>{}, name,
                    /*incomplete=*/true, /*packed=*/false,
                    /*member_kinds=*/llvm::ArrayRef<cir::RecordMemberKind>{},
                    is_class);
@@ -1295,27 +1259,17 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
 
     // Create an anonymous struct/class type (always complete).
     TypeBuilder<(ins
-      "llvm::ArrayRef<mlir::Type>":$members,
+      "llvm::ArrayRef<cir::Type>":$members,
       "bool":$packed,
       "bool":$is_class,
       "llvm::ArrayRef<cir::RecordMemberKind>":$member_kinds
     ), [{
-      return $_get($_ctxt, members, mlir::StringAttr{}, /*incomplete=*/false,
+      return $_get($_ctxt, members, cir::StringAttr{}, /*incomplete=*/false,
                    packed, member_kinds, is_class);
     }]>
   ];
 
   let append extraClassDeclaration = [{
-    /// Verifies a storage key, as sub-element replacement rebuilds from one.
-    /// It is a template because the storage class is incomplete here.
-    template <typename StorageKey>
-    static llvm::LogicalResult
-    verifyInvariants(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                     const StorageKey &key) {
-      return verifyInvariants(emitError, key.members, key.name, key.incomplete,
-                              key.packed, key.member_kinds, key.is_class);
-    }
-
     bool isClass() const { return getIsClass(); }
     bool isStruct() const { return !getIsClass(); }
 
@@ -1323,21 +1277,21 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
       return getIsClass() ? "class" : "struct";
     }
 
-    void complete(llvm::ArrayRef<mlir::Type> members, bool packed,
+    void complete(llvm::ArrayRef<cir::Type> members, bool packed,
                   llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
 
     /// Like complete(), but reports an invalid body, or one that differs from
     /// the body this struct already has, through \p emitError instead of
     /// asserting. For bodies that come from untrusted input.
     llvm::LogicalResult
-    completeChecked(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                    llvm::ArrayRef<mlir::Type> members, bool packed,
+    completeChecked(llvm::function_ref<cir::InFlightDiagnostic()> emitError,
+                    llvm::ArrayRef<cir::Type> members, bool packed,
                     llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
 
     /// Whether any member is marked pad.
     bool getPadded() const;
 
-    uint64_t getElementOffset(const mlir::DataLayout &dataLayout,
+    uint64_t getElementOffset(const cir::DataLayout &dataLayout,
                               unsigned idx) const;
 
     /// The field of the lowered LLVM struct that member \p idx is stored in.
@@ -1352,16 +1306,16 @@ def CIR_StructType : CIR_RecordTypeBase<"Struct", "struct"> {
     /// Returns the data size for this struct type.  Tail padding is the
     /// trailing run of pad members, so interior padding and a trailing member
     /// of any other kind stay inside the data size.
-    unsigned computeStructDataSize(const mlir::DataLayout &dataLayout) const;
+    unsigned computeStructDataSize(const cir::DataLayout &dataLayout) const;
 
   private:
-    unsigned computeStructSize(const mlir::DataLayout &dataLayout) const;
-    uint64_t computeStructAlignment(const mlir::DataLayout &dataLayout) const;
+    // The struct must be complete. Cached in the storage.
+    const detail::StructLayout &getLayout(const cir::DataLayout &dataLayout) const;
   public:
   }];
 
   let append extraClassDefinition = [{
-    bool $cppClass::getIsClass() const { return getImpl()->is_class; }
+    bool $cppClass::getIsClass() const { return getStorage()->is_class; }
   }];
 }
 
@@ -1408,17 +1362,17 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
   }];
 
   let append parameters = (ins
-    OptionalParameter<"mlir::Type">:$padding,
+    OptionalParameter<"cir::Type">:$padding,
     ArrayRefParameter<"cir::RecordMemberKind">:$member_kinds
   );
 
   let builders = [
     // Create an identified and complete union type.
     TypeBuilder<(ins
-      "llvm::ArrayRef<mlir::Type>":$members,
-      "mlir::StringAttr":$name,
+      "llvm::ArrayRef<cir::Type>":$members,
+      "cir::StringAttr":$name,
       "bool":$packed,
-      "mlir::Type":$padding,
+      "cir::Type":$padding,
       "llvm::ArrayRef<cir::RecordMemberKind>":$member_kinds
     ), [{
       return $_get($_ctxt, members, name, /*incomplete=*/false, packed,
@@ -1426,36 +1380,26 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
     }]>,
 
     // Create an identified and incomplete union type.
-    TypeBuilder<(ins "mlir::StringAttr":$name), [{
-      return $_get($_ctxt, /*members=*/llvm::ArrayRef<mlir::Type>{}, name,
+    TypeBuilder<(ins "cir::StringAttr":$name), [{
+      return $_get($_ctxt, /*members=*/llvm::ArrayRef<cir::Type>{}, name,
                    /*incomplete=*/true, /*packed=*/false,
-                   /*padding=*/mlir::Type{},
+                   /*padding=*/cir::Type{},
                    /*member_kinds=*/llvm::ArrayRef<cir::RecordMemberKind>{});
     }]>,
 
     // Create an anonymous union type (always complete).
     TypeBuilder<(ins
-      "llvm::ArrayRef<mlir::Type>":$members,
+      "llvm::ArrayRef<cir::Type>":$members,
       "bool":$packed,
-      "mlir::Type":$padding,
+      "cir::Type":$padding,
       "llvm::ArrayRef<cir::RecordMemberKind>":$member_kinds
     ), [{
-      return $_get($_ctxt, members, mlir::StringAttr{}, /*incomplete=*/false,
+      return $_get($_ctxt, members, cir::StringAttr{}, /*incomplete=*/false,
                    packed, padding, member_kinds);
     }]>
   ];
 
   let append extraClassDeclaration = [{
-    /// Verifies a storage key, as sub-element replacement rebuilds from one.
-    /// It is a template because the storage class is incomplete here.
-    template <typename StorageKey>
-    static llvm::LogicalResult
-    verifyInvariants(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                     const StorageKey &key) {
-      return verifyInvariants(emitError, key.members, key.name, key.incomplete,
-                              key.packed, key.padding, key.member_kinds);
-    }
-
     bool isUnion() const { return true; }
 
     /// Whether this union carries a tail-padding type.
@@ -1466,24 +1410,26 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
     /// Returns the highest-alignment variant of the union (the member used as
     /// the storage type when lowering to LLVM IR).  Returns a null type for
     /// empty unions.
-    mlir::Type getUnionStorageType(const mlir::DataLayout &dataLayout) const;
-    static mlir::Type getUnionStorageType(const mlir::DataLayout &dataLayout,
-                                          llvm::ArrayRef<mlir::Type> members);
+    cir::Type getUnionStorageType(const cir::DataLayout &dataLayout) const;
+    // Cached in the storage once the union is complete.
+    detail::UnionLayout getLayout(const cir::DataLayout &dataLayout) const;
+    static cir::Type getUnionStorageType(const cir::DataLayout &dataLayout,
+                                          llvm::ArrayRef<cir::Type> members);
 
-    void complete(llvm::ArrayRef<mlir::Type> members, bool packed,
-                  mlir::Type padding,
+    void complete(llvm::ArrayRef<cir::Type> members, bool packed,
+                  cir::Type padding,
                   llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
 
     /// Like complete(), but reports an invalid body, or one that differs from
     /// the body this union already has, through \p emitError instead of
     /// asserting. For bodies that come from untrusted input.
     llvm::LogicalResult
-    completeChecked(llvm::function_ref<mlir::InFlightDiagnostic()> emitError,
-                    llvm::ArrayRef<mlir::Type> members, bool packed,
-                    mlir::Type padding,
+    completeChecked(llvm::function_ref<cir::InFlightDiagnostic()> emitError,
+                    llvm::ArrayRef<cir::Type> members, bool packed,
+                    cir::Type padding,
                     llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
 
-    uint64_t getElementOffset(const mlir::DataLayout &, unsigned) const {
+    uint64_t getElementOffset(const cir::DataLayout &, unsigned) const {
       return 0;
     }
 
@@ -1493,7 +1439,7 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
   }];
 
   let append extraClassDefinition = [{
-    mlir::Type $cppClass::getPadding() const { return getImpl()->padding; }
+    cir::Type $cppClass::getPadding() const { return getStorage()->padding; }
   }];
 }
 
@@ -1501,7 +1447,7 @@ def CIR_UnionType : CIR_RecordTypeBase<"Union", "union"> {
 // Note: CIRRecordType is used instead of CIR_StructType / CIR_UnionType in op
 // definitions so a single constraint covers both record kinds.
 def CIRRecordType : Type<
-  CPred<"::mlir::isa<::cir::RecordType>($_self)">, "CIR record type">;
+  CPred<"::cir::isa<::cir::RecordType>($_self)">, "CIR record type">;
 
 //===----------------------------------------------------------------------===//
 // Exception Handling Token Types
@@ -1510,36 +1456,16 @@ def CIRRecordType : Type<
 def CIR_EhTokenType : CIR_Type<"EhToken", "eh_token"> {
   let summary = "CIR exception handling token type";
   let description = [{
-    `!cir.eh_token` is an opaque type used to track exception handling state
-    in flattened CIR. It is returned by `cir.eh.initiate` and passed to
-    `cir.eh.dispatch`, `cir.begin_cleanup`, and `cir.begin_catch` operations.
-
-    This token represents an in-flight exception and is used during ABI-lowering
-    to generate the appropriate exception handling code.
-  }];
-}
-
-def CIR_CleanupTokenType : CIR_Type<"CleanupToken", "cleanup_token"> {
-  let summary = "CIR cleanup token type";
-  let description = [{
-    `!cir.cleanup_token` is an opaque type used to track cleanup handling state
-    in flattened CIR. It is returned by `cir.begin_cleanup` and consumed by
-    `cir.end_cleanup`.
-
-    This token ensures that cleanup regions are properly paired and allows
-    the ABI lowering pass to generate appropriate cleanup handling code.
+    `!cir.eh_token` is an opaque type that represents an in-flight exception. It
+    is the type of the argument of the handler regions of `cir.try`.
   }];
 }
 
 def CIR_CatchTokenType : CIR_Type<"CatchToken", "catch_token"> {
   let summary = "CIR catch token type";
   let description = [{
-    `!cir.catch_token` is an opaque type used to track catch handling state
-    in flattened CIR. It is returned by `cir.begin_catch` and consumed by
-    `cir.end_catch`.
-
-    This token ensures that catch handlers are properly paired and allows
-    the ABI lowering pass to generate appropriate exception catching code.
+    `!cir.catch_token` is an opaque type that pairs a `cir.begin_catch`, which
+    returns it, with a `cir.end_catch`.
   }];
 }
 
@@ -1554,7 +1480,10 @@ def CIR_AnyType : AnyTypeOf<[
   CIR_UnionType, CIR_BitFieldType, CIR_ComplexType, CIR_VPtrType,
   CIR_VTableEntryType, CIR_CUDADeviceSurfaceType, CIR_CUDADeviceTextureType,
   CIR_DataMemberType, CIR_MethodType,
-  CIR_EhTokenType, CIR_CleanupTokenType, CIR_CatchTokenType
-]>;
+  CIR_EhTokenType, CIR_CatchTokenType
+]> {
+  // The list has every type that is not builtin.
+  let predicate = CPred<"$_self.getKind() >= unsigned(::cir::BuiltinKind::NumKinds)">;
+}
 
 #endif // CLANG_CIR_DIALECT_IR_CIRTYPES_TD

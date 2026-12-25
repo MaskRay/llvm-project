@@ -10,10 +10,9 @@ Sema issues several warnings from analyses it runs on a CFG built for each
 function body, in `clang/lib/Sema/AnalysisBasedWarnings.cpp`: -Wreturn-type,
 -Wunreachable-code, -Wimplicit-fallthrough, -Wuninitialized, -Wconsumed and
 thread safety, among others. CIR keeps structured control flow and more of
-the C and C++ semantics than the CFG does, and its analyses run on MLIR, can
-run on functions in parallel, and can be shared with the optimizations. The
-long term goal is to issue these warnings from ClangIR, and stop building the
-CFG for them under `-fclangir`.
+the C and C++ semantics than the CFG does, and its analyses can be shared with
+the optimizations.
+The long term goal is to issue these warnings from ClangIR, and stop building the CFG for them under `-fclangir`.
 
 The work is in an early stage. Warnings move one at a time, each behind a
 flag, and Sema's CFG-based check stays the default. -Wreturn-type is the
@@ -63,7 +62,6 @@ the end, mirroring Sema's `ControlFlowKind`.
   boolean `cir.cmp`.
 - For a coroutine, only its written body is analyzed, with `cir.co_return`
   as the return.
-- Functions are analyzed in parallel when the module is large enough.
 
 Like Sema, only the functions that can get the warning are analyzed: those
 that must return a value (`cir::mustReturnValue`), where the warning is not
@@ -88,7 +86,7 @@ The `-test-cir-function-exit-analysis` pass of `cir-opt` reports the
 classification with `--remarks-filter=function-exit`:
 
 ```
-f.c:1:1: remark: [Analysis] function-exit | Category:function-exit | Kind=may_reach_end, Remark="control reaches the end of the body on some paths", RemarkId=1
+f.c:1:1: remark: [Analysis] function-exit | Category:function-exit | Kind=may_reach_end, Remark="control reaches the end of the body on some paths"
 ```
 
 The analysis itself costs less than Sema's check, but CIRGen costs more than

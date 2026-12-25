@@ -32,7 +32,6 @@ void target() noexcept {
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_Z8externalv()
 // LLVM-NEXT:            to label %[[CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
-// LLVM:       {{^}}[[CONT]]:
 // LLVM:       {{^}}[[LPAD]]:
 // LLVM-NEXT:    %{{.*}} = landingpad { ptr, i32 }
 //      The catch-all clause accepts every exception, so there is no selector
@@ -130,11 +129,9 @@ void outer() noexcept {
 // LLVM-LABEL: define{{.*}} void @_Z5outerv()
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_Z5innerv()
-// LLVM-NEXT:            to label %[[CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
+// LLVM-NEXT:            to label %[[TRY_CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
 
 // The normal path continues to the join that follows the try statement.
-// LLVM:       {{^}}[[CONT]]:
-// LLVM-NEXT:    br label %[[TRY_CONT:[^ ,]+]]
 
 // The inner catch and the enclosing terminate scope share a single landing
 // pad, whose clauses are the catch clause followed by the catch-all.
@@ -157,24 +154,15 @@ void outer() noexcept {
 //      path for, nor routed to the terminate handler.
 // LLVM-NOT:     resume
 // LLVM-NOT:     __clang_call_terminate
-// LLVM:         br label %[[TRY_CONT]]
-
 // The pipelines lay the join and the terminate handler out in opposite orders,
 // and the CIR pipeline reaches the terminate handler through a chain of
 // forwarding blocks, so these checks follow the branches.
-
 // An exception of any other type is on its way to the terminate handler.
 // LLVMCIR:    {{^}}[[NOMATCH]]:
-// LLVMCIR:      br label %[[TERM_CHAIN:[^ ,]+]]
-// LLVMCIR:    {{^}}[[TERM_CHAIN]]:
-// LLVMCIR:      br label %[[TERM:[^ ,]+]]
-// LLVMCIR:    {{^}}[[TERM]]:
 // LLVMCIR:      call void @__clang_call_terminate(ptr %{{.*}})
 // LLVMCIR-NEXT: unreachable
-
 // The join returns.
-// LLVM:    {{^}}[[TRY_CONT]]:
-// LLVM-NEXT: ret void
+// LLVM:      ret void
 
 // OGCG:       {{^}}[[NOMATCH]]:
 // OGCG:         call void @__clang_call_terminate(ptr %{{.*}})
@@ -515,9 +503,7 @@ void deleteArrayInTryInNoexcept(ThrowingElem *p) noexcept {
 // A throwing element destructor unwinds to the inner try's landing pad. The
 // landing pad destroys the remaining elements, with a destructor call that
 // unwinds to a terminate landing pad, then calls operator delete[] before
-// entering the catch handler. The CIR pipeline emits the terminate landing pad
-// before the operator delete[] call, and classic codegen emits it at the end of
-// the function.
+// entering the catch handler.
 // LLVM-LABEL: define{{.*}} void @_Z26deleteArrayInTryInNoexceptP12ThrowingElem(
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_ZN12ThrowingElemD1Ev(
@@ -530,17 +516,13 @@ void deleteArrayInTryInNoexcept(ThrowingElem *p) noexcept {
 // LLVM:       {{^}}[[EH_LOOP]]:
 // LLVM:         invoke void @_ZN12ThrowingElemD1Ev(
 // LLVM-NEXT:            to label %{{[^ ,]+}} unwind label %[[TERM:[^ ,]+]]
-// LLVMCIR:    {{^}}[[TERM]]:
-// LLVMCIR-NEXT: %{{.*}} = landingpad { ptr, i32 }
-// LLVMCIR-NEXT:         catch ptr null
-// LLVMCIR:      call void @__clang_call_terminate(ptr %{{.*}})
 // LLVM:       {{^}}[[EH_DELETE]]:
 // LLVM:         call void @_ZdaPvm(
 // LLVM:         call ptr @__cxa_begin_catch(
 // LLVMCIR:      call void @__cxa_end_catch()
 // OGCG:         invoke void @__cxa_end_catch()
 // OGCG-NEXT:            to label %{{[^ ,]+}} unwind label %[[TERM]]
-// OGCG:       {{^}}[[TERM]]:
-// OGCG-NEXT:    %{{.*}} = landingpad { ptr, i32 }
-// OGCG-NEXT:            catch ptr null
-// OGCG:         call void @__clang_call_terminate(ptr %{{.*}})
+// LLVM:       {{^}}[[TERM]]:
+// LLVM-NEXT:    %{{.*}} = landingpad { ptr, i32 }
+// LLVM-NEXT:            catch ptr null
+// LLVM:         call void @__clang_call_terminate(ptr %{{.*}})

@@ -208,9 +208,7 @@ void unreachable2() {
 
 // LLVMCIR-LABEL: @_Z12unreachable2v
 // LLVMCIR:         unreachable
-// LLVMCIR:       {{.+}}:
-// LLVMCIR-NEXT:    call void @_Z2f1v()
-// LLVMCIR:       }
+// LLVMCIR-NEXT:  }
 
 // OGCG-LABEL: @_Z12unreachable2v
 // OGCG:         unreachable
@@ -241,9 +239,7 @@ void trap2() {
 // LLVMCIR-LABEL: @_Z5trap2v
 // LLVMCIR:         call void @llvm.trap()
 // LLVMCIR-NEXT:    unreachable
-// LLVMCIR:       {{.+}}:
-// LLVMCIR-NEXT:    call void @_Z2f1v()
-// LLVMCIR:       }
+// LLVMCIR-NEXT:  }
 
 // OGCG-LABEL: define{{.*}} void @_Z5trap2v
 // OGCG:         call void @llvm.trap()

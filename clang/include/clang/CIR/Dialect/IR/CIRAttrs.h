@@ -13,7 +13,6 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRATTRS_H
 #define CLANG_CIR_DIALECT_IR_CIRATTRS_H
 
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
 #include "clang/Basic/AddressSpaces.h"
 
 #include "clang/CIR/Dialect/IR/CIROpsEnums.h"
@@ -32,6 +31,9 @@ class VarDecl;
 } // namespace clang
 
 namespace cir {
+class AsmParser;
+struct EnumInfo;
+class Module;
 class ArrayType;
 class BoolType;
 class ComplexType;
@@ -45,16 +47,25 @@ class VectorType;
 } // namespace cir
 
 namespace cir {
-/// Base class of the TBAA type descriptor attributes.
-class TBAATypeDescriptorAttr : public mlir::Attribute {
+// Base class of the TBAA type descriptor attributes.
+class TBAATypeDescriptorAttr : public cir::Attribute {
 public:
   using Attribute::Attribute;
 
-  static bool classof(mlir::Attribute attr);
+  static bool classof(cir::Attribute attr);
 };
 } // namespace cir
 
-#define GET_ATTRDEF_CLASSES
-#include "clang/CIR/Dialect/IR/CIROpsAttributes.h.inc"
+#define GET_ATTR_KINDS
+#define GET_ATTR_DECLS
+#include "clang/CIR/Dialect/IR/CIRAttrs.inc"
+
+namespace cir {
+// Looks up a named record in the module's cir.record_layouts dictionary.
+// Asserts if the entry is missing.
+RecordLayoutAttr getRecordLayout(Module mod, StringAttr name);
+// Null if the record has no layout entry.
+RecordLayoutAttr tryGetRecordLayout(Module mod, StringAttr name);
+} // namespace cir
 
 #endif // CLANG_CIR_DIALECT_IR_CIRATTRS_H

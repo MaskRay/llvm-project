@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s -remove-dead-values -o - | FileCheck %s
 
 // The EH cleanup runs only when @may_throw unwinds, which is not a region

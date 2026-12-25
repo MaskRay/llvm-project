@@ -813,7 +813,7 @@ namespace gh68198 {
   // LLVM: store i32 3, ptr {{.*}}, align 4
   // LLVM-NEXT: [[ARRAYINIT_ELEMENT2:%.*]] = getelementptr inbounds i8, ptr {{.*}}, i64 4
   // LLVM-NEXT: store i32 4, ptr [[ARRAYINIT_ELEMENT2]], align 4
-  // OGCG-NEXT: [[ARRAY_EXP_NEXT3:%.*]] = getelementptr inbounds i8, ptr [[ARRAY_EXP_NEXT]], i64 8
+  // LLVM-NEXT: [[ARRAY_EXP_NEXT3:%.*]] = getelementptr inbounds i8, ptr [[ARRAY_EXP_NEXT]], i64 8
   // LLVM-NEXT: store ptr [[CALL_PTR]], ptr [[ARR_10]], align 8
   // LLVM-NEXT: ret void
   // CIR-LABEL: cir.{{.*}}@_ZN7gh681985foo26Ev()

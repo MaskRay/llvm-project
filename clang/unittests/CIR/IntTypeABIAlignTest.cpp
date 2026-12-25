@@ -7,39 +7,29 @@
 //===----------------------------------------------------------------------===//
 //
 // Unit tests for IntType::getABIAlignment and
-// CIRDataLayout::getTypeLanguageAlignment.
+// DataLayout::getTypeLanguageAlignment.
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/Dialect/DLTI/DLTI.h"
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/MLIRContext.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
-#include "clang/CIR/Dialect/IR/CIRDataLayout.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "llvm/Support/MathExtras.h"
 #include "gtest/gtest.h"
 #include <optional>
 
-using namespace mlir;
 using namespace cir;
 
 namespace {
 
 class IntTypeABIAlignTest : public ::testing::Test {
 protected:
-  IntTypeABIAlignTest() {
-    context.loadDialect<cir::CIRDialect, mlir::DLTIDialect>();
-  }
-
-  MLIRContext context;
+  Context context;
 
   uint64_t abiAlign(unsigned width, bool isSigned) {
     IntType ty = IntType::get(&context, width, isSigned);
-    OpBuilder builder(&context);
-    auto module = ModuleOp::create(builder.getUnknownLoc());
-    mlir::DataLayout dl(module);
+    auto module = Module::create(UnknownLoc::get(&context));
+    DataLayout dl(module);
     uint64_t align = dl.getTypeABIAlignment(ty);
     module->erase();
     return align;
@@ -50,36 +40,29 @@ protected:
     uint64_t language;
   };
 
-  /// The ABI and language alignments of \p ty in a module whose data layout
-  /// aligns i8 through i128 to their widths, as x86-64 does, and caps the
-  /// language alignment of a _BitInt at \p bitIntMaxAlignBits, if given.
-  /// \p recordLayouts become the module's cir.record_layouts entries.
-  Alignments
-  targetAlignments(mlir::Type ty,
-                   std::optional<uint32_t> bitIntMaxAlignBits = {},
-                   llvm::ArrayRef<mlir::NamedAttribute> recordLayouts = {}) {
-    OpBuilder builder(&context);
-    auto module = ModuleOp::create(builder.getUnknownLoc());
-    auto i64 = mlir::IntegerType::get(&context, 64);
-    llvm::SmallVector<mlir::DataLayoutEntryInterface> entries;
-    for (uint64_t width : {8, 16, 32, 64, 128}) {
-      auto align = mlir::DenseIntElementsAttr::get<uint64_t>(
-          mlir::VectorType::get({2}, i64), {width, width});
-      entries.push_back(mlir::DataLayoutEntryAttr::get(
-          mlir::IntegerType::get(&context, width), align));
+  // The ABI and language alignments of `ty` in a module whose data layout
+  // aligns i8 through i128 to their widths, as x86-64 does, and caps the
+  // language alignment of a _BitInt at `bitIntMaxAlignBits`, if given.
+  // `recordLayouts` become the module's cir.record_layouts entries.
+  Alignments targetAlignments(Type ty,
+                              std::optional<uint32_t> bitIntMaxAlignBits = {},
+                              ArrayRef<NamedAttribute> recordLayouts = {}) {
+    auto module = Module::create(UnknownLoc::get(&context));
+    std::string spec;
+    for (unsigned width : {8, 16, 32, 64, 128}) {
+      std::string bits = std::to_string(width);
+      spec += "i" + bits + " = dense<" + bits + "> : vector<2xi64>, ";
     }
-    if (bitIntMaxAlignBits) {
-      auto key = IntType::getBitIntMaxAlignKey(&context);
-      auto spec = BitIntSpecAttr::get(&context, *bitIntMaxAlignBits);
-      entries.push_back(mlir::DataLayoutEntryAttr::get(key, spec));
-    }
-    module->setAttr(mlir::DLTIDialect::kDataLayoutAttrName,
-                    mlir::DataLayoutSpecAttr::get(&context, entries));
+    if (bitIntMaxAlignBits)
+      spec += "!cir.int<u, 1, bitint> = #cir.bitint_spec<max_align = " +
+              std::to_string(*bitIntMaxAlignBits) + ">, ";
+    module.setDataLayoutSpec(
+        DataLayoutSpecAttr::get(&context, StringRef(spec).drop_back(2)));
     if (!recordLayouts.empty())
-      module->setAttr(CIRDialect::getRecordLayoutsAttrName(),
-                      mlir::DictionaryAttr::get(&context, recordLayouts));
-    cir::CIRDataLayout dl(module);
-    Alignments result{dl.layout.getTypeABIAlignment(ty),
+      module->setAttr(AttrName::RecordLayouts,
+                      DictionaryAttr::get(&context, recordLayouts));
+    DataLayout dl(module);
+    Alignments result{dl.getTypeABIAlignment(ty),
                       dl.getTypeLanguageAlignment(ty)};
     module->erase();
     return result;
@@ -155,9 +138,9 @@ TEST_F(IntTypeABIAlignTest, BitIntHeldAsBytes) {
 // type and sets the union's ABI alignment. The union's language alignment is
 // the largest language alignment of any member, which is the _BitInt's 8.
 TEST_F(IntTypeABIAlignTest, UnionLanguageAlignmentUsesAllMembers) {
-  mlir::Type members[] = {IntType::get(&context, 129, true, /*isBitInt=*/true),
-                          IntType::get(&context, 32, true)};
-  auto padding = cir::ArrayType::get(IntType::get(&context, 8, false), 20);
+  Type members[] = {IntType::get(&context, 129, true, /*isBitInt=*/true),
+                    IntType::get(&context, 32, true)};
+  auto padding = ArrayType::get(IntType::get(&context, 8, false), 20);
   auto unionTy = UnionType::get(&context, members, /*packed=*/false, padding,
                                 RecordType::getAllDataKinds(members));
   Alignments alignments = targetAlignments(unionTy, 64);
@@ -172,20 +155,19 @@ TEST_F(IntTypeABIAlignTest, UnionLanguageAlignmentUsesAllMembers) {
 TEST_F(IntTypeABIAlignTest, PackedRecordLanguageAlignmentFromLayout) {
   auto u8 = IntType::get(&context, 8, false);
   auto s8 = IntType::get(&context, 8, true);
-  mlir::Type innerMembers[] = {
-      IntType::get(&context, 128, true, /*isBitInt=*/true)};
+  Type innerMembers[] = {IntType::get(&context, 128, true, /*isBitInt=*/true)};
   auto inner = StructType::get(&context, innerMembers,
-                               mlir::StringAttr::get(&context, "Inner3"),
+                               StringAttr::get(&context, "Inner3"),
                                /*packed=*/false, /*is_class=*/false,
                                RecordType::getAllDataKinds(innerMembers));
-  mlir::Type outerMembers[] = {s8, cir::ArrayType::get(u8, 7), inner};
+  Type outerMembers[] = {s8, ArrayType::get(u8, 7), inner};
   RecordMemberKind outerKinds[] = {
       RecordMemberKind::Data, RecordMemberKind::Pad, RecordMemberKind::Data};
-  auto outerName = mlir::StringAttr::get(&context, "Outer3");
+  auto outerName = StringAttr::get(&context, "Outer3");
   auto outer = StructType::get(&context, outerMembers, outerName,
                                /*packed=*/true, /*is_class=*/false, outerKinds);
 
-  mlir::NamedAttribute layouts[] = {mlir::NamedAttribute(
+  NamedAttribute layouts[] = {NamedAttribute(
       outerName, RecordLayoutAttr::get(&context, ArgPassingKind::CanPassInRegs,
                                        /*has_trivial_dtor=*/true,
                                        /*record_align=*/8))};

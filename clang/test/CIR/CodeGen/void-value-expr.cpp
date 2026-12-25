@@ -82,9 +82,7 @@ void ternaryMixed(bool b) {
 // CIR-NEXT: cir.yield
 // CIR-NEXT: }) : (!cir.bool) -> ()
 // LLVM-LABEL: define{{.*}} void @_Z12ternaryMixedb
-// LLVM: br i1 %{{.*}}, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM: [[TRUE]]:
-// LLVM-NEXT: br
+// LLVM: br i1 %{{.*}}, label %{{.*}}, label %[[FALSE:.*]]
 // LLVM: [[FALSE]]:
 // LLVM-NEXT: call void @_Z3foov()
 // LLVM-NEXT: br

@@ -9,21 +9,17 @@ set(LLVM_LINK_COMPONENTS
 add_clang_library(clangCIRFrontendAction
   CIRGenAction.cpp
   CIRDiagnosticHandler.cpp
+  CIRPasses.cpp
 
   LINK_LIBS
   clangAST
   clangBasic
   clangFrontend
   clangCIR
-  clangCIRLoweringCommon
+  clangCIRIR
   clangCIRLoweringDirectToLLVM
+  clangCIRTransforms
   clangCodeGen
   clangCodeGenUtils
   clangSema
-  CIRRegisterAllDialects
-  MLIRCIR
-  MLIRCIRAnalysis
-  MLIRBytecodeWriter
-  MLIRIR
-  MLIRParser
   )

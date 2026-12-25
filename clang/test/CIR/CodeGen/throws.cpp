@@ -20,8 +20,7 @@ int throw_in_global_init = (throw 1, 0);
 // LLVM-LABEL: define internal void @__cxx_global_var_init() #{{[0-9]+}}
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 0, ptr @throw_in_global_init
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init()
 // OGCG:         call void @__cxa_throw
@@ -42,8 +41,7 @@ int trap_in_global_init = (__builtin_trap(), 1);
 // LLVM-LABEL: define internal void @__cxx_global_var_init.1() #{{[0-9]+}}
 // LLVM:         call void @llvm.trap()
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 1, ptr @trap_in_global_init
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init.1()
 // OGCG:         call void @llvm.trap()
@@ -69,8 +67,7 @@ ThrowInGlobalCtorArg throw_in_global_ctor_arg = ThrowInGlobalCtorArg((throw 1, 0
 // LLVM-LABEL: define internal void @__cxx_global_var_init.2() #{{[0-9]+}}
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         call void @_ZN20ThrowInGlobalCtorArgC1Ei
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init.2()
 // OGCG:         call void @__cxa_throw
@@ -120,7 +117,7 @@ int use_throw_in_template_static() { return ThrowInTemplateStatic<int>::w; }
 // LLVM-LABEL: define internal void @__cxx_global_var_init.4() #{{[0-9]+}} comdat($_ZN21ThrowInTemplateStaticIiE1wE)
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 0, ptr @_ZN21ThrowInTemplateStaticIiE1wE
+// LLVM-NOT:     store i32 0, ptr @_ZN21ThrowInTemplateStaticIiE1wE
 
 int throw_in_static_local_init() {
   static int s = (throw 1, 0);
@@ -188,8 +185,6 @@ int rethrow_from_block(int a, int b) {
 // LLVM: %[[B_ADDR:.*]] = alloca i32, align 4
 // LLVM: store i32 %{{.*}}, ptr %[[A_ADDR]], align 4
 // LLVM: store i32 %{{.*}}, ptr %[[B_ADDR]], align 4
-// LLVM: br label %[[CHECK_COND:.*]]
-// LLVM: [[CHECK_COND]]:
 // LLVM:  %[[TMP_B:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:  %[[IS_B_ZERO:.*]] = icmp eq i32 %[[TMP_B]], 0
 // LLVM:  br i1 %[[IS_B_ZERO]], label %[[IF_THEN:.*]], label %[[IF_END:.*]]

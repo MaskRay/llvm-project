@@ -1,0 +1,44 @@
+// RUN: cir-translate %s -cir-to-llvmir --target x86_64-unknown-linux-gnu --disable-cc-lowering | FileCheck %s
+
+!s32i = !cir.int<s, 32>
+!ptr = !cir.ptr<!cir.void>
+
+module {
+  // CHECK: @as1 = addrspace(1) global i32 1
+  // CHECK: @alias = alias i32, addrspacecast (ptr addrspace(1) @as1 to ptr)
+  cir.global external target_address_space(1) @as1 = #cir.int<1> : !s32i
+  cir.global external @alias alias(@as1) : !s32i
+
+  cir.func no_proto private @no_proto(!s32i) -> !s32i
+  cir.func private @attrs(!ptr)
+
+  // CHECK-LABEL: define i32 @call_no_proto(
+  // CHECK:         call i32 @no_proto()
+  // CHECK:         call i32 @no_proto(ptr %{{.*}}, i32 %{{.*}})
+  cir.func @call_no_proto(%p: !ptr, %x: !s32i) -> !s32i {
+    %0 = cir.call @no_proto() : () -> !s32i
+    %1 = cir.call @no_proto(%p, %x) : (!ptr, !s32i) -> !s32i
+    cir.return %1 : !s32i
+  }
+
+  // Function attributes on an argument have no effect.
+  // CHECK-LABEL: define void @call_attrs(
+  // CHECK:         call void @attrs(ptr captures(none) %{{.*}})
+  cir.func @call_attrs(%p: !ptr) {
+    cir.call @attrs(%p) {allocsize = 4} : (!ptr {llvm.nocapture, llvm.hot}) -> ()
+    cir.return
+  }
+
+  // Unreachable blocks are not lowered.
+  // CHECK-LABEL: define i32 @unreachable(
+  // CHECK-NEXT:    ret i32 %0
+  // CHECK-NEXT:  }
+  cir.func @unreachable(%v: !s32i) -> !s32i {
+    cir.return %v : !s32i
+  ^bb1:
+    cir.return %y : !s32i
+  ^bb2:
+    %y = cir.inc %v : !s32i
+    cir.br ^bb1
+  }
+}

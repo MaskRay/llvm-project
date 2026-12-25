@@ -7,18 +7,18 @@
 //===----------------------------------------------------------------------===//
 
 #include "CIRGenBuilder.h"
-#include "mlir/IR/BuiltinAttributes.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/TypeSwitch.h"
 
 using namespace clang::CIRGen;
 
-mlir::Value CIRGenBuilderTy::maybeBuildArrayDecay(mlir::Location loc,
-                                                  mlir::Value arrayPtr,
-                                                  mlir::Type eltTy) {
-  const auto arrayPtrTy = mlir::cast<cir::PointerType>(arrayPtr.getType());
-  const auto arrayTy = mlir::dyn_cast<cir::ArrayType>(arrayPtrTy.getPointee());
+cir::Value CIRGenBuilderTy::maybeBuildArrayDecay(cir::Location loc,
+                                                 cir::Value arrayPtr,
+                                                 cir::Type eltTy) {
+  const auto arrayPtrTy = cir::cast<cir::PointerType>(arrayPtr.getType());
+  const auto arrayTy = cir::dyn_cast<cir::ArrayType>(arrayPtrTy.getPointee());
 
   if (arrayTy) {
     const cir::PointerType flatPtrTy =
@@ -32,20 +32,20 @@ mlir::Value CIRGenBuilderTy::maybeBuildArrayDecay(mlir::Location loc,
   return arrayPtr;
 }
 
-mlir::Value CIRGenBuilderTy::getArrayElement(mlir::Location arrayLocBegin,
-                                             mlir::Location arrayLocEnd,
-                                             mlir::Value arrayPtr,
-                                             mlir::Type eltTy, mlir::Value idx,
-                                             bool shouldDecay,
-                                             cir::PtrOffsetFlags flags) {
-  auto arrayPtrTy = mlir::dyn_cast<cir::PointerType>(arrayPtr.getType());
+cir::Value CIRGenBuilderTy::getArrayElement(cir::Location arrayLocBegin,
+                                            cir::Location arrayLocEnd,
+                                            cir::Value arrayPtr,
+                                            cir::Type eltTy, cir::Value idx,
+                                            bool shouldDecay,
+                                            cir::PtrOffsetFlags flags) {
+  auto arrayPtrTy = cir::dyn_cast<cir::PointerType>(arrayPtr.getType());
   assert(arrayPtrTy && "expected pointer type");
   // If the array pointer is not decayed, emit a GetElementOp.
-  auto arrayTy = mlir::dyn_cast<cir::ArrayType>(arrayPtrTy.getPointee());
+  auto arrayTy = cir::dyn_cast<cir::ArrayType>(arrayPtrTy.getPointee());
 
-  assert(mlir::isa<cir::IntType>(idx.getType()) &&
+  assert(cir::isa<cir::IntType>(idx.getType()) &&
          cir::isValidFundamentalIntWidth(
-             mlir::cast<cir::IntType>(idx.getType()).getWidth()));
+             cir::cast<cir::IntType>(idx.getType()).getWidth()));
 
   if (shouldDecay && arrayTy && arrayTy == eltTy) {
     auto eltPtrTy =
@@ -57,13 +57,13 @@ mlir::Value CIRGenBuilderTy::getArrayElement(mlir::Location arrayLocBegin,
   }
 
   // If we don't have sufficient type information, emit a PtrStrideOp.
-  mlir::Value basePtr = arrayPtr;
+  cir::Value basePtr = arrayPtr;
   if (shouldDecay)
     basePtr = maybeBuildArrayDecay(arrayLocBegin, arrayPtr, eltTy);
   return createPtrStride(arrayLocEnd, basePtr, idx, flags);
 }
 
-cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
+cir::ConstantOp CIRGenBuilderTy::getConstInt(cir::Location loc,
                                              llvm::APSInt intVal) {
   bool isSigned = intVal.isSigned();
   unsigned width = intVal.getBitWidth();
@@ -72,27 +72,27 @@ cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
                      isSigned ? intVal.getSExtValue() : intVal.getZExtValue());
 }
 
-cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc,
+cir::ConstantOp CIRGenBuilderTy::getConstInt(cir::Location loc,
                                              llvm::APInt intVal,
                                              bool isUnsigned) {
   return getConstInt(loc, llvm::APSInt(intVal, isUnsigned));
 }
 
-cir::ConstantOp CIRGenBuilderTy::getConstInt(mlir::Location loc, mlir::Type t,
+cir::ConstantOp CIRGenBuilderTy::getConstInt(cir::Location loc, cir::Type t,
                                              uint64_t c) {
-  assert(mlir::isa<cir::IntType>(t) && "expected cir::IntType");
+  assert(cir::isa<cir::IntType>(t) && "expected cir::IntType");
   return cir::ConstantOp::create(*this, loc, cir::IntAttr::get(t, c));
 }
 
 cir::ConstantOp
-clang::CIRGen::CIRGenBuilderTy::getConstFP(mlir::Location loc, mlir::Type t,
+clang::CIRGen::CIRGenBuilderTy::getConstFP(cir::Location loc, cir::Type t,
                                            llvm::APFloat fpVal) {
-  assert(mlir::isa<cir::FPTypeInterface>(t) && "expected floating point type");
+  assert(cir::isa<cir::FPTypeInterface>(t) && "expected floating point type");
   return cir::ConstantOp::create(*this, loc, cir::FPAttr::get(t, fpVal));
 }
 
 bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
-    int64_t offset, mlir::Type ty, const cir::CIRDataLayout &layout,
+    int64_t offset, cir::Type ty, const cir::DataLayout &layout,
     llvm::SmallVectorImpl<int64_t> &indices) {
   if (!offset)
     return true;
@@ -113,8 +113,8 @@ bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
     return {divRet, modRet};
   };
 
-  mlir::Type subType =
-      llvm::TypeSwitch<mlir::Type, mlir::Type>(ty)
+  cir::Type subType =
+      llvm::TypeSwitch<cir::Type, cir::Type>(ty)
           .Case<cir::ArrayType>([&](auto arrayTy) {
             int64_t eltSize = layout.getTypeAllocSize(arrayTy.getElementType());
             const auto [index, newOffset] =
@@ -123,13 +123,13 @@ bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
             offset = newOffset;
             return arrayTy.getElementType();
           })
-          .Case<cir::RecordType>([&](auto recordTy) -> mlir::Type {
+          .Case<cir::RecordType>([&](auto recordTy) -> cir::Type {
             // A record can only be entered from its start. An offset before
             // the record, or at or past its end, designates an address outside
             // of the object, which no member index can reach.
             if (offset < 0)
               return {};
-            ArrayRef<mlir::Type> elts = recordTy.getMembers();
+            ArrayRef<cir::Type> elts = recordTy.getMembers();
             int64_t pos = 0;
             for (size_t i = 0; i < elts.size(); ++i) {
               int64_t eltSize =
@@ -154,7 +154,7 @@ bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
             }
             return {};
           })
-          .Case<cir::IntType>([&](cir::IntType intTy) -> mlir::Type {
+          .Case<cir::IntType>([&](cir::IntType intTy) -> cir::Type {
             // Integer element type: the offset is a flat element count.
             // This covers pointer arithmetic through a plain integer base,
             // e.g. a char* GlobalViewAttr whose pointee type is !s8i rather
@@ -172,7 +172,7 @@ bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
             offset = newOffset;
             return intTy;
           })
-          .Default([](mlir::Type) -> mlir::Type { return {}; });
+          .Default([](cir::Type) -> cir::Type { return {}; });
 
   if (!subType)
     return false;
@@ -182,21 +182,21 @@ bool CIRGenBuilderTy::computeGlobalViewIndicesFromFlatOffset(
 }
 
 uint64_t CIRGenBuilderTy::computeOffsetFromGlobalViewIndices(
-    const cir::CIRDataLayout &layout, mlir::Type ty,
+    const cir::DataLayout &layout, cir::Type ty,
     llvm::ArrayRef<int64_t> indices) {
   int64_t offset = 0;
   for (int64_t idx : indices) {
     if (auto recordTy = dyn_cast<cir::RecordType>(ty)) {
-      offset += recordTy.getElementOffset(layout.layout, idx);
+      offset += recordTy.getElementOffset(layout, idx);
       assert(idx < (int64_t)recordTy.getMembers().size());
       ty = recordTy.getMembers()[idx];
     } else if (auto arrayTy = dyn_cast<cir::ArrayType>(ty)) {
       ty = arrayTy.getElementType();
       offset += layout.getTypeAllocSize(ty) * idx;
-    } else if (mlir::isa<cir::IntType>(ty)) {
+    } else if (cir::isa<cir::IntType>(ty)) {
       // Integer element type: the index is a flat element count.
       offset += (int64_t)layout.getTypeAllocSize(ty).getFixedValue() * idx;
-    } else if (mlir::isa<cir::PointerType>(ty)) {
+    } else if (cir::isa<cir::PointerType>(ty)) {
       // A global declared as a pointer, such as the vtable of a runtime class,
       // is viewed as an array of pointers.
       offset += (int64_t)layout.getTypeAllocSize(ty).getFixedValue() * idx;
@@ -207,11 +207,11 @@ uint64_t CIRGenBuilderTy::computeOffsetFromGlobalViewIndices(
   return offset;
 }
 
-mlir::Attribute clang::CIRGen::CIRGenBuilderTy::getConstRecordOrZeroAttr(
-    mlir::ArrayAttr arrayAttr, cir::RecordType recordTy) {
+cir::Attribute clang::CIRGen::CIRGenBuilderTy::getConstRecordOrZeroAttr(
+    cir::ArrayAttr arrayAttr, cir::RecordType recordTy) {
   // Return zero or anonymous constant record.
-  const bool isZero = llvm::all_of(
-      arrayAttr, [&](mlir::Attribute a) { return isNullValue(a); });
+  const bool isZero =
+      llvm::all_of(arrayAttr, [&](cir::Attribute a) { return isNullValue(a); });
   if (isZero)
     return cir::ZeroAttr::get(recordTy);
   return cir::ConstRecordAttr::get(recordTy, arrayAttr);
@@ -220,7 +220,7 @@ mlir::Attribute clang::CIRGen::CIRGenBuilderTy::getConstRecordOrZeroAttr(
 // This can't be defined in Address.h because that file is included by
 // CIRGenBuilder.h
 Address Address::withElementType(CIRGenBuilderTy &builder,
-                                 mlir::Type elemTy) const {
+                                 cir::Type elemTy) const {
   assert(!cir::MissingFeatures::addressOffset());
   assert(!cir::MissingFeatures::addressIsKnownNonNull());
   assert(!cir::MissingFeatures::addressPointerAuthInfo());

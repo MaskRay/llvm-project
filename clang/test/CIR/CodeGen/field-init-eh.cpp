@@ -51,14 +51,10 @@ void test_field_initializer() {
 // LLVM:   %[[CONTAINED_ADDR:.*]] = getelementptr inbounds i8, ptr %[[THIS]], i64 4
 // LLVM:   call void @_ZN9ContainedC1Ei(ptr {{.*}} %[[CONTAINED_ADDR]], i32 {{.*}} 1)
 // LLVM:   invoke void @_Z8mayThrowv()
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[LPAD:.*]]
-// LLVM:   [[INVOKE_CONT:.*]]:
-// LLVM:     br label %[[EXIT:.*]]
+// LLVM:           to label %[[EXIT:.*]] unwind label %[[LPAD:.*]]
 // LLVM:   [[LPAD:.*]]:
 // LLVM:     %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:       cleanup
-// LLVM:       br label %[[EH_CLEANUP:.*]]
-// LLVM:   [[EH_CLEANUP:.*]]:
 // LLVM:     call void @_ZN9ContainedD1Ev(ptr {{.*}} %[[CONTAINED_ADDR]])
 // LLVM:     resume { ptr, i32 } %{{.*}}        
 // LLVM:   [[EXIT:.*]]:

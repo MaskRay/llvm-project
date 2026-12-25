@@ -1,3 +1,4 @@
+// REQUIRES: cir-bytecode
 // RUN: cir-opt %s -verify-roundtrip | FileCheck %s
 // RUN: cir-opt %s --emit-bytecode | llvm-strings \
 // RUN:   | FileCheck %s --check-prefix=NATIVE

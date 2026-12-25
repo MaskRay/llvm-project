@@ -36,12 +36,12 @@ void while_cond_cleanup(int n) {
 // LLVM:           to label %[[CONT:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[CONT]]:
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM:   br i1
 // LLVM: [[UNWIND]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:   resume { ptr, i32 }
-// LLVM:   br i1
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z18while_cond_cleanupi(i32 %n) {{.*}} personality ptr @__gxx_personality_v0 {
@@ -85,12 +85,12 @@ void do_while_cond_cleanup(int n) {
 // LLVM:           to label %[[CONT:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[CONT]]:
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM:   br i1
 // LLVM: [[UNWIND]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:   resume { ptr, i32 }
-// LLVM:   br i1
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z21do_while_cond_cleanupi(i32 %n) {{.*}} personality ptr @__gxx_personality_v0 {
@@ -129,12 +129,12 @@ void for_cond_cleanup(int n) {
 // LLVM:           to label %[[CONT:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[CONT]]:
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM:   br i1
 // LLVM: [[UNWIND]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:   resume { ptr, i32 }
-// LLVM:   br i1
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z16for_cond_cleanupi(i32 %n) {{.*}} personality ptr @__gxx_personality_v0 {
@@ -220,12 +220,12 @@ void range_for_cond_cleanup() {
 // LLVM:           to label %[[CONT:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[CONT]]:
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM:   br i1
 // LLVM: [[UNWIND]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:   resume { ptr, i32 }
-// LLVM:   br i1
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z22range_for_cond_cleanupv() {{.*}} personality ptr @__gxx_personality_v0 {
@@ -269,21 +269,7 @@ void while_body_temp_ref() {
 // LLVM:   %[[OP:.*]] = alloca ptr
 // LLVM:   %[[SPILL:.*]] = alloca ptr
 // LLVM:   br label %{{.*}}
-// LLVM:   br label %[[LOOP_COND:.*]]
-// LLVM: [[LOOP_COND]]:
-// LLVM:   br i1 false, label %[[BODY:.*]], label %[[AFTER:.*]]
-// LLVM: [[BODY]]:
-// LLVM:   br i1 true, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM: [[TRUE]]:
-// LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM: [[FALSE]]:
-// LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM:   store ptr %[[REF_TMP]], ptr %[[SPILL]]
-// LLVM:   %[[RELOAD:.*]] = load ptr, ptr %[[SPILL]]
-// LLVM:   store ptr %[[RELOAD]], ptr %[[OP]]
-// LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM:   br label %[[LOOP_COND]]
-// LLVM: [[AFTER]]:
+// LLVM-NOT: call
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z19while_body_temp_refv()
@@ -332,18 +318,11 @@ void for_body_temp_ref() {
 // LLVM:   %[[REF_TMP:.*]] = alloca %struct.S
 // LLVM:   %[[OP:.*]] = alloca ptr
 // LLVM:   %[[SPILL:.*]] = alloca ptr
-// LLVM:   br label %{{.*}}
 // LLVM:   store i32 0, ptr %[[I]]
-// LLVM:   br label %[[LOOP_COND:.*]]
-// LLVM: [[LOOP_COND]]:
 // LLVM:   %[[IVAL:.*]] = load i32, ptr %[[I]]
 // LLVM:   %[[CMP:.*]] = icmp slt i32 %[[IVAL]], 0
 // LLVM:   br i1 %[[CMP]], label %[[BODY:.*]], label %[[AFTER:.*]]
 // LLVM: [[BODY]]:
-// LLVM:   br i1 true, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM: [[TRUE]]:
-// LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM: [[FALSE]]:
 // LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
 // LLVM:   store ptr %[[REF_TMP]], ptr %[[SPILL]]
 // LLVM:   %[[RELOAD:.*]] = load ptr, ptr %[[SPILL]]
@@ -352,7 +331,7 @@ void for_body_temp_ref() {
 // LLVM:   %[[OLDI:.*]] = load i32, ptr %[[I]]
 // LLVM:   %[[NEWI:.*]] = add nsw i32 %[[OLDI]], 1
 // LLVM:   store i32 %[[NEWI]], ptr %[[I]]
-// LLVM:   br label %[[LOOP_COND]]
+// LLVM:   br label %{{.*}}
 // LLVM: [[AFTER]]:
 // LLVM:   ret void
 
@@ -410,22 +389,11 @@ void do_body_temp_ref() {
 // LLVM:   %[[REF_TMP:.*]] = alloca %struct.S
 // LLVM:   %[[OP:.*]] = alloca ptr
 // LLVM:   %[[SPILL:.*]] = alloca ptr
-// LLVM:   br label %{{.*}}
-// LLVM:   br label %[[BODY:.*]]
-// LLVM: [[LOOP_COND:.*]]:
-// LLVM:   br i1 false, label %[[BODY]], label %[[AFTER:[^,]*]], !llvm.loop {{.*}}
-// LLVM: [[BODY]]:
-// LLVM:   br i1 true, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM: [[TRUE]]:
-// LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM: [[FALSE]]:
 // LLVM:   call void @_ZN1SC1Ev(ptr {{.*}} %[[REF_TMP]])
 // LLVM:   store ptr %[[REF_TMP]], ptr %[[SPILL]]
 // LLVM:   %[[RELOAD:.*]] = load ptr, ptr %[[SPILL]]
 // LLVM:   store ptr %[[RELOAD]], ptr %[[OP]]
 // LLVM:   call void @_ZN1SD1Ev(ptr {{.*}} %[[REF_TMP]])
-// LLVM:   br label %[[LOOP_COND]]
-// LLVM: [[AFTER]]:
 // LLVM:   ret void
 
 // OGCG-LABEL: define dso_local void @_Z16do_body_temp_refv()

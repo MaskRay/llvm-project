@@ -257,8 +257,6 @@ void test_delete_array_destructed(Destructed *ptr) {
 // LLVM:   call void @_ZN10DestructedD1Ev(ptr %[[PREV]])
 // LLVM:   br label %[[LOOP_CONDITION]]
 // LLVM: [[LOOP_END]]:
-// LLVM:   br label %[[CALL_DELETE]]
-// LLVM: [[CALL_DELETE]]:
 // LLVM:   %[[ARRAY_SIZE:.*]] = mul i64 4, %[[NUM_ELEM]]
 // LLVM:   %[[TOTAL_SIZE:.*]] = add i64 %[[ARRAY_SIZE]], 8
 // LLVM:   call void @_ZdaPvm(ptr allocptr noundef %[[ALLOC_PTR]], i64 noundef %[[TOTAL_SIZE]])

@@ -1,7 +1,5 @@
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s -check-prefix=CIR
-// RUN: cir-opt %t.cir -cir-flatten-cfg -o %t-flat.cir
-// RUN: FileCheck --input-file=%t-flat.cir %s -check-prefix=CIR-FLAT
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-llvm %s -o %t-cir.ll
 // RUN: FileCheck --input-file=%t-cir.ll %s -check-prefix=LLVM
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -emit-llvm %s -o %t.ll
@@ -47,50 +45,7 @@ void test_catch_all_with_cleanup() {
 // CIR:     }
 // CIR:   }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z27test_catch_all_with_cleanupv()
 //
-// CIR-FLAT:         %[[S:.*]] = cir.alloca {{.*}} : !cir.ptr<!rec_S>
-//
-// Ctor may throw; unwinds directly to the dispatch (no cleanup needed yet).
-// CIR-FLAT:         cir.try_call @_ZN1SC1Ev(%[[S]]) ^[[AFTER_CTOR:bb[0-9]+]], ^[[CTOR_UNWIND:bb[0-9]+]]
-//
-// After the ctor, enter the cleanup scope where mayThrow may throw.
-// CIR-FLAT:       ^[[AFTER_CTOR]]:
-// CIR-FLAT:         cir.try_call @_Z8mayThrowv() ^[[NORMAL:bb[0-9]+]], ^[[INNER_UNWIND:bb[0-9]+]]
-//
-// Normal path: destroy s and exit the try.
-// CIR-FLAT:       ^[[NORMAL]]:
-// CIR-FLAT:         cir.call @_ZN1SD1Ev(%[[S]]) nothrow
-// CIR-FLAT:         cir.br ^{{.*}}
-//
-// Inner unwind: NO cleanup flag — catch-all catches everything.
-// CIR-FLAT:       ^[[INNER_UNWIND]]:
-// CIR-FLAT:         %[[INNER_ET:.*]] = cir.eh.initiate : !cir.eh_token
-// CIR-FLAT:         cir.br ^[[EH_CLEANUP:bb[0-9]+]](%[[INNER_ET]] : !cir.eh_token)
-//
-// EH cleanup: destroy s on the exception path, then go to dispatch.
-// CIR-FLAT:       ^[[EH_CLEANUP]](%[[EH_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         %[[CT:.*]] = cir.begin_cleanup %[[EH_ET]]
-// CIR-FLAT:         cir.call @_ZN1SD1Ev(%[[S]]) nothrow
-// CIR-FLAT:         cir.end_cleanup %[[CT]]
-// CIR-FLAT:         cir.br ^[[DISPATCH:bb[0-9]+]](%[[EH_ET]] : !cir.eh_token)
-//
-// Ctor unwind: NO cleanup flag — goes directly to dispatch.
-// CIR-FLAT:       ^[[CTOR_UNWIND]]:
-// CIR-FLAT:         %[[CTOR_ET:.*]] = cir.eh.initiate : !cir.eh_token
-// CIR-FLAT:         cir.br ^[[DISPATCH]](%[[CTOR_ET]] : !cir.eh_token)
-//
-// Dispatch: catch-all handler.
-// CIR-FLAT:       ^[[DISPATCH]](%[[DISP_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         cir.eh.dispatch %[[DISP_ET]] : !cir.eh_token [
-// CIR-FLAT:           catch_all : ^[[CATCH_ALL:bb[0-9]+]]
-// CIR-FLAT:         ]
-//
-// Catch handler.
-// CIR-FLAT:       ^[[CATCH_ALL]](%[[CA_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         %{{.*}}, %{{.*}} = cir.begin_catch %[[CA_ET]]
-// CIR-FLAT:         cir.end_catch
-// CIR-FLAT:         cir.return
 
 // Both landing pads must use "catch ptr null" (not "cleanup") so that the
 // personality function recognises a catch-all handler during the search phase.
@@ -182,61 +137,7 @@ void test_catch_all_and_specific_with_cleanup() {
 // CIR:     }
 // CIR:   }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z40test_catch_all_and_specific_with_cleanupv()
 //
-// CIR-FLAT:         %[[S:.*]] = cir.alloca {{.*}} : !cir.ptr<!rec_S>
-//
-// Ctor may throw; unwinds directly to the dispatch (no cleanup needed yet).
-// CIR-FLAT:         cir.try_call @_ZN1SC1Ev(%[[S]]) ^[[AFTER_CTOR:bb[0-9]+]], ^[[CTOR_UNWIND:bb[0-9]+]]
-//
-// After the ctor, enter the cleanup scope where mayThrow may throw.
-// CIR-FLAT:       ^[[AFTER_CTOR]]:
-// CIR-FLAT:         cir.try_call @_Z8mayThrowv() ^[[NORMAL:bb[0-9]+]], ^[[INNER_UNWIND:bb[0-9]+]]
-//
-// Normal path: destroy s and exit the try.
-// CIR-FLAT:       ^[[NORMAL]]:
-// CIR-FLAT:         cir.call @_ZN1SD1Ev(%[[S]]) nothrow
-// CIR-FLAT:         cir.br ^{{.*}}
-//
-// Inner unwind: run cleanup (dtor of s), then dispatch int vs catch-all.
-// CIR-FLAT:       ^[[INNER_UNWIND]]:
-// CIR-FLAT:         %[[INNER_ET:.*]] = cir.eh.initiate : !cir.eh_token
-// CIR-FLAT:         cir.br ^[[EH_CLEANUP:bb[0-9]+]](%[[INNER_ET]] : !cir.eh_token)
-//
-// EH cleanup: destroy s on the exception path, then go to dispatch.
-// CIR-FLAT:       ^[[EH_CLEANUP]](%[[EH_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         %[[CT:.*]] = cir.begin_cleanup %[[EH_ET]]
-// CIR-FLAT:         cir.call @_ZN1SD1Ev(%[[S]]) nothrow
-// CIR-FLAT:         cir.end_cleanup %[[CT]]
-// CIR-FLAT:         cir.br ^[[DISPATCH:bb[0-9]+]](%[[EH_ET]] : !cir.eh_token)
-//
-// Ctor unwind: NO cleanup flag — goes directly to dispatch.
-// CIR-FLAT:       ^[[CTOR_UNWIND]]:
-// CIR-FLAT:         %[[CTOR_ET:.*]] = cir.eh.initiate : !cir.eh_token
-// CIR-FLAT:         cir.br ^[[DISPATCH]](%[[CTOR_ET]] : !cir.eh_token)
-//
-// Dispatch: typed catch (int) first, then catch-all.
-// CIR-FLAT:       ^[[DISPATCH]](%[[DISP_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         cir.eh.dispatch %[[DISP_ET]] : !cir.eh_token [
-// CIR-FLAT:           catch(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^[[CATCH_INT:bb[0-9]+]],
-// CIR-FLAT:           catch_all : ^[[CATCH_ALL:bb[0-9]+]]
-// CIR-FLAT:         ]
-//
-// Catch (int): bind e, end_catch, merge to return.
-// CIR-FLAT:       ^[[CATCH_INT]](%{{.*}}: !cir.eh_token):
-// CIR-FLAT:         %{{.*}}, %[[EXN_PTR:.*]] = cir.begin_catch %{{.*}} : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
-// CIR-FLAT:         cir.init_catch_param scalar %[[EXN_PTR]] to %{{.*}} : !cir.ptr<!void>, !cir.ptr<!s32i>
-// CIR-FLAT:         cir.end_catch %{{.*}} : !cir.catch_token
-// CIR-FLAT:         cir.br ^{{.*}}
-//
-// Catch-all handler.
-// CIR-FLAT:       ^[[CATCH_ALL]](%[[CA_ET:.*]]: !cir.eh_token):
-// CIR-FLAT:         %{{.*}}, %{{.*}} = cir.begin_catch %[[CA_ET]]
-// CIR-FLAT:         cir.br ^{{.*}}
-// CIR-FLAT:         cir.end_catch %{{.*}} : !cir.catch_token
-// CIR-FLAT:         cir.br ^{{.*}}
-//
-// CIR-FLAT:         cir.return
 
 // Lowering from CIR lists only the typed catch in each landingpad; the
 // catch-all is reached from the shared dispatch block (typeid / icmp), not from

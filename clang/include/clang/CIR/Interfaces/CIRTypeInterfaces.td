@@ -13,7 +13,7 @@
 #ifndef CLANG_CIR_INTERFACES_CIRTYPEINTERFACES_TD
 #define CLANG_CIR_INTERFACES_CIRTYPEINTERFACES_TD
 
-include "mlir/IR/OpBase.td"
+include "clang/CIR/IR/Base.td"
 
 def CIR_IntTypeInterface : TypeInterface<"IntTypeInterface"> {
   let description = [{
@@ -25,34 +25,19 @@ def CIR_IntTypeInterface : TypeInterface<"IntTypeInterface"> {
         Returns true if this is a signed integer type.
       }],
       /*retTy=*/"bool",
-      /*methodName=*/"isSigned",
-      /*args=*/(ins),
-      /*methodBody=*/"",
-      /*defaultImplementation=*/[{
-        return $_type.isSigned();
-      }]
+      /*methodName=*/"isSigned"
     >,
     InterfaceMethod<[{
         Returns true if this is an unsigned integer type.
       }],
       /*retTy=*/"bool",
-      /*methodName=*/"isUnsigned",
-      /*args=*/(ins),
-      /*methodBody=*/"",
-      /*defaultImplementation=*/[{
-        return $_type.isUnsigned();
-      }]
+      /*methodName=*/"isUnsigned"
     >,
     InterfaceMethod<[{
         Returns the bit width of this integer type.
       }],
       /*retTy=*/"unsigned",
-      /*methodName=*/"getWidth",
-      /*args=*/(ins),
-      /*methodBody=*/"",
-      /*defaultImplementation=*/[{
-        return $_type.getWidth();
-      }]
+      /*methodName=*/"getWidth"
     >
   ];
 }
@@ -128,8 +113,8 @@ def CIR_RecordTypeInterface : TypeInterface<"RecordType"> {
   }];
   let cppNamespace = "::cir";
   let methods = [
-    InterfaceMethod<"", "llvm::ArrayRef<mlir::Type>", "getMembers">,
-    InterfaceMethod<"", "mlir::StringAttr", "getName">,
+    InterfaceMethod<"", "llvm::ArrayRef<cir::Type>", "getMembers">,
+    InterfaceMethod<"", "cir::StringAttr", "getName">,
     InterfaceMethod<"", "bool", "isIncomplete">,
     InterfaceMethod<"", "bool", "getPacked">,
     InterfaceMethod<"", "bool", "getPadded">,
@@ -137,17 +122,17 @@ def CIR_RecordTypeInterface : TypeInterface<"RecordType"> {
                     "getMemberKinds">,
     InterfaceMethod<"", "std::string", "getKindAsStr">,
     InterfaceMethod<"", "uint64_t", "getElementOffset",
-                    (ins "const mlir::DataLayout &":$dataLayout,
+                    (ins "const cir::DataLayout &":$dataLayout,
                          "unsigned":$idx)>,
     InterfaceMethod<"", "bool", "isABIConvertedRecord">,
-    InterfaceMethod<"", "mlir::StringAttr", "getABIConvertedName">,
+    InterfaceMethod<"", "cir::StringAttr", "getABIConvertedName">,
     InterfaceMethod<"", "void", "removeABIConversionNamePrefix">,
   ];
 
   let extraClassDeclaration = [{
     bool isComplete() const { return !isIncomplete(); }
     size_t getNumElements() const { return getMembers().size(); }
-    mlir::Type getElementType(size_t idx) const { return getMembers()[idx]; }
+    cir::Type getElementType(size_t idx) const { return getMembers()[idx]; }
     std::string getPrefixedName() const {
       return getKindAsStr() + "." + getName().getValue().str();
     }
@@ -165,12 +150,12 @@ def CIR_RecordTypeInterface : TypeInterface<"RecordType"> {
     /// One `Data` kind per member.  Takes the member list rather than a count
     /// so the length cannot drift from the record it describes.
     static llvm::SmallVector<cir::RecordMemberKind>
-    getAllDataKinds(llvm::ArrayRef<mlir::Type> members);
+    getAllDataKinds(llvm::ArrayRef<cir::Type> members);
 
     /// \p padding is union-only.  A struct carries its padding as a member
     /// marked pad.
-    void complete(llvm::ArrayRef<mlir::Type> members, bool packed,
-                  mlir::Type padding,
+    void complete(llvm::ArrayRef<cir::Type> members, bool packed,
+                  cir::Type padding,
                   llvm::ArrayRef<cir::RecordMemberKind> memberKinds);
     bool isLayoutIdentical(const RecordType &other);
   }];

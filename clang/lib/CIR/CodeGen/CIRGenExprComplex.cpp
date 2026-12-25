@@ -8,7 +8,7 @@ using namespace clang;
 using namespace clang::CIRGen;
 
 #ifndef NDEBUG
-/// Return the complex type that we are meant to emit.
+// Return the complex type that we are meant to emit.
 static const ComplexType *getComplexType(QualType type) {
   type = type.getCanonicalType();
   if (const ComplexType *comp = dyn_cast<ComplexType>(type))
@@ -18,7 +18,7 @@ static const ComplexType *getComplexType(QualType type) {
 #endif // NDEBUG
 
 namespace {
-class ComplexExprEmitter : public StmtVisitor<ComplexExprEmitter, mlir::Value> {
+class ComplexExprEmitter : public StmtVisitor<ComplexExprEmitter, cir::Value> {
   CIRGenFunction &cgf;
   CIRGenBuilderTy &builder;
 
@@ -30,205 +30,205 @@ public:
   //                               Utilities
   //===--------------------------------------------------------------------===//
 
-  /// Given an expression with complex type that represents a value l-value,
-  /// this method emits the address of the l-value, then loads and returns the
-  /// result.
-  mlir::Value emitLoadOfLValue(const Expr *e) {
+  // Given an expression with complex type that represents a value l-value,
+  // this method emits the address of the l-value, then loads and returns the
+  // result.
+  cir::Value emitLoadOfLValue(const Expr *e) {
     return emitLoadOfLValue(cgf.emitLValue(e), e->getExprLoc());
   }
 
-  mlir::Value emitLoadOfLValue(LValue lv, SourceLocation loc);
+  cir::Value emitLoadOfLValue(LValue lv, SourceLocation loc);
 
-  /// Returns the TBAA information of an access to the parts of the complex
-  /// lvalue \p lv.
+  // Returns the TBAA information of an access to the parts of the complex
+  // lvalue \p lv.
   TBAAAccessInfo getComplexElementTBAAInfo(LValue lv) {
     QualType elemTy =
         lv.getType()->castAs<clang::ComplexType>()->getElementType();
     return cgf.cgm.getTBAAInfoForSubobject(lv, elemTy);
   }
 
-  /// Store the specified real/imag parts into the
-  /// specified value pointer.
-  void emitStoreOfComplex(mlir::Location loc, mlir::Value val, LValue lv,
+  // Store the specified real/imag parts into the
+  // specified value pointer.
+  void emitStoreOfComplex(cir::Location loc, cir::Value val, LValue lv,
                           bool isInit);
 
-  /// Emit a cast from complex value Val to DestType.
-  mlir::Value emitComplexToComplexCast(mlir::Value value, QualType srcType,
-                                       QualType destType, SourceLocation loc);
-
-  /// Emit a cast from scalar value Val to DestType.
-  mlir::Value emitScalarToComplexCast(mlir::Value value, QualType srcType,
+  // Emit a cast from complex value Val to DestType.
+  cir::Value emitComplexToComplexCast(cir::Value value, QualType srcType,
                                       QualType destType, SourceLocation loc);
+
+  // Emit a cast from scalar value Val to DestType.
+  cir::Value emitScalarToComplexCast(cir::Value value, QualType srcType,
+                                     QualType destType, SourceLocation loc);
 
   //===--------------------------------------------------------------------===//
   //                            Visitor Methods
   //===--------------------------------------------------------------------===//
 
-  mlir::Value Visit(Expr *e) {
-    return StmtVisitor<ComplexExprEmitter, mlir::Value>::Visit(e);
+  cir::Value Visit(Expr *e) {
+    return StmtVisitor<ComplexExprEmitter, cir::Value>::Visit(e);
   }
 
-  mlir::Value VisitStmt(Stmt *s) {
+  cir::Value VisitStmt(Stmt *s) {
     s->dump(llvm::errs(), cgf.getContext());
     llvm_unreachable("Stmt can't have complex result type!");
   }
 
-  mlir::Value VisitExpr(Expr *e);
-  mlir::Value VisitConstantExpr(ConstantExpr *e) {
-    if (mlir::Attribute result = ConstantEmitter(cgf).tryEmitConstantExpr(e))
+  cir::Value VisitExpr(Expr *e);
+  cir::Value VisitConstantExpr(ConstantExpr *e) {
+    if (cir::Attribute result = ConstantEmitter(cgf).tryEmitConstantExpr(e))
       return builder.getConstant(cgf.getLoc(e->getSourceRange()),
-                                 mlir::cast<mlir::TypedAttr>(result));
+                                 cir::cast<cir::TypedAttr>(result));
 
     cgf.cgm.errorNYI(e->getExprLoc(),
                      "ComplexExprEmitter VisitConstantExpr non constantexpr");
     return {};
   }
 
-  mlir::Value VisitParenExpr(ParenExpr *pe) { return Visit(pe->getSubExpr()); }
-  mlir::Value VisitGenericSelectionExpr(GenericSelectionExpr *ge) {
+  cir::Value VisitParenExpr(ParenExpr *pe) { return Visit(pe->getSubExpr()); }
+  cir::Value VisitGenericSelectionExpr(GenericSelectionExpr *ge) {
     return Visit(ge->getResultExpr());
   }
-  mlir::Value VisitImaginaryLiteral(const ImaginaryLiteral *il);
-  mlir::Value
+  cir::Value VisitImaginaryLiteral(const ImaginaryLiteral *il);
+  cir::Value
   VisitSubstNonTypeTemplateParmExpr(SubstNonTypeTemplateParmExpr *pe) {
     return Visit(pe->getReplacement());
   }
-  mlir::Value VisitCoawaitExpr(CoawaitExpr *s) {
+  cir::Value VisitCoawaitExpr(CoawaitExpr *s) {
     return cgf.emitCoawaitExpr(*s).getComplexValue();
   }
-  mlir::Value VisitCoyieldExpr(CoyieldExpr *s) {
+  cir::Value VisitCoyieldExpr(CoyieldExpr *s) {
     return cgf.emitCoyieldExpr(*s).getComplexValue();
   }
-  mlir::Value VisitUnaryCoawait(const UnaryOperator *e) {
+  cir::Value VisitUnaryCoawait(const UnaryOperator *e) {
     cgf.cgm.errorNYI(e->getExprLoc(), "ComplexExprEmitter VisitUnaryCoawait");
     return {};
   }
 
-  mlir::Value emitConstant(const CIRGenFunction::ConstantEmission &constant,
-                           Expr *e) {
+  cir::Value emitConstant(const CIRGenFunction::ConstantEmission &constant,
+                          Expr *e) {
     assert(constant && "not a constant");
     if (constant.isReference())
       return emitLoadOfLValue(constant.getReferenceLValue(cgf, e),
                               e->getExprLoc());
 
-    mlir::TypedAttr valueAttr = constant.getValue();
+    cir::TypedAttr valueAttr = constant.getValue();
     return builder.getConstant(cgf.getLoc(e->getSourceRange()), valueAttr);
   }
 
   // l-values.
-  mlir::Value VisitDeclRefExpr(DeclRefExpr *e) {
+  cir::Value VisitDeclRefExpr(DeclRefExpr *e) {
     if (CIRGenFunction::ConstantEmission constant = cgf.tryEmitAsConstant(e))
       return emitConstant(constant, e);
     return emitLoadOfLValue(e);
   }
-  mlir::Value VisitObjCIvarRefExpr(ObjCIvarRefExpr *e) {
+  cir::Value VisitObjCIvarRefExpr(ObjCIvarRefExpr *e) {
     cgf.cgm.errorNYI(e->getExprLoc(),
                      "ComplexExprEmitter VisitObjCIvarRefExpr");
     return {};
   }
-  mlir::Value VisitObjCMessageExpr(ObjCMessageExpr *e) {
+  cir::Value VisitObjCMessageExpr(ObjCMessageExpr *e) {
     cgf.cgm.errorNYI(e->getExprLoc(),
                      "ComplexExprEmitter VisitObjCMessageExpr");
     return {};
   }
-  mlir::Value VisitArraySubscriptExpr(Expr *e) { return emitLoadOfLValue(e); }
-  mlir::Value VisitMemberExpr(MemberExpr *me) {
+  cir::Value VisitArraySubscriptExpr(Expr *e) { return emitLoadOfLValue(e); }
+  cir::Value VisitMemberExpr(MemberExpr *me) {
     if (CIRGenFunction::ConstantEmission constant = cgf.tryEmitAsConstant(me)) {
       cgf.emitIgnoredExpr(me->getBase());
       return emitConstant(constant, me);
     }
     return emitLoadOfLValue(me);
   }
-  mlir::Value VisitOpaqueValueExpr(OpaqueValueExpr *e) {
+  cir::Value VisitOpaqueValueExpr(OpaqueValueExpr *e) {
     if (e->isGLValue())
       return emitLoadOfLValue(cgf.getOrCreateOpaqueLValueMapping(e),
                               e->getExprLoc());
     return cgf.getOrCreateOpaqueRValueMapping(e).getComplexValue();
   }
 
-  mlir::Value VisitPseudoObjectExpr(PseudoObjectExpr *e) {
+  cir::Value VisitPseudoObjectExpr(PseudoObjectExpr *e) {
     cgf.cgm.errorNYI(e->getExprLoc(),
                      "ComplexExprEmitter VisitPseudoObjectExpr");
     return {};
   }
 
-  mlir::Value emitCast(CastKind ck, Expr *op, QualType destTy);
-  mlir::Value VisitImplicitCastExpr(ImplicitCastExpr *e) {
+  cir::Value emitCast(CastKind ck, Expr *op, QualType destTy);
+  cir::Value VisitImplicitCastExpr(ImplicitCastExpr *e) {
     // Unlike for scalars, we don't have to worry about function->ptr demotion
     // here.
     if (e->changesVolatileQualification())
       return emitLoadOfLValue(e);
     return emitCast(e->getCastKind(), e->getSubExpr(), e->getType());
   }
-  mlir::Value VisitCastExpr(CastExpr *e) {
+  cir::Value VisitCastExpr(CastExpr *e) {
     if (const auto *ece = dyn_cast<ExplicitCastExpr>(e))
       cgf.cgm.emitExplicitCastExprType(ece);
     if (e->changesVolatileQualification())
       return emitLoadOfLValue(e);
     return emitCast(e->getCastKind(), e->getSubExpr(), e->getType());
   }
-  mlir::Value VisitCallExpr(const CallExpr *e);
-  mlir::Value VisitStmtExpr(const StmtExpr *e);
+  cir::Value VisitCallExpr(const CallExpr *e);
+  cir::Value VisitStmtExpr(const StmtExpr *e);
 
   // Operators.
-  mlir::Value VisitPrePostIncDec(const UnaryOperator *e) {
+  cir::Value VisitPrePostIncDec(const UnaryOperator *e) {
     LValue lv = cgf.emitLValue(e->getSubExpr());
     return cgf.emitComplexPrePostIncDec(e, lv);
   }
-  mlir::Value VisitUnaryPostDec(const UnaryOperator *e) {
+  cir::Value VisitUnaryPostDec(const UnaryOperator *e) {
     return VisitPrePostIncDec(e);
   }
-  mlir::Value VisitUnaryPostInc(const UnaryOperator *e) {
+  cir::Value VisitUnaryPostInc(const UnaryOperator *e) {
     return VisitPrePostIncDec(e);
   }
-  mlir::Value VisitUnaryPreDec(const UnaryOperator *e) {
+  cir::Value VisitUnaryPreDec(const UnaryOperator *e) {
     return VisitPrePostIncDec(e);
   }
-  mlir::Value VisitUnaryPreInc(const UnaryOperator *e) {
+  cir::Value VisitUnaryPreInc(const UnaryOperator *e) {
     return VisitPrePostIncDec(e);
   }
-  mlir::Value VisitUnaryDeref(const Expr *e) { return emitLoadOfLValue(e); }
+  cir::Value VisitUnaryDeref(const Expr *e) { return emitLoadOfLValue(e); }
 
-  mlir::Value VisitUnaryPlus(const UnaryOperator *e);
-  mlir::Value VisitUnaryPlus(const UnaryOperator *e, QualType promotionType);
-  mlir::Value VisitUnaryMinus(const UnaryOperator *e);
-  mlir::Value VisitUnaryMinus(const UnaryOperator *e, QualType promotionType);
-  mlir::Value VisitUnaryNot(const UnaryOperator *e);
+  cir::Value VisitUnaryPlus(const UnaryOperator *e);
+  cir::Value VisitUnaryPlus(const UnaryOperator *e, QualType promotionType);
+  cir::Value VisitUnaryMinus(const UnaryOperator *e);
+  cir::Value VisitUnaryMinus(const UnaryOperator *e, QualType promotionType);
+  cir::Value VisitUnaryNot(const UnaryOperator *e);
   // LNot,Real,Imag never return complex.
-  mlir::Value VisitUnaryExtension(const UnaryOperator *e) {
+  cir::Value VisitUnaryExtension(const UnaryOperator *e) {
     return Visit(e->getSubExpr());
   }
-  mlir::Value VisitCXXDefaultArgExpr(CXXDefaultArgExpr *dae) {
+  cir::Value VisitCXXDefaultArgExpr(CXXDefaultArgExpr *dae) {
     CIRGenFunction::CXXDefaultArgExprScope scope(cgf, dae);
     return Visit(dae->getExpr());
   }
-  mlir::Value VisitCXXDefaultInitExpr(CXXDefaultInitExpr *die) {
+  cir::Value VisitCXXDefaultInitExpr(CXXDefaultInitExpr *die) {
     CIRGenFunction::CXXDefaultInitExprScope scope(cgf, die);
     return Visit(die->getExpr());
   }
-  mlir::Value VisitExprWithCleanups(ExprWithCleanups *e) {
+  cir::Value VisitExprWithCleanups(ExprWithCleanups *e) {
     CIRGenFunction::FullExprCleanupScope scope(cgf, e->getSubExpr());
-    mlir::Value complexVal = Visit(e->getSubExpr());
+    cir::Value complexVal = Visit(e->getSubExpr());
     // Defend against dominance problems caused by jumps out of expression
     // evaluation through the shared cleanup block.
     scope.exit({&complexVal});
     return complexVal;
   }
-  mlir::Value VisitCXXScalarValueInitExpr(CXXScalarValueInitExpr *e) {
-    mlir::Location loc = cgf.getLoc(e->getExprLoc());
-    mlir::Type complexTy = cgf.convertType(e->getType());
+  cir::Value VisitCXXScalarValueInitExpr(CXXScalarValueInitExpr *e) {
+    cir::Location loc = cgf.getLoc(e->getExprLoc());
+    cir::Type complexTy = cgf.convertType(e->getType());
     return builder.getNullValue(complexTy, loc);
   }
-  mlir::Value VisitImplicitValueInitExpr(ImplicitValueInitExpr *e) {
-    mlir::Location loc = cgf.getLoc(e->getExprLoc());
-    mlir::Type complexTy = cgf.convertType(e->getType());
+  cir::Value VisitImplicitValueInitExpr(ImplicitValueInitExpr *e) {
+    cir::Location loc = cgf.getLoc(e->getExprLoc());
+    cir::Type complexTy = cgf.convertType(e->getType());
     return builder.getNullValue(complexTy, loc);
   }
 
   struct BinOpInfo {
-    mlir::Location loc;
-    mlir::Value lhs{};
-    mlir::Value rhs{};
+    cir::Location loc;
+    cir::Value lhs{};
+    cir::Value rhs{};
     QualType ty{}; // Computation Type.
     FPOptions fpFeatures{};
   };
@@ -236,20 +236,19 @@ public:
   BinOpInfo emitBinOps(const BinaryOperator *e,
                        QualType promotionTy = QualType());
 
-  mlir::Value emitPromoted(const Expr *e, QualType promotionTy);
-  mlir::Value emitPromotedComplexOperand(const Expr *e, QualType promotionTy);
+  cir::Value emitPromoted(const Expr *e, QualType promotionTy);
+  cir::Value emitPromotedComplexOperand(const Expr *e, QualType promotionTy);
   LValue emitCompoundAssignLValue(
       const CompoundAssignOperator *e,
-      mlir::Value (ComplexExprEmitter::*func)(const BinOpInfo &),
-      RValue &value);
-  mlir::Value emitCompoundAssign(
-      const CompoundAssignOperator *e,
-      mlir::Value (ComplexExprEmitter::*func)(const BinOpInfo &));
+      cir::Value (ComplexExprEmitter::*func)(const BinOpInfo &), RValue &value);
+  cir::Value
+  emitCompoundAssign(const CompoundAssignOperator *e,
+                     cir::Value (ComplexExprEmitter::*func)(const BinOpInfo &));
 
-  mlir::Value emitBinAdd(const BinOpInfo &op);
-  mlir::Value emitBinSub(const BinOpInfo &op);
-  mlir::Value emitBinMul(const BinOpInfo &op);
-  mlir::Value emitBinDiv(const BinOpInfo &op);
+  cir::Value emitBinAdd(const BinOpInfo &op);
+  cir::Value emitBinSub(const BinOpInfo &op);
+  cir::Value emitBinMul(const BinOpInfo &op);
+  cir::Value emitBinDiv(const BinOpInfo &op);
 
   QualType getPromotionType(QualType ty, bool isDivOpCode = false) {
     if (auto *complexTy = ty->getAs<ComplexType>()) {
@@ -264,10 +263,10 @@ public:
   }
 
 #define HANDLEBINOP(OP)                                                        \
-  mlir::Value VisitBin##OP(const BinaryOperator *e) {                          \
+  cir::Value VisitBin##OP(const BinaryOperator *e) {                           \
     QualType promotionTy = getPromotionType(                                   \
         e->getType(), e->getOpcode() == BinaryOperatorKind::BO_Div);           \
-    mlir::Value result = emitBin##OP(emitBinOps(e, promotionTy));              \
+    cir::Value result = emitBin##OP(emitBinOps(e, promotionTy));               \
     if (!promotionTy.isNull())                                                 \
       result = cgf.emitUnPromotedValue(result, e->getType());                  \
     return result;                                                             \
@@ -279,21 +278,21 @@ public:
   HANDLEBINOP(Div)
 #undef HANDLEBINOP
 
-  mlir::Value VisitCXXRewrittenBinaryOperator(CXXRewrittenBinaryOperator *e) {
+  cir::Value VisitCXXRewrittenBinaryOperator(CXXRewrittenBinaryOperator *e) {
     return Visit(e->getSemanticForm());
   }
 
   // Compound assignments.
-  mlir::Value VisitBinAddAssign(const CompoundAssignOperator *e) {
+  cir::Value VisitBinAddAssign(const CompoundAssignOperator *e) {
     return emitCompoundAssign(e, &ComplexExprEmitter::emitBinAdd);
   }
-  mlir::Value VisitBinSubAssign(const CompoundAssignOperator *e) {
+  cir::Value VisitBinSubAssign(const CompoundAssignOperator *e) {
     return emitCompoundAssign(e, &ComplexExprEmitter::emitBinSub);
   }
-  mlir::Value VisitBinMulAssign(const CompoundAssignOperator *e) {
+  cir::Value VisitBinMulAssign(const CompoundAssignOperator *e) {
     return emitCompoundAssign(e, &ComplexExprEmitter::emitBinMul);
   }
-  mlir::Value VisitBinDivAssign(const CompoundAssignOperator *e) {
+  cir::Value VisitBinDivAssign(const CompoundAssignOperator *e) {
     return emitCompoundAssign(e, &ComplexExprEmitter::emitBinDiv);
   }
 
@@ -302,27 +301,27 @@ public:
 
   // No comparisons produce a complex result.
 
-  LValue emitBinAssignLValue(const BinaryOperator *e, mlir::Value &val);
-  mlir::Value VisitBinAssign(const BinaryOperator *e);
-  mlir::Value VisitBinComma(const BinaryOperator *e);
+  LValue emitBinAssignLValue(const BinaryOperator *e, cir::Value &val);
+  cir::Value VisitBinAssign(const BinaryOperator *e);
+  cir::Value VisitBinComma(const BinaryOperator *e);
 
-  mlir::Value
+  cir::Value
   VisitAbstractConditionalOperator(const AbstractConditionalOperator *e);
-  mlir::Value VisitChooseExpr(ChooseExpr *e);
+  cir::Value VisitChooseExpr(ChooseExpr *e);
 
-  mlir::Value VisitInitListExpr(InitListExpr *e);
+  cir::Value VisitInitListExpr(InitListExpr *e);
 
-  mlir::Value VisitCompoundLiteralExpr(CompoundLiteralExpr *e) {
+  cir::Value VisitCompoundLiteralExpr(CompoundLiteralExpr *e) {
     return emitLoadOfLValue(e);
   }
 
-  mlir::Value VisitVAArgExpr(VAArgExpr *e);
+  cir::Value VisitVAArgExpr(VAArgExpr *e);
 
-  mlir::Value VisitAtomicExpr(AtomicExpr *e) {
+  cir::Value VisitAtomicExpr(AtomicExpr *e) {
     return cgf.emitAtomicExpr(e).getComplexValue();
   }
 
-  mlir::Value VisitPackIndexingExpr(PackIndexingExpr *e) {
+  cir::Value VisitPackIndexingExpr(PackIndexingExpr *e) {
     return Visit(e->getSelectedExpr());
   }
 };
@@ -332,10 +331,9 @@ public:
 //                                Utilities
 //===----------------------------------------------------------------------===//
 
-/// EmitLoadOfLValue - Given an RValue reference for a complex, emit code to
-/// load the real and imaginary pieces, returning them as Real/Imag.
-mlir::Value ComplexExprEmitter::emitLoadOfLValue(LValue lv,
-                                                 SourceLocation loc) {
+// EmitLoadOfLValue - Given an RValue reference for a complex, emit code to
+// load the real and imaginary pieces, returning them as Real/Imag.
+cir::Value ComplexExprEmitter::emitLoadOfLValue(LValue lv, SourceLocation loc) {
   assert(lv.isSimple() && "non-simple complex l-value?");
   if (lv.getType()->isAtomicType())
     return cgf.emitAtomicLoad(lv, loc).getComplexValue();
@@ -347,9 +345,9 @@ mlir::Value ComplexExprEmitter::emitLoadOfLValue(LValue lv,
   return load;
 }
 
-/// EmitStoreOfComplex - Store the specified real/imag parts into the
-/// specified value pointer.
-void ComplexExprEmitter::emitStoreOfComplex(mlir::Location loc, mlir::Value val,
+// EmitStoreOfComplex - Store the specified real/imag parts into the
+// specified value pointer.
+void ComplexExprEmitter::emitStoreOfComplex(cir::Location loc, cir::Value val,
                                             LValue lv, bool isInit) {
   if (lv.getType()->isAtomicType() ||
       (!isInit && cgf.isLValueSuitableForInlineAtomic(lv))) {
@@ -366,28 +364,28 @@ void ComplexExprEmitter::emitStoreOfComplex(mlir::Location loc, mlir::Value val,
 //                            Visitor Methods
 //===----------------------------------------------------------------------===//
 
-mlir::Value ComplexExprEmitter::VisitExpr(Expr *e) {
+cir::Value ComplexExprEmitter::VisitExpr(Expr *e) {
   cgf.cgm.errorUnsupported(e, "complex expression");
-  mlir::Type complexTy = cgf.convertType(e->getType());
-  mlir::Location loc = cgf.getLoc(e->getExprLoc());
+  cir::Type complexTy = cgf.convertType(e->getType());
+  cir::Location loc = cgf.getLoc(e->getExprLoc());
   return builder.getConstant(loc, cir::PoisonAttr::get(complexTy));
 }
 
-mlir::Value
+cir::Value
 ComplexExprEmitter::VisitImaginaryLiteral(const ImaginaryLiteral *il) {
-  auto ty = mlir::cast<cir::ComplexType>(cgf.convertType(il->getType()));
-  mlir::Type elementTy = ty.getElementType();
-  mlir::Location loc = cgf.getLoc(il->getExprLoc());
+  auto ty = cir::cast<cir::ComplexType>(cgf.convertType(il->getType()));
+  cir::Type elementTy = ty.getElementType();
+  cir::Location loc = cgf.getLoc(il->getExprLoc());
 
-  mlir::TypedAttr realValueAttr;
-  mlir::TypedAttr imagValueAttr;
+  cir::TypedAttr realValueAttr;
+  cir::TypedAttr imagValueAttr;
 
-  if (mlir::isa<cir::IntType>(elementTy)) {
+  if (cir::isa<cir::IntType>(elementTy)) {
     llvm::APInt imagValue = cast<IntegerLiteral>(il->getSubExpr())->getValue();
     realValueAttr = cir::IntAttr::get(elementTy, 0);
     imagValueAttr = cir::IntAttr::get(elementTy, imagValue);
   } else {
-    assert(mlir::isa<cir::FPTypeInterface>(elementTy) &&
+    assert(cir::isa<cir::FPTypeInterface>(elementTy) &&
            "Expected complex element type to be floating-point");
 
     llvm::APFloat imagValue =
@@ -401,13 +399,13 @@ ComplexExprEmitter::VisitImaginaryLiteral(const ImaginaryLiteral *il) {
   return cir::ConstantOp::create(builder, loc, complexAttr);
 }
 
-mlir::Value ComplexExprEmitter::VisitCallExpr(const CallExpr *e) {
+cir::Value ComplexExprEmitter::VisitCallExpr(const CallExpr *e) {
   if (e->getCallReturnType(cgf.getContext())->isReferenceType())
     return emitLoadOfLValue(e);
   return cgf.emitCallExpr(e).getComplexValue();
 }
 
-mlir::Value ComplexExprEmitter::VisitStmtExpr(const StmtExpr *e) {
+cir::Value ComplexExprEmitter::VisitStmtExpr(const StmtExpr *e) {
   CIRGenFunction::StmtExprEvaluation eval(cgf);
   Address retAlloca =
       cgf.createMemTemp(e->getType(), cgf.getLoc(e->getSourceRange()));
@@ -417,10 +415,10 @@ mlir::Value ComplexExprEmitter::VisitStmtExpr(const StmtExpr *e) {
                           e->getExprLoc());
 }
 
-mlir::Value ComplexExprEmitter::emitComplexToComplexCast(mlir::Value val,
-                                                         QualType srcType,
-                                                         QualType destType,
-                                                         SourceLocation loc) {
+cir::Value ComplexExprEmitter::emitComplexToComplexCast(cir::Value val,
+                                                        QualType srcType,
+                                                        QualType destType,
+                                                        SourceLocation loc) {
   if (srcType == destType)
     return val;
 
@@ -448,10 +446,10 @@ mlir::Value ComplexExprEmitter::emitComplexToComplexCast(mlir::Value val,
                             cgf.convertType(destType));
 }
 
-mlir::Value ComplexExprEmitter::emitScalarToComplexCast(mlir::Value val,
-                                                        QualType srcType,
-                                                        QualType destType,
-                                                        SourceLocation loc) {
+cir::Value ComplexExprEmitter::emitScalarToComplexCast(cir::Value val,
+                                                       QualType srcType,
+                                                       QualType destType,
+                                                       SourceLocation loc) {
   cir::CastKind castOpKind;
   if (srcType->isFloatingType())
     castOpKind = cir::CastKind::float_to_complex;
@@ -464,8 +462,8 @@ mlir::Value ComplexExprEmitter::emitScalarToComplexCast(mlir::Value val,
                             cgf.convertType(destType));
 }
 
-mlir::Value ComplexExprEmitter::emitCast(CastKind ck, Expr *op,
-                                         QualType destTy) {
+cir::Value ComplexExprEmitter::emitCast(CastKind ck, Expr *op,
+                                        QualType destTy) {
   destTy = destTy.getAtomicUnqualifiedType();
   switch (ck) {
   case CK_Dependent:
@@ -576,44 +574,44 @@ mlir::Value ComplexExprEmitter::emitCast(CastKind ck, Expr *op,
   llvm_unreachable("unknown cast resulting in complex value");
 }
 
-mlir::Value ComplexExprEmitter::VisitUnaryPlus(const UnaryOperator *e) {
+cir::Value ComplexExprEmitter::VisitUnaryPlus(const UnaryOperator *e) {
   QualType promotionTy = getPromotionType(e->getSubExpr()->getType());
-  mlir::Value result = VisitUnaryPlus(e, promotionTy);
+  cir::Value result = VisitUnaryPlus(e, promotionTy);
   if (!promotionTy.isNull())
     return cgf.emitUnPromotedValue(result, e->getSubExpr()->getType());
   return result;
 }
 
-mlir::Value ComplexExprEmitter::VisitUnaryPlus(const UnaryOperator *e,
-                                               QualType promotionType) {
+cir::Value ComplexExprEmitter::VisitUnaryPlus(const UnaryOperator *e,
+                                              QualType promotionType) {
   if (!promotionType.isNull())
     return cgf.emitPromotedComplexExpr(e->getSubExpr(), promotionType);
   return Visit(e->getSubExpr());
 }
 
-mlir::Value ComplexExprEmitter::VisitUnaryMinus(const UnaryOperator *e) {
+cir::Value ComplexExprEmitter::VisitUnaryMinus(const UnaryOperator *e) {
   QualType promotionTy = getPromotionType(e->getSubExpr()->getType());
-  mlir::Value result = VisitUnaryMinus(e, promotionTy);
+  cir::Value result = VisitUnaryMinus(e, promotionTy);
   if (!promotionTy.isNull())
     return cgf.emitUnPromotedValue(result, e->getSubExpr()->getType());
   return result;
 }
 
-mlir::Value ComplexExprEmitter::VisitUnaryMinus(const UnaryOperator *e,
-                                                QualType promotionType) {
-  mlir::Value op;
+cir::Value ComplexExprEmitter::VisitUnaryMinus(const UnaryOperator *e,
+                                               QualType promotionType) {
+  cir::Value op;
   if (!promotionType.isNull())
     op = cgf.emitPromotedComplexExpr(e->getSubExpr(), promotionType);
   else
     op = Visit(e->getSubExpr());
 
   // Negate each component of the complex value.
-  mlir::Location loc = cgf.getLoc(e->getExprLoc());
-  mlir::Value real = builder.createComplexReal(loc, op);
-  mlir::Value imag = builder.createComplexImag(loc, op);
+  cir::Location loc = cgf.getLoc(e->getExprLoc());
+  cir::Value real = builder.createComplexReal(loc, op);
+  cir::Value imag = builder.createComplexImag(loc, op);
 
-  mlir::Value resultReal;
-  mlir::Value resultImag;
+  cir::Value resultReal;
+  cir::Value resultImag;
   if (cir::isFPOrVectorOfFPType(real.getType())) {
     resultReal = builder.createFNeg(loc, real);
     resultImag = builder.createFNeg(loc, imag);
@@ -625,70 +623,70 @@ mlir::Value ComplexExprEmitter::VisitUnaryMinus(const UnaryOperator *e,
   return builder.createComplexCreate(loc, resultReal, resultImag);
 }
 
-mlir::Value ComplexExprEmitter::VisitUnaryNot(const UnaryOperator *e) {
-  mlir::Value op = Visit(e->getSubExpr());
+cir::Value ComplexExprEmitter::VisitUnaryNot(const UnaryOperator *e) {
+  cir::Value op = Visit(e->getSubExpr());
   return builder.createComplexConj(cgf.getLoc(e->getExprLoc()), op);
 }
 
-mlir::Value ComplexExprEmitter::emitBinAdd(const BinOpInfo &op) {
+cir::Value ComplexExprEmitter::emitBinAdd(const BinOpInfo &op) {
   assert(!cir::MissingFeatures::fastMathFlags());
   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, op.fpFeatures);
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType()) &&
-      mlir::isa<cir::ComplexType>(op.rhs.getType()))
+  if (cir::isa<cir::ComplexType>(op.lhs.getType()) &&
+      cir::isa<cir::ComplexType>(op.rhs.getType()))
     return builder.createComplexAdd(op.loc, op.lhs, op.rhs);
 
-  auto createAdd = [&](mlir::Location loc, mlir::Value a, mlir::Value b) {
+  auto createAdd = [&](cir::Location loc, cir::Value a, cir::Value b) {
     return cir::isFPOrVectorOfFPType(a.getType())
                ? builder.createFAdd(loc, a, b)
                : builder.createAdd(loc, a, b);
   };
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType())) {
-    mlir::Value real = builder.createComplexReal(op.loc, op.lhs);
-    mlir::Value imag = builder.createComplexImag(op.loc, op.lhs);
-    mlir::Value newReal = createAdd(op.loc, real, op.rhs);
+  if (cir::isa<cir::ComplexType>(op.lhs.getType())) {
+    cir::Value real = builder.createComplexReal(op.loc, op.lhs);
+    cir::Value imag = builder.createComplexImag(op.loc, op.lhs);
+    cir::Value newReal = createAdd(op.loc, real, op.rhs);
     return builder.createComplexCreate(op.loc, newReal, imag);
   }
 
-  assert(mlir::isa<cir::ComplexType>(op.rhs.getType()));
-  mlir::Value real = builder.createComplexReal(op.loc, op.rhs);
-  mlir::Value imag = builder.createComplexImag(op.loc, op.rhs);
-  mlir::Value newReal = createAdd(op.loc, op.lhs, real);
+  assert(cir::isa<cir::ComplexType>(op.rhs.getType()));
+  cir::Value real = builder.createComplexReal(op.loc, op.rhs);
+  cir::Value imag = builder.createComplexImag(op.loc, op.rhs);
+  cir::Value newReal = createAdd(op.loc, op.lhs, real);
   return builder.createComplexCreate(op.loc, newReal, imag);
 }
 
-mlir::Value ComplexExprEmitter::emitBinSub(const BinOpInfo &op) {
+cir::Value ComplexExprEmitter::emitBinSub(const BinOpInfo &op) {
   assert(!cir::MissingFeatures::fastMathFlags());
   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, op.fpFeatures);
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType()) &&
-      mlir::isa<cir::ComplexType>(op.rhs.getType()))
+  if (cir::isa<cir::ComplexType>(op.lhs.getType()) &&
+      cir::isa<cir::ComplexType>(op.rhs.getType()))
     return builder.createComplexSub(op.loc, op.lhs, op.rhs);
 
-  auto createSub = [&](mlir::Location loc, mlir::Value a, mlir::Value b) {
+  auto createSub = [&](cir::Location loc, cir::Value a, cir::Value b) {
     return cir::isFPOrVectorOfFPType(a.getType())
                ? builder.createFSub(loc, a, b)
                : builder.createSub(loc, a, b);
   };
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType())) {
-    mlir::Value real = builder.createComplexReal(op.loc, op.lhs);
-    mlir::Value imag = builder.createComplexImag(op.loc, op.lhs);
-    mlir::Value newReal = createSub(op.loc, real, op.rhs);
+  if (cir::isa<cir::ComplexType>(op.lhs.getType())) {
+    cir::Value real = builder.createComplexReal(op.loc, op.lhs);
+    cir::Value imag = builder.createComplexImag(op.loc, op.lhs);
+    cir::Value newReal = createSub(op.loc, real, op.rhs);
     return builder.createComplexCreate(op.loc, newReal, imag);
   }
 
-  auto createNeg = [&](mlir::Location loc, mlir::Value a) {
+  auto createNeg = [&](cir::Location loc, cir::Value a) {
     return cir::isFPOrVectorOfFPType(a.getType()) ? builder.createFNeg(loc, a)
                                                   : builder.createNeg(loc, a);
   };
 
-  assert(mlir::isa<cir::ComplexType>(op.rhs.getType()));
-  mlir::Value real = builder.createComplexReal(op.loc, op.rhs);
-  mlir::Value imag = builder.createComplexImag(op.loc, op.rhs);
-  mlir::Value newReal = createSub(op.loc, op.lhs, real);
-  mlir::Value newImag = createNeg(op.loc, imag);
+  assert(cir::isa<cir::ComplexType>(op.rhs.getType()));
+  cir::Value real = builder.createComplexReal(op.loc, op.rhs);
+  cir::Value imag = builder.createComplexImag(op.loc, op.rhs);
+  cir::Value newReal = createSub(op.loc, op.lhs, real);
+  cir::Value newImag = createNeg(op.loc, imag);
   return builder.createComplexCreate(op.loc, newReal, newImag);
 }
 
@@ -710,40 +708,40 @@ getComplexRangeAttr(LangOptions::ComplexRangeKind range) {
   llvm_unreachable("fully covered switch");
 }
 
-mlir::Value ComplexExprEmitter::emitBinMul(const BinOpInfo &op) {
+cir::Value ComplexExprEmitter::emitBinMul(const BinOpInfo &op) {
   assert(!cir::MissingFeatures::fastMathFlags());
   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, op.fpFeatures);
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType()) &&
-      mlir::isa<cir::ComplexType>(op.rhs.getType())) {
+  if (cir::isa<cir::ComplexType>(op.lhs.getType()) &&
+      cir::isa<cir::ComplexType>(op.rhs.getType())) {
     cir::ComplexRangeKind rangeKind =
         getComplexRangeAttr(op.fpFeatures.getComplexRange());
     return builder.createComplexMul(op.loc, op.lhs, op.rhs, rangeKind);
   }
 
-  auto createMul = [&](mlir::Location loc, mlir::Value a, mlir::Value b) {
+  auto createMul = [&](cir::Location loc, cir::Value a, cir::Value b) {
     return cir::isFPOrVectorOfFPType(a.getType())
                ? builder.createFMul(loc, a, b)
                : builder.createMul(loc, a, b);
   };
 
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType())) {
-    mlir::Value real = builder.createComplexReal(op.loc, op.lhs);
-    mlir::Value imag = builder.createComplexImag(op.loc, op.lhs);
-    mlir::Value newReal = createMul(op.loc, real, op.rhs);
-    mlir::Value newImag = createMul(op.loc, imag, op.rhs);
+  if (cir::isa<cir::ComplexType>(op.lhs.getType())) {
+    cir::Value real = builder.createComplexReal(op.loc, op.lhs);
+    cir::Value imag = builder.createComplexImag(op.loc, op.lhs);
+    cir::Value newReal = createMul(op.loc, real, op.rhs);
+    cir::Value newImag = createMul(op.loc, imag, op.rhs);
     return builder.createComplexCreate(op.loc, newReal, newImag);
   }
 
-  assert(mlir::isa<cir::ComplexType>(op.rhs.getType()));
-  mlir::Value real = builder.createComplexReal(op.loc, op.rhs);
-  mlir::Value imag = builder.createComplexImag(op.loc, op.rhs);
-  mlir::Value newReal = createMul(op.loc, op.lhs, real);
-  mlir::Value newImag = createMul(op.loc, op.lhs, imag);
+  assert(cir::isa<cir::ComplexType>(op.rhs.getType()));
+  cir::Value real = builder.createComplexReal(op.loc, op.rhs);
+  cir::Value imag = builder.createComplexImag(op.loc, op.rhs);
+  cir::Value newReal = createMul(op.loc, op.lhs, real);
+  cir::Value newImag = createMul(op.loc, op.lhs, imag);
   return builder.createComplexCreate(op.loc, newReal, newImag);
 }
 
-mlir::Value ComplexExprEmitter::emitBinDiv(const BinOpInfo &op) {
+cir::Value ComplexExprEmitter::emitBinDiv(const BinOpInfo &op) {
   assert(!cir::MissingFeatures::fastMathFlags());
   CIRGenFunction::CIRGenFPOptionsRAII fpOptsRAII(cgf, op.fpFeatures);
 
@@ -751,8 +749,8 @@ mlir::Value ComplexExprEmitter::emitBinDiv(const BinOpInfo &op) {
   // types mixed with scalar integers, the scalar integer type will always be
   // promoted to a complex integer value with a zero imaginary component when
   // the AST is formed.
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType()) &&
-      mlir::isa<cir::ComplexType>(op.rhs.getType())) {
+  if (cir::isa<cir::ComplexType>(op.lhs.getType()) &&
+      cir::isa<cir::ComplexType>(op.rhs.getType())) {
     cir::ComplexRangeKind rangeKind =
         getComplexRangeAttr(op.fpFeatures.getComplexRange());
     return builder.createComplexDiv(op.loc, op.lhs, op.rhs, rangeKind);
@@ -760,42 +758,42 @@ mlir::Value ComplexExprEmitter::emitBinDiv(const BinOpInfo &op) {
 
   // The C99 standard (G.5.1) defines division of a complex value by a real
   // value in the following simplified form.
-  if (mlir::isa<cir::ComplexType>(op.lhs.getType())) {
-    assert(mlir::cast<cir::ComplexType>(op.lhs.getType()).getElementType() ==
+  if (cir::isa<cir::ComplexType>(op.lhs.getType())) {
+    assert(cir::cast<cir::ComplexType>(op.lhs.getType()).getElementType() ==
            op.rhs.getType());
-    mlir::Value real = builder.createComplexReal(op.loc, op.lhs);
-    mlir::Value imag = builder.createComplexImag(op.loc, op.lhs);
-    mlir::Value newReal = builder.createFDiv(op.loc, real, op.rhs);
-    mlir::Value newImag = builder.createFDiv(op.loc, imag, op.rhs);
+    cir::Value real = builder.createComplexReal(op.loc, op.lhs);
+    cir::Value imag = builder.createComplexImag(op.loc, op.lhs);
+    cir::Value newReal = builder.createFDiv(op.loc, real, op.rhs);
+    cir::Value newImag = builder.createFDiv(op.loc, imag, op.rhs);
     return builder.createComplexCreate(op.loc, newReal, newImag);
   }
 
-  assert(mlir::isa<cir::ComplexType>(op.rhs.getType()));
+  assert(cir::isa<cir::ComplexType>(op.rhs.getType()));
   cir::ConstantOp nullValue = builder.getNullValue(op.lhs.getType(), op.loc);
-  mlir::Value lhs = builder.createComplexCreate(op.loc, op.lhs, nullValue);
+  cir::Value lhs = builder.createComplexCreate(op.loc, op.lhs, nullValue);
   cir::ComplexRangeKind rangeKind =
       getComplexRangeAttr(op.fpFeatures.getComplexRange());
   return builder.createComplexDiv(op.loc, lhs, op.rhs, rangeKind);
 }
 
-mlir::Value CIRGenFunction::emitUnPromotedValue(mlir::Value result,
-                                                QualType unPromotionType) {
-  assert(!mlir::cast<cir::ComplexType>(result.getType()).isIntegerComplex() &&
+cir::Value CIRGenFunction::emitUnPromotedValue(cir::Value result,
+                                               QualType unPromotionType) {
+  assert(!cir::cast<cir::ComplexType>(result.getType()).isIntegerComplex() &&
          "integral complex will never be promoted");
   return builder.createCast(cir::CastKind::float_complex, result,
                             convertType(unPromotionType));
 }
 
-mlir::Value CIRGenFunction::emitPromotedValue(mlir::Value result,
-                                              QualType promotionType) {
-  assert(!mlir::cast<cir::ComplexType>(result.getType()).isIntegerComplex() &&
+cir::Value CIRGenFunction::emitPromotedValue(cir::Value result,
+                                             QualType promotionType) {
+  assert(!cir::cast<cir::ComplexType>(result.getType()).isIntegerComplex() &&
          "integral complex will never be promoted");
   return builder.createCast(cir::CastKind::float_complex, result,
                             convertType(promotionType));
 }
 
-mlir::Value ComplexExprEmitter::emitPromoted(const Expr *e,
-                                             QualType promotionTy) {
+cir::Value ComplexExprEmitter::emitPromoted(const Expr *e,
+                                            QualType promotionTy) {
   e = e->IgnoreParens();
   if (const auto *bo = dyn_cast<BinaryOperator>(e)) {
     switch (bo->getOpcode()) {
@@ -821,19 +819,19 @@ mlir::Value ComplexExprEmitter::emitPromoted(const Expr *e,
     }
   }
 
-  mlir::Value result = Visit(const_cast<Expr *>(e));
+  cir::Value result = Visit(const_cast<Expr *>(e));
   if (!promotionTy.isNull())
     return cgf.emitPromotedValue(result, promotionTy);
 
   return result;
 }
 
-mlir::Value CIRGenFunction::emitPromotedComplexExpr(const Expr *e,
-                                                    QualType promotionType) {
+cir::Value CIRGenFunction::emitPromotedComplexExpr(const Expr *e,
+                                                   QualType promotionType) {
   return ComplexExprEmitter(*this).emitPromoted(e, promotionType);
 }
 
-mlir::Value
+cir::Value
 ComplexExprEmitter::emitPromotedComplexOperand(const Expr *e,
                                                QualType promotionTy) {
   if (e->getType()->isAnyComplexType()) {
@@ -862,11 +860,11 @@ ComplexExprEmitter::emitBinOps(const BinaryOperator *e, QualType promotionTy) {
 
 LValue ComplexExprEmitter::emitCompoundAssignLValue(
     const CompoundAssignOperator *e,
-    mlir::Value (ComplexExprEmitter::*func)(const BinOpInfo &), RValue &value) {
+    cir::Value (ComplexExprEmitter::*func)(const BinOpInfo &), RValue &value) {
   QualType lhsTy = e->getLHS()->getType().getAtomicUnqualifiedType();
   QualType rhsTy = e->getRHS()->getType();
   SourceLocation exprLoc = e->getExprLoc();
-  mlir::Location loc = cgf.getLoc(exprLoc);
+  cir::Location loc = cgf.getLoc(exprLoc);
 
   BinOpInfo opInfo{loc};
   opInfo.fpFeatures = e->getFPFeaturesInEffect(cgf.getLangOpts());
@@ -906,11 +904,11 @@ LValue ComplexExprEmitter::emitCompoundAssignLValue(
   // Load from the l-value and convert it.
   QualType promotionTypeLHS = getPromotionType(e->getComputationLHSType());
   if (lhsTy->isAnyComplexType()) {
-    mlir::Value lhsValue = emitLoadOfLValue(lhs, exprLoc);
+    cir::Value lhsValue = emitLoadOfLValue(lhs, exprLoc);
     QualType destTy = promotionTypeLHS.isNull() ? opInfo.ty : promotionTypeLHS;
     opInfo.lhs = emitComplexToComplexCast(lhsValue, lhsTy, destTy, exprLoc);
   } else {
-    mlir::Value lhsVal = cgf.emitLoadOfScalar(lhs, exprLoc);
+    cir::Value lhsVal = cgf.emitLoadOfScalar(lhs, exprLoc);
     // For floating point real operands we can directly pass the scalar form
     // to the binary operator emission and potentially get more efficient code.
     if (lhsTy->isRealFloatingType()) {
@@ -934,16 +932,16 @@ LValue ComplexExprEmitter::emitCompoundAssignLValue(
   }
 
   // Expand the binary operator.
-  mlir::Value result = (this->*func)(opInfo);
+  cir::Value result = (this->*func)(opInfo);
 
   // Truncate the result and store it into the LHS lvalue.
   if (lhsTy->isAnyComplexType()) {
-    mlir::Value resultValue =
+    cir::Value resultValue =
         emitComplexToComplexCast(result, opInfo.ty, lhsTy, exprLoc);
     emitStoreOfComplex(loc, resultValue, lhs, /*isInit*/ false);
     value = RValue::getComplex(resultValue);
   } else {
-    mlir::Value resultValue =
+    cir::Value resultValue =
         cgf.emitComplexToScalarConversion(result, opInfo.ty, lhsTy, exprLoc);
     cgf.emitStoreOfScalar(resultValue, lhs, /*isInit*/ false);
     value = RValue::get(resultValue);
@@ -952,9 +950,9 @@ LValue ComplexExprEmitter::emitCompoundAssignLValue(
   return lhs;
 }
 
-mlir::Value ComplexExprEmitter::emitCompoundAssign(
+cir::Value ComplexExprEmitter::emitCompoundAssign(
     const CompoundAssignOperator *e,
-    mlir::Value (ComplexExprEmitter::*func)(const BinOpInfo &)) {
+    cir::Value (ComplexExprEmitter::*func)(const BinOpInfo &)) {
   RValue val;
   LValue lv = emitCompoundAssignLValue(e, func, val);
 
@@ -970,7 +968,7 @@ mlir::Value ComplexExprEmitter::emitCompoundAssign(
 }
 
 LValue ComplexExprEmitter::emitBinAssignLValue(const BinaryOperator *e,
-                                               mlir::Value &value) {
+                                               cir::Value &value) {
   assert(cgf.getContext().hasSameUnqualifiedType(e->getLHS()->getType(),
                                                  e->getRHS()->getType()) &&
          "Invalid assignment");
@@ -987,8 +985,8 @@ LValue ComplexExprEmitter::emitBinAssignLValue(const BinaryOperator *e,
   return lhs;
 }
 
-mlir::Value ComplexExprEmitter::VisitBinAssign(const BinaryOperator *e) {
-  mlir::Value value;
+cir::Value ComplexExprEmitter::VisitBinAssign(const BinaryOperator *e) {
+  cir::Value value;
   LValue lv = emitBinAssignLValue(e, value);
 
   // The result of an assignment in C is the assigned r-value.
@@ -1003,51 +1001,51 @@ mlir::Value ComplexExprEmitter::VisitBinAssign(const BinaryOperator *e) {
   return emitLoadOfLValue(lv, e->getExprLoc());
 }
 
-mlir::Value ComplexExprEmitter::VisitBinComma(const BinaryOperator *e) {
+cir::Value ComplexExprEmitter::VisitBinComma(const BinaryOperator *e) {
   cgf.emitIgnoredExpr(e->getLHS());
   return Visit(e->getRHS());
 }
 
-mlir::Value ComplexExprEmitter::VisitAbstractConditionalOperator(
+cir::Value ComplexExprEmitter::VisitAbstractConditionalOperator(
     const AbstractConditionalOperator *e) {
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   // Bind the common expression if necessary.
   CIRGenFunction::OpaqueValueMapping binding(cgf, e);
 
   Expr *cond = e->getCond()->IgnoreParens();
-  mlir::Value condValue = cgf.evaluateExprAsBool(cond);
+  cir::Value condValue = cgf.evaluateExprAsBool(cond);
 
   CIRGenFunction::ConditionalEvaluation eval(cgf, loc);
 
   return cir::TernaryOp::create(
              builder, loc, condValue,
              /*trueBuilder=*/
-             [&](mlir::OpBuilder &b, mlir::Location loc) {
+             [&](cir::OpBuilder &b, cir::Location loc) {
                eval.beginEvaluation();
-               mlir::Value trueValue = Visit(e->getTrueExpr());
+               cir::Value trueValue = Visit(e->getTrueExpr());
                cir::YieldOp::create(b, loc, trueValue);
                eval.endEvaluation();
              },
              /*falseBuilder=*/
-             [&](mlir::OpBuilder &b, mlir::Location loc) {
+             [&](cir::OpBuilder &b, cir::Location loc) {
                eval.beginEvaluation();
-               mlir::Value falseValue = Visit(e->getFalseExpr());
+               cir::Value falseValue = Visit(e->getFalseExpr());
                cir::YieldOp::create(b, loc, falseValue);
                eval.endEvaluation();
              })
       .getResult();
 }
 
-mlir::Value ComplexExprEmitter::VisitChooseExpr(ChooseExpr *e) {
+cir::Value ComplexExprEmitter::VisitChooseExpr(ChooseExpr *e) {
   return Visit(e->getChosenSubExpr());
 }
 
-mlir::Value ComplexExprEmitter::VisitInitListExpr(InitListExpr *e) {
-  mlir::Location loc = cgf.getLoc(e->getExprLoc());
+cir::Value ComplexExprEmitter::VisitInitListExpr(InitListExpr *e) {
+  cir::Location loc = cgf.getLoc(e->getExprLoc());
   if (e->getNumInits() == 2) {
-    mlir::Value real = cgf.emitScalarExpr(e->getInit(0));
-    mlir::Value imag = cgf.emitScalarExpr(e->getInit(1));
+    cir::Value real = cgf.emitScalarExpr(e->getInit(0));
+    cir::Value imag = cgf.emitScalarExpr(e->getInit(1));
     return builder.createComplexCreate(loc, real, imag);
   }
 
@@ -1055,11 +1053,11 @@ mlir::Value ComplexExprEmitter::VisitInitListExpr(InitListExpr *e) {
     return Visit(e->getInit(0));
 
   assert(e->getNumInits() == 0 && "Unexpected number of inits");
-  mlir::Type complexTy = cgf.convertType(e->getType());
+  cir::Type complexTy = cgf.convertType(e->getType());
   return builder.getNullValue(complexTy, loc);
 }
 
-mlir::Value ComplexExprEmitter::VisitVAArgExpr(VAArgExpr *e) {
+cir::Value ComplexExprEmitter::VisitVAArgExpr(VAArgExpr *e) {
   return cgf.emitVAArg(e);
 }
 
@@ -1067,9 +1065,9 @@ mlir::Value ComplexExprEmitter::VisitVAArgExpr(VAArgExpr *e) {
 //                         Entry Point into this File
 //===----------------------------------------------------------------------===//
 
-/// EmitComplexExpr - Emit the computation of the specified expression of
-/// complex type, ignoring the result.
-mlir::Value CIRGenFunction::emitComplexExpr(const Expr *e) {
+// EmitComplexExpr - Emit the computation of the specified expression of
+// complex type, ignoring the result.
+cir::Value CIRGenFunction::emitComplexExpr(const Expr *e) {
   assert(e && getComplexType(e->getType()) &&
          "Invalid complex expression to emit");
 
@@ -1081,24 +1079,24 @@ void CIRGenFunction::emitComplexExprIntoLValue(const Expr *e, LValue dest,
   assert(e && getComplexType(e->getType()) &&
          "Invalid complex expression to emit");
   ComplexExprEmitter emitter(*this);
-  mlir::Value value = emitter.Visit(const_cast<Expr *>(e));
+  cir::Value value = emitter.Visit(const_cast<Expr *>(e));
   emitter.emitStoreOfComplex(getLoc(e->getExprLoc()), value, dest, isInit);
 }
 
-/// EmitStoreOfComplex - Store a complex number into the specified l-value.
-void CIRGenFunction::emitStoreOfComplex(mlir::Location loc, mlir::Value v,
+// EmitStoreOfComplex - Store a complex number into the specified l-value.
+void CIRGenFunction::emitStoreOfComplex(cir::Location loc, cir::Value v,
                                         LValue dest, bool isInit) {
   ComplexExprEmitter(*this).emitStoreOfComplex(loc, v, dest, isInit);
 }
 
-mlir::Value CIRGenFunction::emitLoadOfComplex(LValue src, SourceLocation loc) {
+cir::Value CIRGenFunction::emitLoadOfComplex(LValue src, SourceLocation loc) {
   return ComplexExprEmitter(*this).emitLoadOfLValue(src, loc);
 }
 
 LValue CIRGenFunction::emitComplexAssignmentLValue(const BinaryOperator *e) {
   assert(e->getOpcode() == BO_Assign && "Expected assign op");
 
-  mlir::Value value; // ignored
+  cir::Value value; // ignored
   LValue lvalue = ComplexExprEmitter(*this).emitBinAssignLValue(e, value);
   assert(!cir::MissingFeatures::openMPLastprivateConditional());
 
@@ -1106,7 +1104,7 @@ LValue CIRGenFunction::emitComplexAssignmentLValue(const BinaryOperator *e) {
 }
 
 using CompoundFunc =
-    mlir::Value (ComplexExprEmitter::*)(const ComplexExprEmitter::BinOpInfo &);
+    cir::Value (ComplexExprEmitter::*)(const ComplexExprEmitter::BinOpInfo &);
 
 static CompoundFunc getComplexOp(BinaryOperatorKind op) {
   switch (op) {
@@ -1130,19 +1128,19 @@ LValue CIRGenFunction::emitComplexCompoundAssignmentLValue(
   return ComplexExprEmitter(*this).emitCompoundAssignLValue(e, op, val);
 }
 
-mlir::Value CIRGenFunction::emitComplexPrePostIncDec(const UnaryOperator *e,
-                                                     LValue lv) {
-  mlir::Value inVal = emitLoadOfComplex(lv, e->getExprLoc());
-  mlir::Location loc = getLoc(e->getExprLoc());
+cir::Value CIRGenFunction::emitComplexPrePostIncDec(const UnaryOperator *e,
+                                                    LValue lv) {
+  cir::Value inVal = emitLoadOfComplex(lv, e->getExprLoc());
+  cir::Location loc = getLoc(e->getExprLoc());
 
   // Increment/decrement only the real component of the complex value.
-  mlir::Value real = builder.createComplexReal(loc, inVal);
-  mlir::Value imag = builder.createComplexImag(loc, inVal);
+  cir::Value real = builder.createComplexReal(loc, inVal);
+  cir::Value imag = builder.createComplexImag(loc, inVal);
 
-  mlir::Value resultReal;
+  cir::Value resultReal;
   if (cir::isFPOrVectorOfFPType(real.getType())) {
-    auto fpType = mlir::cast<cir::FPTypeInterface>(real.getType());
-    mlir::Value amount = builder.getConstFP(
+    auto fpType = cir::cast<cir::FPTypeInterface>(real.getType());
+    cir::Value amount = builder.getConstFP(
         loc, real.getType(), llvm::APFloat(fpType.getFloatSemantics(), 1));
     resultReal = e->isIncrementOp() ? builder.createFAdd(loc, real, amount)
                                     : builder.createFSub(loc, real, amount);
@@ -1151,7 +1149,7 @@ mlir::Value CIRGenFunction::emitComplexPrePostIncDec(const UnaryOperator *e,
                                     : builder.createDec(loc, real);
   }
 
-  mlir::Value incVal = builder.createComplexCreate(loc, resultReal, imag);
+  cir::Value incVal = builder.createComplexCreate(loc, resultReal, imag);
 
   // Store the updated result through the lvalue.
   emitStoreOfComplex(loc, incVal, lv, /*isInit=*/false);
@@ -1164,7 +1162,7 @@ mlir::Value CIRGenFunction::emitComplexPrePostIncDec(const UnaryOperator *e,
 }
 
 LValue CIRGenFunction::emitScalarCompoundAssignWithComplex(
-    const CompoundAssignOperator *e, mlir::Value &result) {
+    const CompoundAssignOperator *e, cir::Value &result) {
   // Key Instructions: Don't need to create an atom group here; one will already
   // be active through scalar handling code.
   CompoundFunc op = getComplexOp(e->getOpcode());

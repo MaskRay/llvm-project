@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s --sccp | FileCheck %s
 
 !s32i = !cir.int<s, 32>

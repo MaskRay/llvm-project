@@ -33,10 +33,11 @@ err:
 // LLVM:   br i1 [[CMP]], label %[[ERR:.*]], label %[[IFEND:.*]]
 // LLVM: [[IFEND]]:
 // LLVM:   store i32 0, ptr %[[RETVAL:.*]], align 4
-// LLVM:   [[RET:%.*]] = load i32, ptr %[[RETVAL]], align 4
-// LLVM:   ret i32 [[RET]]
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[ERR]]:
 // LLVM:   store i32 -1, ptr %[[RETVAL]], align 4
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   [[RET:%.*]] = load i32, ptr %[[RETVAL]], align 4
 // LLVM:   ret i32 [[RET]]
 
@@ -65,9 +66,7 @@ err:
 // CIR:    cir.label "err"
 
 // LLVM: define dso_local noundef i32 @_Z15shouldGenBranchi
-// LLVM:   br i1 [[CMP:%.*]], label %[[IFTHEN:.*]], label %[[IFEND:.*]]
-// LLVM: [[IFTHEN]]:
-// LLVM:   br label %[[ERR:.*]]
+// LLVM:   br i1 [[CMP:%.*]], label %[[ERR:.*]], label %[[IFEND:.*]]
 // LLVM: [[IFEND]]:
 // LLVM:   br label %[[ERR]]
 // LLVM: [[ERR]]:
@@ -102,11 +101,7 @@ end2:
 
 // LLVM: define dso_local void @_Z19severalLabelsInARowi
 // LLVM:   br label %[[END1:.*]]
-// LLVM: [[UNRE:.*]]:                                                ; No predecessors!
-// LLVM:   br label %[[END2:.*]]
 // LLVM: [[END1]]:
-// LLVM:   br label %[[END2]]
-// LLVM: [[END2]]:
 // LLVM:   ret
 
 // OGCG: define dso_local void @_Z19severalLabelsInARowi
@@ -132,8 +127,6 @@ end:
 
 // LLVM: define dso_local void @_Z18severalGotosInARowi
 // LLVM:   br label %[[END:.*]]
-// LLVM: [[UNRE:.*]]:                                                ; No predecessors!
-// LLVM:   br label %[[END]]
 // LLVM: [[END]]:
 // LLVM:   ret void
 
@@ -208,19 +201,15 @@ extern "C" void case_follow_label(int v) {
 
 // LLVM: define dso_local void @case_follow_label
 // LLVM:  switch i32 {{.*}}, label %[[SWDEFAULT:.*]] [
-// LLVM:    i32 1, label %[[CASE1:.*]]
-// LLVM:    i32 2, label %[[CASE2:.*]]
+// LLVM:    i32 1, label %[[CASE2:.*]]
+// LLVM:    i32 2, label %[[CASE2]]
 // LLVM:  ]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[LABEL:.*]]
-// LLVM: [[LABEL]]:
-// LLVM:   br label %[[CASE2]]
 // LLVM: [[CASE2]]:
 // LLVM:   call void @action1()
 // LLVM:   br label %[[RET:.*]]
 // LLVM: [[SWDEFAULT]]:
 // LLVM:   call void @action2()
-// LLVM:   br label %[[LABEL]]
+// LLVM:   br label %[[CASE2]]
 // LLVM: [[RET]]:
 // LLVM:   ret void
 
@@ -265,19 +254,15 @@ extern "C" void default_follow_label(int v) {
 
 // LLVM: define dso_local void @default_follow_label
 // LLVM:  switch i32 {{.*}}, label %[[SWDEFAULT:.*]] [
-// LLVM:    i32 1, label %[[CASE1:.*]]
-// LLVM:    i32 2, label %[[CASE2:.*]]
+// LLVM:    i32 1, label %[[CASE2:.*]]
+// LLVM:    i32 2, label %[[CASE2]]
 // LLVM:  ]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[CASE2]]
 // LLVM: [[CASE2]]:
 // LLVM:   call void @action1()
 // LLVM:   br label %[[RET:.*]]
-// LLVM: [[LABEL:.*]]:
-// LLVM:   br label %[[SWDEFAULT]]
 // LLVM: [[SWDEFAULT]]:
 // LLVM:   call void @action2()
-// LLVM:   br label %[[LABEL]]
+// LLVM:   br label %[[SWDEFAULT]]
 // LLVM: [[RET]]:
 // LLVM:   ret void
 

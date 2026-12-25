@@ -12,29 +12,29 @@
 
 #include "CIRGenFunction.h"
 
-#include "mlir/IR/Value.h"
 #include "clang/Basic/TargetBuiltins.h"
+#include "clang/CIR/IR/Operation.h"
 
 using namespace clang;
 using namespace clang::CIRGen;
 
-/// Emit a builtin that takes a dimension index and returns a size_t value,
-/// e.g. __builtin_spirv_global_invocation_id(dim).
-static mlir::Value emitDimensionQuery(CIRGenFunction &cgf, const CallExpr *expr,
-                                      llvm::StringRef intrinsicName) {
-  mlir::Value dim = cgf.emitScalarExpr(expr->getArg(0));
+// Emit a builtin that takes a dimension index and returns a size_t value,
+// e.g. __builtin_spirv_global_invocation_id(dim).
+static cir::Value emitDimensionQuery(CIRGenFunction &cgf, const CallExpr *expr,
+                                     llvm::StringRef intrinsicName) {
+  cir::Value dim = cgf.emitScalarExpr(expr->getArg(0));
   return cgf.getBuilder().emitIntrinsicCallOp(
       cgf.getLoc(expr->getExprLoc()), intrinsicName,
-      cgf.convertType(expr->getType()), mlir::ValueRange{dim});
+      cgf.convertType(expr->getType()), cir::ValueRange{dim});
 }
 
-std::optional<mlir::Value>
+std::optional<cir::Value>
 CIRGenFunction::emitSPIRVBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
-  auto emitNYI = [&]() -> mlir::Value {
+  auto emitNYI = [&]() -> cir::Value {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented SPIR-V builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   };
 
   // Keep the cases in the same order as the classic codegen

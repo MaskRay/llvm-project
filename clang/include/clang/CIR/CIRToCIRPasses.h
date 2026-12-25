@@ -5,32 +5,22 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file declares an interface for running CIR-to-CIR passes.
-//
-//===----------------------------------------------------------------------===//
 
 #ifndef CLANG_CIR_CIRTOCIRPASSES_H
 #define CLANG_CIR_CIRTOCIRPASSES_H
 
-#include "mlir/Pass/Pass.h"
-
-#include <memory>
-
-namespace mlir {
-class MLIRContext;
-class ModuleOp;
-} // namespace mlir
+#include "clang/CIR/IR/Module.h"
 
 namespace cir {
 
-// Run set of cleanup/prepare/etc passes CIR <-> CIR.
-mlir::LogicalResult
-runCIRToCIRPasses(mlir::ModuleOp theModule, mlir::MLIRContext &mlirCtx,
-                  bool enableVerifier, bool enableIdiomRecognizer,
-                  bool enableCIRSimplify, bool enableLibOpt,
-                  llvm::StringRef libOptOptions, bool enableCallConvLowering);
+// Runs the passes between CIRGen and lowering to LLVM IR.
+LogicalResult runCIRToCIRPasses(Module module, bool enableVerifier,
+                                bool enableCanonicalize,
+                                bool enableIdiomRecognizer,
+                                bool enableCIRSimplify, bool enableLibOpt,
+                                StringRef libOptOptions,
+                                bool enableCallConvLowering);
 
 } // namespace cir
 
-#endif // CLANG_CIR_CIRTOCIRPASSES_H_
+#endif // CLANG_CIR_CIRTOCIRPASSES_H

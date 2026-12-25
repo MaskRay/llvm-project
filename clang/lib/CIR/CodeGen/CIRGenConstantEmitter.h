@@ -34,23 +34,23 @@ private:
 #ifndef NDEBUG
   // Variables used for asserting state consistency.
 
-  /// Whether non-abstract components of the emitter have been initialized.
+  // Whether non-abstract components of the emitter have been initialized.
   bool initializedNonAbstract = false;
 
-  /// Whether the emitter has been finalized.
+  // Whether the emitter has been finalized.
   bool finalized = false;
 
-  /// Whether the constant-emission failed.
+  // Whether the constant-emission failed.
   bool failed = false;
 #endif // NDEBUG
 
-  /// Whether we're in a constant context.
+  // Whether we're in a constant context.
   bool inConstantContext = false;
 
 public:
-  /// Initialize this emission in the context of the given function.
-  /// Use this if the expression might contain contextual references like
-  /// block addresses or PredefinedExprs.
+  // Initialize this emission in the context of the given function.
+  // Use this if the expression might contain contextual references like
+  // block addresses or PredefinedExprs.
   ConstantEmitter(CIRGenFunction &cgf) : cgm(cgf.cgm), cgf(&cgf) {}
 
   ConstantEmitter(CIRGenModule &cgm, const CIRGenFunction *cgf = nullptr)
@@ -64,12 +64,12 @@ public:
   bool isInConstantContext() const { return inConstantContext; }
   void setInConstantContext(bool value) { inConstantContext = value; }
 
-  /// Try to emit the initializer of the given declaration as an abstract
-  /// constant.  If this succeeds, the emission must be finalized.
-  mlir::Attribute tryEmitForInitializer(const VarDecl &d);
-  mlir::Attribute tryEmitForInitializer(const Expr *e, QualType destType);
+  // Try to emit the initializer of the given declaration as an abstract
+  // constant.  If this succeeds, the emission must be finalized.
+  cir::Attribute tryEmitForInitializer(const VarDecl &d);
+  cir::Attribute tryEmitForInitializer(const Expr *e, QualType destType);
 
-  mlir::Attribute emitForInitializer(const APValue &value, QualType destType);
+  cir::Attribute emitForInitializer(const APValue &value, QualType destType);
 
   void finalize(cir::GlobalOp gv);
 
@@ -86,43 +86,42 @@ public:
   //     initializer or to propagate to another context; for example,
   //     side effects, or emitting an initialization that requires a
   //     reference to its current location.
-  mlir::Attribute emitForMemory(mlir::Attribute c, QualType destType);
-  static mlir::Attribute emitForMemory(CIRGenModule &cgm, mlir::Attribute c,
-                                       clang::QualType destTy);
+  cir::Attribute emitForMemory(cir::Attribute c, QualType destType);
+  static cir::Attribute emitForMemory(CIRGenModule &cgm, cir::Attribute c,
+                                      clang::QualType destTy);
 
-  mlir::Attribute emitNullForMemory(mlir::Location loc, QualType t) {
+  cir::Attribute emitNullForMemory(cir::Location loc, QualType t) {
     return emitNullForMemory(loc, cgm, t);
   }
-  static mlir::Attribute emitNullForMemory(mlir::Location loc,
-                                           CIRGenModule &cgm, QualType t);
+  static cir::Attribute emitNullForMemory(cir::Location loc, CIRGenModule &cgm,
+                                          QualType t);
 
-  /// Try to emit the initializer of the given declaration as an abstract
-  /// constant.
-  mlir::Attribute tryEmitAbstractForInitializer(const VarDecl &d);
+  // Try to emit the initializer of the given declaration as an abstract
+  // constant.
+  cir::Attribute tryEmitAbstractForInitializer(const VarDecl &d);
 
-  /// Emit the result of the given expression as an abstract constant,
-  /// asserting that it succeeded.  This is only safe to do when the
-  /// expression is known to be a constant expression with either a fairly
-  /// simple type or a known simple form.
-  mlir::Attribute emitAbstract(const Expr *e, QualType destType);
-  mlir::Attribute emitAbstract(SourceLocation loc, const APValue &value,
-                               QualType destType);
+  // Emit the result of the given expression as an abstract constant,
+  // asserting that it succeeded.  This is only safe to do when the
+  // expression is known to be a constant expression with either a fairly
+  // simple type or a known simple form.
+  cir::Attribute emitAbstract(const Expr *e, QualType destType);
+  cir::Attribute emitAbstract(SourceLocation loc, const APValue &value,
+                              QualType destType);
 
-  mlir::Attribute tryEmitConstantExpr(const ConstantExpr *ce);
+  cir::Attribute tryEmitConstantExpr(const ConstantExpr *ce);
 
   // These are private helper routines of the constant emitter that
   // can't actually be private because things are split out into helper
   // functions and classes.
 
-  mlir::Attribute tryEmitPrivateForVarInit(const VarDecl &d);
+  cir::Attribute tryEmitPrivateForVarInit(const VarDecl &d);
 
-  mlir::TypedAttr tryEmitPrivate(const Expr *e, QualType destType);
-  mlir::Attribute tryEmitPrivate(const APValue &value, QualType destType);
-  mlir::Attribute tryEmitPrivateForMemory(const Expr *e, QualType destTy);
-  mlir::Attribute tryEmitPrivateForMemory(const APValue &value,
-                                          QualType destTy);
+  cir::TypedAttr tryEmitPrivate(const Expr *e, QualType destType);
+  cir::Attribute tryEmitPrivate(const APValue &value, QualType destType);
+  cir::Attribute tryEmitPrivateForMemory(const Expr *e, QualType destTy);
+  cir::Attribute tryEmitPrivateForMemory(const APValue &value, QualType destTy);
 
-  mlir::Attribute tryEmitAbstract(const Expr *e, QualType destType);
+  cir::Attribute tryEmitAbstract(const Expr *e, QualType destType);
 
 private:
 #ifndef NDEBUG
@@ -131,14 +130,14 @@ private:
     initializedNonAbstract = true;
     assert(!cir::MissingFeatures::addressSpace());
   }
-  mlir::Attribute markIfFailed(mlir::Attribute init) {
+  cir::Attribute markIfFailed(cir::Attribute init) {
     if (!init)
       failed = true;
     return init;
   }
 #else
   void initializeNonAbstract() {}
-  mlir::Attribute markIfFailed(mlir::Attribute init) { return init; }
+  cir::Attribute markIfFailed(cir::Attribute init) { return init; }
 #endif // NDEBUG
 
   class AbstractStateRAII {

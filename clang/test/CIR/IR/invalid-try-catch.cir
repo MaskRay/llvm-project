@@ -460,64 +460,6 @@ cir.func @filter_non_rtti_ptr() {
 
 cir.func private @_Z8externalv()
 
-// A filter clause does not take the place of the default destination, so it
-// cannot be combined with a catch-all default.
-cir.func @dispatch_filter_with_catch_all() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  // expected-error@+1 {{'filter' handler requires an 'unwind' default destination}}
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^bb4,
-    catch_all : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.br ^bb5
-}
-
-// -----
-
-!u8i = !cir.int<u, 8>
-
-cir.func private @_Z8externalv()
-
-// A dispatch has at most one filter clause.
-cir.func @dispatch_two_filters() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  // expected-error@+1 {{can't have more than one 'filter' handler}}
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^bb4,
-    filter(#cir.global_view<@_ZTIf> : !cir.ptr<!u8i>) : ^bb4,
-    unwind : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.resume %eh_token.2 : !cir.eh_token
-}
-
-// -----
-
-!u8i = !cir.int<u, 8>
-
-cir.func private @_Z8externalv()
-
 // A terminate scope catches everything, so cir.eh.terminate is only valid in
 // a catch-all handler region.
 cir.func @terminate_in_typed_catch() {

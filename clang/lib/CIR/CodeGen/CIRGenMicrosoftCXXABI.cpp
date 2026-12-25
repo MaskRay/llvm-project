@@ -56,11 +56,11 @@ public:
     return AddedStructorArgs{};
   }
 
-  mlir::Value getCXXDestructorImplicitParam(CIRGenFunction &cgf,
-                                            const CXXDestructorDecl *dd,
-                                            CXXDtorType type,
-                                            bool forVirtualBase,
-                                            bool delegating) override {
+  cir::Value getCXXDestructorImplicitParam(CIRGenFunction &cgf,
+                                           const CXXDestructorDecl *dd,
+                                           CXXDtorType type,
+                                           bool forVirtualBase,
+                                           bool delegating) override {
     cgf.cgm.errorNYI(dd->getSourceRange(),
                      "getCXXDestructorImplicitParam: MSVC ABI");
     return nullptr;
@@ -85,10 +85,10 @@ public:
     cgf.cgm.errorNYI(dd->getSourceRange(), "emitDestructorCall: MSVC ABI");
   }
 
-  mlir::Value emitVirtualDestructorCall(CIRGenFunction &cgf,
-                                        const CXXDestructorDecl *dtor,
-                                        CXXDtorType dtorType, Address thisAddr,
-                                        DeleteOrMemberCallExpr e) override {
+  cir::Value emitVirtualDestructorCall(CIRGenFunction &cgf,
+                                       const CXXDestructorDecl *dtor,
+                                       CXXDtorType dtorType, Address thisAddr,
+                                       DeleteOrMemberCallExpr e) override {
     cgf.cgm.errorNYI(dtor->getSourceRange(),
                      "emitVirtualDestructorCall: MSVC ABI");
     return nullptr;
@@ -141,8 +141,8 @@ public:
     return nullptr;
   }
 
-  mlir::Value getVTableAddressPoint(BaseSubobject base,
-                                    const CXXRecordDecl *vtableClass) override {
+  cir::Value getVTableAddressPoint(BaseSubobject base,
+                                   const CXXRecordDecl *vtableClass) override {
     cgm.errorNYI(vtableClass->getSourceRange(),
                  "getVTableAddressPoint: MSVC ABI");
     return nullptr;
@@ -156,7 +156,7 @@ public:
     return {};
   }
 
-  mlir::Value getVTableAddressPointInStructor(
+  cir::Value getVTableAddressPointInStructor(
       CIRGenFunction &cgf, const CXXRecordDecl *vtableClass, BaseSubobject base,
       const CXXRecordDecl *nearestVBase) override {
     cgf.cgm.errorNYI(vtableClass->getSourceRange(),
@@ -165,7 +165,7 @@ public:
   }
 
   CIRGenCallee getVirtualFunctionPointer(CIRGenFunction &cgf, GlobalDecl gd,
-                                         Address thisAddr, mlir::Type ty,
+                                         Address thisAddr, cir::Type ty,
                                          SourceLocation loc,
                                          const CallExpr *ce) override {
     cgf.cgm.errorNYI(loc, "getVirtualFunctionPointer: MSVC ABI");
@@ -189,8 +189,8 @@ public:
                      "initializeHiddenVirtualInheritanceMembers: MSVC ABI");
   }
 
-  mlir::Value
-  getVirtualBaseClassOffset(mlir::Location loc, CIRGenFunction &cgf,
+  cir::Value
+  getVirtualBaseClassOffset(cir::Location loc, CIRGenFunction &cgf,
                             Address thisAddr, const CXXRecordDecl *classDecl,
                             const CXXRecordDecl *baseClassDecl) override {
     cgf.cgm.errorNYI(loc, "getVirtualBaseClassOffset: MSVC ABI");
@@ -203,16 +203,16 @@ public:
     return cir::MethodAttr();
   }
 
-  mlir::Value performThisAdjustment(CIRGenFunction &cgf, Address thisAddr,
-                                    const CXXRecordDecl *unadjustedClass,
-                                    const ThunkInfo &ti) override {
+  cir::Value performThisAdjustment(CIRGenFunction &cgf, Address thisAddr,
+                                   const CXXRecordDecl *unadjustedClass,
+                                   const ThunkInfo &ti) override {
     cgf.cgm.errorNYI("performThisAdjustment: MSVC ABI");
     return thisAddr.emitRawPointer();
   }
 
-  mlir::Value performReturnAdjustment(CIRGenFunction &cgf, Address ret,
-                                      const CXXRecordDecl *unadjustedClass,
-                                      const ReturnAdjustment &ra) override {
+  cir::Value performReturnAdjustment(CIRGenFunction &cgf, Address ret,
+                                     const CXXRecordDecl *unadjustedClass,
+                                     const ReturnAdjustment &ra) override {
     cgf.cgm.errorNYI("performReturnAdjustment: MSVC ABI");
     return ret.emitRawPointer();
   }
@@ -259,7 +259,7 @@ public:
   }
 
   Address initializeArrayCookie(CIRGenFunction &cgf, Address newPtr,
-                                mlir::Value numElements, const CXXNewExpr *e,
+                                cir::Value numElements, const CXXNewExpr *e,
                                 QualType elementType) override {
     cgf.cgm.errorNYI(e->getSourceRange(), "initializeArrayCookie: MSVC ABI");
     return newPtr;
@@ -270,32 +270,32 @@ public:
     return false;
   }
 
-  mlir::Value emitTypeid(CIRGenFunction &cgf, QualType srcTy, Address thisPtr,
-                         mlir::Type typeInfoPtrTy) override {
+  cir::Value emitTypeid(CIRGenFunction &cgf, QualType srcTy, Address thisPtr,
+                        cir::Type typeInfoPtrTy) override {
     cgf.cgm.errorNYI(cgf.getLoc(srcTy->getAsCXXRecordDecl()->getLocation()),
                      "emitTypeid: MSVC ABI");
     return cgf.getBuilder().getNullPtr(
         typeInfoPtrTy, cgf.getLoc(srcTy->getAsCXXRecordDecl()->getLocation()));
   }
 
-  void emitBadTypeidCall(CIRGenFunction &cgf, mlir::Location loc) override {
+  void emitBadTypeidCall(CIRGenFunction &cgf, cir::Location loc) override {
     cgf.cgm.errorNYI(loc, "emitBadTypeidCall: MSVC ABI");
   }
 
-  void emitBadCastCall(CIRGenFunction &cgf, mlir::Location loc) override {
+  void emitBadCastCall(CIRGenFunction &cgf, cir::Location loc) override {
     cgm.errorNYI(loc, "emitBadCastCall: MSVC ABI");
   }
 
-  mlir::Value emitDynamicCast(CIRGenFunction &cgf, mlir::Location loc,
-                              QualType srcRecordTy, QualType destRecordTy,
-                              cir::PointerType destCIRTy, bool isRefCast,
-                              Address src) override {
+  cir::Value emitDynamicCast(CIRGenFunction &cgf, cir::Location loc,
+                             QualType srcRecordTy, QualType destRecordTy,
+                             cir::PointerType destCIRTy, bool isRefCast,
+                             Address src) override {
     cgf.cgm.errorNYI(loc, "emitDynamicCast: MSVC ABI");
     return cgf.getBuilder().getNullPtr(destCIRTy, loc);
   }
 
-  mlir::Attribute getAddrOfRTTIDescriptor(mlir::Location loc,
-                                          QualType ty) override {
+  cir::Attribute getAddrOfRTTIDescriptor(cir::Location loc,
+                                         QualType ty) override {
     cgm.errorNYI(loc, "getAddrOfRTTIDescriptor: MSVC ABI");
     return nullptr;
   }
@@ -306,7 +306,7 @@ public:
   }
 
   CatchTypeInfo
-  getAddrOfCXXCatchHandlerType(mlir::Location loc, QualType ty,
+  getAddrOfCXXCatchHandlerType(cir::Location loc, QualType ty,
                                QualType catchHandlerType) override {
     cgm.errorNYI(loc, "getAddrOfCXXCatchHandlerType: MSVC ABI");
     return CatchTypeInfo{nullptr, 0};
@@ -321,7 +321,7 @@ public:
   }
 
   void registerGlobalDtor(const VarDecl *vd, cir::FuncOp dtor,
-                          mlir::Value addr) override {
+                          cir::Value addr) override {
     cgm.errorNYI(vd->getSourceRange(), "registerGlobalDtor: MSVC ABI");
   }
 };

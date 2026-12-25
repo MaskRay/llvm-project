@@ -29,8 +29,6 @@ add_clang_library(clangCIR
   CIRGenCXXABI.cpp
   CIRGenDecl.cpp
   CIRGenDeclCXX.cpp
-  CIRGenDeclOpenACC.cpp
-  CIRGenDeclOpenMP.cpp
   CIRGenException.cpp
   CIRGenExpr.cpp
   CIRGenExprAggregate.cpp
@@ -42,17 +40,11 @@ add_clang_library(clangCIR
   CIRGenItaniumCXXABI.cpp
   CIRGenMicrosoftCXXABI.cpp
   CIRGenModule.cpp
-  CIRGenOpenACC.cpp
-  CIRGenOpenACCClause.cpp
-  CIRGenOpenACCRecipe.cpp
-  CIRGenOpenMPClause.cpp
-  CIRGenOpenMPRuntime.cpp
+  CIRGenOpenMP.cpp
+  CIRGenOpenMPTarget.cpp
   CIRGenPointerAuth.cpp
   CIRGenRecordLayoutBuilder.cpp
   CIRGenStmt.cpp
-  CIRGenStmtOpenACC.cpp
-  CIRGenStmtOpenACCLoop.cpp
-  CIRGenStmtOpenMP.cpp
   CIRGenSYCL.cpp
   CIRGenTBAA.cpp
   CIRGenTypes.cpp
@@ -72,22 +64,10 @@ add_clang_library(clangCIR
   LINK_LIBS
   clangAST
   clangBasic
+  clangCIRAnalysis
+  clangCIRIR
   clangCodeGenUtils
   clangLex
-  CIRRegisterAllDialects
-  CIROpenACCSupport
-  CIROpenMPSupport
-  MLIRArithDialect
-  MLIRCIR
-  MLIRCIRAnalysis
-  MLIRCIRInterfaces
-  MLIRDLTIDialect
-  MLIRLLVMDialect
-  MLIROpenACCDialect
-  MLIROpenMPDialect
-  MLIROpenMPUtils
-  MLIRPtrMemorySpaceInterfaces
-  MLIRTargetLLVMIRImport
 )
 
 # MSVC treats the anonymous namespace forward declaration of ScalarExprEmitter

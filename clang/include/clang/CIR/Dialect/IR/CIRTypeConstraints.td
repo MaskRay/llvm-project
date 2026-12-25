@@ -13,16 +13,15 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRTYPECONSTRAINTS_TD
 #define CLANG_CIR_DIALECT_IR_CIRTYPECONSTRAINTS_TD
 
-include "mlir/IR/Constraints.td"
-include "mlir/IR/CommonTypeConstraints.td"
+include "clang/CIR/IR/Base.td"
 
-class CIR_IsTypePred<code type> : CPred<"::mlir::isa<" # type # ">($_self)">;
+class CIR_IsTypePred<code type> : CPred<"::cir::isa<" # type # ">($_self)">;
 
 class CIR_TypeBase<code type, string summary = "">
     : Type<CIR_IsTypePred<type>, summary, type>;
 
 class CIR_CastSelfToType<code type, Pred pred>
-    : SubstLeaves<"$_self", "::mlir::cast<" # type # ">($_self)", pred>;
+    : SubstLeaves<"$_self", "::cir::cast<" # type # ">($_self)", pred>;
 
 class CIR_CastedSelfsToType<code type, list<Pred> preds>
     : And<!foreach(pred, preds, CIR_CastSelfToType<type, pred>)>;
@@ -51,7 +50,7 @@ class CIR_TypeSummaries<list<Type> types> {
 // types as parameters, so a CIR type holds no foreign type at any depth.
 def CIR_DialectType
     : Type<CPred<"$_self && " #
-                 "::mlir::isa<::cir::CIRDialect>($_self.getDialect())">,
+                 "$_self.getKind() >= unsigned(::cir::BuiltinKind::NumKinds)">,
            "any type from the CIR dialect"> {
   let cppFunctionName = "isCIRType";
 }
@@ -224,7 +223,7 @@ def CIR_AnyIntOrBoolOrFloatType
 def CIR_AnyComplexType : CIR_TypeBase<"::cir::ComplexType", "complex type">;
 
 class CIR_ComplexElementTypePred<Pred pred> : SubstLeaves<"$_self",
-    "::mlir::cast<::cir::ComplexType>($_self).getElementType()", pred>;
+    "::cir::cast<::cir::ComplexType>($_self).getElementType()", pred>;
 
 class CIR_ComplexTypeOf<list<Type> types, string summary = "">
     : CIR_ConfinedType<CIR_AnyComplexType,
@@ -289,7 +288,7 @@ class CIR_PtrToPtrTo<Type type, string summary>
 
 // Pointee type constraint bases
 class CIR_PointeePred<Pred pred> : SubstLeaves<"$_self",
-      "::mlir::cast<::cir::PointerType>($_self).getPointee()", pred>;
+      "::cir::cast<::cir::PointerType>($_self).getPointee()", pred>;
 
 class CIR_PtrToAnyOf<list<Type> types, string summary = "">
 : CIR_ConfinedType<CIR_AnyPtrType,
@@ -347,7 +346,7 @@ def CIR_VectorElementType
 }
 
 class CIR_ElementTypePred<Pred pred> : SubstLeaves<"$_self",
-    "::mlir::cast<::cir::VectorType>($_self).getElementType()", pred>;
+    "::cir::cast<::cir::VectorType>($_self).getElementType()", pred>;
 
 class CIR_VectorTypeOf<list<Type> types, string summary = "">
     : CIR_ConfinedType<CIR_AnyVectorType,
@@ -362,11 +361,11 @@ class CIR_ScalarOrVectorOf<Type T> : AnyTypeOf<[T, CIR_VectorTypeOf<[T]>]>;
 // Vector of integral type
 def IntegerVector : Type<
     And<[
-      CPred<"::mlir::isa<::cir::VectorType>($_self)">,
-      CPred<"::mlir::isa<::cir::IntType>("
-            "::mlir::cast<::cir::VectorType>($_self).getElementType())">,
-      CPred<"::mlir::cast<::cir::IntType>("
-            "::mlir::cast<::cir::VectorType>($_self).getElementType())"
+      CPred<"::cir::isa<::cir::VectorType>($_self)">,
+      CPred<"::cir::isa<::cir::IntType>("
+            "::cir::cast<::cir::VectorType>($_self).getElementType())">,
+      CPred<"::cir::cast<::cir::IntType>("
+            "::cir::cast<::cir::VectorType>($_self).getElementType())"
             ".isFundamental()">
     ]>, "!cir.vector of !cir.int"> {
 }
@@ -436,7 +435,7 @@ def CIR_MatrixElementType
 def CIR_AnyMatrixType : CIR_TypeBase<"::cir::MatrixType", "matrix type">;
 
 class CIR_MatrixElementTypePred<Pred pred> : SubstLeaves<"$_self",
-    "::mlir::cast<::cir::MatrixType>($_self).getElementType()", pred>;
+    "::cir::cast<::cir::MatrixType>($_self).getElementType()", pred>;
 
 class CIR_MatrixTypeOf<list<Type> types, string summary = "">
     : CIR_ConfinedType<CIR_AnyMatrixType,

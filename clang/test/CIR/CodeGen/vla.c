@@ -245,8 +245,6 @@ void f3(unsigned len) {
 // LLVM:   store i32 0, ptr %[[I]]
 // LLVM:   br label %[[WHILE_START:.*]]
 // LLVM: [[WHILE_START]]:
-// LLVM:   br label %[[WHILE_COND:.*]]
-// LLVM: [[WHILE_COND]]:
 // LLVM:   %[[CUR_I:.*]] = load i32, ptr %[[I]]
 // LLVM:   %[[NEXT:.*]] = add i32 %[[CUR_I]], 1
 // LLVM:   store i32 %[[NEXT]], ptr %[[I]]
@@ -261,9 +259,7 @@ void f3(unsigned len) {
 // LLVM:   %[[S2:.*]] = alloca i8, i64 %[[I_LEN_SIZE_T2]]
 // LLVM:   %[[STACK_RESTORE_PTR2:.*]] = load ptr, ptr %[[SAVED_STACK2]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR2]])
-// LLVM:   br label %[[WHILE_BODY_END:.*]]
-// LLVM: [[WHILE_BODY_END]]:
-// LLVM:   br label %[[WHILE_COND]]
+// LLVM:   br label %{{.*}}
 // LLVM: [[WHILE_END]]:
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
@@ -343,7 +339,6 @@ int f5(unsigned long len) {
 // CIR:   cir.return implicit %[[RET_VAL]] : !s32i
 
 // LLVM: define{{.*}} i32 @f5(i64 {{.*}} %[[LEN_ARG:.*]])
-// LLVM:   %[[RET_ADDR:.*]] = alloca i32
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i64
 // LLVM:   %[[SAVED_STACK:.*]] = alloca ptr
 // LLVM:   store i64 %[[LEN_ARG]], ptr %[[LEN_ADDR]]
@@ -353,11 +348,9 @@ int f5(unsigned long len) {
 // LLVM:   %[[ARR:.*]] = alloca i32, i64 %[[LEN]]
 // LLVM:   %[[ARR_2:.*]] = getelementptr inbounds i8, ptr %[[ARR]], i64 8
 // LLVM:   %[[ARR_VAL:.*]] = load i32, ptr %[[ARR_2]]
-// LLVM:   store i32 %[[ARR_VAL]], ptr %[[RET_ADDR]]
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
-// LLVM:   %[[RET_VAL:.*]] = load i32, ptr %[[RET_ADDR]]
-// LLVM:   ret i32 %[[RET_VAL]]
+// LLVM:   ret i32 %[[ARR_VAL]]
 
 // Note: VLA_EXPR0 below is emitted to capture debug info.
 
@@ -466,6 +459,7 @@ double vla_param_2d(int n, double m[n][n], int i, int j) {
 // LLVM:   store ptr %[[M_ARG]], ptr %[[M_ADDR]]
 // LLVM:   store i32 %[[I_ARG]], ptr %[[I_ADDR]]
 // LLVM:   store i32 %[[J_ARG]], ptr %[[J_ADDR]]
+// LLVM:   load i32, ptr %[[N_ADDR]]
 // LLVM:   %[[N:.*]] = load i32, ptr %[[N_ADDR]]
 // LLVM:   %[[VLA_SIZE:.*]] = sext i32 %[[N]] to i64
 // LLVM:   %[[M:.*]] = load ptr, ptr %[[M_ADDR]]
@@ -528,19 +522,14 @@ void complex_vla_cast(int n) {
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32, align 4
 // LLVM:   %[[SAVED_STACK:.*]] = alloca ptr, align 8
 // LLVM:   store i32 %{{.*}}, ptr %[[LEN_ADDR]], align 4
+// LLVM:   load i32, ptr %[[LEN_ADDR]], align 4
 // LLVM:   %[[LEN:.*]] = load i32, ptr %[[LEN_ADDR]], align 4
 // LLVM:   %[[LEN_SIZE_T:.*]] = sext i32 %[[LEN]] to i64
 // LLVM:   %[[STACK_PTR:.*]] = call ptr @llvm.stacksave.p0()
 // LLVM:   store ptr %[[STACK_PTR]], ptr %[[SAVED_STACK]], align 8
-// LLVM:   br label %[[CLEANUP_SCOPE:.*]]
-// LLVM: [[CLEANUP_SCOPE]]:
 // LLVM:   %[[ARR:.*]] = alloca { float, float }, i64 %[[LEN_SIZE_T]], align 16
-// LLVM:   br label %[[CLEANUP_BODY:.*]]
-// LLVM: [[CLEANUP_BODY]]:
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]], align 8
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
-// LLVM:   br label %[[DONE:.*]]
-// LLVM: [[DONE]]:
 // LLVM:   ret void
 
 // OGCG: define {{.*}} void @complex_vla_cast

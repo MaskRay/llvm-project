@@ -1,4 +1,4 @@
-//===- CIROpDefinitions.h - CIR op implementation helpers -------*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,9 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// This header declares the custom directive parsers and printers implemented
-// in CIRDialect.cpp and referenced by the TableGen-generated CIR operation
-// definitions, which are compiled in separate shards.
+// The custom directive parsers and printers in CIRDialect.cpp that the
+// generated operations use.
 //
 //===----------------------------------------------------------------------===//
 
@@ -16,91 +15,56 @@
 #define CLANG_LIB_CIR_DIALECT_IR_CIROPDEFINITIONS_H
 
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
-
-#include "mlir/IR/OpImplementation.h"
+#include "clang/CIR/IR/Asm.h"
 
 namespace cir {
 
-mlir::ParseResult parseOmittedTerminatorRegion(mlir::OpAsmParser &parser,
-                                               mlir::Region &region);
-void printOmittedTerminatorRegion(mlir::OpAsmPrinter &printer, cir::ScopeOp &op,
-                                  mlir::Region &region);
+cir::ParseResult parseOmittedTerminatorRegion(cir::OpAsmParser &parser,
+                                              cir::Region &region);
+void printOmittedTerminatorRegion(cir::OpAsmPrinter &printer, cir::ScopeOp &op,
+                                  cir::Region &region);
 
-mlir::OptionalParseResult
-parseGlobalMemorySpace(mlir::AsmParser &p,
-                       mlir::ptr::MemorySpaceAttrInterface &attr);
-void printGlobalMemorySpace(mlir::AsmPrinter &printer, cir::GlobalOp op,
-                            mlir::ptr::MemorySpaceAttrInterface attr);
+cir::OptionalParseResult
+parseGlobalMemorySpace(cir::AsmParser &p,
+                       cir::ptr::MemorySpaceAttrInterface &attr);
+void printGlobalMemorySpace(cir::AsmPrinter &printer, cir::GlobalOp op,
+                            cir::ptr::MemorySpaceAttrInterface attr);
 
-mlir::ParseResult parseAssumeBundle(
-    mlir::OpAsmParser &p, cir::AssumeBundleKindAttr &bundleKindAttr,
-    llvm::SmallVector<mlir::OpAsmParser::UnresolvedOperand, 4> &bundleArgs,
-    llvm::SmallVector<mlir::Type, 1> &bundleArgTypes);
-void printAssumeBundle(mlir::OpAsmPrinter &p, cir::AssumeOp op,
-                       cir::AssumeBundleKindAttr kindAttr,
-                       mlir::OperandRange bundleArgs,
-                       mlir::TypeRange bundleArgTypes);
+cir::ParseResult parseAssumeBundle(
+    cir::OpAsmParser &p, cir::AssumeBundleKind &bundleKind,
+    llvm::SmallVector<cir::OpAsmParser::UnresolvedOperand, 4> &bundleArgs,
+    llvm::SmallVector<cir::Type, 1> &bundleArgTypes);
+void printAssumeBundle(cir::OpAsmPrinter &p, cir::AssumeOp op,
+                       cir::AssumeBundleKind kind, cir::OperandRange bundleArgs,
+                       cir::TypeRange bundleArgTypes);
 
-mlir::ParseResult parseIndirectBrOpSucessors(
-    mlir::OpAsmParser &parser, mlir::Type &flagType,
-    llvm::SmallVectorImpl<mlir::Block *> &succOperandBlocks,
-    llvm::SmallVectorImpl<
-        llvm::SmallVector<mlir::OpAsmParser::UnresolvedOperand>> &succOperands,
-    llvm::SmallVectorImpl<llvm::SmallVector<mlir::Type>> &succOperandsTypes);
-void printIndirectBrOpSucessors(mlir::OpAsmPrinter &p, cir::IndirectBrOp op,
-                                mlir::Type flagType, mlir::SuccessorRange succs,
-                                mlir::OperandRangeRange succOperands,
-                                const mlir::TypeRangeRange &succOperandsTypes);
+cir::ParseResult parseComdatName(cir::OpAsmParser &parser,
+                                 cir::StringAttr &comdatAttr);
+void printComdatName(cir::OpAsmPrinter &p, cir::GlobalOp op,
+                     cir::StringAttr comdat);
 
-mlir::ParseResult parseSwitchFlatOpCases(
-    mlir::OpAsmParser &parser, mlir::Type flagType, mlir::ArrayAttr &caseValues,
-    llvm::SmallVectorImpl<mlir::Block *> &caseDestinations,
-    llvm::SmallVectorImpl<
-        llvm::SmallVector<mlir::OpAsmParser::UnresolvedOperand>> &caseOperands,
-    llvm::SmallVectorImpl<llvm::SmallVector<mlir::Type>> &caseOperandTypes);
-void printSwitchFlatOpCases(mlir::OpAsmPrinter &p, cir::SwitchFlatOp op,
-                            mlir::Type flagType, mlir::ArrayAttr caseValues,
-                            mlir::SuccessorRange caseDestinations,
-                            mlir::OperandRangeRange caseOperands,
-                            const mlir::TypeRangeRange &caseOperandTypes);
+cir::ParseResult parseGlobalOpTypeAndInitialValue(
+    cir::OpAsmParser &parser, cir::TypeAttr &typeAttr,
+    cir::Attribute &initialValueAttr, cir::Region &ctorRegion,
+    cir::Region &dtorRegion);
+void printGlobalOpTypeAndInitialValue(cir::OpAsmPrinter &p, cir::GlobalOp op,
+                                      cir::TypeAttr type,
+                                      cir::Attribute initAttr,
+                                      cir::Region &ctorRegion,
+                                      cir::Region &dtorRegion);
 
-mlir::ParseResult parseComdatName(mlir::OpAsmParser &parser,
-                                  mlir::StringAttr &comdatAttr);
-void printComdatName(mlir::OpAsmPrinter &p, cir::GlobalOp op,
-                     mlir::StringAttr comdat);
+cir::ParseResult parseCopyTypes(cir::OpAsmParser &parser, cir::Type &srcType,
+                                cir::Type &dstType);
+void printCopyTypes(cir::OpAsmPrinter &printer, cir::Operation *,
+                    cir::Type srcType, cir::Type dstType);
 
-mlir::ParseResult parseGlobalOpTypeAndInitialValue(
-    mlir::OpAsmParser &parser, mlir::TypeAttr &typeAttr,
-    mlir::Attribute &initialValueAttr, mlir::Region &ctorRegion,
-    mlir::Region &dtorRegion);
-void printGlobalOpTypeAndInitialValue(mlir::OpAsmPrinter &p, cir::GlobalOp op,
-                                      mlir::TypeAttr type,
-                                      mlir::Attribute initAttr,
-                                      mlir::Region &ctorRegion,
-                                      mlir::Region &dtorRegion);
-
-mlir::ParseResult parseCopyTypes(mlir::OpAsmParser &parser, mlir::Type &srcType,
-                                 mlir::Type &dstType);
-void printCopyTypes(mlir::OpAsmPrinter &printer, mlir::Operation *,
-                    mlir::Type srcType, mlir::Type dstType);
-
-mlir::ParseResult parseTryHandlerRegions(
-    mlir::OpAsmParser &parser,
-    llvm::SmallVectorImpl<std::unique_ptr<mlir::Region>> &handlerRegions,
-    mlir::ArrayAttr &handlerTypes);
-void printTryHandlerRegions(mlir::OpAsmPrinter &printer, cir::TryOp op,
-                            mlir::MutableArrayRef<mlir::Region> handlerRegions,
-                            mlir::ArrayAttr handlerTypes);
-
-mlir::ParseResult parseEhDispatchDestinations(
-    mlir::OpAsmParser &parser, mlir::ArrayAttr &catchTypes,
-    llvm::SmallVectorImpl<mlir::Block *> &catchDestinations,
-    mlir::Block *&defaultDestination, mlir::UnitAttr &defaultIsCatchAll);
-void printEhDispatchDestinations(mlir::OpAsmPrinter &p, cir::EhDispatchOp op,
-                                 mlir::ArrayAttr catchTypes,
-                                 mlir::SuccessorRange catchDestinations,
-                                 mlir::Block *defaultDestination,
-                                 mlir::UnitAttr defaultIsCatchAll);
+cir::ParseResult parseTryHandlerRegions(
+    cir::OpAsmParser &parser,
+    llvm::SmallVectorImpl<std::unique_ptr<cir::Region>> &handlerRegions,
+    cir::ArrayAttr &handlerTypes);
+void printTryHandlerRegions(cir::OpAsmPrinter &printer, cir::TryOp op,
+                            cir::MutableArrayRef<cir::Region> handlerRegions,
+                            cir::ArrayAttr handlerTypes);
 
 } // namespace cir
 

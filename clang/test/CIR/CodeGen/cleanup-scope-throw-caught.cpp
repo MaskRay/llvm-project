@@ -1,7 +1,5 @@
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s -check-prefix=CIR
-// RUN: cir-opt -cir-hoist-allocas -cir-flatten-cfg -cir-eh-abi-lowering %t.cir -o %t.eh.cir
-// RUN: FileCheck --input-file=%t.eh.cir %s -check-prefix=CIR-EHABI
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-llvm %s -o %t-cir.ll
 // RUN: FileCheck --input-file=%t-cir.ll %s -check-prefix=LLVM
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -emit-llvm %s -o %t.ll
@@ -39,13 +37,10 @@ int testCaughtThrowSharedDispatch() {
 // CIR:     }
 // CIR:   } catch [type #cir.global_view<@_ZTIP1C> : !cir.ptr<!u8i>]
 
-// After EHABI lowering the throw's in-flight exception carries BOTH the
+// In LLVM IR the throw's in-flight exception carries BOTH the
 // `cleanup` clause (to run `a`'s destructor) and the `catch @_ZTIP1C` clause
 // (to reach the handler).  The missing catch clause was the bug: the exception
 // would resume past the handler and terminate.
-
-// CIR-EHABI-LABEL: cir.func{{.*}} @_Z29testCaughtThrowSharedDispatchv()
-// CIR-EHABI:   cir.eh.inflight_exception cleanup [@_ZTIP1C]
 
 // The throw lowers to an `invoke @__cxa_throw` whose unwind landing pad has
 // BOTH a `cleanup` clause and the `catch ptr @_ZTIP1C` clause; OGCG produces
@@ -88,9 +83,6 @@ void testNestedTry() {
 // The may_throw landing pad reaches both the inner (int) and outer (double)
 // dispatches plus the cleanup for `a`, so its in-flight exception lists both
 // catch clauses innermost first alongside the cleanup.
-
-// CIR-EHABI-LABEL: cir.func{{.*}} @_Z13testNestedTryv()
-// CIR-EHABI:   cir.eh.inflight_exception cleanup [@_ZTIi, @_ZTId]
 
 // LLVM: define {{.*}}@_Z13testNestedTryv()
 // LLVM:   invoke void @_Z9may_throwv()

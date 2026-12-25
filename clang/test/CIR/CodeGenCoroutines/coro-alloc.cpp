@@ -75,23 +75,19 @@ int f4(promise_on_alloc_failure_tag) {
 // LLVM:   %[[FAILED:.*]] = icmp eq ptr %[[MEM]], null
 // LLVM:   br i1 %[[FAILED]], label %[[ERRBB:[0-9]+]], label %[[OKBB:[0-9]+]]
 
-// On failure CIR returns right away instead of branching to a shared return
-// block like OGCG does.
 // LLVM: [[ERRBB]]:
 // LLVM:   %[[FailRet:.*]] = call noundef i32 @_ZNSt16coroutine_traitsIiJ28promise_on_alloc_failure_tagEE12promise_type39get_return_object_on_allocation_failureEv()
 // LLVM:   store i32 %[[FailRet]], ptr %[[RetVal]]
-// LLVM:   %[[FailLoad:.*]] = load i32, ptr %[[RetVal]]
-// LLVM:   ret i32 %[[FailLoad]]
+// LLVM:   br label %[[RetBB:[0-9]+]]
 
 // LLVM: [[OKBB]]:
-// LLVM-NEXT:   br label %[[INITBB]]
-
-// LLVM: [[INITBB]]:
 // LLVM:   call ptr @llvm.coro.begin(token %[[ID]], ptr %{{.*}})
 // LLVM:   %[[OkRet:.*]] = call noundef i32 @_ZNSt16coroutine_traitsIiJ28promise_on_alloc_failure_tagEE12promise_type17get_return_objectEv({{.*}}
 // LLVM-NEXT:   store i32 %[[OkRet]], ptr %[[RetVal]]
 
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
+// LLVM-NEXT:   br label %[[RetBB]]
+// LLVM: [[RetBB]]:
 // LLVM-NEXT:   %[[LoadRet:.*]] = load i32, ptr %[[RetVal]], align 4
 // LLVM-NEXT:   ret i32 %[[LoadRet]]
 

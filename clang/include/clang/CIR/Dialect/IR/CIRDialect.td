@@ -13,8 +13,7 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRDIALECT_TD
 #define CLANG_CIR_DIALECT_IR_CIRDIALECT_TD
 
-include "mlir/IR/OpBase.td"
-include "mlir/IR/EnumAttr.td"
+include "clang/CIR/IR/Base.td"
 
 class CIR_NamedAttr<string attrName, bit isUnit = 0> {
   assert !and(!eq(!substr(NAME, 0, 4), "CIR_"),
@@ -40,8 +39,6 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
   def CIR_SizeTypeWidthAttrName : CIR_NamedAttr<"cir.size_type_width">;
   def CIR_IntTypeWidthAttrName : CIR_NamedAttr<"cir.int_type_width">;
   def CIR_OptInfoAttrName : CIR_NamedAttr<"cir.opt_info">;
-  def CIR_PrintfConstStringsAttrName
-      : CIR_NamedAttr<"cir.printf.const_strings">;
   def CIR_CalleeAttrName : CIR_NamedAttr<"callee">;
   def CIR_CallingConvAttrName : CIR_NamedAttr<"calling_conv">;
   def CIR_NoThrowAttrName : CIR_NamedUnitAttr<"nothrow">;
@@ -73,6 +70,7 @@ defset list<CIR_NamedAttr> CIR_NamedAttrs = {
   def CIR_WillReturnAttrName : CIR_NamedUnitAttr<"willreturn">;
   def CIR_ModuleLevelAsmAttrName : CIR_NamedAttr<"cir.module_asm">;
   def CIR_ModuleFramePointerAttrName : CIR_NamedAttr<"cir.frame_pointer">;
+  def CIR_OpenMPVersionAttrName : CIR_NamedAttr<"omp.version">;
   def CIR_SanitizerMetadataAttrName : CIR_NamedAttr<"cir.sanitizer_metadata">;
   def CIR_GlobalCtorsAttrName : CIR_NamedAttr<"cir.global_ctors">;
   def CIR_GlobalDtorsAttrName : CIR_NamedAttr<"cir.global_dtors">;
@@ -227,43 +225,7 @@ def CIR_UnitAttrKind : I32Enum<"UnitAttrKind", "unit attribute kind",
 
 def CIR_Dialect : Dialect {
   let name = "cir";
-  let useStrictPropertiesInAssemblyFormat = 1;
-
-  // A short one-line summary of our dialect.
-  let summary = "A high-level dialect for analyzing and optimizing Clang "
-                "supported languages";
-
   let cppNamespace = "::cir";
-  let useDefaultOperationRegistration = 1;
-
-  let hasAttributes = 1;
-  let hasTypes = 1;
-  let useDefaultTypePrinterParser = 0;
-
-  let hasOperationAttrVerify = 1;
-  let hasRegionArgAttrVerify = 1;
-  let hasRegionResultAttrVerify = 1;
-
-  // Enable constant materialization for the CIR dialect. This generates a
-  // declaration for the cir::CIRDialect::materializeConstant function. This
-  // hook is necessary for canonicalization to properly handle attributes
-  // returned by fold methods, allowing them to be materialized as constant
-  // operations in the IR.
-  let hasConstantMaterializer = 1;
-
-  let extraClassDeclaration = !interleave(
-      !foreach(a, CIR_NamedAttrs,
-               "    static llvm::StringRef get" # a.CppName #
-               "AttrName() { return \"" # a.AttrName # "\"; }"),
-      "\n") # "\n\n" # [{
-    static llvm::StringRef getAttrName(UnitAttrKind kind) {
-      return stringifyUnitAttrKind(kind);
-    }
-
-    mlir::Type parseType(mlir::DialectAsmParser &parser) const override;
-    void printType(mlir::Type type,
-                   mlir::DialectAsmPrinter &printer) const override;
-  }];
 }
 
 #endif // CLANG_CIR_DIALECT_IR_CIRDIALECT_TD

@@ -68,10 +68,9 @@ namespace ns2 {
 // LLVM:      define dso_local void @_ZN3ns24skepE2KTILi2ELi0EE() #[[NOTHROW_ATTR:[0-9]+]] personality ptr @__gxx_personality_v0 {
 // LLVM:        invoke void @_ZN3ns218sycl_kernel_launchI18__sycl_kernel_infoI2KNILi2EEEJ2KTILi2ELi0EEEEEvDpT0_()
 // LLVM-NEXT:     to label %[[CONT:[a-z0-9.]+]] unwind label %[[LPAD:[a-z0-9.]+]]
-// LLVM-EMPTY:
-// LLVM-NEXT: {{^}}[[CONT]]:
+// OGCG-EMPTY:
+// OGCG-NEXT: {{^}}[[CONT]]:
 // OGCG-NEXT:   ret void
-// LLVM-CIR-NEXT: br label %[[RET:[0-9]+]]
 // LLVM-EMPTY:
 // LLVM-NEXT: {{^}}[[LPAD]]:
 // LLVM-NEXT:   %[[LP:.*]] = landingpad { ptr, i32 }
@@ -81,23 +80,12 @@ namespace ns2 {
 // OGCG-NEXT:   unreachable
 // OGCG-NEXT: }
 
-// ClangIR forwards the exception to the terminate call through two extra
-// single-predecessor blocks and places the normal return block last.
+// ClangIR places the normal return block last.
 // LLVM-CIR-NEXT:   %[[SEL:.*]] = extractvalue { ptr, i32 } %[[LP]], 1
-// LLVM-CIR-NEXT:   br label %[[BB1:[0-9]+]]
-// LLVM-CIR-EMPTY:
-// LLVM-CIR-NEXT: {{^}}[[BB1]]:
-// LLVM-CIR-NEXT:   %[[EXN1:.*]] = phi ptr [ %[[EXN]], %[[LPAD]] ]
-// LLVM-CIR-NEXT:   %[[SEL1:.*]] = phi i32 [ %[[SEL]], %[[LPAD]] ]
-// LLVM-CIR-NEXT:   br label %[[BB2:[0-9]+]]
-// LLVM-CIR-EMPTY:
-// LLVM-CIR-NEXT: {{^}}[[BB2]]:
-// LLVM-CIR-NEXT:   %[[EXN2:.*]] = phi ptr [ %[[EXN1]], %[[BB1]] ]
-// LLVM-CIR-NEXT:   %{{.*}} = phi i32 [ %[[SEL1]], %[[BB1]] ]
-// LLVM-CIR-NEXT:   call void @__clang_call_terminate(ptr %[[EXN2]]) #[[TERM_ATTR:[0-9]+]]
+// LLVM-CIR-NEXT:   call void @__clang_call_terminate(ptr %[[EXN]]) #[[TERM_ATTR:[0-9]+]]
 // LLVM-CIR-NEXT:   unreachable
 // LLVM-CIR-EMPTY:
-// LLVM-CIR-NEXT: {{^}}[[RET]]:
+// LLVM-CIR-NEXT: {{^}}[[CONT]]:
 // LLVM-CIR-NEXT:   ret void
 // LLVM-CIR-NEXT: }
 
@@ -119,10 +107,7 @@ namespace ns3 {
 // CIR: cir.call @_ZN3ns318sycl_kernel_launchI18__sycl_kernel_infoI2KNILi3EEEJ2KTILi3ELi0EEEEEvDpT0_() nothrow : () -> ()
 // CIR: cir.return
 
-// FIXME(cir): ClangIR needs to infer nounwind for functions that don't contain
-// throwing calls.
-// LLVM-CIR: define dso_local void @_ZN3ns34skepE2KTILi3ELi0EE() #[[THROW_ATTR]] {
-// OGCG: define dso_local void @_ZN3ns34skepE2KTILi3ELi0EE() #[[NOTHROW_ATTR]] {
+// LLVM: define dso_local void @_ZN3ns34skepE2KTILi3ELi0EE() #[[NOTHROW_ATTR]] {
 // LLVM-NOT: invoke
 // LLVM: call void @_ZN3ns318sycl_kernel_launchI18__sycl_kernel_infoI2KNILi3EEEJ2KTILi3ELi0EEEEEvDpT0_() #{{[0-9]+}}
 // LLVM: ret void

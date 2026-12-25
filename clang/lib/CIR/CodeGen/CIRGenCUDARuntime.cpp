@@ -25,13 +25,13 @@ RValue CIRGenCUDARuntime::emitCUDAKernelCallExpr(CIRGenFunction &cgf,
                                                  const CUDAKernelCallExpr *expr,
                                                  ReturnValueSlot retValue) {
 
-  mlir::Location loc = cgf.getLoc(SourceLocation{});
+  cir::Location loc = cgf.getLoc(SourceLocation{});
 
   cgf.emitIfOnBoolExpr(
       expr->getConfig(),
-      [&](mlir::OpBuilder &b, mlir::Location l) { cir::YieldOp::create(b, l); },
+      [&](cir::OpBuilder &b, cir::Location l) { cir::YieldOp::create(b, l); },
       loc,
-      [&](mlir::OpBuilder &b, mlir::Location l) {
+      [&](cir::OpBuilder &b, cir::Location l) {
         CIRGenCallee callee = cgf.emitCallee(expr->getCallee());
         cgf.emitCall(expr->getCallee()->getType(), callee, expr, retValue);
         cir::YieldOp::create(b, l);

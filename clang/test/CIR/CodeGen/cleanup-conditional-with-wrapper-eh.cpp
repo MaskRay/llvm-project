@@ -68,8 +68,6 @@ Wrapper makeWrapper() {
 // LLVM: define {{.*}} void @_Z11makeWrapperv(ptr {{.*}} sret(%struct.Wrapper) {{.*}} %[[RETVAL:.*]])
 // LLVM:   %[[CLEANUP_COND:.*]] = alloca i8
 // LLVM:   %[[AGG_TMP0:.*]] = alloca %"struct.std::unique_ptr<Base>"
-// LLVM:   br label %[[INIT:.*]]
-// LLVM: [[INIT]]:
 // LLVM:   br i1 %{{.*}}, label %[[CONSTRUCT_TRUE:.*]], label %[[CONSTRUCT_FALSE:.*]]
 // LLVM: [[CONSTRUCT_TRUE]]:
 
@@ -90,14 +88,10 @@ Wrapper makeWrapper() {
 // LLVM: [[INVOKE_CONTINUE_2]]:
 // LLVM:   store i8 1, ptr %[[CLEANUP_COND]]
 // LLVM:   invoke void @_ZN7WrapperC1ESt10unique_ptrI4BaseE(ptr {{.*}} %[[RETVAL]], ptr nofreeobj noundef align 1 dereferenceable(1) %[[AGG_TMP0]])
-// LLVM:                       to label %[[INVOKE_CONTINUE_3:.*]] unwind label %[[INVOKE_CLEANUP:.*]]
-// LLVM: [[INVOKE_CONTINUE_3]]:
-// LLVM:   br label %[[CONSTRUCT_CONTINUE:.*]]
+// LLVM:                       to label %[[CONSTRUCT_CONTINUE:.*]] unwind label %[[INVOKE_CLEANUP:.*]]
 // LLVM: [[CONSTRUCT_FALSE]]:
 // LLVM:   invoke void @_ZN7Wrapper5emptyEv(ptr {{.*}} sret(%struct.Wrapper) {{.*}} %[[RETVAL]])
-// LLVM:                       to label %[[INVOKE_CONTINUE_4:.*]] unwind label %[[INVOKE_CLEANUP:.*]]
-// LLVM: [[INVOKE_CONTINUE_4]]:
-// LLVM:   br label %[[CONSTRUCT_DONE:.*]]
+// LLVM:                       to label %[[CONSTRUCT_DONE:.*]] unwind label %[[INVOKE_CLEANUP:.*]]
 // LLVM: [[CONSTRUCT_DONE]]:
 // LLVM:   %[[CLEANUP_FLAG:.*]] = load i8, ptr %[[CLEANUP_COND]]
 // LLVM:   %[[SHOULD_CLEANUP:.*]] = trunc i8 %[[CLEANUP_FLAG]] to i1
@@ -388,15 +382,11 @@ void makeEntry() {
 // LLVM:   br i1 %[[CALL]], label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
 // LLVM: [[TRUE_BB]]:
 // LLVM:   invoke void @_ZN5EntryC1Ev(ptr {{.*}} %[[ENSURED_T]])
-// LLVM:                     to label %[[TRUE_CONT:.*]] unwind label %[[LPAD_PATH:.*]]
-// LLVM: [[TRUE_CONT]]:
-// LLVM:   br label %[[COND_END:.*]]
+// LLVM:                     to label %[[COND_END:.*]] unwind label %[[LPAD_PATH:.*]]
 // LLVM: [[FALSE_BB]]:
 // LLVM:   store i8 1, ptr %[[CLEANUP_COND]]
 // LLVM:   invoke void @_ZN5EntryC1E4Path(ptr {{.*}} %[[ENSURED_F]], ptr nofreeobj noundef align 1 dereferenceable(1) %[[AGG_TMP0]])
-// LLVM:                     to label %[[FALSE_CONT:.*]] unwind label %[[LPAD_PATH]]
-// LLVM: [[FALSE_CONT]]:
-// LLVM:   br label %[[COND_END]]
+// LLVM:                     to label %[[COND_END]] unwind label %[[LPAD_PATH]]
 // Normal path destroys the conditional Path first.
 // LLVM: [[COND_END]]:
 // LLVM:   %[[FLAG_BYTE:.*]] = load i8, ptr %[[CLEANUP_COND]]
@@ -416,13 +406,14 @@ void makeEntry() {
 // LLVM:   call void @_ZN4PathD1Ev(ptr {{.*}} %[[AGG_TMP0]])
 // Iter is destroyed after Path, on the normal path and from its own
 // landingpad.
+// LLVM: [[DONE_PATH]]:
 // LLVM:   call void @_ZN4IterD1Ev(ptr {{.*}} %[[REF_TMP]])
+// LLVM:   ret void
 // LLVM: [[LPAD_ITER]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:     cleanup
 // LLVM:   call void @_ZN4IterD1Ev(ptr {{.*}} %[[REF_TMP]])
 // LLVM:   resume
-// LLVM:   ret void
 
 // OGCG: define {{.*}} void @_Z9makeEntryv(){{.*}} personality ptr @__gxx_personality_v0
 // OGCG:   %[[REF_TMP:.*]] = alloca %struct.Iter
@@ -561,18 +552,14 @@ void callCondArg(bool c) {
 // reaches the resume without running a destructor.
 // LLVM: [[TRUE_BB]]:
 // LLVM:   invoke void @_ZN3ArgC1Ev(ptr {{.*}} %[[ARG]])
-// LLVM:           to label %[[TRUE_CONT:.*]] unwind label %[[LPAD_ARMS:.*]]
-// LLVM: [[TRUE_CONT]]:
-// LLVM:   br label %[[COND_END:.*]]
+// LLVM:           to label %[[COND_END:.*]] unwind label %[[LPAD_ARMS:.*]]
 // LLVM: [[FALSE_BB]]:
 // LLVM:   invoke void @_ZN6AltArgC1Ev(ptr {{.*}} %[[ALT]])
 // LLVM:           to label %[[ALT_CONT:.*]] unwind label %[[LPAD_ARMS]]
 // LLVM: [[ALT_CONT]]:
 // LLVM:   store i8 1, ptr %[[ACTIVE]]
 // LLVM:   invoke void @_ZN3ArgC1ERK6AltArg(ptr {{.*}} %[[ARG]], ptr {{.*}} %[[ALT]])
-// LLVM:           to label %[[CONV_CONT:.*]] unwind label %[[LPAD_ARMS]]
-// LLVM: [[CONV_CONT]]:
-// LLVM:   br label %[[COND_END]]
+// LLVM:           to label %[[COND_END]] unwind label %[[LPAD_ARMS]]
 // LLVM: [[COND_END]]:
 // LLVM:   invoke void @_ZN5ExtraC1Ev(ptr {{.*}} %[[EXTRA]])
 // LLVM:           to label %[[EXTRA_CONT:.*]] unwind label %[[LPAD_EXTRA:.*]]
@@ -582,14 +569,18 @@ void callCondArg(bool c) {
 // Normal path starts with Extra, the last temporary constructed.
 // LLVM: [[CALL_CONT]]:
 // LLVM:   call void @_ZN5ExtraD1Ev(ptr {{.*}} %[[EXTRA]])
+// Normal path continues with Arg.
+// LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG]])
+// Normal path ends with the guarded AltArg.
+// LLVM:   %[[BYTE:.*]] = load i8, ptr %[[ACTIVE]]
+// LLVM:   %[[BOOL:.*]] = trunc i8 %[[BYTE]] to i1
+// LLVM:   br i1 %[[BOOL]], label %[[ALT_DTOR:.*]], label %{{.*}}
 // Unwinding from consume destroys Extra, then joins Arg's cleanup.
 // LLVM: [[LPAD_CONSUME]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:     cleanup
 // LLVM:   call void @_ZN5ExtraD1Ev(ptr {{.*}} %[[EXTRA]])
 // LLVM:   br label %[[EH_ARG:.*]]
-// Normal path continues with Arg.
-// LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG]])
 // Unwinding from Extra's constructor skips ~Extra and joins the same pad.
 // LLVM: [[LPAD_EXTRA]]:
 // LLVM:   landingpad { ptr, i32 }
@@ -598,10 +589,6 @@ void callCondArg(bool c) {
 // LLVM: [[EH_ARG]]:
 // LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG]])
 // LLVM:   br label %[[EH_ALT:.*]]
-// Normal path ends with the guarded AltArg.
-// LLVM:   %[[BYTE:.*]] = load i8, ptr %[[ACTIVE]]
-// LLVM:   %[[BOOL:.*]] = trunc i8 %[[BYTE]] to i1
-// LLVM:   br i1 %[[BOOL]], label %[[ALT_DTOR:.*]], label %{{.*}}
 // LLVM: [[ALT_DTOR]]:
 // LLVM:   call void @_ZN6AltArgD1Ev(ptr {{.*}} %[[ALT]])
 // The arms' pad skips ~Extra and ~Arg and joins the guarded AltArg directly.
@@ -804,16 +791,16 @@ void twoConditionals(bool c1, bool c2) {
 // LLVM:           to label %{{.*}} unwind label %[[LPAD_TAKE:.*]]
 // Normal path starts with Arg2, the last temporary constructed.
 // LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG2]])
+// Normal path continues with the guarded AltArg2.
+// LLVM:   %[[B2:.*]] = load i8, ptr %[[FLAG2]]
+// LLVM:   %[[C2:.*]] = trunc i8 %[[B2]] to i1
+// LLVM:   br i1 %[[C2]], label %[[ALT2_DTOR:.*]], label %{{.*}}
 // Unwinding from take destroys Arg2 and joins the second conditional's pad.
 // LLVM: [[LPAD_TAKE]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:     cleanup
 // LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG2]])
 // LLVM:   br label %[[EH_ALT2:.*]]
-// Normal path continues with the guarded AltArg2.
-// LLVM:   %[[B2:.*]] = load i8, ptr %[[FLAG2]]
-// LLVM:   %[[C2:.*]] = trunc i8 %[[B2]] to i1
-// LLVM:   br i1 %[[C2]], label %[[ALT2_DTOR:.*]], label %{{.*}}
 // LLVM: [[ALT2_DTOR]]:
 // LLVM:   call void @_ZN6AltArgD1Ev(ptr {{.*}} %[[ALT2]])
 // The second conditional's arms skip ~Arg2 and enter at the same level.
@@ -827,8 +814,13 @@ void twoConditionals(bool c1, bool c2) {
 // LLVM:   br i1 %[[EC2]], label %[[EH_ALT2_DTOR:.*]], label %{{.*}}
 // LLVM: [[EH_ALT2_DTOR]]:
 // LLVM:   call void @_ZN6AltArgD1Ev(ptr {{.*}} %[[ALT2]])
-// Normal path then Mid, and the unwind chain reaches Mid next as well.
+// Normal path then Mid and Arg1, and the unwind chain reaches Mid next as well.
 // LLVM:   call void @_ZN3MidD1Ev(ptr {{.*}} %[[MID]])
+// LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG1]])
+// Normal path ends with the guarded AltArg1.
+// LLVM:   %[[B1:.*]] = load i8, ptr %[[FLAG1]]
+// LLVM:   %[[C1:.*]] = trunc i8 %[[B1]] to i1
+// LLVM:   br i1 %[[C1]], label %[[ALT1_DTOR:.*]], label %{{.*}}
 // LLVM:   call void @_ZN3MidD1Ev(ptr {{.*}} %[[MID]])
 // LLVM:   br label %[[EH_ARG1:.*]]
 // Unwinding from Mid's constructor skips ~Mid and joins Arg1's cleanup.
@@ -839,10 +831,6 @@ void twoConditionals(bool c1, bool c2) {
 // LLVM: [[EH_ARG1]]:
 // LLVM:   call void @_ZN3ArgD1Ev(ptr {{.*}} %[[ARG1]])
 // LLVM:   br label %[[EH_ALT1:.*]]
-// Normal path ends with the guarded AltArg1.
-// LLVM:   %[[B1:.*]] = load i8, ptr %[[FLAG1]]
-// LLVM:   %[[C1:.*]] = trunc i8 %[[B1]] to i1
-// LLVM:   br i1 %[[C1]], label %[[ALT1_DTOR:.*]], label %{{.*}}
 // LLVM: [[ALT1_DTOR]]:
 // LLVM:   call void @_ZN6AltArgD1Ev(ptr {{.*}} %[[ALT1]])
 // The first conditional's arms enter the outermost level directly.

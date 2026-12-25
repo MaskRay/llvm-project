@@ -75,9 +75,6 @@ void test_partial_array_cleanup() {
 //
 //            --- ctor loop condition ---
 // LLVM:     [[CLEANUP_SCOPE:.*]]:
-// LLVM:       br label %[[CTOR_LOOP_COND:.*]]
-//
-// LLVM:     [[CTOR_LOOP_COND:]]:
 // LLVM:       %[[COND_CUR:.*]] = load ptr, ptr %[[ITER]]
 // LLVM:       %[[CTOR_DONE:.*]] = icmp ne ptr %[[COND_CUR]], %[[END]]
 // LLVM:       br i1 %[[CTOR_DONE]], label %[[CTOR_BODY:.*]], label %[[CTOR_EXIT:.*]]
@@ -91,7 +88,7 @@ void test_partial_array_cleanup() {
 // LLVM:     [[CTOR_CONT]]:
 // LLVM:       %[[NEXT:.*]] = getelementptr inbounds i8, ptr %[[CUR]], i64 1
 // LLVM:       store ptr %[[NEXT]], ptr %[[ITER]]
-// LLVM:       br label %[[CTOR_LOOP_COND]]
+// LLVM:       br label %{{.*}}
 //
 //            --- landing pad + cleanup guard ---
 // LLVM:     [[LPAD]]:
@@ -99,17 +96,15 @@ void test_partial_array_cleanup() {
 // LLVM:         cleanup
 // LLVM:       %[[PAD_CUR:.*]] = load ptr, ptr %[[ITER]]
 // LLVM:       %[[GUARD:.*]] = icmp ne ptr %[[PAD_CUR]], %[[BEGIN]]
-// LLVM:       br i1 %[[GUARD]], label %[[DTOR_ENTRY:.*]], label %[[EH_RESUME:.*]]
+// LLVM:       br i1 %[[GUARD]], label %[[DTOR_BODY:.*]], label %[[EH_RESUME:.*]]
 //
 //            --- partial dtor do-while entry ---
-// LLVM:     [[DTOR_ENTRY]]:
-// LLVM:       br label %[[DTOR_BODY:.*]]
 //
 //            --- partial dtor loop condition (back-edge) ---
 // LLVM:     [[DTOR_LOOP_COND:.*]]:
 // LLVM:       %[[DTOR_CUR:.*]] = load ptr, ptr %[[ITER]]
 // LLVM:       %[[DTOR_CONT:.*]] = icmp ne ptr %[[DTOR_CUR]], %[[BEGIN]]
-// LLVM:       br i1 %[[DTOR_CONT]], label %[[DTOR_BODY]], label %[[DTOR_DONE:.*]]
+// LLVM:       br i1 %[[DTOR_CONT]], label %[[DTOR_BODY]], label %[[EH_RESUME]]
 //
 //            --- partial dtor loop body ---
 // LLVM:     [[DTOR_BODY]]:
@@ -119,8 +114,6 @@ void test_partial_array_cleanup() {
 // LLVM:       call void @_ZN1SD1Ev(ptr{{.*}} %[[PREV]])
 // LLVM:       br label %[[DTOR_LOOP_COND]]
 //
-// LLVM:     [[DTOR_DONE]]:
-// LLVM:       br label %[[EH_RESUME]]
 //
 // LLVM:     [[EH_RESUME]]:
 // LLVM:       resume { ptr, i32 }
@@ -281,16 +274,13 @@ void test_variable_size_partial_array_cleanup(int n) {
 //            --- ctor init ---
 // LLVM:     [[CTOR_SETUP]]:
 // LLVM:       store ptr %[[BEGIN]], ptr %[[CTOR_ITER:.*]]
-// LLVM:       br label %[[CTOR_ENTRY:.*]]
-//
-// LLVM:     [[CTOR_ENTRY]]:
 // LLVM:       br label %[[CTOR_BODY:.*]]
 //
 //            --- ctor loop condition (back-edge) ---
 // LLVM:     [[CTOR_LOOP_COND:.*]]:
 // LLVM:       %[[COND_CUR:.*]] = load ptr, ptr %[[CTOR_ITER]]
 // LLVM:       %[[CTOR_DONE:.*]] = icmp ne ptr %[[COND_CUR]], %[[END]]
-// LLVM:       br i1 %[[CTOR_DONE]], label %[[CTOR_BODY]], label %[[CTOR_JOIN:.*]]
+// LLVM:       br i1 %[[CTOR_DONE]], label %[[CTOR_BODY]], label %[[AFTER_CTOR]]
 //
 //            --- ctor loop body ---
 // LLVM:     [[CTOR_BODY]]:
@@ -309,17 +299,15 @@ void test_variable_size_partial_array_cleanup(int n) {
 // LLVM:         cleanup
 // LLVM:       %[[PAD_CUR:.*]] = load ptr, ptr %[[CTOR_ITER]]
 // LLVM:       %[[GUARD:.*]] = icmp ne ptr %[[PAD_CUR]], %[[BEGIN]]
-// LLVM:       br i1 %[[GUARD]], label %[[PDTOR_ENTRY:.*]], label %[[EH_RESUME:.*]]
+// LLVM:       br i1 %[[GUARD]], label %[[PDTOR_BODY:.*]], label %[[EH_RESUME:.*]]
 //
 //            --- partial dtor do-while entry ---
-// LLVM:     [[PDTOR_ENTRY]]:
-// LLVM:       br label %[[PDTOR_BODY:.*]]
 //
 //            --- partial dtor loop condition (back-edge) ---
 // LLVM:     [[PDTOR_LOOP_COND:.*]]:
 // LLVM:       %[[PDTOR_CUR:.*]] = load ptr, ptr %[[CTOR_ITER]]
 // LLVM:       %[[PDTOR_CONT:.*]] = icmp ne ptr %[[PDTOR_CUR]], %[[BEGIN]]
-// LLVM:       br i1 %[[PDTOR_CONT]], label %[[PDTOR_BODY]], label %[[PDTOR_DONE:.*]]
+// LLVM:       br i1 %[[PDTOR_CONT]], label %[[PDTOR_BODY]], label %[[EH_RESUME]]
 //
 //            --- partial dtor loop body ---
 // LLVM:     [[PDTOR_BODY]]:
@@ -329,15 +317,11 @@ void test_variable_size_partial_array_cleanup(int n) {
 // LLVM:       call void @_ZN1SD1Ev(ptr{{.*}} %[[PPREV]])
 // LLVM:       br label %[[PDTOR_LOOP_COND]]
 //
-// LLVM:     [[PDTOR_DONE]]:
-// LLVM:       br label %[[EH_RESUME]]
 //
 // LLVM:     [[EH_RESUME]]:
 // LLVM:       resume { ptr, i32 }
 //
 //            --- ctor done join ---
-// LLVM:     [[CTOR_JOIN]]:
-// LLVM:       br label %[[AFTER_CTOR]]
 //
 //            --- normal dtor setup ---
 // LLVM:     [[AFTER_CTOR]]:
@@ -353,7 +337,7 @@ void test_variable_size_partial_array_cleanup(int n) {
 // LLVM:     [[NDTOR_LOOP_COND:.*]]:
 // LLVM:       %[[NDCUR_CHECK:.*]] = load ptr, ptr %[[DTOR_ITER]]
 // LLVM:       %[[NDTOR_CONT:.*]] = icmp ne ptr %[[NDCUR_CHECK]], %[[BEGIN]]
-// LLVM:       br i1 %[[NDTOR_CONT]], label %[[NDTOR_BODY]], label %[[NDTOR_EXIT:.*]]
+// LLVM:       br i1 %[[NDTOR_CONT]], label %[[NDTOR_BODY]], label %[[NDTOR_DONE]]
 //
 //            --- normal dtor loop body ---
 // LLVM:     [[NDTOR_BODY]]:
@@ -363,8 +347,6 @@ void test_variable_size_partial_array_cleanup(int n) {
 // LLVM:       call void @_ZN1SD1Ev(ptr{{.*}} %[[NDPREV]])
 // LLVM:       br label %[[NDTOR_LOOP_COND]]
 //
-// LLVM:     [[NDTOR_EXIT]]:
-// LLVM:       br label %[[NDTOR_DONE]]
 //
 // LLVM:     [[NDTOR_DONE]]:
 // LLVM:       call void @llvm.stackrestore.p0
@@ -747,7 +729,7 @@ void test_init_list_partial_array_cleanup() {
 // LLVM:     [[DTOR_LOOP_COND:.*]]:
 // LLVM:       %[[DTOR_CUR:.*]] = load ptr, ptr %[[DTOR_ITER]]
 // LLVM:       %[[DTOR_CONT:.*]] = icmp ne ptr %[[DTOR_CUR]], %[[BEGIN]]
-// LLVM:       br i1 %[[DTOR_CONT]], label %[[DTOR_BODY]], label %[[DTOR_DONE:.*]]
+// LLVM:       br i1 %[[DTOR_CONT]], label %[[DTOR_BODY]], label %[[EH_RESUME]]
 //
 // LLVM:     [[DTOR_BODY]]:
 // LLVM:       %[[DCUR:.*]] = load ptr, ptr %[[DTOR_ITER]]
@@ -756,8 +738,6 @@ void test_init_list_partial_array_cleanup() {
 // LLVM:       call void @_ZN1SD1Ev(ptr {{.*}} %[[PREV]])
 // LLVM:       br label %[[DTOR_LOOP_COND]]
 //
-// LLVM:     [[DTOR_DONE]]:
-// LLVM:       br label %[[EH_RESUME]]
 //
 // LLVM:     [[EH_RESUME]]:
 // LLVM:       resume { ptr, i32 }
@@ -1274,31 +1254,21 @@ void Temp2InArray() {
 // LLVM: %[[ARR_IDX:.*]] = alloca ptr
 // LLVM: br label %[[EMPTY:.*]]
 // LLVM: [[EMPTY]]:
-// LLVM: br label %[[CONSTRUCT_TEMP:.*]]
-// LLVM: [[CONSTRUCT_TEMP]]:
 // LLVM: invoke void @_ZN5Temp2C1Ev(ptr {{.*}}%[[TMP]])
 // LLVM-NEXT:        to label %[[EMPTY2:.*]] unwind label %[[EXCEPT_TEMP:.*]]
 // LLVM: [[EMPTY2]]:
-// LLVM: br label %[[CONSTRUCT_CT:.*]]
-// LLVM: [[CONSTRUCT_CT]]:
 // LLVM: invoke void @_ZN11CausesTemp2C1E5Temp2(ptr {{.*}} %{{.*}}, ptr nofreeobj noundef align 1 dereferenceable(1) %[[TMP]])
 // LLVM-NEXT:         to label %[[EMPTY3:.*]] unwind label %[[EXCEPT:.*]]
 // LLVM: [[EMPTY3]]:
-// LLVM: br label %[[DTOR_TEMP:.*]]
-// LLVM: [[DTOR_TEMP]]:
 // LLVM: call void @_ZN5Temp2D1Ev(ptr {{.*}} %[[TMP]])
 
 // LLVM: [[EXCEPT]]:
-// LLVM: br label %[[DO_DTOR:.*]]
-// LLVM: [[DO_DTOR]]:
 // LLVM: call void @_ZN5Temp2D1Ev(ptr {{.*}}%[[TMP]])
 
 // LLVM: [[EXCEPT_TEMP]]:
 // LLVM: br label %[[CHECK_TEMP:.*]]
 // LLVM: [[CHECK_TEMP]]:
-// LLVM: br i1 %{{.*}}, label %[[EMPTY4:.*]], 
-// LLVM: [[EMPTY4]]:
-// LLVM: br label %[[DTOR_TMP:.*]]
+// LLVM: br i1 %{{.*}}, label %[[DTOR_TMP:.*]], 
 //
 // LLVM: [[DTOR_TMP]]:
 // LLVM: %[[DTOR_ELT:.*]] = getelementptr inbounds i8, ptr %{{.*}}, i64 -1
@@ -1385,9 +1355,7 @@ void test_partial_cleanup_covers_init_only() {
 // LLVM:           to label %[[CONT1:.*]] unwind label %[[INIT_LPAD:.*]]
 // LLVM:       [[CONT1]]:
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}})
-// LLVM:           to label %[[CONT2:.*]] unwind label %[[INIT_LPAD]]
-// LLVM:       [[CONT2]]:
-// LLVM:         br label %[[SIDE:.*]]
+// LLVM:           to label %[[SIDE:.*]] unwind label %[[INIT_LPAD]]
 // LLVM-NOT:     @_Z11side_effectv()
 // LLVM:       [[INIT_LPAD]]:
 // LLVM:         landingpad { ptr, i32 }

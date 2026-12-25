@@ -351,8 +351,7 @@ void c11_atomic_cmpxchg_strong(_Atomic(int) *ptr, int *expected, int desired, in
   // LLVM:         %[[RESULT:.+]] = cmpxchg ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -433,8 +432,7 @@ void c11_atomic_cmpxchg_weak(_Atomic(int) *ptr, int *expected, int desired, int 
   // LLVM:         %[[RESULT:.+]] = cmpxchg weak ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -514,8 +512,7 @@ void atomic_cmpxchg(int *ptr, int *expected, int *desired, int failure) {
   // LLVM:         %[[RESULT:.+]] = cmpxchg ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -545,8 +542,7 @@ void atomic_cmpxchg(int *ptr, int *expected, int *desired, int failure) {
   // LLVM:         %[[RESULT:.+]] = cmpxchg weak ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -695,8 +691,7 @@ void atomic_cmpxchg_n(int *ptr, int *expected, int desired, int failure) {
   // LLVM:         %[[RESULT:.+]] = cmpxchg ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -726,8 +721,7 @@ void atomic_cmpxchg_n(int *ptr, int *expected, int desired, int failure) {
   // LLVM:         %[[RESULT:.+]] = cmpxchg weak ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -3202,8 +3196,6 @@ int atomic_load_dynamic_order(int *ptr, int order) {
 
   // LLVM:        %[[PTR:.+]] = load ptr, ptr %{{.+}}, align 8
   // LLVM-NEXT:   %[[ORDER:.+]] = load i32, ptr %{{.+}}, align 4
-  // LLVM-NEXT:   br label %[[SWITCH_BLK:.+]]
-  // LLVM:      [[SWITCH_BLK]]:
   // LLVM-NEXT:   switch i32 %[[ORDER]], label %[[DEFAULT_BLK:.+]] [
   // LLVM-NEXT:     i32 1, label %[[ACQUIRE_BLK:.+]]
   // LLVM-NEXT:     i32 2, label %[[ACQUIRE_BLK]]
@@ -3277,9 +3269,7 @@ void atomic_store_dynamic_order(int *ptr, int order) {
 
   // LLVM:        %[[PTR:.+]] = load ptr, ptr %{{.+}}, align 8
   // LLVM:        %[[ORDER:.+]] = load i32, ptr %{{.+}}, align 4
-  // LLVM:        br label %[[SWITCH_BLK:.+]]
-  // LLVM:      [[SWITCH_BLK]]:
-  // LLVM-NEXT:   switch i32 %[[ORDER]], label %[[DEFAULT_BLK:.+]] [
+  // LLVM:        switch i32 %[[ORDER]], label %[[DEFAULT_BLK:.+]] [
   // LLVM-NEXT:     i32 3, label %[[RELEASE_BLK:.+]]
   // LLVM-NEXT:     i32 5, label %[[SEQ_CST_BLK:.+]]
   // LLVM-NEXT:   ]
@@ -3362,9 +3352,7 @@ int atomic_load_and_store_dynamic_order(int *ptr, int order) {
 
   // LLVM:        %[[PTR:.+]] = load ptr, ptr %{{.+}}, align 8
   // LLVM:        %[[ORDER:.+]] = load i32, ptr %{{.+}}, align 4
-  // LLVM:        br label %[[SWITCH_BLK:.+]]
-  // LLVM:      [[SWITCH_BLK]]:
-  // LLVM-NEXT:   switch i32 %[[ORDER]], label %[[DEFAULT_BLK:.+]] [
+  // LLVM:        switch i32 %[[ORDER]], label %[[DEFAULT_BLK:.+]] [
   // LLVM-NEXT:     i32 1, label %[[ACQUIRE_BLK:.+]]
   // LLVM-NEXT:     i32 2, label %[[ACQUIRE_BLK]]
   // LLVM-NEXT:     i32 3, label %[[RELEASE_BLK:.+]]
@@ -3698,8 +3686,7 @@ void atomic_cmpxchg_maybe_weak(int *ptr, int *expected, int *desired, int failur
   // LLVM:         %[[RESULT:.+]] = cmpxchg weak ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -3711,8 +3698,7 @@ void atomic_cmpxchg_maybe_weak(int *ptr, int *expected, int *desired, int failur
   // LLVM:         %[[RESULT:.+]] = cmpxchg ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -3876,8 +3862,7 @@ void atomic_cmpxchg_n_maybe_weak(int *ptr, int *expected, int desired, int failu
   // LLVM:         %[[RESULT:.+]] = cmpxchg weak ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]
@@ -3889,8 +3874,7 @@ void atomic_cmpxchg_n_maybe_weak(int *ptr, int *expected, int desired, int failu
   // LLVM:         %[[RESULT:.+]] = cmpxchg ptr %{{.+}}, i32 %{{.+}}, i32 %{{.+}} seq_cst acquire, align 4
   // LLVM-NEXT:    %[[OLD:.+]] = extractvalue { i32, i1 } %[[RESULT]], 0
   // LLVM-NEXT:    %[[SUCCESS:.+]] = extractvalue { i32, i1 } %[[RESULT]], 1
-  // LLVM-NEXT:    %[[FAILED:.+]] = xor i1 %[[SUCCESS]], true
-  // LLVM-NEXT:    br i1 %[[FAILED]], label %[[LABEL_FAILED:.+]], label %[[LABEL_CONT:.+]]
+  // LLVM-NEXT:    br i1 %[[SUCCESS]], label %[[LABEL_CONT:.+]], label %[[LABEL_FAILED:.+]]
   // LLVM:       [[LABEL_FAILED]]:
   // LLVM-NEXT:    store i32 %[[OLD]], ptr %{{.+}}, align 4
   // LLVM-NEXT:    br label %[[LABEL_CONT]]

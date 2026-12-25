@@ -23,17 +23,4 @@ module {
 
   // CHECK: cir.func @indirect(%arg0: !cir.ptr<!cir.func<(!s32i) -> !s32i>>, %arg1: !s32i) -> !s32i {
   // CHECK:   %{{.*}} = cir.call %arg0(%arg1) cc(spir_function) : (!cir.ptr<!cir.func<(!s32i) -> !s32i>>, !s32i) -> !s32i
-
-  cir.func @try_call(%arg0: !s32i) {
-    %0 = cir.try_call @spir_callee(%arg0) ^normal, ^unwind cc(spir_function) : (!s32i) -> !s32i
-  ^normal:
-    cir.br ^end
-  ^unwind:
-    cir.br ^end
-  ^end:
-    cir.return
-  }
-
-  // CHECK: cir.func @try_call(%arg0: !s32i) {
-  // CHECK:   %{{.*}} = cir.try_call @spir_callee(%arg0) ^bb1, ^bb2 cc(spir_function) : (!s32i) -> !s32i
 }

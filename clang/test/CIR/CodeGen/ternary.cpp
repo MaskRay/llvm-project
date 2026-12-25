@@ -85,8 +85,6 @@ int foo(int a, int b) {
 // LLVM: %[[B:.*]] = alloca i32
 // LLVM: store i32 %[[ARG0]], ptr %[[A]]
 // LLVM: store i32 %[[ARG1]], ptr %[[B]]
-// LLVM: br label %[[ENTRY_BB:.*]]
-// LLVM: [[ENTRY_BB]]:
 // LLVM: %[[AVAL:.*]] = load i32, ptr %[[A]]
 // LLVM: %[[BVAL:.*]] = load i32, ptr %[[B]]
 // LLVM: %[[CMP:.*]] = icmp slt i32 %[[AVAL]], %[[BVAL]]
@@ -97,15 +95,16 @@ int foo(int a, int b) {
 // LLVM: %[[AVAL2:.*]] = load i32, ptr %[[A]]
 // LLVM: br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM: %[[PHI:.*]] = phi i32 [ %[[AVAL2]], %[[FALSE_BB]] ], [ 0, %[[TRUE_BB]] ]
+// LLVM: %[[PHI:.*]] = phi i32 [ 0, %[[TRUE_BB]] ], [ %[[AVAL2]], %[[FALSE_BB]] ]
 // LLVM: %[[COND:.*]] = icmp ne i32 %[[PHI]], 0
 // LLVM: br i1 %[[COND]], label %[[RETURN_MINUS_ONE:.*]], label %[[RETURN_ZERO:.*]]
 // LLVM: [[RETURN_MINUS_ONE]]:
 // LLVM: store i32 -1, ptr %[[RETVAL]]
-// LLVM: %[[RET1:.*]] = load i32, ptr %[[RETVAL]]
-// LLVM: ret i32 %[[RET1]]
+// LLVM: br label %[[RETURN:.*]]
 // LLVM: [[RETURN_ZERO]]:
 // LLVM: store i32 0, ptr %[[RETVAL]]
+// LLVM: br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM: %[[RET2:.*]] = load i32, ptr %[[RETVAL]]
 // LLVM: ret i32 %[[RET2]]
 
@@ -169,9 +168,7 @@ void test_cond_lvalue_assign(bool flag) {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PHI_PTR:.*]] = phi ptr [ %[[B]], %[[FALSE_BB]] ], [ %[[A]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT_BB:.*]]
-// LLVM: [[CONT_BB]]:
+// LLVM:   %[[PHI_PTR:.*]] = phi ptr [ %[[A]], %[[TRUE_BB]] ], [ %[[B]], %[[FALSE_BB]] ]
 // LLVM:   store i32 42, ptr %[[PHI_PTR]]
 
 // OGCG-LABEL: define{{.*}} void @_Z23test_cond_lvalue_assignb(
@@ -219,9 +216,7 @@ int& test_cond_lvalue_ref(bool cond, int x, int y) {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PHI:.*]] = phi ptr [ %[[Y]], %[[FALSE_BB]] ], [ %[[X]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT:.*]]
-// LLVM: [[CONT]]:
+// LLVM:   %[[PHI:.*]] = phi ptr [ %[[X]], %[[TRUE_BB]] ], [ %[[Y]], %[[FALSE_BB]] ]
 // LLVM:   ret ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} ptr @_Z20test_cond_lvalue_refbii(
@@ -272,9 +267,7 @@ void test_cond_lvalue_compound(bool flag) {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PTR:.*]] = phi ptr [ %[[B]], %[[FALSE_BB]] ], [ %[[A]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT:.*]]
-// LLVM: [[CONT]]:
+// LLVM:   %[[PTR:.*]] = phi ptr [ %[[A]], %[[TRUE_BB]] ], [ %[[B]], %[[FALSE_BB]] ]
 // LLVM:   %[[OLD:.*]] = load i32, ptr %[[PTR]]
 // LLVM:   %[[NEW:.*]] = add{{.*}} i32 %[[OLD]], 3
 // LLVM:   store i32 %[[NEW]], ptr %[[PTR]]

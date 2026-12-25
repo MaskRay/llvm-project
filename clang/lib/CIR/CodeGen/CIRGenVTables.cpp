@@ -14,9 +14,9 @@
 
 #include "CIRGenCXXABI.h"
 #include "CIRGenModule.h"
-#include "mlir/IR/Types.h"
 #include "clang/AST/VTTBuilder.h"
 #include "clang/AST/VTableBuilder.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CodeGenUtils/ClassUtils.h"
 #include "llvm/ADT/SmallVector.h"
 
@@ -27,7 +27,7 @@ using namespace clang::CIRGen;
 CIRGenVTables::CIRGenVTables(CIRGenModule &cgm)
     : cgm(cgm), vtContext(cgm.getASTContext().getVTableContext()) {}
 
-cir::FuncOp CIRGenModule::getAddrOfThunk(StringRef name, mlir::Type fnTy,
+cir::FuncOp CIRGenModule::getAddrOfThunk(StringRef name, cir::Type fnTy,
                                          GlobalDecl gd) {
   return getOrCreateCIRFunction(name, fnTy, gd, /*forVTable=*/true,
                                 /*dontDefer=*/true, /*isThunk=*/true);
@@ -45,7 +45,7 @@ static void setThunkProperties(CIRGenModule &cgm, const ThunkInfo &thunk,
 
   if (!cgm.getCXXABI().exportThunk()) {
     assert(!cir::MissingFeatures::setDLLStorageClass());
-    cgm.setDSOLocal(static_cast<mlir::Operation *>(thunkFn));
+    cgm.setDSOLocal(static_cast<cir::Operation *>(thunkFn));
   }
 
   if (cgm.supportsCOMDAT() && thunkFn.isWeakForLinker())
@@ -53,7 +53,7 @@ static void setThunkProperties(CIRGenModule &cgm, const ThunkInfo &thunk,
 }
 
 cir::VTableEntryType CIRGenModule::getVTableComponentType() {
-  return cir::VTableEntryType::get(&getMLIRContext());
+  return cir::VTableEntryType::get(&getCIRContext());
 }
 
 cir::VTableEntryType CIRGenVTables::getVTableComponentType() {
@@ -61,7 +61,7 @@ cir::VTableEntryType CIRGenVTables::getVTableComponentType() {
 }
 
 cir::RecordType CIRGenVTables::getVTableType(const VTableLayout &layout) {
-  SmallVector<mlir::Type, 4> tys;
+  SmallVector<cir::Type, 4> tys;
   cir::VTableEntryType componentType = getVTableComponentType();
   for (unsigned i = 0, e = layout.getNumVTables(); i != e; ++i)
     tys.push_back(cir::ArrayType::get(componentType, layout.getVTableSize(i)));
@@ -72,17 +72,17 @@ cir::RecordType CIRGenVTables::getVTableType(const VTableLayout &layout) {
       tys, /*packed=*/false, cir::RecordType::getAllDataKinds(tys));
 }
 
-/// At this point in the translation unit, does it appear that can we
-/// rely on the vtable being defined elsewhere in the program?
-///
-/// The response is really only definitive when called at the end of
-/// the translation unit.
-///
-/// The only semantic restriction here is that the object file should
-/// not contain a vtable definition when that vtable is defined
-/// strongly elsewhere.  Otherwise, we'd just like to avoid emitting
-/// vtables when unnecessary.
-/// TODO(cir): this should be merged into common AST helper for codegen.
+// At this point in the translation unit, does it appear that can we
+// rely on the vtable being defined elsewhere in the program?
+//
+// The response is really only definitive when called at the end of
+// the translation unit.
+//
+// The only semantic restriction here is that the object file should
+// not contain a vtable definition when that vtable is defined
+// strongly elsewhere.  Otherwise, we'd just like to avoid emitting
+// vtables when unnecessary.
+// TODO(cir): this should be merged into common AST helper for codegen.
 bool CIRGenVTables::isVTableExternal(const CXXRecordDecl *rd) {
   assert(rd->isDynamicClass() && "Non-dynamic classes have no VTable.");
 
@@ -115,12 +115,12 @@ bool CIRGenVTables::isVTableExternal(const CXXRecordDecl *rd) {
   return !keyFunction->hasBody();
 }
 
-/// This is a callback from Sema to tell us that a particular vtable is
-/// required to be emitted in this translation unit.
-///
-/// This is only called for vtables that _must_ be emitted (mainly due to key
-/// functions).  For weak vtables, CodeGen tracks when they are needed and
-/// emits them as-needed.
+// This is a callback from Sema to tell us that a particular vtable is
+// required to be emitted in this translation unit.
+//
+// This is only called for vtables that _must_ be emitted (mainly due to key
+// functions).  For weak vtables, CodeGen tracks when they are needed and
+// emits them as-needed.
 void CIRGenModule::emitVTable(const CXXRecordDecl *rd) {
   vtables.generateClassData(rd);
 }
@@ -134,45 +134,47 @@ void CIRGenVTables::generateClassData(const CXXRecordDecl *rd) {
   cgm.getCXXABI().emitVTableDefinitions(*this, rd);
 }
 
-mlir::Attribute CIRGenVTables::getVTableComponent(
-    const VTableLayout &layout, unsigned componentIndex, mlir::Attribute rtti,
-    unsigned &nextVTableThunkIndex, unsigned vtableAddressPoint,
-    bool vtableHasLocalLinkage) {
+cir::Attribute CIRGenVTables::getVTableComponent(const VTableLayout &layout,
+                                                 unsigned componentIndex,
+                                                 cir::Attribute rtti,
+                                                 unsigned &nextVTableThunkIndex,
+                                                 unsigned vtableAddressPoint,
+                                                 bool vtableHasLocalLinkage) {
   const VTableComponent &component = layout.vtable_components()[componentIndex];
 
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::MLIRContext *mlirContext = &cgm.getMLIRContext();
+  cir::Context *cirContext = &cgm.getCIRContext();
   cir::VTableEntryType entryType = cgm.getVTableComponentType();
 
   switch (component.getKind()) {
   case VTableComponent::CK_UnusedFunctionPointer:
-    return cir::VTableOffsetAttr::get(mlirContext, entryType, 0);
+    return cir::VTableOffsetAttr::get(cirContext, entryType, 0);
 
   case VTableComponent::CK_VCallOffset:
-    return cir::VTableOffsetAttr::get(mlirContext, entryType,
+    return cir::VTableOffsetAttr::get(cirContext, entryType,
                                       component.getVCallOffset().getQuantity());
 
   case VTableComponent::CK_VBaseOffset:
-    return cir::VTableOffsetAttr::get(mlirContext, entryType,
+    return cir::VTableOffsetAttr::get(cirContext, entryType,
                                       component.getVBaseOffset().getQuantity());
 
   case VTableComponent::CK_OffsetToTop:
-    return cir::VTableOffsetAttr::get(mlirContext, entryType,
+    return cir::VTableOffsetAttr::get(cirContext, entryType,
                                       component.getOffsetToTop().getQuantity());
 
   case VTableComponent::CK_RTTI:
     // getAddrOfRTTIDescriptor describes the RTTI as a pointer, as the other
     // users of it need, but an entry of a vtable has its own type: the entry
     // refers to the same symbol under that type.
-    if (auto view = mlir::dyn_cast<cir::GlobalViewAttr>(rtti)) {
+    if (auto view = cir::dyn_cast<cir::GlobalViewAttr>(rtti)) {
       assert(!view.getIndices() && "expected no indirection");
       return cir::GlobalViewAttr::get(entryType, view.getSymbol());
     }
     // When RTTI is disabled, getAddrOfRTTIDescriptor returns a null pointer
     // instead of a descriptor, and the entry is zero.
-    assert(mlir::cast<cir::ConstPtrAttr>(rtti).isNullValue() &&
+    assert(cir::cast<cir::ConstPtrAttr>(rtti).isNullValue() &&
            "expected GlobalViewAttr or null ConstPtrAttr");
-    return cir::VTableOffsetAttr::get(mlirContext, entryType, 0);
+    return cir::VTableOffsetAttr::get(cirContext, entryType, 0);
 
   case VTableComponent::CK_FunctionPointer:
   case VTableComponent::CK_CompleteDtorPointer:
@@ -199,7 +201,7 @@ mlir::Attribute CIRGenVTables::getVTableComponent(
       if (!canEmitMethod) {
         if (isThunk)
           nextVTableThunkIndex++;
-        return cir::VTableOffsetAttr::get(mlirContext, entryType, 0);
+        return cir::VTableOffsetAttr::get(cirContext, entryType, 0);
       }
       // Method is acceptable, continue processing as usual.
     }
@@ -224,9 +226,9 @@ mlir::Attribute CIRGenVTables::getVTableComponent(
       // otherwise linking ends up with unresolved references.
       if (cgm.getLangOpts().isTargetDevice()) {
         fnPtr.setLinkage(cir::GlobalLinkageKind::WeakAnyLinkage);
-        mlir::SymbolTable::setSymbolVisibility(
-            fnPtr, cgm.getMLIRVisibilityFromCIRLinkage(fnPtr.getLinkage()));
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::SymbolTable::setSymbolVisibility(
+            fnPtr, cgm.getSymbolVisibilityFromLinkage(fnPtr.getLinkage()));
+        cir::OpBuilder::InsertionGuard guard(builder);
         builder.setInsertionPointToStart(fnPtr.addEntryBlock());
         cir::TrapOp::create(builder, fnPtr.getLoc());
       }
@@ -258,7 +260,7 @@ mlir::Attribute CIRGenVTables::getVTableComponent(
     }
 
     return cir::GlobalViewAttr::get(
-        entryType, mlir::FlatSymbolRefAttr::get(fnPtr.getSymNameAttr()));
+        entryType, cir::SymbolRefAttr::get(fnPtr.getSymNameAttr()));
   }
   }
 
@@ -267,7 +269,7 @@ mlir::Attribute CIRGenVTables::getVTableComponent(
 
 void CIRGenVTables::createVTableInitializer(cir::GlobalOp &vtableOp,
                                             const clang::VTableLayout &layout,
-                                            mlir::Attribute rtti,
+                                            cir::Attribute rtti,
                                             bool vtableHasLocalLinkage) {
   cir::VTableEntryType componentType = getVTableComponentType();
 
@@ -275,14 +277,14 @@ void CIRGenVTables::createVTableInitializer(cir::GlobalOp &vtableOp,
       layout.getAddressPointIndices();
   unsigned nextVTableThunkIndex = 0;
 
-  mlir::MLIRContext *mlirContext = &cgm.getMLIRContext();
+  cir::Context *cirContext = &cgm.getCIRContext();
 
-  SmallVector<mlir::Attribute> vtables;
+  SmallVector<cir::Attribute> vtables;
   for (auto [vtableIndex, addressPoint] : llvm::enumerate(addressPoints)) {
     // Build a ConstArrayAttr of the vtable components.
     size_t vtableStart = layout.getVTableOffset(vtableIndex);
     size_t vtableEnd = vtableStart + layout.getVTableSize(vtableIndex);
-    llvm::SmallVector<mlir::Attribute> components;
+    llvm::SmallVector<cir::Attribute> components;
     components.reserve(vtableEnd - vtableStart);
     for (size_t componentIndex : llvm::seq(vtableStart, vtableEnd))
       components.push_back(
@@ -291,22 +293,22 @@ void CIRGenVTables::createVTableInitializer(cir::GlobalOp &vtableOp,
     // Create a ConstArrayAttr to hold the components.
     auto arr = cir::ConstArrayAttr::get(
         cir::ArrayType::get(componentType, components.size()),
-        mlir::ArrayAttr::get(mlirContext, components));
+        cir::ArrayAttr::get(cirContext, components));
     vtables.push_back(arr);
   }
 
   // Create a ConstRecordAttr to hold the component array.
-  const auto members = mlir::ArrayAttr::get(mlirContext, vtables);
+  const auto members = cir::ArrayAttr::get(cirContext, vtables);
   cir::ConstRecordAttr record = cgm.getBuilder().getAnonConstRecord(members);
 
   // Create a VTableAttr
-  SmallVector<mlir::Attribute> addressPointAttrs;
+  SmallVector<cir::Attribute> addressPointAttrs;
   for (auto [vtableIndex, addressPoint] : llvm::enumerate(addressPoints))
     addressPointAttrs.push_back(
-        cir::AddressPointAttr::get(mlirContext, vtableIndex, addressPoint));
-  auto vtableAttr = cir::VTableAttr::get(
-      record.getType(), record.getMembers(),
-      mlir::ArrayAttr::get(mlirContext, addressPointAttrs));
+        cir::AddressPointAttr::get(cirContext, vtableIndex, addressPoint));
+  auto vtableAttr =
+      cir::VTableAttr::get(record.getType(), record.getMembers(),
+                           cir::ArrayAttr::get(cirContext, addressPointAttrs));
 
   // Add the vtable initializer to the vtable global op.
   cgm.setInitializer(vtableOp, vtableAttr);
@@ -316,7 +318,7 @@ void CIRGenVTables::removeHwasanMetadata(cir::GlobalOp gv) const {
   if (cgm.getLangOpts().Sanitize.has(SanitizerKind::HWAddress)) {
     cir::SanitizerMetadataAttr meta = gv.getSanitizerMetadataAttr();
     gv.setSanitizerMetadataAttr(cir::SanitizerMetadataAttr::get(
-        &cgm.getMLIRContext(), meta && meta.getNoAddress(),
+        &cgm.getCIRContext(), meta && meta.getNoAddress(),
         /*no_hw_address=*/true));
   }
 }
@@ -353,7 +355,7 @@ cir::GlobalOp CIRGenVTables::generateConstructionVTable(
     linkage = cir::GlobalLinkageKind::InternalLinkage;
 
   llvm::Align align = cgm.getDataLayout().getABITypeAlign(vtType);
-  mlir::Location loc = cgm.getLoc(rd->getSourceRange());
+  cir::Location loc = cgm.getLoc(rd->getSourceRange());
 
   // Create the variable that will hold the construction vtable.
   cir::GlobalOp vtable = cgm.createOrReplaceCXXRuntimeVariable(
@@ -364,7 +366,7 @@ cir::GlobalOp CIRGenVTables::generateConstructionVTable(
   if (!cgm.shouldEmitRTTI() || cgm.mayVTableBeDuplicated(vtable.getLinkage()))
     vtable.setUnnamedAddr(true);
 
-  mlir::Attribute rtti = cgm.getAddrOfRTTIDescriptor(
+  cir::Attribute rtti = cgm.getAddrOfRTTIDescriptor(
       loc, cgm.getASTContext().getCanonicalTagType(base.getBase()));
 
   // Create and set the initializer.
@@ -374,10 +376,10 @@ cir::GlobalOp CIRGenVTables::generateConstructionVTable(
   // Set properties only after the initializer has been set to ensure that the
   // GV is treated as definition and not declaration.
   assert(!vtable.isDeclaration() && "Shouldn't set properties on declaration");
-  // The global was created as a declaration, which MLIR requires to be private,
+  // The global was created as a declaration, which has to be private,
   // so the visibility has to follow the linkage of the definition.
-  mlir::SymbolTable::setSymbolVisibility(
-      vtable, CIRGenModule::getMLIRVisibility(vtable));
+  cir::SymbolTable::setSymbolVisibility(
+      vtable, CIRGenModule::getSymbolVisibility(vtable));
   cgm.setGVProperties(vtable, rd);
 
   cgm.emitVTableTypeMetadata(rd, vtable, *vtLayout);
@@ -391,9 +393,9 @@ cir::GlobalOp CIRGenVTables::generateConstructionVTable(
 static bool shouldEmitAvailableExternallyVTable(const CIRGenModule &cgm,
                                                 const CXXRecordDecl *rd);
 
-/// Compute the required linkage of the vtable for the given class.
-///
-/// Note that we only call this at the end of the translation unit.
+// Compute the required linkage of the vtable for the given class.
+//
+// Note that we only call this at the end of the translation unit.
 cir::GlobalLinkageKind CIRGenModule::getVTableLinkage(const CXXRecordDecl *rd) {
   if (!rd->isExternallyVisible())
     return cir::GlobalLinkageKind::InternalLinkage;
@@ -519,13 +521,13 @@ getAddrOfVTTVTable(CIRGenVTables &cgvt, CIRGenModule &cgm,
       addressPoints);
 }
 
-/// Emit the definition of the given vtable.
+// Emit the definition of the given vtable.
 void CIRGenVTables::emitVTTDefinition(cir::GlobalOp vttOp,
                                       cir::GlobalLinkageKind linkage,
                                       const CXXRecordDecl *rd) {
   VTTBuilder builder(cgm.getASTContext(), rd, /*GenerateDefinition=*/true);
 
-  mlir::MLIRContext *mlirContext = &cgm.getMLIRContext();
+  cir::Context *cirContext = &cgm.getCIRContext();
 
   auto arrayType = cir::ArrayType::get(cgm.getBuilder().getUInt8PtrTy(),
                                        builder.getVTTComponents().size());
@@ -538,7 +540,7 @@ void CIRGenVTables::emitVTTDefinition(cir::GlobalOp vttOp,
                                          vtableAddressPoints.back()));
   }
 
-  SmallVector<mlir::Attribute> vttComponents;
+  SmallVector<cir::Attribute> vttComponents;
   for (const VTTComponent &vttComponent : builder.getVTTComponents()) {
     const VTTVTable &vttVT = builder.getVTTVTables()[vttComponent.VTableIndex];
     cir::GlobalOp vtable = vtables[vttComponent.VTableIndex];
@@ -555,12 +557,12 @@ void CIRGenVTables::emitVTTDefinition(cir::GlobalOp vttOp,
              "Did not find ctor vtable address point!");
     }
 
-    mlir::Attribute indices[2] = {
+    cir::Attribute indices[2] = {
         cgm.getBuilder().getI32IntegerAttr(addressPoint.VTableIndex),
         cgm.getBuilder().getI32IntegerAttr(addressPoint.AddressPointIndex),
     };
 
-    auto indicesAttr = mlir::ArrayAttr::get(mlirContext, indices);
+    auto indicesAttr = cir::ArrayAttr::get(cirContext, indices);
     CIRGenBuilderTy &bld = cgm.getBuilder();
     auto init = bld.getGlobalViewAttr(bld.getUInt8PtrTy(), vtable, indicesAttr,
                                       /*addressPoint=*/true);
@@ -569,14 +571,14 @@ void CIRGenVTables::emitVTTDefinition(cir::GlobalOp vttOp,
   }
 
   auto init = cir::ConstArrayAttr::get(
-      arrayType, mlir::ArrayAttr::get(mlirContext, vttComponents));
+      arrayType, cir::ArrayAttr::get(cirContext, vttComponents));
 
   vttOp.setInitialValueAttr(init);
 
   // Set the correct linkage.
   vttOp.setLinkage(linkage);
-  mlir::SymbolTable::setSymbolVisibility(
-      vttOp, CIRGenModule::getMLIRVisibility(vttOp));
+  cir::SymbolTable::setSymbolVisibility(
+      vttOp, CIRGenModule::getSymbolVisibility(vttOp));
 
   if (cgm.supportsCOMDAT() && vttOp.isWeakForLinker())
     vttOp.setSelfComdat();
@@ -635,14 +637,14 @@ static RValue performReturnAdjustment(CIRGenFunction &cgf, QualType resultType,
   // Emit the return adjustment.  For non-reference pointer returns, match
   // classic codegen: skip the adjustment when the returned pointer is null.
   bool nullCheckValue = !resultType->isReferenceType();
-  mlir::Value returnValue = rv.getValue();
+  cir::Value returnValue = rv.getValue();
 
   const CXXRecordDecl *classDecl =
       resultType->getPointeeType()->getAsCXXRecordDecl();
   CharUnits classAlign = cgf.cgm.getClassPointerAlignment(classDecl);
-  mlir::Type pointeeType = cgf.convertTypeForMem(resultType->getPointeeType());
+  cir::Type pointeeType = cgf.convertTypeForMem(resultType->getPointeeType());
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = returnValue.getLoc();
+  cir::Location loc = returnValue.getLoc();
 
   if (!nullCheckValue) {
     returnValue = cgf.cgm.getCXXABI().performReturnAdjustment(
@@ -651,18 +653,18 @@ static RValue performReturnAdjustment(CIRGenFunction &cgf, QualType resultType,
     return RValue::get(returnValue);
   }
 
-  mlir::Value isNotNull = builder.createPtrIsNotNull(returnValue);
+  cir::Value isNotNull = builder.createPtrIsNotNull(returnValue);
   returnValue =
       cir::TernaryOp::create(
           builder, loc, isNotNull,
-          [&](mlir::OpBuilder &, mlir::Location) {
-            mlir::Value adjusted = cgf.cgm.getCXXABI().performReturnAdjustment(
+          [&](cir::OpBuilder &, cir::Location) {
+            cir::Value adjusted = cgf.cgm.getCXXABI().performReturnAdjustment(
                 cgf, Address(returnValue, pointeeType, classAlign), classDecl,
                 thunk.Return);
             builder.createYield(loc, adjusted);
           },
-          [&](mlir::OpBuilder &, mlir::Location) {
-            mlir::Value nullVal =
+          [&](cir::OpBuilder &, cir::Location) {
+            cir::Value nullVal =
                 builder.getNullPtr(returnValue.getType(), loc).getResult();
             builder.createYield(loc, nullVal);
           })
@@ -744,7 +746,7 @@ void CIRGenFunction::emitCallAndReturnForThunk(cir::FuncOp callee,
   if (thunk)
     thisValueClass = thunk->ThisType->getPointeeCXXRecordDecl();
 
-  mlir::Value adjustedThisPtr =
+  cir::Value adjustedThisPtr =
       thunk ? cgm.getCXXABI().performThisAdjustment(*this, loadCXXThisAddress(),
                                                     thisValueClass, *thunk)
             : loadCXXThis();
@@ -809,7 +811,7 @@ void CIRGenFunction::emitCallAndReturnForThunk(cir::FuncOp callee,
 
   // Now emit our call.
   CIRGenCallee cirCallee = CIRGenCallee::forDirect(callee, curGD);
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
   cir::CIRCallOpInterface callOrTryCall;
   RValue rv = emitCall(*curFnInfo, cirCallee, slot, callArgs, &callOrTryCall,
                        /*isMustTail=*/false, fnLoc);
@@ -840,13 +842,13 @@ void CIRGenFunction::emitCallAndReturnForThunk(cir::FuncOp callee,
 }
 
 void CIRGenFunction::emitMustTailThunk(GlobalDecl gd,
-                                       mlir::Value adjustedThisPtr,
+                                       cir::Value adjustedThisPtr,
                                        cir::FuncOp callee) {
   // Forward all function arguments, replacing 'this' with the adjusted pointer.
   // The call is marked musttail so varargs are forwarded correctly.
-  mlir::Block *entryBlock = getCurFunctionEntryBlock();
-  SmallVector<mlir::Value> args;
-  for (mlir::BlockArgument arg : entryBlock->getArguments())
+  cir::Block *entryBlock = getCurFunctionEntryBlock();
+  SmallVector<cir::Value> args;
+  for (cir::BlockArgument arg : entryBlock->getArguments())
     args.push_back(arg);
 
   // Replace the 'this' argument (first arg) with the adjusted pointer.
@@ -855,9 +857,9 @@ void CIRGenFunction::emitMustTailThunk(GlobalDecl gd,
     adjustedThisPtr = builder.createBitcast(adjustedThisPtr, args[0].getType());
   args[0] = adjustedThisPtr;
 
-  mlir::Location loc = curFn->getLoc();
+  cir::Location loc = curFn->getLoc();
   cir::FuncType calleeTy = callee.getFunctionType();
-  mlir::Type retTy = calleeTy.getReturnType();
+  cir::Type retTy = calleeTy.getReturnType();
 
   assert(!cir::MissingFeatures::opCallAttrs());
   cir::CallOp call =
@@ -880,7 +882,7 @@ void CIRGenFunction::generateThunk(cir::FuncOp fn, SourceRange fnLoc,
   // Create entry block and set up the builder's insertion point.
   // This must be done before calling startThunk() which calls startFunction().
   assert(fn.isDeclaration() && "Function already has body?");
-  mlir::Block *entryBb = fn.addEntryBlock();
+  cir::Block *entryBb = fn.addEntryBlock();
   builder.setInsertionPointToStart(entryBb);
 
   // Create a scope in the symbol table to hold variable declarations.
@@ -899,7 +901,7 @@ void CIRGenFunction::generateThunk(cir::FuncOp fn, SourceRange fnLoc,
 
   // Get our callee. Use a placeholder type if this method is unprototyped so
   // that CIRGenModule doesn't try to set attributes.
-  mlir::Type ty;
+  cir::Type ty;
   if (isUnprototyped)
     cgm.errorNYI("unprototyped thunk placeholder type");
   else
@@ -980,7 +982,7 @@ cir::FuncOp CIRGenVTables::maybeEmitThunk(GlobalDecl gd,
 
     // Remove the name from the old thunk function and get a new thunk.
     cgm.eraseGlobalSymbol(oldThunkFn);
-    oldThunkFn.setName(StringRef());
+    oldThunkFn.setSymName(StringRef());
     thunkFn =
         cir::FuncOp::create(cgm.getBuilder(), thunk->getLoc(), name.str(),
                             thunkFnTy, cir::GlobalLinkageKind::ExternalLinkage);
@@ -1041,7 +1043,7 @@ cir::FuncOp CIRGenVTables::maybeEmitThunk(GlobalDecl gd,
     cgm.errorNYI("varargs thunk cloning");
   } else {
     // Normal thunk body generation.
-    mlir::OpBuilder::InsertionGuard guard(cgm.getBuilder());
+    cir::OpBuilder::InsertionGuard guard(cgm.getBuilder());
     CIRGenFunction cgf(cgm, cgm.getBuilder());
     cgf.generateThunk(thunkFn, md->getSourceRange(), fnInfo, gd,
                       thunkAdjustments, isUnprototyped);
@@ -1075,9 +1077,9 @@ static bool shouldEmitAvailableExternallyVTable(const CIRGenModule &cgm,
          cgm.getCXXABI().canSpeculativelyEmitVTable(rd);
 }
 
-/// Given that we're currently at the end of the translation unit, and
-/// we've emitted a reference to the vtable for this class, should
-/// we define that vtable?
+// Given that we're currently at the end of the translation unit, and
+// we've emitted a reference to the vtable for this class, should
+// we define that vtable?
 static bool shouldEmitVTableAtEndOfTranslationUnit(CIRGenModule &cgm,
                                                    const CXXRecordDecl *rd) {
   // If vtable is internal then it has to be done.
@@ -1088,9 +1090,9 @@ static bool shouldEmitVTableAtEndOfTranslationUnit(CIRGenModule &cgm,
   return shouldEmitAvailableExternallyVTable(cgm, rd);
 }
 
-/// Given that at some point we emitted a reference to one or more
-/// vtables, and that we are now at the end of the translation unit,
-/// decide whether we should emit them.
+// Given that at some point we emitted a reference to one or more
+// vtables, and that we are now at the end of the translation unit,
+// decide whether we should emit them.
 void CIRGenModule::emitDeferredVTables() {
 #ifndef NDEBUG
   // Remember the size of DeferredVTables, because we're going to assume
@@ -1138,19 +1140,19 @@ bool CIRGenModule::mayVTableBeDuplicated(cir::GlobalLinkageKind linkage) const {
          cir::isWeakForLinker(linkage);
 }
 
-cir::TypeMetadataAttr
-CIRGenModule::createTypeMetadata(QualType t, CharUnits offset,
-                                 mlir::StringAttr typeId) {
-  return cir::TypeMetadataAttr::get(&getMLIRContext(), offset.getQuantity(),
+cir::TypeMetadataAttr CIRGenModule::createTypeMetadata(QualType t,
+                                                       CharUnits offset,
+                                                       cir::StringAttr typeId) {
+  return cir::TypeMetadataAttr::get(&getCIRContext(), offset.getQuantity(),
                                     typeId,
                                     !isExternallyVisible(t->getLinkage()));
 }
 
-mlir::StringAttr
+cir::StringAttr
 CIRGenModule::getTypeIdImpl(QualType t,
-                            llvm::DenseMap<QualType, mlir::StringAttr> &map,
+                            llvm::DenseMap<QualType, cir::StringAttr> &map,
                             StringRef suffix) {
-  mlir::StringAttr &id = map[t.getCanonicalType()];
+  cir::StringAttr &id = map[t.getCanonicalType()];
   if (!id) {
     std::string name;
     llvm::raw_string_ostream out(name);
@@ -1161,11 +1163,11 @@ CIRGenModule::getTypeIdImpl(QualType t,
   return id;
 }
 
-mlir::StringAttr CIRGenModule::getTypeId(QualType t) {
+cir::StringAttr CIRGenModule::getTypeId(QualType t) {
   return getTypeIdImpl(t, metadataIdMap, "");
 }
 
-mlir::StringAttr CIRGenModule::getVirtualMemPtrTypeId(QualType t) {
+cir::StringAttr CIRGenModule::getVirtualMemPtrTypeId(QualType t) {
   return getTypeIdImpl(t, virtualMetadataIdMap, ".virtual");
 }
 
@@ -1197,7 +1199,7 @@ void CIRGenModule::emitVTableTypeMetadata(const CXXRecordDecl *rd,
   struct AddressPoint {
     const CXXRecordDecl *base;
     size_t offset;
-    mlir::StringAttr typeId;
+    cir::StringAttr typeId;
     bool operator<(const AddressPoint &rhs) const {
       int d = typeId.getValue().compare(rhs.typeId.getValue());
       return d < 0 || (d == 0 && offset < rhs.offset);
@@ -1216,7 +1218,7 @@ void CIRGenModule::emitVTableTypeMetadata(const CXXRecordDecl *rd,
   // Sort the address points for determinism.
   llvm::sort(addressPoints);
 
-  SmallVector<mlir::Attribute> entries;
+  SmallVector<cir::Attribute> entries;
   ArrayRef<VTableComponent> comps = vtLayout.vtable_components();
   for (const AddressPoint &ap : addressPoints) {
     CanQualType t = getASTContext().getCanonicalTagType(ap.base);
@@ -1254,8 +1256,7 @@ void CIRGenModule::emitVTableTypeMetadata(const CXXRecordDecl *rd,
       typeVis = cir::VCallVisibility::TranslationUnit;
       break;
     }
-    vtable.setVcallVisibilityAttr(
-        cir::VCallVisibilityAttr::get(&getMLIRContext(), typeVis));
+    vtable.setVcallVisibility(typeVis);
   }
 }
 

@@ -48,7 +48,8 @@ S::S() try : S(1) {
 // CIR: }
 
 // LLVM: define {{.*}} void @_ZN1SC2Ev(
-// LLVM:   invoke void @_ZN1SC2Ei(
+// LLVMCIR:   call void @_ZN1SC2Ei(
+// OGCG:   invoke void @_ZN1SC2Ei(
 // LLVM:   invoke void @_Z8mayThrowv()
 // LLVM:   call void @_ZN1SD2Ev({{.*}})
 // LLVM:   call ptr @__cxa_begin_catch(
@@ -108,7 +109,8 @@ Throws::Throws() try : Throws(1) {
 // CIR: }
 
 // LLVM: define {{.*}} void @_ZN6ThrowsC2Ev(
-// LLVM:   invoke void @_ZN6ThrowsC2Ei(
+// LLVMCIR:   call void @_ZN6ThrowsC2Ei(
+// OGCG:   invoke void @_ZN6ThrowsC2Ei(
 // LLVM:   invoke void @_Z8mayThrowv()
 // LLVM:   call void @_ZN6ThrowsD2Ev({{.*}})
 // LLVM:   call ptr @__cxa_begin_catch(

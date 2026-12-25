@@ -1,4 +1,4 @@
-//===---- LowerMicrosoftCXXABI.cpp - Emit CIR for Microsoft-specific code -===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -22,115 +22,108 @@ class LowerMicrosoftCXXABI : public CIRCXXABI {
 public:
   LowerMicrosoftCXXABI(LowerModule &lm) : CIRCXXABI(lm) {}
 
-  mlir::Type
-  lowerDataMemberType(cir::DataMemberType type,
-                      const mlir::TypeConverter &typeConverter) const override {
+  cir::Type lowerDataMemberType(cir::DataMemberType type) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Type
-  lowerMethodType(cir::MethodType type,
-                  const mlir::TypeConverter &typeConverter) const override {
+  cir::Type lowerMethodType(cir::MethodType type) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::TypedAttr lowerDataMemberConstant(
-      cir::DataMemberAttr attr, const mlir::DataLayout &layout,
-      const mlir::TypeConverter &typeConverter) const override {
+  cir::TypedAttr
+  lowerDataMemberConstant(cir::DataMemberAttr attr,
+                          const cir::DataLayout &layout) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::TypedAttr lowerDataMemberOffsetConstant(
-      cir::DataMemberOffsetAttr attr, const mlir::DataLayout &layout,
-      const mlir::TypeConverter &typeConverter) const override {
+  cir::TypedAttr
+  lowerDataMemberOffsetConstant(cir::DataMemberOffsetAttr attr,
+                                const cir::DataLayout &layout) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::TypedAttr
-  lowerMethodConstant(cir::MethodAttr attr, const mlir::DataLayout &layout,
-                      const mlir::TypeConverter &typeConverter) const override {
+  cir::TypedAttr
+  lowerMethodConstant(cir::MethodAttr attr,
+                      const cir::DataLayout &layout) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Operation *
-  lowerGetRuntimeMember(cir::GetRuntimeMemberOp op, mlir::Type loweredResultTy,
-                        mlir::Value loweredAddr, mlir::Value loweredMember,
-                        mlir::OpBuilder &builder) const override {
+  cir::Value lowerGetRuntimeMember(cir::GetRuntimeMemberOp op,
+                                   cir::Value loweredMember,
+                                   cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  void
-  lowerGetMethod(cir::GetMethodOp op, mlir::Value &callee, mlir::Value &thisArg,
-                 mlir::Value loweredMethod, mlir::Value loweredObjectPtr,
-                 mlir::ConversionPatternRewriter &rewriter) const override {
+  void lowerGetMethod(cir::GetMethodOp op, cir::Value &callee,
+                      cir::Value &thisArg, cir::Value loweredMethod,
+                      cir::Value loweredObjectPtr,
+                      cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerBaseDataMember(cir::BaseDataMemberOp op,
-                                  mlir::Value loweredSrc,
-                                  mlir::OpBuilder &builder) const override {
+  cir::Value lowerBaseDataMember(cir::BaseDataMemberOp op,
+                                 cir::Value loweredSrc,
+                                 cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Value lowerDerivedDataMember(cir::DerivedDataMemberOp op,
-                                     mlir::Value loweredSrc,
-                                     mlir::OpBuilder &builder) const override {
+  cir::Value lowerDerivedDataMember(cir::DerivedDataMemberOp op,
+                                    cir::Value loweredSrc,
+                                    cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Value lowerBaseMethod(cir::BaseMethodOp op, mlir::Value loweredSrc,
-                              mlir::OpBuilder &builder) const override {
+  cir::Value lowerBaseMethod(cir::BaseMethodOp op, cir::Value loweredSrc,
+                             cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerDerivedMethod(cir::DerivedMethodOp op,
-                                 mlir::Value loweredSrc,
-                                 mlir::OpBuilder &builder) const override {
+  cir::Value lowerDerivedMethod(cir::DerivedMethodOp op, cir::Value loweredSrc,
+                                cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerDataMemberCmp(cir::CmpOp op, mlir::Value loweredLhs,
-                                 mlir::Value loweredRhs,
-                                 mlir::OpBuilder &builder) const override {
+  cir::Value lowerDataMemberCmp(cir::CmpOp op, cir::Value loweredLhs,
+                                cir::Value loweredRhs,
+                                cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Value lowerMethodCmp(cir::CmpOp op, mlir::Value loweredLhs,
-                             mlir::Value loweredRhs,
-                             mlir::OpBuilder &builder) const override {
+  cir::Value lowerMethodCmp(cir::CmpOp op, cir::Value loweredLhs,
+                            cir::Value loweredRhs,
+                            cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerDataMemberBitcast(cir::CastOp op, mlir::Type loweredDstTy,
-                                     mlir::Value loweredSrc,
-                                     mlir::OpBuilder &builder) const override {
+  cir::Value lowerDataMemberBitcast(cir::CastOp op, cir::Type loweredDstTy,
+                                    cir::Value loweredSrc,
+                                    cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Value
-  lowerDataMemberToBoolCast(cir::CastOp op, mlir::Value loweredSrc,
-                            mlir::OpBuilder &builder) const override {
+  cir::Value lowerDataMemberToBoolCast(cir::CastOp op, cir::Value loweredSrc,
+                                       cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI member pointer lowering NYI");
   }
 
-  mlir::Value lowerMethodBitcast(cir::CastOp op, mlir::Type loweredDstTy,
-                                 mlir::Value loweredSrc,
-                                 mlir::OpBuilder &builder) const override {
+  cir::Value lowerMethodBitcast(cir::CastOp op, cir::Type loweredDstTy,
+                                cir::Value loweredSrc,
+                                cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerMethodToBoolCast(cir::CastOp op, mlir::Value loweredSrc,
-                                    mlir::OpBuilder &builder) const override {
+  cir::Value lowerMethodToBoolCast(cir::CastOp op, cir::Value loweredSrc,
+                                   cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI method pointer lowering NYI");
   }
 
-  mlir::Value lowerDynamicCast(cir::DynamicCastOp op,
-                               mlir::OpBuilder &builder) const override {
+  cir::Value lowerDynamicCast(cir::DynamicCastOp op,
+                              cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI dynamic cast lowering NYI");
   }
 
-  mlir::Value lowerVTableGetTypeInfo(cir::VTableGetTypeInfoOp op,
-                                     mlir::OpBuilder &builder) const override {
+  cir::Value lowerVTableGetTypeInfo(cir::VTableGetTypeInfoOp op,
+                                    cir::OpBuilder &builder) const override {
     llvm_unreachable("Microsoft ABI vtable get type info lowering NYI");
   }
 
@@ -139,11 +132,11 @@ public:
     llvm_unreachable("Microsoft ABI array cookie lowering NYI");
   }
 
-  mlir::Value readArrayCookieImpl(mlir::Location loc, mlir::Value allocPtr,
-                                  clang::CharUnits cookieSize,
-                                  clang::CharUnits cookieAlignment,
-                                  const mlir::DataLayout &dataLayout,
-                                  CIRBaseBuilderTy &builder) const override {
+  cir::Value readArrayCookieImpl(cir::Location loc, cir::Value allocPtr,
+                                 clang::CharUnits cookieSize,
+                                 clang::CharUnits cookieAlignment,
+                                 const cir::DataLayout &dataLayout,
+                                 CIRBaseBuilderTy &builder) const override {
     llvm_unreachable("Microsoft ABI array cookie lowering NYI");
   }
 };

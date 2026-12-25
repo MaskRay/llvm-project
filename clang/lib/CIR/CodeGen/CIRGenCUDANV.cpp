@@ -15,7 +15,6 @@
 #include "CIRGenCXXABI.h"
 #include "CIRGenFunction.h"
 #include "CIRGenModule.h"
-#include "mlir/IR/Operation.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attrs.inc"
 #include "clang/AST/Decl.h"
@@ -27,6 +26,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/Operation.h"
 #include "llvm/Support/Casting.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/VirtualFileSystem.h"
@@ -43,10 +43,10 @@ protected:
   // Map a device stub function to a symbol for identifying kernel in host
   // code. For CUDA, the symbol for identifying the kernel is the same as the
   // device stub function. For HIP, they are different.
-  llvm::StringMap<mlir::Operation *> kernelHandles;
+  llvm::StringMap<cir::Operation *> kernelHandles;
 
   // Map a kernel handle to the kernel stub.
-  llvm::DenseMap<mlir::Operation *, mlir::Operation *> kernelStubs;
+  llvm::DenseMap<cir::Operation *, cir::Operation *> kernelStubs;
 
   struct VarInfo {
     cir::GlobalOp var;
@@ -63,11 +63,11 @@ private:
                              FunctionArgList &args);
   void recordDeviceBinary();
   void transformManagedVars();
-  mlir::Value prepareKernelArgs(CIRGenFunction &cgf, mlir::Location loc,
-                                FunctionArgList &args);
-  mlir::Operation *getKernelHandle(cir::FuncOp fn, GlobalDecl gd) override;
+  cir::Value prepareKernelArgs(CIRGenFunction &cgf, cir::Location loc,
+                               FunctionArgList &args);
+  cir::Operation *getKernelHandle(cir::FuncOp fn, GlobalDecl gd) override;
 
-  mlir::Operation *getKernelStub(mlir::Operation *handle) override {
+  cir::Operation *getKernelStub(cir::Operation *handle) override {
     auto it = kernelStubs.find(handle);
     assert(it != kernelStubs.end());
     return it->second;
@@ -176,28 +176,27 @@ CIRGenNVCUDARuntime::CIRGenNVCUDARuntime(CIRGenModule &cgm)
     cgm.errorNYI("CIRGenNVCUDARuntime: NVCC ABI with relocatable device code");
 }
 
-mlir::Value CIRGenNVCUDARuntime::prepareKernelArgs(CIRGenFunction &cgf,
-                                                   mlir::Location loc,
-                                                   FunctionArgList &args) {
+cir::Value CIRGenNVCUDARuntime::prepareKernelArgs(CIRGenFunction &cgf,
+                                                  cir::Location loc,
+                                                  FunctionArgList &args) {
   CIRGenBuilderTy &builder = cgm.getBuilder();
 
   // Build void *args[] and populate with the addresses of kernel arguments.
   auto voidPtrArrayTy = cir::ArrayType::get(cgm.voidPtrTy, args.size());
-  mlir::Value kernelArgs =
+  cir::Value kernelArgs =
       builder.createAlloca(loc, cir::PointerType::get(voidPtrArrayTy),
                            "kernel_args", CharUnits::fromQuantity(16));
 
-  mlir::Value kernelArgsDecayed =
+  cir::Value kernelArgsDecayed =
       builder.createCast(cir::CastKind::array_to_ptrdecay, kernelArgs,
                          cir::PointerType::get(cgm.voidPtrTy));
 
   for (const auto &[i, arg] : llvm::enumerate(args)) {
-    mlir::Value index =
-        builder.getConstInt(loc, llvm::APInt(/*numBits=*/32, i));
-    mlir::Value storePos =
+    cir::Value index = builder.getConstInt(loc, llvm::APInt(/*numBits=*/32, i));
+    cir::Value storePos =
         builder.createPtrStride(loc, kernelArgsDecayed, index);
-    mlir::Value argAddr = cgf.getAddrOfLocalVar(arg).getPointer();
-    mlir::Value argAsVoid = builder.createBitcast(argAddr, cgm.voidPtrTy);
+    cir::Value argAddr = cgf.getAddrOfLocalVar(arg).getPointer();
+    cir::Value argAsVoid = builder.createBitcast(argAddr, cgm.voidPtrTy);
 
     builder.CIRBaseBuilderTy::createStore(loc, argAsVoid, storePos);
   }
@@ -216,12 +215,12 @@ void CIRGenNVCUDARuntime::emitDeviceStubBodyNew(CIRGenFunction &cgf,
     cgm.errorNYI("CIRGenNVCUDARuntime: Offload via LLVM");
 
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::Location loc = fn.getLoc();
+  cir::Location loc = fn.getLoc();
 
   // For [cuda|hip]LaunchKernel, we must add another layer of indirection
   // to arguments. For example, for function `add(int a, float b)`,
   // we need to pass it as `void *args[2] = { &a, &b }`.
-  mlir::Value kernelArgs = prepareKernelArgs(cgf, loc, args);
+  cir::Value kernelArgs = prepareKernelArgs(cgf, loc, args);
 
   // Lookup cudaLaunchKernel/hipLaunchKernel function.
   // HIP kernel launching API name depends on -fgpu-default-stream option. For
@@ -269,21 +268,21 @@ void CIRGenNVCUDARuntime::emitDeviceStubBodyNew(CIRGenFunction &cgf,
   // Here [cuda|hip]Stream_t, while also being the 6th argument of
   // [cuda|hip]LaunchKernel, is a pointer to some opaque struct.
 
-  mlir::Type dim3Ty = cgf.getTypes().convertType(
+  cir::Type dim3Ty = cgf.getTypes().convertType(
       cudaLaunchKernelFD->getParamDecl(1)->getType());
-  mlir::Type streamTy = cgf.getTypes().convertType(
+  cir::Type streamTy = cgf.getTypes().convertType(
       cudaLaunchKernelFD->getParamDecl(5)->getType());
 
-  mlir::Value gridDim =
+  cir::Value gridDim =
       builder.createAlloca(loc, cir::PointerType::get(dim3Ty), "grid_dim",
                            CharUnits::fromQuantity(8));
-  mlir::Value blockDim =
+  cir::Value blockDim =
       builder.createAlloca(loc, cir::PointerType::get(dim3Ty), "block_dim",
                            CharUnits::fromQuantity(8));
-  mlir::Value sharedMem = builder.createAlloca(
+  cir::Value sharedMem = builder.createAlloca(
       loc, cir::PointerType::get(cgm.sizeTy), "shared_mem", cgm.getSizeAlign());
-  mlir::Value stream = builder.createAlloca(
-      loc, cir::PointerType::get(streamTy), "stream", cgm.getPointerAlign());
+  cir::Value stream = builder.createAlloca(loc, cir::PointerType::get(streamTy),
+                                           "stream", cgm.getPointerAlign());
 
   cir::FuncOp popConfig = cgm.createRuntimeFunction(
       cir::FuncType::get({gridDim.getType(), blockDim.getType(),
@@ -300,22 +299,22 @@ void CIRGenNVCUDARuntime::emitDeviceStubBodyNew(CIRGenFunction &cgf,
 
   // We now either pick the function or the stub global for cuda, hip
   // respectively.
-  mlir::Value kernel = [&]() -> mlir::Value {
+  cir::Value kernel = [&]() -> cir::Value {
     if (cir::GlobalOp globalOp = llvm::dyn_cast_or_null<cir::GlobalOp>(
             kernelHandles[fn.getSymName()])) {
       cir::PointerType kernelTy = cir::PointerType::get(globalOp.getSymType());
-      mlir::Value kernelVal = cir::GetGlobalOp::create(builder, loc, kernelTy,
-                                                       globalOp.getSymName());
-      mlir::Value func = builder.createBitcast(kernelVal, cgm.voidPtrTy);
+      cir::Value kernelVal = cir::GetGlobalOp::create(builder, loc, kernelTy,
+                                                      globalOp.getSymName());
+      cir::Value func = builder.createBitcast(kernelVal, cgm.voidPtrTy);
       return func;
     }
     if (cir::FuncOp funcOp = llvm::dyn_cast_or_null<cir::FuncOp>(
             kernelHandles[fn.getSymName()])) {
       cir::PointerType kernelTy =
           cir::PointerType::get(funcOp.getFunctionType());
-      mlir::Value kernelVal =
+      cir::Value kernelVal =
           cir::GetGlobalOp::create(builder, loc, kernelTy, funcOp.getSymName());
-      mlir::Value func = builder.createBitcast(kernelVal, cgm.voidPtrTy);
+      cir::Value func = builder.createBitcast(kernelVal, cgm.voidPtrTy);
       return func;
     }
     llvm_unreachable("Expected stub handle to be cir::GlobalOp or FuncOp");
@@ -338,9 +337,9 @@ void CIRGenNVCUDARuntime::emitDeviceStubBodyNew(CIRGenFunction &cgf,
   launchArgs.add(RValue::get(builder.CIRBaseBuilderTy::createLoad(loc, stream)),
                  cudaLaunchKernelFD->getParamDecl(5)->getType());
 
-  mlir::Type launchTy =
+  cir::Type launchTy =
       cgm.getTypes().convertType(cudaLaunchKernelFD->getType());
-  mlir::Operation *cudaKernelLauncherFn = cgm.createRuntimeFunction(
+  cir::Operation *cudaKernelLauncherFn = cgm.createRuntimeFunction(
       cast<cir::FuncType>(launchTy), launchKernelName);
   const CIRGenFunctionInfo &callInfo =
       cgm.getTypes().arrangeFunctionDeclaration(cudaLaunchKernelFD);
@@ -359,24 +358,23 @@ void CIRGenNVCUDARuntime::emitDeviceStub(CIRGenFunction &cgf, cir::FuncOp fn,
       cgf.curGD.getWithKernelReferenceKind(KernelReferenceKind::Kernel));
   auto kernelNameAttr = cir::CUDAKernelNameAttr::get(
       builder.getContext(), builder.getStringAttr(kernelName));
-  fn->setDiscardableAttr(cir::CUDAKernelNameAttr::getMnemonic(),
-                         kernelNameAttr);
+  fn->setAttr(cir::CUDAKernelNameAttr::getMnemonic(), kernelNameAttr);
 
   if (auto globalOp =
           llvm::dyn_cast<cir::GlobalOp>(kernelHandles[fn.getSymName()])) {
-    mlir::Type fnPtrTy = globalOp.getSymType();
-    auto sym = mlir::FlatSymbolRefAttr::get(fn.getSymNameAttr());
+    cir::Type fnPtrTy = globalOp.getSymType();
+    auto sym = cir::SymbolRefAttr::get(fn.getSymNameAttr());
     auto gv = cir::GlobalViewAttr::get(fnPtrTy, sym);
 
-    globalOp->setAttr("initial_value", gv);
+    globalOp.setInitialValueAttr(gv);
     globalOp.setAlignment(cgm.getPointerAlign().getQuantity());
 
     // The stub's linkage is only final once it is defined, so the handle
     // takes it over here.
     globalOp.setLinkage(fn.getLinkage());
-    mlir::SymbolTable::setSymbolVisibility(
-        globalOp, cgm.getMLIRVisibilityFromCIRLinkage(fn.getLinkage()));
-    cgm.setDSOLocal(static_cast<mlir::Operation *>(globalOp));
+    cir::SymbolTable::setSymbolVisibility(
+        globalOp, cgm.getSymbolVisibilityFromLinkage(fn.getLinkage()));
+    cgm.setDSOLocal(static_cast<cir::Operation *>(globalOp));
   }
 
   // CUDA 9.0 changed the way to launch kernels.
@@ -395,13 +393,13 @@ CIRGenCUDARuntime *clang::CIRGen::createNVCUDARuntime(CIRGenModule &cgm) {
 
 CIRGenNVCUDARuntime::~CIRGenNVCUDARuntime() {}
 
-mlir::Operation *CIRGenNVCUDARuntime::getKernelHandle(cir::FuncOp fn,
-                                                      GlobalDecl gd) {
+cir::Operation *CIRGenNVCUDARuntime::getKernelHandle(cir::FuncOp fn,
+                                                     GlobalDecl gd) {
 
   // Check if we already have a kernel handle for this function
   auto it = kernelHandles.find(fn.getSymName());
   if (it != kernelHandles.end()) {
-    mlir::Operation *oldHandle = it->second;
+    cir::Operation *oldHandle = it->second;
     // Here we know that the fn did not change. Return it
     if (kernelStubs[oldHandle] == fn)
       return oldHandle;
@@ -569,32 +567,32 @@ void CIRGenNVCUDARuntime::handleGlobalReplace(cir::GlobalOp oldGV,
   }
 }
 
-/// Whether this translation unit has anything for the CUDA runtime to register.
-/// Like LoweringPrepare, count only kernel stub definitions and device
-/// variables carrying registration metadata, not kernel declarations or
-/// launch-site calls.
-static bool hasEntitiesToRegister(mlir::ModuleOp module) {
+// Whether this translation unit has anything for the CUDA runtime to register.
+// Like LoweringPrepare, count only kernel stub definitions and device
+// variables carrying registration metadata, not kernel declarations or
+// launch-site calls.
+static bool hasEntitiesToRegister(cir::Module module) {
   // A walk, not a scan of the module body, so this stays in agreement with the
   // recursive walk LoweringPrepare collects them with.
   return module
-      ->walk([](mlir::Operation *op) {
-        if (auto fn = mlir::dyn_cast<cir::FuncOp>(op);
+      ->walk([](cir::Operation *op) {
+        if (auto fn = cir::dyn_cast<cir::FuncOp>(op);
             fn && !fn.isDeclaration() &&
             fn->hasAttr(cir::CUDAKernelNameAttr::getMnemonic()))
-          return mlir::WalkResult::interrupt();
+          return cir::WalkResult::interrupt();
         if (op->hasAttr(cir::CUDAVarRegistrationInfoAttr::getMnemonic()))
-          return mlir::WalkResult::interrupt();
-        return mlir::WalkResult::advance();
+          return cir::WalkResult::interrupt();
+        return cir::WalkResult::advance();
       })
       .wasInterrupted();
 }
 
-/// Read the device-side fat binary and record its contents on the module as
-/// `cir.cu.device_binary`, for LoweringPrepare to build the fatbin global from.
-///
-/// This mirrors the read in CGNVCUDARuntime::makeModuleCtorFunction, guards
-/// included: nothing is read in a compilation that would build no module
-/// constructor.
+// Read the device-side fat binary and record its contents on the module as
+// `cir.cu.device_binary`, for LoweringPrepare to build the fatbin global from.
+//
+// This mirrors the read in CGNVCUDARuntime::makeModuleCtorFunction, guards
+// included: nothing is read in a compilation that would build no module
+// constructor.
 void CIRGenNVCUDARuntime::recordDeviceBinary() {
   StringRef binaryName = cgm.getCodeGenOpts().OffloadBinaryToEmbedFile;
   if (binaryName.empty())
@@ -625,18 +623,18 @@ void CIRGenNVCUDARuntime::recordDeviceBinary() {
   // and never freed, so building a second, typed copy there would keep the fat
   // binary in memory twice.
   StringRef bytes = binaryOrErr.get()->getBuffer();
-  mlir::MLIRContext &ctx = cgm.getMLIRContext();
+  cir::Context &ctx = cgm.getCIRContext();
   auto charTy = cir::IntType::get(&ctx, cgm.getTarget().getCharWidth(),
                                   /*isSigned=*/false);
   auto fatbinTy = cir::ArrayType::get(charTy, bytes.size());
-  cgm.getModule()->setAttr(cir::CIRDialect::getCUDADeviceBinaryAttrName(),
-                           mlir::StringAttr::get(bytes, fatbinTy));
+  cgm.getModule()->setAttr(cir::AttrName::CUDADeviceBinary,
+                           cir::StringAttr::get(bytes, fatbinTy));
 }
 
 // Uses of a managed variable load its address from a pointer the runtime fills.
 void CIRGenNVCUDARuntime::transformManagedVars() {
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::ModuleOp module = cgm.getModule();
+  cir::Module module = cgm.getModule();
   for (auto &&info : deviceVars) {
     cir::GlobalOp var = info.var;
     if (info.flags != cir::CUDADeviceVarKind::Variable ||
@@ -645,10 +643,10 @@ void CIRGenNVCUDARuntime::transformManagedVars() {
 
     cir::PointerType varPtrTy =
         builder.getPointerTo(var.getSymType(), var.getAddrSpaceAttr());
-    mlir::ptr::MemorySpaceAttrInterface managedAS = cir::toCIRAddressSpaceAttr(
-        cgm.getMLIRContext(),
+    cir::ptr::MemorySpaceAttrInterface managedAS = cir::toCIRAddressSpaceAttr(
+        cgm.getCIRContext(),
         cgm.getLangOpts().CUDAIsDevice ? LangAS::cuda_device : LangAS::Default);
-    std::optional<mlir::SymbolTable::UseRange> uses = var.getSymbolUses(module);
+    cir::SymbolTable::UseRange uses = var.getSymbolUses(module);
 
     std::string name = var.getSymName().str();
     // An empty comdat would follow the rename.
@@ -667,27 +665,27 @@ void CIRGenNVCUDARuntime::transformManagedVars() {
       managedVar.setInitialValueAttr(builder.getConstNullPtrAttr(varPtrTy));
     managedVar.setDsoLocal(var.getDsoLocal());
     managedVar.setGlobalVisibility(var.getGlobalVisibility());
-    mlir::SymbolTable::setSymbolVisibility(
-        managedVar, mlir::SymbolTable::getSymbolVisibility(var));
+    cir::SymbolTable::setSymbolVisibility(
+        managedVar, cir::SymbolTable::getSymbolVisibility(var));
     managedVar->setAttr(
         cir::CUDAExternallyInitializedAttr::getMnemonic(),
-        cir::CUDAExternallyInitializedAttr::get(&cgm.getMLIRContext()));
+        cir::CUDAExternallyInitializedAttr::get(&cgm.getCIRContext()));
 
     // The uses now name the pointer global.
     cir::PointerType managedPtrTy =
         builder.getPointerTo(varPtrTy, managedVar.getAddrSpaceAttr());
-    for (mlir::SymbolTable::SymbolUse use : *uses) {
+    for (cir::SymbolTable::SymbolUse use : uses) {
       auto getGlobalOp = dyn_cast<cir::GetGlobalOp>(use.getUser());
       if (!getGlobalOp) {
         cgm.errorNYI(info.d->getSourceRange(),
                      "transformManagedVars: non-instruction use");
         continue;
       }
-      mlir::Value addr = getGlobalOp.getAddr();
+      cir::Value addr = getGlobalOp.getAddr();
       addr.setType(managedPtrTy);
-      mlir::OpBuilder::InsertionGuard guard(builder);
+      cir::OpBuilder::InsertionGuard guard(builder);
       builder.setInsertionPointAfter(getGlobalOp);
-      mlir::Value ld = builder.createAlignedLoad(
+      cir::Value ld = builder.createAlignedLoad(
           getGlobalOp.getLoc(), varPtrTy, addr,
           CharUnits::fromQuantity(var.getAlignment().value_or(1)));
       addr.replaceAllUsesExcept(ld, ld.getDefiningOp());
@@ -729,7 +727,7 @@ void CIRGenNVCUDARuntime::finalizeModule() {
     bool hasUsedAttr = info.d->hasAttr<UsedAttr>();
     if (!isDecl && !isLocalLinkage && isVarOrSurfaceOrTexture && isUsed &&
         !hasUsedAttr) {
-      if (auto globalValue = mlir::dyn_cast<cir::CIRGlobalValueInterface>(
+      if (auto globalValue = cir::dyn_cast<cir::CIRGlobalValueInterface>(
               info.var.getOperation())) {
         cgm.addCompilerUsedGlobal(globalValue);
       }

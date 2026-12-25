@@ -13,8 +13,13 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIROPSENUMS_H
 #define CLANG_CIR_DIALECT_IR_CIROPSENUMS_H
 
-#include "mlir/IR/BuiltinAttributes.h"
-#include "clang/CIR/Dialect/IR/CIROpsEnums.h.inc"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/raw_ostream.h"
+#include <optional>
+
+#define GET_ENUM_DECLS
+#include "clang/CIR/Dialect/IR/CIREnums.inc"
 
 namespace cir {
 
@@ -65,9 +70,9 @@ isValidDeclarationLinkage(GlobalLinkageKind linkage) {
   return isExternalWeakLinkage(linkage) || isExternalLinkage(linkage);
 }
 
-/// Whether the definition of this global may be replaced by something
-/// non-equivalent at link time. For example, if a function has weak linkage
-/// then the code defining it may be replaced by different code.
+// Whether the definition of this global may be replaced by something
+// non-equivalent at link time. For example, if a function has weak linkage
+// then the code defining it may be replaced by different code.
 [[maybe_unused]] static bool isInterposableLinkage(GlobalLinkageKind linkage) {
   switch (linkage) {
   case GlobalLinkageKind::WeakAnyLinkage:
@@ -90,17 +95,17 @@ isValidDeclarationLinkage(GlobalLinkageKind linkage) {
   llvm_unreachable("Fully covered switch above!");
 }
 
-/// Whether the definition of this global may be discarded if it is not used
-/// in its compilation unit.
+// Whether the definition of this global may be discarded if it is not used
+// in its compilation unit.
 [[maybe_unused]] static bool isDiscardableIfUnused(GlobalLinkageKind linkage) {
   return isLinkOnceLinkage(linkage) || isLocalLinkage(linkage) ||
          isAvailableExternallyLinkage(linkage);
 }
 
-/// Whether the definition of this global may be replaced at link time.  NB:
-/// Using this method outside of the code generators is almost always a
-/// mistake: when working at the IR level use isInterposable instead as it
-/// knows about ODR semantics.
+// Whether the definition of this global may be replaced at link time.  NB:
+// Using this method outside of the code generators is almost always a
+// mistake: when working at the IR level use isInterposable instead as it
+// knows about ODR semantics.
 [[maybe_unused]] static bool isWeakForLinker(GlobalLinkageKind linkage) {
   return linkage == GlobalLinkageKind::WeakAnyLinkage ||
          linkage == GlobalLinkageKind::WeakODRLinkage ||

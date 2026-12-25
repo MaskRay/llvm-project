@@ -45,16 +45,12 @@ end:
 // LLVM:         %[[A_ADDR:.*]] = alloca %struct.StructWithDestructor
 // LLVM:         %[[COND_BYTE:.*]] = load i8, ptr %[[COND_ADDR]]
 // LLVM:         %[[COND_BIT:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVM:         br i1 %[[COND_BIT]], label %[[GOTO_BB:.*]], label %[[FALLTHROUGH:.*]]
-// LLVM:       [[GOTO_BB]]:
-// LLVM:         br label %[[LABEL_BB:[0-9]+]]
+// LLVM:         br i1 %[[COND_BIT]], label %[[LABEL_BB:.*]], label %[[FALLTHROUGH:.*]]
 // LLVM:       [[FALLTHROUGH]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[A_ADDR]])
 // LLVM:         br label %[[LABEL_BB]]
 // LLVM:       [[LABEL_BB]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[A_ADDR]])
-// LLVM:         br label %[[CLEANUP:.*]]
-// LLVM:       [[CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[A_ADDR]])
 // LLVM-NOT:     call void @_ZN20StructWithDestructorD1Ev
 // LLVM:         ret void
@@ -115,18 +111,12 @@ skip:
 // LLVM:         %[[A_ADDR:.*]] = alloca %struct.StructWithDestructor
 // LLVM:         %[[COND1_BYTE:.*]] = load i8, ptr %[[COND1_ADDR]]
 // LLVM:         %[[COND1_BIT:.*]] = trunc i8 %[[COND1_BYTE]] to i1
-// LLVM:         br i1 %[[COND1_BIT]], label %[[GOTO_BB:.*]], label %[[FALLTHROUGH:.*]]
-// LLVM:       [[GOTO_BB]]:
-// LLVM:         br label %[[SKIP_BB:[0-9]+]]
+// LLVM:         br i1 %[[COND1_BIT]], label %[[SKIP_BB:.*]], label %[[FALLTHROUGH:.*]]
 // LLVM:       [[FALLTHROUGH]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[A_ADDR]])
-// LLVM:         br label %[[COND2_BB:.*]]
-// LLVM:       [[COND2_BB]]:
 // LLVM:         %[[COND2_BYTE:.*]] = load i8, ptr %[[COND2_ADDR]]
 // LLVM:         %[[COND2_BIT:.*]] = trunc i8 %[[COND2_BYTE]] to i1
-// LLVM:         br i1 %[[COND2_BIT]], label %[[GOTO_BB2:.*]], label %[[CLEANUP:.*]]
-// LLVM:       [[GOTO_BB2]]:
-// LLVM:         br label %[[SKIP_BB]]
+// LLVM:         br i1 %[[COND2_BIT]], label %[[SKIP_BB]], label %[[CLEANUP:.*]]
 // LLVM:       [[SKIP_BB]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[A_ADDR]])
 // LLVM:         br label %[[CLEANUP]]

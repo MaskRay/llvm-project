@@ -19,7 +19,7 @@
 class CIR_StdOp<string functionName, dag args, dag res,
                 list<Trait> traits = [], string knownKind = "">
     : CIR_Op<"std." # functionName, traits # [CIR_StdOpInterface]> {
-  let arguments = !con(args, (ins FlatSymbolRefAttr:$original_fn));
+  let arguments = !con(args, (ins SymbolRefAttr:$original_fn));
   let results = res;
   let hasLLVMLowering = false;
 
@@ -34,8 +34,8 @@ class CIR_StdOp<string functionName, dag args, dag res,
     static constexpr bool hasKnownFuncKind() {
       return }] # !if(!empty(knownKind), "false", "true") # [{;
     }
-    static bool signatureMatches(mlir::TypeRange operands,
-                                 mlir::TypeRange results);
+    static bool signatureMatches(cir::TypeRange operands,
+                                 cir::TypeRange results);
   }] # !if(!empty(knownKind), "", [{
     static cir::KnownFuncKind getFuncKind() {
       return cir::KnownFuncKind::}] # knownKind # [{;
@@ -56,8 +56,8 @@ class CIR_CStdLibOp<string functionName, dag args, dag res,
       "CIR_CStdLibOp operand and result types must set cppFunctionName";
 
   let extraClassDefinition = [{
-    bool $cppClass::signatureMatches(mlir::TypeRange operands,
-                                     mlir::TypeRange results) {
+    bool $cppClass::signatureMatches(cir::TypeRange operands,
+                                     cir::TypeRange results) {
       return }] # !interleave(
           !listconcat(
               ["operands.size() == " # !size(args),

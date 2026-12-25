@@ -68,7 +68,7 @@ void usage(int i, int j) {
   // LLVM: br label %[[DONE]]
   // LLVM: [[DONE]]:
   // OGCG: [[FALSE]]:
-  // LLVM: %[[TERN:.*]] = phi i1 [ false, %[[FALSE]] ], [ %[[J_GT_LOCAL]], %[[TRUE]] ]
+  // LLVM: %[[TERN:.*]] = phi i1 [ %[[J_GT_LOCAL]], %[[TRUE]] ], [ false, %[[FALSE]] ]
   // OGCG: %[[TERN:.*]] = phi i1 [ false, %entry ], [ %[[J_GT_LOCAL]], %[[TRUE]] ]
   // BOTH: call void @llvm.assume(i1 %[[TERN]])
   assume2();
