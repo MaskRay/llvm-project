@@ -131,7 +131,8 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     if (!Inherited)
       continue;
     if (B.Ins.size() > 1 &&
-        lostBeforeUse(B, V, Inherited, NextUses.lookahead(*V))) {
+        (lostBeforeUse(B, V, Inherited, NextUses.lookahead(*V)) ||
+         recreatesBehindJoin(B, V, Inherited, NextUses.lookahead(*V)))) {
       if (!State.InMemory.contains(V))
         yieldRegister(State, V);
     } else {
@@ -336,6 +337,24 @@ bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
   }
   return 4 * UseWeight < weight(B) && clobbered(Ahead.MayClobber, Reg) &&
          !headerKeeps(B, L, V, Reg);
+}
+
+// Whether it is cheaper to recreate V where it is read behind the join B than
+// on the edges that do not bring it in a register. The calls ahead overwrite
+// Reg, which it would have.
+bool Allocator::recreatesBehindJoin(Block &B, Value *V, unsigned Reg,
+                                    const FlowSummary &Ahead) {
+  if (!isRematerializable(V) || !CallsAhead.contains(&B) ||
+      !clobbered(Ahead.MayClobber, Reg))
+    return false;
+  double OnEdges = 0.0;
+  for (BlockEdge *Edge : B.Ins)
+    if (!exitState(*Edge->Source)->getRegister(V))
+      OnEdges += edgeWeight(*Edge);
+  if (OnEdges == 0.0)
+    return false;
+  FutureReloads Behind = entryReloads(V).lookup(B.Number);
+  return Behind.InMemory - Behind.InRegister < OnEdges;
 }
 
 // Whether a block of L, nested loops included, calls.

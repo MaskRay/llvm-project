@@ -453,6 +453,8 @@ struct Allocator {
   AllocState computeEntryState(Block &B, const FlowCursor &NextUses);
   bool lostBeforeUse(Block &B, Value *V, unsigned Reg,
                      const FlowSummary &Ahead);
+  bool recreatesBehindJoin(Block &B, Value *V, unsigned Reg,
+                           const FlowSummary &Ahead);
   bool loopCalls(const Loop *L);
   bool headerKeeps(Block &B, const Loop *L, Value *V, unsigned Reg);
   RegUnits loopEntryClobbers(Block &B, const RegUnits &Clobbers);
