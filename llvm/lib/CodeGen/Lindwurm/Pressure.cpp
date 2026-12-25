@@ -211,10 +211,10 @@ lindwurm::computeRegisterPressure(const MIFunction &F, const Liveness &Live,
           Add(*R, -1);
       if (!Op.hasTrait(Trait::Unscheduled))
         for (unsigned Bank = 0; Bank != NumBanks; ++Bank) {
-          unsigned Needed =
-              Count[Bank] +
-              footprint(Banks[Bank], Regs, Op,
-                        [&](const Value *V) { return After.contains(V); });
+          unsigned Needed = Count[Bank] + footprint(Banks[Bank], Regs, Op,
+                                                    [&](const Value *V) {
+                                                      return After.contains(V);
+                                                    });
           Peaks[Bank] = std::max(Peaks[Bank], Needed);
         }
       for (Operand *O : Op.Operands)
@@ -420,20 +420,14 @@ public:
   // edge executes every iteration, where a separated pair only loses a fused
   // decode.
   Key costKey(const Score &S) const {
-    return {excess(S),    S.CarriedCopies,      S.AdjacencyMisses,
-            S.ExcessArea, S.Copies, 0};
+    return {excess(S),    S.CarriedCopies, S.AdjacencyMisses,
+            S.ExcessArea, S.Copies,        0};
   }
   // Ranks partial schedules: peaks below capacity still predict the excess
   // that the rest of the block may add.
   Key key(const Score &S) const {
-    return {excess(S),
-            S.CarriedCopies,
-            S.AdjacencyMisses,
-            S.ExcessArea,
-            peakSum(S),
-            S.LiveArea,
-            S.UnspillableArea,
-            S.Copies};
+    return {excess(S),  S.CarriedCopies, S.AdjacencyMisses, S.ExcessArea,
+            peakSum(S), S.LiveArea,      S.UnspillableArea, S.Copies};
   }
   // Ranks complete schedules: a copy is an instruction, a lower peak within
   // capacity is not.
@@ -658,8 +652,8 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
     if (Edge->Dest->Ins.size() == 1 && Edge->Dest != &B)
       append_range(Edges, Edge->Dest->Outs);
   for (BlockEdge *Edge : B.Ins)
-    if (Edge->Source != &B && (Edge->Source->Ins.size() != 1 ||
-                               Edge->Source->Ins[0]->Source != &B))
+    if (Edge->Source != &B &&
+        (Edge->Source->Ins.size() != 1 || Edge->Source->Ins[0]->Source != &B))
       Edges.push_back(Edge);
   for (BlockEdge *Edge : Edges)
     for (Operand *O : Edge->Operands) {
@@ -667,12 +661,10 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
       if (Definition < 0)
         continue;
       int New = Ctx.Numbers.Values.lookup(O->get());
-      int Old =
-          Ctx.Numbers.Values.lookup(Edge->Dest->Arguments[O->Number]);
+      int Old = Ctx.Numbers.Values.lookup(Edge->Dest->Arguments[O->Number]);
       if (New < 0 || Old < 0 || is_contained(LiveIndices, unsigned(Old)))
         continue;
-      Carried.push_back(
-          {unsigned(Definition), unsigned(New), unsigned(Old)});
+      Carried.push_back({unsigned(Definition), unsigned(New), unsigned(Old)});
       Infos[Definition].TouchesCarried = true;
     }
   // The numbers of the values are not asked for again.
@@ -718,8 +710,8 @@ int BlockProblem::getFootprint(unsigned Index, unsigned Bank,
     if (*Cached >= 0)
       return *Cached;
   }
-  int Result = footprint(
-      Banks[Bank], Ctx.Regs, *Operations[Index], [&](const Value *V) {
+  int Result =
+      footprint(Banks[Bank], Ctx.Regs, *Operations[Index], [&](const Value *V) {
         for (unsigned I = 0, E = Info.Uses.size(); I != E; ++I)
           if (Values[Info.Uses[I]] == V)
             return bool(Crossing >> I & 1);
@@ -738,7 +730,9 @@ bool BlockProblem::score(const State &Old, unsigned Index, Score &New) {
   auto IsDefined = [&](unsigned V) {
     return containsNumber(Info.Definitions, V);
   };
-  auto IsThrough = [&](unsigned V) { return testBit(Live, V) && !IsDefined(V); };
+  auto IsThrough = [&](unsigned V) {
+    return testBit(Live, V) && !IsDefined(V);
+  };
 
   // Nothing may overwrite an unspillable value that the suffix needs, and two
   // values of one register cannot be live at once.
@@ -847,9 +841,8 @@ void BlockProblem::place(State &S, unsigned Index) {
     const CarriedUpdate &C = Carried[K];
     Word *Competitors = watch(S, K);
     bool ReadsOld = containsNumber(Info.Uses, C.Old);
-    if (ReadsOld || any_of(Info.Definitions, [&](unsigned V) {
-          return testBit(Competitors, V);
-        }))
+    if (ReadsOld || any_of(Info.Definitions,
+                           [&](unsigned V) { return testBit(Competitors, V); }))
       std::fill_n(Competitors, ValueWords, 0);
     if (Index != C.Definition || ReadsOld || testBit(Live, C.Old))
       continue;
@@ -905,8 +898,8 @@ static bool exceeds(const Score &S, ArrayRef<unsigned> Limits) {
   return false;
 }
 
-static bool isAcceptable(const std::optional<Score> &New,
-                         const Score &Baseline, ArrayRef<unsigned> Limits) {
+static bool isAcceptable(const std::optional<Score> &New, const Score &Baseline,
+                         ArrayRef<unsigned> Limits) {
   return New && New->CarriedCopies <= Baseline.CarriedCopies &&
          !exceeds(*New, Limits);
 }
@@ -925,8 +918,7 @@ static void scheduleAdjacent(MIFunction &F, PressureContext &Ctx,
     SmallVector<unsigned, MaxBanks> Limits;
     for (auto [First, Second] : requestedPairs(B->Operations, Policy)) {
       // Most are adjacent already and ask for no model of the block.
-      unsigned End =
-          findBefore(B->Operations, Second, B->Operations.size());
+      unsigned End = findBefore(B->Operations, Second, B->Operations.size());
       if (areAdjacent(B->Operations, First, End))
         continue;
       if (!Problem) {
@@ -1147,8 +1139,7 @@ bool PressureSearch::dominates(const Node &NodeA, const Node &NodeB) const {
   return A.ExcessArea <= B.ExcessArea && A.Copies <= B.Copies &&
          A.LiveArea <= B.LiveArea && A.UnspillableArea <= B.UnspillableArea &&
          A.AdjacencyMisses <= B.AdjacencyMisses &&
-         A.PendingFirst == B.PendingFirst &&
-         A.CarriedCopies <= B.CarriedCopies;
+         A.PendingFirst == B.PendingFirst && A.CarriedCopies <= B.CarriedCopies;
 }
 
 // A beam search from the bottom of the block for a complete schedule with a
@@ -1277,12 +1268,10 @@ void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
     // The greedy run, then a beam for a short block.
     Schedule Best;
     Best.S = *Baseline;
-    if (std::optional<Schedule> New =
-            Search.search(*Baseline, 1))
+    if (std::optional<Schedule> New = Search.search(*Baseline, 1))
       Best = std::move(*New);
     if (Size <= BeamMaxOperations)
-      if (std::optional<Schedule> New =
-              Search.search(*Baseline, BeamWidth);
+      if (std::optional<Schedule> New = Search.search(*Baseline, BeamWidth);
           New && Problem.finalKey(New->S) < Problem.finalKey(Best.S))
         Best = std::move(*New);
     if (Best.Order.empty()) {
@@ -1338,8 +1327,9 @@ static bool hoistedOrder(ArrayRef<Operation *> Operations, unsigned Start,
 
 // Order the loads of each run of them in Operations. One that depends on
 // another, be it by a state, starts a new run.
-static void sortLoadRuns(MutableArrayRef<Operation *> Operations,
-                         const DenseMap<const Operation *, PairableLoad> &Loads) {
+static void
+sortLoadRuns(MutableArrayRef<Operation *> Operations,
+             const DenseMap<const Operation *, PairableAccess> &Loads) {
   for (unsigned Start = 0, E = Operations.size(); Start != E;) {
     SmallVector<const Value *, 4> Bases;
     unsigned End = Start;
@@ -1359,7 +1349,7 @@ static void sortLoadRuns(MutableArrayRef<Operation *> Operations,
       continue;
     }
     auto Key = [&](const Operation *Op) {
-      const PairableLoad &Load = Loads.find(Op)->second;
+      const PairableAccess &Load = Loads.find(Op)->second;
       return std::tuple(find(Bases, Load.Base) - Bases.begin(),
                         Load.Offset >= 0 && Load.Offset < 2 * Load.Bytes,
                         Load.Offset);
@@ -1372,20 +1362,53 @@ static void sortLoadRuns(MutableArrayRef<Operation *> Operations,
   }
 }
 
-void lindwurm::pairLoads(
+// Whether Second is the next access behind First.
+static bool readsStateOf(const Operation &Second, const Operation &First) {
+  return any_of(Second.Operands, [&](const Operand *O) {
+    return O->get() && O->get()->Type.isState() &&
+           O->get()->getDefiningOperation() == &First;
+  });
+}
+
+// The order with First moved down to Second. False if it is there or an
+// operation between them reads a result of it.
+static bool sunkOrder(ArrayRef<Operation *> Operations, const Operation *First,
+                      const Operation *Second,
+                      std::vector<Operation *> &Result) {
+  auto Start = find(Operations, First),
+       End = std::find(Start, Operations.end(), Second);
+  assert(End != Operations.end());
+  if (Start + 1 == End ||
+      any_of(make_range(Start + 1, End), [&](const Operation *Op) {
+        return any_of(Op->Operands, [&](const Operand *O) {
+          return O->get() && O->get()->getDefiningOperation() == First;
+        });
+      }))
+    return false;
+  Result.assign(Operations.begin(), Operations.end());
+  auto Begin = Result.begin();
+  std::rotate(Begin + (Start - Operations.begin()),
+              Begin + (Start - Operations.begin()) + 1,
+              Begin + (End - Operations.begin()));
+  return true;
+}
+
+void lindwurm::pairAccesses(
     MIFunction &F, Liveness &Live, ArrayRef<PressureBank> Banks,
     ArrayRef<MCPhysReg> Unspillable,
-    function_ref<std::optional<PairableLoad>(const Operation &)> GetLoad) {
+    function_ref<std::optional<PairableAccess>(const Operation &)> GetAccess) {
   std::optional<PressureContext> Ctx;
   std::vector<Operation *> Candidate;
-  SmallVector<std::pair<PairableLoad, Operation *>, 16> Loads;
-  DenseMap<const Operation *, PairableLoad> LoadOf;
+  SmallVector<std::pair<PairableAccess, Operation *>, 16> Loads, Stores;
+  DenseMap<const Operation *, PairableAccess> LoadOf;
   for (Block *B : F.Blocks) {
     Loads.clear();
+    Stores.clear();
     for (Operation *Op : B->Operations)
-      if (std::optional<PairableLoad> Load = GetLoad(*Op))
-        Loads.push_back({*Load, Op});
-    if (Loads.size() < 2 || B->Operations.size() > MaxOperations)
+      if (std::optional<PairableAccess> Access = GetAccess(*Op))
+        (Access->IsStore ? Stores : Loads).push_back({*Access, Op});
+    if ((Loads.size() < 2 && Stores.size() < 2) ||
+        B->Operations.size() > MaxOperations)
       continue;
     std::optional<BlockProblem> Problem;
     std::optional<Score> Baseline;
@@ -1400,11 +1423,25 @@ void lindwurm::pairLoads(
         Limits = getLimits(Banks, *Baseline);
       }
       std::optional<Score> New = Problem->evaluate(Candidate);
-      if (!isAcceptable(New, *Baseline, Limits))
+      if (!isAcceptable(New, *Baseline, Limits) ||
+          New->ExcessArea > Baseline->ExcessArea)
         return;
       setOperations(*B, Candidate);
       Baseline = New;
     };
+    for (unsigned I = 0; I + 1 < Stores.size(); ++I) {
+      auto &[X, First] = Stores[I];
+      auto &[Y, Second] = Stores[I + 1];
+      if (X.Base != Y.Base || X.Kind != Y.Kind ||
+          std::abs(X.Offset - Y.Offset) != X.Bytes ||
+          !readsStateOf(*Second, *First))
+        continue;
+      if (sunkOrder(B->Operations, First, Second, Candidate))
+        TakeCandidate();
+      ++I;
+    }
+    if (Loads.size() < 2)
+      continue;
     SmallPtrSet<const Operation *, 16> Paired;
     // By offset, so that a run of loads falls into pairs from its start.
     stable_sort(Loads, [](const auto &X, const auto &Y) {
@@ -1416,7 +1453,7 @@ void lindwurm::pairLoads(
         continue;
       auto Next = std::find_if(
           Loads.begin() + I + 1, Loads.end(), [&, &Low = Low](const auto &X) {
-            const PairableLoad &High = X.first;
+            const PairableAccess &High = X.first;
             return High.Base == Low.Base && High.Kind == Low.Kind &&
                    High.Offset == Low.Offset + Low.Bytes &&
                    !Paired.contains(X.second);

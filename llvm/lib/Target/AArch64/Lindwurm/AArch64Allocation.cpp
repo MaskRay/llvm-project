@@ -388,7 +388,7 @@ struct AArch64Allocation::Implementation {
   Implementation(MIFunction &F, const AArch64Target &Tgt,
                  const MachineFunction &MF, const CFGInfo &CFG);
   bool fuses(const Operation &First, const Operation &Second) const;
-  std::optional<PairableLoad> getPairableLoad(const Operation &Op) const;
+  std::optional<PairableAccess> getPairableAccess(const Operation &Op) const;
   Operation *recomputeFlags(Operation &Op, Operation &Before) const;
 };
 
@@ -419,61 +419,55 @@ AArch64Allocation::Implementation::Implementation(MIFunction &F,
   }
 }
 
-// A load that `ldp` can do along with another one.
-std::optional<PairableLoad>
-AArch64Allocation::Implementation::getPairableLoad(const Operation &Op) const {
-  bool IsScaled = true;
-  switch (Op.Name->MCOpcode) {
-  case AArch64::LDURWi:
-  case AArch64::LDURXi:
-  case AArch64::LDURSWi:
-  case AArch64::LDURSi:
-  case AArch64::LDURDi:
-  case AArch64::LDURQi:
-    IsScaled = false;
-    break;
+// A load or a store that `ldp` or `stp` can do along with another one.
+std::optional<PairableAccess>
+AArch64Allocation::Implementation::getPairableAccess(
+    const Operation &Op) const {
+  unsigned Opcode = Op.Name->MCOpcode;
+  switch (Opcode) {
+  case AArch64::LDRSWui:
   case AArch64::LDRWui:
   case AArch64::LDRXui:
-  case AArch64::LDRSWui:
   case AArch64::LDRSui:
   case AArch64::LDRDui:
   case AArch64::LDRQui:
+  case AArch64::STRWui:
+  case AArch64::STRXui:
+  case AArch64::STRSui:
+  case AArch64::STRDui:
+  case AArch64::STRQui:
+    Opcode = *AArch64InstrInfo::getUnscaledLdSt(Opcode);
+    break;
+  case AArch64::LDURSWi:
+  case AArch64::LDURWi:
+  case AArch64::LDURXi:
+  case AArch64::LDURSi:
+  case AArch64::LDURDi:
+  case AArch64::LDURQi:
+  case AArch64::STURWi:
+  case AArch64::STURXi:
+  case AArch64::STURSi:
+  case AArch64::STURDi:
+  case AArch64::STURQi:
     break;
   default:
     return std::nullopt;
   }
-  unsigned Bytes, Kind = 0;
-  switch (Op.Name->MCOpcode) {
-  case AArch64::LDRQui:
-  case AArch64::LDURQi:
-    if (STI.isPaired128Slow())
-      return std::nullopt;
-    Bytes = 16;
-    break;
-  case AArch64::LDRDui:
-  case AArch64::LDURDi:
-    Kind = 1;
-    [[fallthrough]];
-  case AArch64::LDRXui:
-  case AArch64::LDURXi:
-    Bytes = 8;
-    break;
-  case AArch64::LDRSui:
-  case AArch64::LDURSi:
-    Kind = 1;
-    [[fallthrough]];
-  default:
-    Bytes = 4;
-    break;
-  }
+  unsigned Bytes = AArch64InstrInfo::getMemScale(Opcode);
+  if (Bytes == 16 && STI.isPaired128Slow())
+    return std::nullopt;
   // Of a value and an immediate, not of a symbol or a slot.
   const OperandSpec *Base = Op.Name->findMCOperand(1);
   const Property *Offset = getProperty(Op, 2);
   if (Base->Kind != OperandSpec::ReadRegister || !Offset || Offset->IsAddress)
     return std::nullopt;
-  return PairableLoad{Op.Operands[Base->Index]->get(),
-                      IsScaled ? Offset->Int * Bytes : Offset->Int, Bytes,
-                      Bytes + Kind};
+  bool IsScaled = Opcode != Op.Name->MCOpcode;
+  // `ldp` can extend one of its results in another instruction.
+  if (Opcode == AArch64::LDURSWi)
+    Opcode = AArch64::LDURWi;
+  return PairableAccess{Op.Operands[Base->Index]->get(),
+                        IsScaled ? Offset->Int * Bytes : Offset->Int, Bytes,
+                        Opcode, Op.hasTrait(Trait::MayStore)};
 }
 
 // Whether the processor fuses First with the branch Second that reads its
@@ -620,8 +614,9 @@ std::string AArch64Allocation::schedule() {
   Liveness Live(F);
   schedulePressure(F, Live, Impl->Banks, Flags, Fuses, /*Commute=*/nullptr,
                    /*Rebase=*/nullptr);
-  pairLoads(F, Live, Impl->Banks, Flags,
-            [&](const Operation &Op) { return Impl->getPairableLoad(Op); });
+  pairAccesses(F, Live, Impl->Banks, Flags, [&](const Operation &Op) {
+    return Impl->getPairableAccess(Op);
+  });
   hoistFlagProducers(F, Flags, Fuses);
   return std::string();
 }

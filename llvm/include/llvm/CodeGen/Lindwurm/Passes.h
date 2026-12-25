@@ -210,25 +210,30 @@ void schedulePressure(MIFunction &F, Liveness &Live,
                       ShouldScheduleAdjacent Policy, CanCommute Commute,
                       RebaseRead Rebase);
 
-// A load that the target can combine with another one of the same base and kind
-// from the memory next to it.
-struct PairableLoad {
+// A load or a store that the target can combine with another one of the same
+// base and kind that accesses the memory next to it.
+struct PairableAccess {
   const Value *Base;
   int64_t Offset;
   unsigned Bytes;
-  // What two loads have in common to be a pair.
+  // What two loads or two stores have in common to be a pair.
   unsigned Kind;
+  bool IsStore;
 };
-// Move the second load of each pair in a block up behind the first where an
+// Move the first store of each pair in a block that no access separates down to
+// the second: its register could be reused in between otherwise. The register
+// demand has to allow it, as for the pairs of schedulePressure.
+//
+// Then move the second load of each pair up behind the first where an
 // operation between them reads the first: the two could get the same register
-// otherwise. The register demand has to allow it, as for the pairs of
-// schedulePressure. Then order each run of such loads, which costs no register,
-// by base and offset, those from the base itself last, where an update of the
-// base can join them. GetLoad returns nothing for any other operation.
-void pairLoads(
+// otherwise, if the register demand allows it. Then order each run of such
+// loads, which costs no register, by base and offset, those from the base
+// itself last, where an update of the base can join them. GetAccess returns
+// nothing for an operation of which there are no pairs.
+void pairAccesses(
     MIFunction &F, Liveness &Live, ArrayRef<PressureBank> Banks,
     ArrayRef<MCPhysReg> Unspillable,
-    function_ref<std::optional<PairableLoad>(const Operation &)> GetLoad);
+    function_ref<std::optional<PairableAccess>(const Operation &)> GetAccess);
 
 // Where the reader of the flags of a producer waits for a chain of operations
 // that the producer does not depend on, the producer would issue behind the
