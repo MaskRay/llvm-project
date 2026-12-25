@@ -179,7 +179,7 @@ public:
       return AArch64::GPR64commonRegClassID;
     }
   }
-  bool isCopyCheaper(const lindwurm::Value &V) override;
+  double getRecreationCost(const lindwurm::Value &V) override;
   unsigned getWrittenClass(const lindwurm::Value &V) override;
   unsigned getValueBits(const lindwurm::Value &V) override {
     return getBits(V.Type);
@@ -316,21 +316,21 @@ bool AArch64RegAllocTarget::classify(const Operation &Op,
 
 // A constant that takes more than one instruction, and the address of a symbol,
 // which takes two or a load.
-bool AArch64RegAllocTarget::isCopyCheaper(const lindwurm::Value &V) {
+double AArch64RegAllocTarget::getRecreationCost(const lindwurm::Value &V) {
   const Operation *Def = V.getDefiningOperation();
   if (!Def)
-    return false;
+    return 1.0;
   switch (Def->Name->MCOpcode) {
   case AArch64::MOVi32imm:
   case AArch64::MOVi64imm: {
     const Property &P = Def->Props[0];
     if (P.IsAddress)
-      return true;
+      return 2.0;
     SmallVector<AArch64_IMM::ImmInsnModel, 4> Instructions;
     AArch64_IMM::expandMOVImm(
         P.Int, Def->Name->MCOpcode == AArch64::MOVi32imm ? 32 : 64,
         Instructions);
-    return Instructions.size() > 1;
+    return Instructions.size();
   }
   case AArch64::LOADgot:
   case AArch64::MOVaddr:
@@ -339,9 +339,9 @@ bool AArch64RegAllocTarget::isCopyCheaper(const lindwurm::Value &V) {
   case AArch64::MOVaddrBA:
   case AArch64::MOVaddrTLS:
   case AArch64::MOVaddrEXT:
-    return true;
+    return 2.0;
   default:
-    return false;
+    return 1.0;
   }
 }
 

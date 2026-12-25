@@ -315,6 +315,7 @@ struct Allocator {
                     const RegUnits &TiedAvoidUnits, unsigned CurrentReg,
                     unsigned DesiredReg, double DesiredWeight = Infinity);
   bool survivorExists(const RegUnits &AvoidUnits, unsigned Class);
+  bool outlastsCalls(RegAllocState &S, Value *V);
   RegUnits avoidUnits(RegAllocState &S, Value *V);
   RegUnits tiedChainAvoidUnits(RegAllocState &S, Value *V);
   RegUnits fallbackClobbers(RegAllocState &S, Value *V, unsigned Class,

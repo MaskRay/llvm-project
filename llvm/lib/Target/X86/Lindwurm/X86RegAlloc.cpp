@@ -910,9 +910,9 @@ public:
                : Class;
   }
   // A 64-bit immediate: `movabs` takes ten bytes, a copy three.
-  bool isCopyCheaper(const Value &V) override {
+  double getRecreationCost(const Value &V) override {
     const Operation *Def = V.getDefiningOperation();
-    return Def && Def->Name->MCOpcode == X86::MOV64ri;
+    return Def && Def->Name->MCOpcode == X86::MOV64ri ? 2.0 : 1.0;
   }
   unsigned getWiderResult(const Value &V) override {
     return ::getWiderResult(Tgt, V, STI);

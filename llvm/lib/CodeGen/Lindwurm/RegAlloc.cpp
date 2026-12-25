@@ -441,14 +441,27 @@ bool Allocator::survivorExists(const RegUnits &AvoidUnits, unsigned Class) {
   return false;
 }
 
+// Whether recreating V, which S.B defines and which costs more than a copy,
+// behind the calls costs more than saving a register that they preserve.
+bool Allocator::outlastsCalls(RegAllocState &S, Value *V) {
+  constexpr double SaveAndRestore = 2.0;
+  return Target.getRecreationCost(*V) > 1.0 && V->getBlock() == &S.B &&
+         CallsAhead.contains(&S.B) &&
+         laterReloads(S, V, *V->getDefiningOperation()) >=
+             SaveAndRestore * weight(F.getEntry());
+}
+
 // The units a definition of V should keep clear of. Most constants are cheap
-// to recreate; one that a loop entry would recreate every time is not.
+// to recreate; one that a loop entry or many reads behind calls would recreate
+// is not.
 RegUnits Allocator::avoidUnits(RegAllocState &S, Value *V) {
   Value *Original = origin(V);
   bool Rematerializable = isRematerializable(Original);
-  if (Rematerializable && (!LoopRematerialization.contains(Original) ||
-                           rematerializationCost(S, Original) <=
-                               4.0 * weight(*Original->getBlock())))
+  if (Rematerializable &&
+      (!LoopRematerialization.contains(Original) ||
+       rematerializationCost(S, Original) <=
+           4.0 * weight(*Original->getBlock())) &&
+      !outlastsCalls(S, Original))
     return RegUnits();
   FlowSummary Ahead = S.NextUses.lookahead(*Original);
   return Rematerializable ? Ahead.MayClobber : Ahead.AffinityClobbers;

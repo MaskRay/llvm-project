@@ -253,19 +253,20 @@ bool Allocator::tiesOtherOperand(const Operand &Use, const Loop *L) {
   });
 }
 
-// Whether L reads V where it could use its register as it is. A read in a
-// fixed register, a tied one and an edge operand need a copy anyway, but for
-// a tied read that can swap with a value of the loop, or of a value whose copy
-// is cheaper than its recreation where the peak demand of the loop leaves its
-// bank a register.
+// Whether L reads V where a register that holds it saves something. A read in
+// a fixed register, a tied one and an edge operand need a copy anyway, but for
+// a tied read that can swap with a value of the loop. A copy still saves
+// something where it is cheaper than the recreation and the peak demand of the
+// loop leaves the bank of V a register.
 bool Allocator::readsInPlace(Value *V, const Loop *L) {
-  bool Cheaper = Target.isCopyCheaper(*V) && hasRoom(V, L);
+  bool Cheaper = Target.getRecreationCost(*V) > 1.0 && hasRoom(V, L);
   for (Operand &Use : V->uses()) {
     Operation *Reader = Use.getOperation();
     if (!Reader || !Loops.contains(*L, *Reader->Parent))
       continue;
-    if (Use.C.Kind == Constraint::RegClass &&
-        (Use.C.TiedTo < 0 || Cheaper || tiesOtherOperand(Use, L)))
+    if (Use.C.Kind == Constraint::RegClass
+            ? Use.C.TiedTo < 0 || Cheaper || tiesOtherOperand(Use, L)
+            : Use.C.Kind == Constraint::FixedReg && Cheaper)
       return true;
   }
   return false;
@@ -304,7 +305,7 @@ double Allocator::rematerializationCost(RegAllocState &S, Value *V) {
     for (auto &[L, Weight] : It->second)
       if (&S.B == V->getBlock() || Loops.contains(*L, S.B))
         Cost = std::max(Cost, Weight);
-  return Cost;
+  return Cost * Target.getRecreationCost(*V);
 }
 
 // The weighted store that spilling V adds: none with a valid stack copy,

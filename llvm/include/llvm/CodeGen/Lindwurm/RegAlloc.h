@@ -421,8 +421,9 @@ public:
   virtual unsigned getWidestCopyClass(const Value &V) {
     return getCopyClass(V);
   }
-  // Whether copying the rematerializable V is cheaper than recreating it.
-  virtual bool isCopyCheaper(const Value &V) { return false; }
+  // What recreating the rematerializable V costs; a copy that the processor
+  // executes costs 1.
+  virtual double getRecreationCost(const Value &V) { return 1.0; }
   // A wider class than its opcode declares that the definition of a new
   // value can write in another encoding; NoClass if there is none.
   virtual unsigned getWiderResult(const Value &V) { return NoClass; }
