@@ -69,6 +69,7 @@ enum class CallConvTarget { None, Test, X86_64, AMDGPU, SPIRV, AArch64 };
 std::unique_ptr<Pass> createCIRCanonicalizePass();
 std::unique_ptr<Pass> createCIRSimplifyPass();
 std::unique_ptr<Pass> createCXXABILoweringPass();
+std::unique_ptr<Pass> createDefiniteInitPass();
 std::unique_ptr<Pass> createTargetLoweringPass();
 std::unique_ptr<Pass> createCallConvLoweringPass();
 std::unique_ptr<Pass>

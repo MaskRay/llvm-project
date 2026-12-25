@@ -14,12 +14,11 @@
 namespace cir {
 
 // Runs the passes between CIRGen and lowering to LLVM IR.
-LogicalResult runCIRToCIRPasses(Module module, bool enableVerifier,
-                                bool enableCanonicalize,
-                                bool enableIdiomRecognizer,
-                                bool enableCIRSimplify, bool enableLibOpt,
-                                StringRef libOptOptions,
-                                bool enableCallConvLowering);
+LogicalResult
+runCIRToCIRPasses(Module module, bool enableVerifier, bool enableDefiniteInit,
+                  bool enableCanonicalize, bool enableIdiomRecognizer,
+                  bool enableCIRSimplify, bool enableLibOpt,
+                  StringRef libOptOptions, bool enableCallConvLowering);
 
 } // namespace cir
 

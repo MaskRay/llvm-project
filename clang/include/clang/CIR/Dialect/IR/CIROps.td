@@ -6071,6 +6071,34 @@ def CIR_StackRestoreOp : CIR_Op<"stackrestore"> {
 // LifetimeStartOp & LifetimeEndOp
 //===----------------------------------------------------------------------===//
 
+def CIR_AutoInitKind : CIR_I32Enum<"AutoInitKind", "automatic initialization", [
+  I32EnumCase<"Zero", 0, "zero">,
+  I32EnumCase<"Pattern", 1, "pattern">
+]>;
+
+def CIR_AutoInitKindAttr : CIR_EnumAttr<CIR_AutoInitKind, "auto_init_kind">;
+
+def CIR_AutoInitOp : CIR_Op<"auto_init"> {
+  let summary = "Mark the declaration of a variable without an initializer";
+  let description = [{
+    The `cir.auto_init` operation marks where the value of a local variable is
+    uninitialized: `-ftrivial-auto-var-init` makes a read before the next write
+    see zeros or a pattern. The `cir-definite-init` pass removes the operation
+    if there is no such read. Lowering turns the others into stores.
+
+    `$ptr` is the address of a `cir.alloca`, or of the return slot that lowering
+    the calling convention replaces it with.
+
+    Example:
+    ```
+    cir.auto_init pattern %x : !cir.ptr<!s32i>
+    ```
+  }];
+
+  let arguments = (ins CIR_AutoInitKindAttr:$kind, Arg<CIR_PointerType, "", [MemWrite]>:$ptr);
+  let assemblyFormat = "enum($kind) $ptr attr-dict `:` qualified(type($ptr))";
+}
+
 def CIR_LifetimeStartOp : CIR_Op<"lifetime.start", []> {
   let summary = "Marks the start of the lifetime of a variable produced by a cir.alloca operation";
   let description = [{

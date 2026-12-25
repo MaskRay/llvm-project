@@ -257,6 +257,55 @@ LogicalResult FunctionLowering::lower(MemSetOp op) {
   return success();
 }
 
+// The byte that -ftrivial-auto-var-init=pattern fills memory of `type` with.
+// Floating-point values become NaNs, except in a record. As in classic
+// CodeGen, pointers of a 32-bit target are 0xFFFFFFFF.
+static uint8_t getAutoInitByte(llvm::Type *type, const llvm::DataLayout &dl) {
+  while (auto *array = llvm::dyn_cast<llvm::ArrayType>(type))
+    type = array->getElementType();
+  return type->isFPOrFPVectorTy() || dl.getPointerSizeInBits() < 64 ? 0xFF
+                                                                    : 0xAA;
+}
+
+LogicalResult FunctionLowering::lower(AutoInitOp op) {
+  llvm::Type *type = m.convertTypeForMemory(
+      cast<PointerType>(op.getPtr().getType()).getPointee());
+  if (!type)
+    return m.typeError(op.getLoc(), op.getPtr().getType());
+  const llvm::DataLayout &dl = m.llvmModule.getDataLayout();
+  uint8_t byte =
+      op.getKind() == AutoInitKind::Zero ? 0 : getAutoInitByte(type, dl);
+  llvm::Value *ptr = get(op.getPtr());
+  llvm::Value *size =
+      b.CreateTypeSize(b.getInt64Ty(), dl.getTypeAllocSize(type));
+  auto alloca = op.getPtr().getDefiningOp<AllocaOp>();
+  llvm::MaybeAlign align;
+  if (alloca)
+    align = llvm::Align(alloca.getAlignment());
+  llvm::Instruction *inst;
+  if (alloca && alloca.isDynamic()) {
+    size = b.CreateNUWMul(
+        b.CreateZExtOrTrunc(get(alloca.getDynAllocSize()), b.getInt64Ty()),
+        size);
+    inst = b.CreateMemSet(ptr, b.getInt8(byte), size, align);
+  } else if (type->isIntOrPtrTy() || type->isFloatingPointTy()) {
+    llvm::Type *intTy = b.getIntNTy(dl.getTypeSizeInBits(type));
+    llvm::Constant *value = llvm::ConstantInt::get(
+        intTy, APInt::getSplat(intTy->getIntegerBitWidth(), APInt(8, byte)));
+    if (type->isPointerTy())
+      value = llvm::ConstantExpr::getIntToPtr(value, type);
+    else
+      value = llvm::ConstantExpr::getBitCast(value, type);
+    inst = b.CreateAlignedStore(value, ptr, align);
+  } else if (dl.getTypeAllocSize(type).isZero()) {
+    return success();
+  } else {
+    inst = b.CreateMemSet(ptr, b.getInt8(byte), size, align);
+  }
+  inst->addAnnotationMetadata("auto-init");
+  return success();
+}
+
 LogicalResult FunctionLowering::lower(MemChrOp op) {
   llvm::Value *args[] = {get(op.getSrc()), get(op.getPattern()),
                          get(op.getLen())};

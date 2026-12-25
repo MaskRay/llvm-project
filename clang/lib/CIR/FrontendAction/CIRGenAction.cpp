@@ -109,6 +109,7 @@ static bool shouldVerifyCIR(const FrontendOptions &FEOpts,
 // Runs the CIR-to-CIR pipeline on \p CIRModule unless -clangir-disable-passes
 // is given.
 static cir::LogicalResult runCIRPipeline(const FrontendOptions &FEOpts,
+                                         const LangOptions &LangOpts,
                                          const CodeGenOptions &CGO,
                                          CIRGenAction::OutputType Action,
                                          cir::Module CIRModule) {
@@ -120,9 +121,11 @@ static cir::LogicalResult runCIRPipeline(const FrontendOptions &FEOpts,
   const bool EnableCanonicalize =
       Action == CIRGenAction::OutputType::EmitCIR || CGO.OptimizationLevel > 0;
   return runCIRToCIRPasses(
-      CIRModule, shouldVerifyCIR(FEOpts, CGO), EnableCanonicalize,
-      FEOpts.ClangIREnableIdiomRecognizer, CGO.OptimizationLevel > 0,
-      EnableLibOpt, FEOpts.ClangIRLibOptOptions,
+      CIRModule, shouldVerifyCIR(FEOpts, CGO),
+      LangOpts.getTrivialAutoVarInit() !=
+          LangOptions::TrivialAutoVarInitKind::Uninitialized,
+      EnableCanonicalize, FEOpts.ClangIREnableIdiomRecognizer,
+      CGO.OptimizationLevel > 0, EnableLibOpt, FEOpts.ClangIRLibOptOptions,
       FEOpts.ClangIRCallConvLowering);
 }
 
@@ -430,7 +433,8 @@ public:
 
     cir::Module CIRModule = Gen->getModule();
 
-    if (runCIRPipeline(FEOptions, CGO, Action, CIRModule).failed()) {
+    if (runCIRPipeline(FEOptions, CI.getLangOpts(), CGO, Action, CIRModule)
+            .failed()) {
       // Pass-side errors already routed through ClangIRDiagnosticHandler.
       // Skip the generic catch-all if a specific diagnostic was emitted.
       if (!CI.getDiagnostics().hasErrorOccurred())
@@ -551,7 +555,8 @@ void CIRGenAction::ExecuteAction() {
 
   // ClangIR input may already have been through the pipeline in an earlier
   // invocation (e.g. -emit-cir). Its passes are safe to rerun, so run it whole.
-  if (runCIRPipeline(CI.getFrontendOpts(), CI.getCodeGenOpts(), Action, *Module)
+  if (runCIRPipeline(CI.getFrontendOpts(), CI.getLangOpts(),
+                     CI.getCodeGenOpts(), Action, *Module)
           .failed()) {
     if (!Diags.hasErrorOccurred())
       Diags.Report(diag::err_cir_to_cir_transform_failed);

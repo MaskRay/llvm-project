@@ -9,6 +9,7 @@ add_clang_library(clangCIRTransforms
   CIRSimplify.cpp
   CIRTransformUtils.cpp
   CXXABILowering.cpp
+  DefiniteInit.cpp
   IdiomRecognizer.cpp
   LibOpt.cpp
   LoweringPrepare.cpp

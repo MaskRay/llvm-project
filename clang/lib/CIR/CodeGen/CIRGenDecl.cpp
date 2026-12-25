@@ -272,7 +272,6 @@ static void emitStoresForConstant(CIRGenModule &cgm, const VarDecl &d,
   uint64_t constantSize = layout.getTypeAllocSize(ty);
   if (!constantSize)
     return;
-  assert(!cir::MissingFeatures::addAutoInitAnnotation());
   assert(!cir::MissingFeatures::vectorConstants());
 
   if (addr.getElementType() != ty)
@@ -298,6 +297,38 @@ static void emitStoresForConstant(CIRGenModule &cgm, const VarDecl &d,
   // shouldUseMemSetToInitialize, shouldSplitConstantStore) by transforming
   // into cir.global + cir.get_global + cir.copy when appropriate.
   builder.createStore(loc, builder.getConstant(loc, constant), addr);
+}
+
+void CIRGenFunction::emitAutoInit(cir::Location loc, cir::Value ptr) {
+  using Kind = LangOptions::TrivialAutoVarInitKind;
+  Kind kind = getLangOpts().getTrivialAutoVarInit();
+  if (kind != Kind::Uninitialized)
+    cir::AutoInitOp::create(builder, loc,
+                            kind == Kind::Zero ? cir::AutoInitKind::Zero
+                                               : cir::AutoInitKind::Pattern,
+                            ptr);
+}
+
+void CIRGenFunction::emitAutoInit(const VarDecl &d, Address addr) {
+  const LangOptions &opts = getLangOpts();
+  if (opts.getTrivialAutoVarInit() ==
+      LangOptions::TrivialAutoVarInitKind::Uninitialized)
+    return;
+  auto isExcluded = [](const Decl *decl) {
+    return decl && decl->hasAttr<NoTrivialAutoVarInitAttr>();
+  };
+  // A constexpr variable is always initialized.
+  if (d.isConstexpr() || d.hasAttr<UninitializedAttr>() ||
+      isExcluded(d.getType()->getAsTagDecl()) || isExcluded(curFuncDecl))
+    return;
+  if (opts.TrivialAutoVarInitStopAfter)
+    cgm.errorNYI(d.getSourceRange(), "-ftrivial-auto-var-init-stop-after");
+  cir::DataLayout layout{cgm.getModule()};
+  if (opts.TrivialAutoVarInitMaxSize &&
+      layout.getTypeAllocSize(addr.getElementType()) >
+          opts.TrivialAutoVarInitMaxSize)
+    return;
+  emitAutoInit(getLoc(d.getSourceRange()), addr.getPointer());
 }
 
 void CIRGenFunction::emitAutoVarInit(
@@ -332,24 +363,8 @@ void CIRGenFunction::emitAutoVarInit(
   // emit the initializer first, then copy into the variable.
   assert(!cir::MissingFeatures::opAllocaCaptureByInit());
 
-  // Note: constexpr already initializes everything correctly.
-  LangOptions::TrivialAutoVarInitKind trivialAutoVarInit =
-      (d.isConstexpr()
-           ? LangOptions::TrivialAutoVarInitKind::Uninitialized
-           : (d.getAttr<UninitializedAttr>()
-                  ? LangOptions::TrivialAutoVarInitKind::Uninitialized
-                  : getContext().getLangOpts().getTrivialAutoVarInit()));
-
-  auto initializeWhatIsTechnicallyUninitialized = [&](Address addr) {
-    if (trivialAutoVarInit ==
-        LangOptions::TrivialAutoVarInitKind::Uninitialized)
-      return;
-
-    cgm.errorNYI(d.getSourceRange(), "emitAutoVarInit: trivial initialization");
-  };
-
   if (isTrivialInitializer(init)) {
-    initializeWhatIsTechnicallyUninitialized(addr);
+    emitAutoInit(d, addr);
     return;
   }
 
@@ -362,12 +377,6 @@ void CIRGenFunction::emitAutoVarInit(
     // frequently return an empty Attribute, to signal we want to codegen
     // some trivial ctor calls and whatnots.
     constant = ConstantEmitter(*this).tryEmitAbstractForInitializer(d);
-    if (constant && !cir::isa<cir::ZeroAttr>(constant) &&
-        (trivialAutoVarInit !=
-         LangOptions::TrivialAutoVarInitKind::Uninitialized)) {
-      cgm.errorNYI(d.getSourceRange(), "emitAutoVarInit: constant aggregate");
-      return;
-    }
   }
 
   // NOTE(cir): In case we have a constant initializer, we can just emit a
@@ -375,7 +384,9 @@ void CIRGenFunction::emitAutoVarInit(
   // CXX temporary object creation, we ensure the ctor call is used deferring
   // its removal/optimization to the CIR lowering.
   if (!constant || isa<CXXTemporaryObjectExpr>(init)) {
-    initializeWhatIsTechnicallyUninitialized(addr);
+    // The initializer may read the variable, and a constructor may leave
+    // members uninitialized.
+    emitAutoInit(d, addr);
     LValue lv = makeAddrLValue(addr, type, AlignmentSource::Decl);
     emitExprAsInit(init, &d, lv);
 

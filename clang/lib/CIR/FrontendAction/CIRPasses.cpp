@@ -90,12 +90,10 @@ getX86ABICompatInfo(const llvm::Triple &triple,
   return abiCompat;
 }
 
-LogicalResult cir::runCIRToCIRPasses(Module module, bool enableVerifier,
-                                     bool enableCanonicalize,
-                                     bool enableIdiomRecognizer,
-                                     bool enableCIRSimplify, bool enableLibOpt,
-                                     StringRef libOptOptions,
-                                     bool enableCallConvLowering) {
+LogicalResult cir::runCIRToCIRPasses(
+    Module module, bool enableVerifier, bool enableDefiniteInit,
+    bool enableCanonicalize, bool enableIdiomRecognizer, bool enableCIRSimplify,
+    bool enableLibOpt, StringRef libOptOptions, bool enableCallConvLowering) {
   llvm::TimeTraceScope scope("CIR To CIR Passes");
 
   std::optional<llvm::Triple> triple = getTripleFromModule(module);
@@ -108,6 +106,8 @@ LogicalResult cir::runCIRToCIRPasses(Module module, bool enableVerifier,
            << "missing '" << AttrName::TargetABI << "' attribute";
 
   PassList passes;
+  if (enableDefiniteInit)
+    passes.push_back(createDefiniteInitPass());
   if (enableCanonicalize)
     passes.push_back(createCIRCanonicalizePass());
   if (enableCIRSimplify)

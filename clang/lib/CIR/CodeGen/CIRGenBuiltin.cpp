@@ -702,21 +702,8 @@ static RValue emitBuiltinAlloca(CIRGenFunction &cgf, const CallExpr *e,
       builder.getUInt8Ty(), "bi_alloca", suitableAlignmentInBytes, size);
 
   // Initialize the allocated buffer if required.
-  if (builtinID != Builtin::BI__builtin_alloca_uninitialized) {
-    // Initialize the alloca with the given size and alignment according to
-    // the lang opts. Only the trivial non-initialization is supported for
-    // now.
-
-    switch (cgf.getLangOpts().getTrivialAutoVarInit()) {
-    case LangOptions::TrivialAutoVarInitKind::Uninitialized:
-      // Nothing to initialize.
-      break;
-    case LangOptions::TrivialAutoVarInitKind::Zero:
-    case LangOptions::TrivialAutoVarInitKind::Pattern:
-      cgf.cgm.errorNYI("trivial auto var init");
-      break;
-    }
-  }
+  if (builtinID != Builtin::BI__builtin_alloca_uninitialized)
+    cgf.emitAutoInit(cgf.getLoc(e->getSourceRange()), allocaAddr);
 
   // An alloca will always return a pointer to the alloca (stack) address
   // space. This address space need not be the same as the AST / Language

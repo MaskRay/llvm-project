@@ -2071,6 +2071,10 @@ public:
   // be used to suppress the assertions.  However, this should only be used in
   // extreme cases, as it doesn't properly reflect the language/AST.
   void emitAutoVarInit(const AutoVarEmission &emission);
+  // Mark `d`, whose address is `addr`, or the alloca `ptr` as uninitialized
+  // for -ftrivial-auto-var-init.
+  void emitAutoInit(const VarDecl &d, Address addr);
+  void emitAutoInit(cir::Location loc, cir::Value ptr);
   void emitAutoVarTypeCleanup(const AutoVarEmission &emission,
                               clang::QualType::DestructionKind dtorKind);
 
