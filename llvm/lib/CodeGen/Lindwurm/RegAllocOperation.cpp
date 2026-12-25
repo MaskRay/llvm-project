@@ -613,6 +613,12 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
                                    AvoidUnits, getCheaper(Type.Class));
         if (Reg && clobbered(AvoidUnits, Reg))
           Reg = 0;
+        // A copy each round costs more than to save one of the caller's
+        // values.
+        if (!Reg)
+          Reg = exchangeEntryValue(S, Op, Type.Class,
+                                   UnallocatableUnits | AvoidUnits | Homes,
+                                   weight(S.B));
       }
       if (!Reg)
         Reg = Reuse(RegUnits());

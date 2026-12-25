@@ -336,3 +336,96 @@ func @decode_cold scheduled {
 //   ^exit(%50:state, %51:x.rsp):
 // }
 // ```
+// The rotations live on behind the loop, across the definitions of the next
+// accumulators. %vb leaves the homes of those free: saving a value of the
+// caller once costs less than two copies on the back edge.
+func @lanes scheduled {
+  ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
+    %m2:x.gr64 = x.MOV64ri [-4417276706812531889]
+    %m1:x.gr64 = x.MOV64ri [-7046029288634856825]
+    %k0:x.gr64 = x.MOV64ri [1609587929392839161]
+    %k1:x.gr64 = x.MOV64ri [-8796714831421723037]
+    %k2:x.gr64 = x.MOV64ri [2870177450012600261]
+    x.JMP_1
+    > ^loop %0, %p, %a0, %b0
+  ^loop(%s:state, %q:x.gr64, %a:x.gr64, %b:x.gr64):
+    %8:state, %9:x.gr64 = x.MOV64rm [(#1)] %s:state, %q:x.gr64
+    %10:x.gr64, %11:x.eflags = x.IMUL64rr %9:x.gr64, %m2:x.gr64
+    %sa:x.gr64 = x.LEA64r [(#0,#1)] %10:x.gr64, %a:x.gr64
+    %12:state, %13:x.gr64 = x.MOV64rm [8(#1)] %s:state, %q:x.gr64
+    %14:x.gr64, %15:x.eflags = x.IMUL64rr %13:x.gr64, %m2:x.gr64
+    %sb:x.gr64 = x.LEA64r [(#0,#1)] %14:x.gr64, %b:x.gr64
+    %va:x.gr64 = x.RORX64ri [33] %sa:x.gr64
+    %vb:x.gr64 = x.RORX64ri [33] %sb:x.gr64
+    %next:x.gr64 = x.LEA64r [16(#0)] %q:x.gr64
+    %na:x.gr64, %ga:x.eflags = x.IMUL64rr %va:x.gr64, %m1:x.gr64
+    %nb:x.gr64, %gb:x.eflags = x.IMUL64rr %vb:x.gr64, %m1:x.gr64
+    %c:x.eflags = x.CMP64rr %next:x.gr64, %end:x.gr64
+    %sj:state = g.state_join %8:state, %12:state
+    x.JCC_1 [$x.below] %c:x.eflags
+    > ^loop_loop
+    > ^done %sj
+  ^loop_loop:
+    x.JMP_1
+    > ^loop %sj, %next, %na, %nb
+  ^done(%ds:state):
+    %r0:x.gr64, %r0_flags:x.eflags = x.XOR64rr %va:x.gr64, %vb:x.gr64
+    %r1:x.gr64, %r1_flags:x.eflags = x.XOR64rr %r0:x.gr64, %na:x.gr64
+    %r2:x.gr64, %r2_flags:x.eflags = x.XOR64rr %r1:x.gr64, %nb:x.gr64
+    %r3:x.gr64, %r3_flags:x.eflags = x.XOR64rr %r2:x.gr64, %k0:x.gr64
+    %r4:x.gr64, %r4_flags:x.eflags = x.XOR64rr %r3:x.gr64, %k1:x.gr64
+    %r5:x.gr64, %r5_flags:x.eflags = x.XOR64rr %r4:x.gr64, %k2:x.gr64
+    x.RET64
+    > ^exit %ds, %r5, %1, %2, %3, %4, %5, %6, %7
+  ^exit(%es:state, %ret:x.rax, %e3:x.rsp, %e4:x.rbx, %e5:x.rbp, %e6:x.r12, %e7:x.r13, %e8:x.r14, %e9:x.r15):
+}
+// ```output
+// func @lanes scheduled registers_assigned {
+//   ^entry(%0:state, %p:x.rdi, %end:x.rsi, %a0:x.rdx, %b0:x.rcx, %1:x.rsp, %2:x.rbx, %3:x.rbp, %4:x.r12, %5:x.r13, %6:x.r14, %7:x.r15):
+//     %8:state = g.frame_setup %0:state
+//     %9:state = x.MOV64mr [stack] %8:state, %2:x.gr64
+//     %k0:x.gr64[x.rax] = x.MOV64ri [1609587929392839161]
+//     %k1:x.gr64[x.r8] = x.MOV64ri [-8796714831421723037]
+//     %10:x.gr64[x.r10] = x.MOV64ri [-4417276706812531889]
+//     %11:x.gr64[x.r11] = x.MOV64ri [-7046029288634856825]
+//     x.JMP_1
+//     > ^loop %0, %p, %a0, %b0, %end
+//   ^loop(%s:state, %q:x.gr64[x.rdi], %a:x.gr64[x.rdx], %b:x.gr64[x.rcx], %12:x.gr64[x.rsi]):
+//     %13:state, %14:x.gr64[x.r9] = x.MOV64rm [(#1)] %s:state, %q:x.gr64
+//     %15:x.gr64[x.r9], %16:x.eflags = x.IMUL64rr %14:x.gr64, %10:x.gr64
+//     %sa:x.gr64[x.r9] = x.LEA64r [(#0,#1)] %15:x.gr64, %a:x.gr64
+//     %17:state, %18:x.gr64[x.rdx] = x.MOV64rm [8(#1)] %s:state, %q:x.gr64
+//     %19:x.gr64[x.rdx], %20:x.eflags = x.IMUL64rr %18:x.gr64, %10:x.gr64
+//     %sb:x.gr64[x.rdx] = x.LEA64r [(#0,#1)] %19:x.gr64, %b:x.gr64
+//     %va:x.gr64[x.r9] = x.RORX64ri [33] %sa:x.gr64
+//     %vb:x.gr64[x.rbx] = x.RORX64ri [33] %sb:x.gr64
+//     %next:x.gr64[x.rdi] = x.LEA64r [16(#0)] %q:x.gr64
+//     %21:x.gr64[x.rdx] = x.MOV64rr %va:x.gr64
+//     %na:x.gr64[x.rdx], %ga:x.eflags = x.IMUL64rr %21:x.gr64, %11:x.gr64
+//     %22:x.gr64[x.rcx] = x.MOV64rr %vb:x.gr64
+//     %nb:x.gr64[x.rcx], %gb:x.eflags = x.IMUL64rr %22:x.gr64, %11:x.gr64
+//     %c:x.eflags = x.CMP64rr %next:x.gr64, %12:x.gr64
+//     %sj:state = g.state_join %13:state, %17:state
+//     x.JCC_1 [$x.below] %c:x.eflags
+//     > ^loop_loop
+//     > ^done %sj
+//   ^loop_loop:
+//     x.JMP_1
+//     > ^loop %sj, %next, %na, %nb, %12
+//   ^done(%ds:state):
+//     %r0:x.gr64[x.r9], %r0_flags:x.eflags = x.XOR64rr %va:x.gr64, %vb:x.gr64
+//     %r1:x.gr64[x.r9], %r1_flags:x.eflags = x.XOR64rr %r0:x.gr64, %na:x.gr64
+//     %r2:x.gr64[x.r9], %r2_flags:x.eflags = x.XOR64rr %r1:x.gr64, %nb:x.gr64
+//     %r3:x.gr64[x.rax], %r3_flags:x.eflags = x.XOR64rr %k0:x.gr64, %r2:x.gr64
+//     %r4:x.gr64[x.rax], %r4_flags:x.eflags = x.XOR64rr %r3:x.gr64, %k1:x.gr64
+//     %23:x.gr64[x.rcx] = x.MOV64ri [2870177450012600261]
+//     %r5:x.gr64[x.rax], %r5_flags:x.eflags = x.XOR64rr %r4:x.gr64, %23:x.gr64
+//     %24:state, %25:x.gr64[x.rbx] = x.MOV64rm [stack] %8:state
+//     x.RET64
+//     > ^exit %ds, %r5, %1, %25, %3, %4, %5, %6, %7
+//   ^exit(%es:state, %ret:x.rax, %e3:x.rsp, %e4:x.rbx, %e5:x.rbp, %e6:x.r12, %e7:x.r13, %e8:x.r14, %e9:x.r15):
+//   frame {
+//     stack: size=8, align=8
+//   }
+// }
+// ```
