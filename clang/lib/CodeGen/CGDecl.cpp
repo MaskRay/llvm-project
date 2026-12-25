@@ -22,6 +22,7 @@
 #include "ConstantEmitter.h"
 #include "EHScopeStack.h"
 #include "PatternInit.h"
+#include "SSABuilder.h"
 #include "TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -1370,6 +1371,13 @@ static llvm::Constant *replaceUndef(CodeGenModule &CGM, IsPattern isPattern,
 /// variable declaration with auto, register, or no storage class specifier.
 /// These turn into simple stack objects, or GlobalValues depending on target.
 void CodeGenFunction::EmitAutoVarDecl(const VarDecl &D) {
+  // -ftrivial-auto-var-init initializes a bypassed variable at the jump.
+  if (SSA && SSA->isCandidate(&D) &&
+      (getAutoVarInitKind(D.getType(), D) ==
+           LangOptions::TrivialAutoVarInitKind::Uninitialized ||
+       !Bypasses.IsBypassed(&D)))
+    return EmitSSAAutoVarDecl(D);
+
   AutoVarEmission emission = EmitAutoVarAlloca(D);
   EmitAutoVarInit(emission);
   EmitAutoVarCleanups(emission);
@@ -2162,6 +2170,85 @@ void CodeGenFunction::EmitAutoVarInit(const AutoVarEmission &emission) {
                         /*IsAutoInit=*/false);
 }
 
+unsigned CodeGenFunction::declareSSAVar(const VarDecl &D,
+                                        std::optional<unsigned> ArgNo) {
+  unsigned Var = SSA->declare(&D, ConvertType(D.getType()));
+  CGDebugInfo *DI = getDebugInfo();
+  if (DI && CGM.getCodeGenOpts().hasReducedDebugInfo() && HaveInsertPoint()) {
+    if (!ArgNo)
+      DI->setLocation(D.getLocation());
+    if (Var >= SSADebugVars.size())
+      SSADebugVars.resize(Var + 1);
+    SSADebugVars[Var] = {DI->createSSAVariable(&D, ArgNo, Builder),
+                         D.getType()};
+  }
+  return Var;
+}
+
+void CodeGenFunction::EmitSSAAutoVarDecl(const VarDecl &D) {
+  QualType Ty = D.getType();
+  if (Ty->isVariablyModifiedType())
+    EmitVariablyModifiedType(Ty);
+
+  unsigned Var = declareSSAVar(D, /*ArgNo=*/std::nullopt);
+  auto DL = ApplyDebugLocation::CreateDefaultArtificial(*this, D.getLocation());
+  ApplyAtomGroup Grp(getDebugInfo());
+
+  const Expr *Init = D.getInit();
+  if (!HaveInsertPoint()) {
+    if (!Init || !ContainsLabel(Init)) {
+      PGO->markStmtMaybeUsed(Init);
+      return;
+    }
+    EnsureInsertPoint();
+  }
+
+  // The value becomes indeterminate each time the declaration is reached.
+  if (!Init) {
+    SSA->write(Var, Builder.GetInsertBlock(),
+               llvm::UndefValue::get(SSA->getType(Var)));
+    return;
+  }
+
+  LValue LV = LValue::MakeSSAVar(Var, Ty);
+  if (D.mightBeUsableInConstantExpressions(getContext())) {
+    if (llvm::Constant *C =
+            ConstantEmitter(*this).tryEmitAbstractForInitializer(D)) {
+      PGO->markStmtMaybeUsed(Init);
+      return EmitStoreThroughLValue(RValue::get(C), LV, /*isInit=*/true);
+    }
+  }
+  EmitExprAsInit(Init, &D, LV, /*capturedByInit=*/false);
+}
+
+void CodeGenFunction::EmitSSAWrite(unsigned Var, llvm::Value *V) {
+  if (!HaveInsertPoint())
+    return;
+  // Some targets use different address spaces for a pointer and its value.
+  if (llvm::Type *Ty = SSA->getType(Var); V->getType() != Ty)
+    V = Builder.CreateBitPreservingCastChain(CGM.getDataLayout(), V, Ty);
+  SSA->write(Var, Builder.GetInsertBlock(), V);
+  if (Var < SSADebugVars.size() && SSADebugVars[Var].Var)
+    getDebugInfo()->emitSSAValue(SSADebugVars[Var].Var, SSADebugVars[Var].Ty, V,
+                                 Builder.GetInsertBlock());
+}
+
+llvm::Value *CodeGenFunction::EmitSSARead(unsigned Var) {
+  return SSA->read(Var, Builder.GetInsertBlock());
+}
+
+bool CodeGenFunction::isWrittenToSSAVar(const llvm::Value *V) const {
+  return SSA && SSA->isWritten(V);
+}
+
+llvm::Value *CodeGenFunction::EmitLoadOfLocalVar(const VarDecl *VD,
+                                                 const Twine &Name) {
+  if (SSA)
+    if (std::optional<unsigned> Var = SSA->lookup(VD))
+      return EmitSSARead(*Var);
+  return Builder.CreateLoad(GetAddrOfLocalVar(VD), Name);
+}
+
 void CodeGenFunction::MaybeEmitDeferredVarDeclInit(const VarDecl *VD) {
   if (auto *DD = dyn_cast_if_present<DecompositionDecl>(VD)) {
     for (auto *B : DD->flat_bindings())
@@ -2780,6 +2867,39 @@ void CodeGenFunction::EmitParmDecl(const VarDecl &D, ParamValue Arg,
         (IPD->getParameterKind() == ImplicitParamKind::ThreadPrivateVar);
   }
 
+  // We can only check return value nullability if all arguments to the
+  // function satisfy their nullability preconditions. This makes it necessary
+  // to emit null checks for args in the function body itself.
+  auto EmitNullabilityPrecondition = [&] {
+    if (!requiresReturnValueNullabilityCheck())
+      return;
+    auto Nullability = Ty->getNullability();
+    if (Nullability && *Nullability == NullabilityKind::NonNull) {
+      SanitizerScope SanScope(this);
+      RetValNullabilityPrecondition =
+          Builder.CreateAnd(RetValNullabilityPrecondition,
+                            Builder.CreateIsNotNull(Arg.getAnyValue()));
+    }
+  };
+
+  if (SSA && SSA->isCandidate(&D)) {
+    llvm::Value *V;
+    if (Arg.isIndirect())
+      V = EmitLoadOfScalar(
+          Arg.getIndirectAddress().withElementType(ConvertTypeForMem(Ty)),
+          /*Volatile=*/false, Ty, D.getLocation());
+    else
+      V = Arg.getDirectValue();
+    unsigned Var = declareSSAVar(D, ArgNo);
+    EmitSSAWrite(Var, V);
+    if (const auto *PVD = dyn_cast<ParmVarDecl>(&D))
+      if (Var < SSADebugVars.size())
+        getDebugInfo()->getParamDbgMappings().insert(
+            {PVD, SSADebugVars[Var].Var});
+    EmitNullabilityPrecondition();
+    return;
+  }
+
   Address DeclPtr = Address::invalid();
   RawAddress AllocaPtr = Address::invalid();
   bool DoStore = false;
@@ -2946,18 +3066,7 @@ void CodeGenFunction::EmitParmDecl(const VarDecl &D, ParamValue Arg,
   if (D.hasAttr<AnnotateAttr>())
     EmitVarAnnotations(&D, DeclPtr.emitRawPointer(*this));
 
-  // We can only check return value nullability if all arguments to the
-  // function satisfy their nullability preconditions. This makes it necessary
-  // to emit null checks for args in the function body itself.
-  if (requiresReturnValueNullabilityCheck()) {
-    auto Nullability = Ty->getNullability();
-    if (Nullability && *Nullability == NullabilityKind::NonNull) {
-      SanitizerScope SanScope(this);
-      RetValNullabilityPrecondition =
-          Builder.CreateAnd(RetValNullabilityPrecondition,
-                            Builder.CreateIsNotNull(Arg.getAnyValue()));
-    }
-  }
+  EmitNullabilityPrecondition();
 }
 
 void CodeGenModule::EmitOMPDeclareReduction(const OMPDeclareReductionDecl *D,

@@ -1412,7 +1412,7 @@ ComplexPairTy ComplexExprEmitter::VisitAbstractConditionalOperator(
                            CGF.getProfileCount(E));
 
   eval.begin(CGF);
-  CGF.EmitBlock(LHSBlock);
+  CGF.EmitSealedBlock(LHSBlock);
   CGF.incrementProfileCounter(CGF.UseExecPath, E);
   ComplexPairTy LHS = Visit(E->getTrueExpr());
   LHSBlock = Builder.GetInsertBlock();
@@ -1420,11 +1420,11 @@ ComplexPairTy ComplexExprEmitter::VisitAbstractConditionalOperator(
   eval.end(CGF);
 
   eval.begin(CGF);
-  CGF.EmitBlock(RHSBlock);
+  CGF.EmitSealedBlock(RHSBlock);
   CGF.incrementProfileCounter(CGF.UseSkipPath, E);
   ComplexPairTy RHS = Visit(E->getFalseExpr());
   RHSBlock = Builder.GetInsertBlock();
-  CGF.EmitBlock(ContBlock);
+  CGF.EmitSealedBlock(ContBlock);
   eval.end(CGF);
 
   // Create a PHI node for the real part.

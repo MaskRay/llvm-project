@@ -23,6 +23,7 @@
 #include "CodeGenModule.h"
 #include "CodeGenPGO.h"
 #include "QualTypeMapper.h"
+#include "SSABuilder.h"
 #include "TargetInfo.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
@@ -3598,7 +3599,7 @@ void CodeGenFunction::EmitFunctionProlog(const CGFunctionInfo &FI,
       QualType RetTy = FD->getReturnType().getUnqualifiedType();
       llvm::Type *LLVMTy = CGM.getTypes().ConvertType(RetTy);
       llvm::Constant *Zero = llvm::Constant::getNullValue(LLVMTy);
-      Builder.CreateStore(Zero, ReturnValue);
+      EmitStoreToReturnValue(Zero);
     }
   }
 
@@ -4500,7 +4501,7 @@ void CodeGenFunction::EmitFunctionEpilog(
   }
 
   // Functions with no result always return void.
-  if (!ReturnValue.isValid()) {
+  if (!ReturnValue.isValid() && !SSAReturnValue) {
     auto *I = Builder.CreateRetVoid();
     if (RetKeyInstructionsSourceAtom)
       addInstToSpecificSourceAtom(I, nullptr, RetKeyInstructionsSourceAtom);
@@ -4565,8 +4566,12 @@ void CodeGenFunction::EmitFunctionEpilog(
 
   case ABIArgInfo::Extend:
   case ABIArgInfo::Direct:
-    if (RetAI.getCoerceToType() == ConvertType(RetTy) &&
-        RetAI.getDirectOffset() == 0) {
+    if (SSAReturnValue) {
+      RV = EmitSSARead(*SSAReturnValue);
+      if (EmitRetDbgLoc && NumSSAReturnWrites == 1)
+        RetDbgLoc = SSAReturnLoc;
+    } else if (RetAI.getCoerceToType() == ConvertType(RetTy) &&
+               RetAI.getDirectOffset() == 0) {
       // The internal return value temp always will have pointer-to-return-type
       // type, just do a load.
 
@@ -4811,12 +4816,16 @@ static AggValueSlot createPlaceholderSlot(CodeGenFunction &CGF, QualType Ty) {
 void CodeGenFunction::EmitDelegateCallArg(CallArgList &args,
                                           const VarDecl *param,
                                           SourceLocation loc) {
+  QualType type = param->getType();
+  if (SSA && SSA->lookup(param)) {
+    args.add(RValue::get(EmitLoadOfLocalVar(param)), type);
+    return;
+  }
+
   // StartFunction converted the ABI-lowered parameter(s) into a
   // local alloca.  We need to turn that into an r-value suitable
   // for EmitCall.
   Address local = GetAddrOfLocalVar(param);
-
-  QualType type = param->getType();
 
   // GetAddrOfLocalVar returns a pointer-to-pointer for references,
   // but the argument needs to be the original pointer.
@@ -5678,7 +5687,7 @@ llvm::CallBase *CodeGenFunction::EmitCallOrInvoke(llvm::FunctionCallee Callee,
     llvm::BasicBlock *ContBB = createBasicBlock("invoke.cont");
     Inst = Builder.CreateInvoke(Callee, ContBB, InvokeDest, Args, BundleList,
                                 Name);
-    EmitBlock(ContBB);
+    EmitSealedBlock(ContBB);
   }
 
   // In ObjC ARC mode with no ObjC ARC exception safety, tell the ARC
@@ -6562,7 +6571,7 @@ RValue CodeGenFunction::EmitCall(const CGFunctionInfo &CallInfo,
     llvm::BasicBlock *Cont = createBasicBlock("invoke.cont");
     CI = Builder.CreateInvoke(IRFuncTy, CalleePtr, Cont, InvokeDest, IRCallArgs,
                               BundleList);
-    EmitBlock(Cont);
+    EmitSealedBlock(Cont);
   }
   if (CI->getCalledFunction() && CI->getCalledFunction()->hasName() &&
       CI->getCalledFunction()->getName().starts_with("_Z4sqrt")) {

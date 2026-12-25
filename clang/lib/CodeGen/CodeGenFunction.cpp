@@ -20,6 +20,7 @@
 #include "CGOpenMPRuntime.h"
 #include "CodeGenModule.h"
 #include "CodeGenPGO.h"
+#include "SSABuilder.h"
 #include "TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
@@ -306,7 +307,8 @@ llvm::DebugLoc CodeGenFunction::EmitReturnBlock() {
 
     // We have a valid insert point, reuse it if it is empty or there are no
     // explicit jumps to the return block.
-    if (CurBB->empty() || ReturnBlock.getBlock()->use_empty()) {
+    if ((CurBB->empty() && !(SSA && SSA->hasValues(CurBB))) ||
+        ReturnBlock.getBlock()->use_empty()) {
       ReturnBlock.getBlock()->replaceAllUsesWith(CurBB);
       delete ReturnBlock.getBlock();
       ReturnBlock = JumpDest();
@@ -491,6 +493,20 @@ void CodeGenFunction::FinishFunction(SourceLocation EndLoc) {
 
   if (CGM.getCodeGenOpts().EmitDeclMetadata)
     EmitDeclMetadata();
+
+  if (SSA) {
+    SSA->finalize([&](unsigned Var, llvm::PHINode *Phi) {
+      if (Var >= SSADebugVars.size() || !SSADebugVars[Var].Var)
+        return;
+      auto InsertPt = Phi->getParent()->getFirstInsertionPt();
+      if (InsertPt == Phi->getParent()->end())
+        return;
+      InsertPt.setHeadBit(true);
+      getDebugInfo()->emitSSAValue(SSADebugVars[Var].Var, SSADebugVars[Var].Ty,
+                                   Phi, InsertPt);
+    });
+    SSA.reset();
+  }
 
   for (const auto &R : DeferredReplacements) {
     if (llvm::Value *Old = R.first) {
@@ -746,6 +762,19 @@ static llvm::Constant *getPrologueSignature(CodeGenModule &CGM,
     if (!MD->isStatic())
       return nullptr;
   return CGM.getTargetCodeGenInfo().getUBSanFunctionSignature(CGM);
+}
+
+/// Return true if the return value is a scalar whose IR type is the IR return
+/// type.
+static bool canReturnSSAValue(CodeGenFunction &CGF, QualType RetTy) {
+  const ABIArgInfo &RetAI = CGF.CurFnInfo->getReturnInfo();
+  llvm::Type *Ty = CGF.ConvertType(RetTy);
+  return (RetAI.isDirect() || RetAI.isExtend()) &&
+         RetAI.getDirectOffset() == 0 && RetAI.getCoerceToType() == Ty &&
+         CodeGenFunction::hasScalarEvaluationKind(RetTy) &&
+         !Ty->isAggregateType() && !Ty->isTargetExtTy() &&
+         !RetTy->isConstantMatrixType() &&
+         !(CGF.getLangOpts().ObjCAutoRefCount && RetTy->isObjCRetainableType());
 }
 
 void CodeGenFunction::StartFunction(GlobalDecl GD, QualType RetTy,
@@ -1172,6 +1201,8 @@ void CodeGenFunction::StartFunction(GlobalDecl GD, QualType RetTy,
   ReturnBlock = getJumpDestInCurrentScope("return");
 
   Builder.SetInsertPoint(EntryBB);
+  if (SSA)
+    SSA->seal(EntryBB);
 
   // If we're checking the return value, allocate space for a pointer to a
   // precise source location of the checked return statement.
@@ -1288,6 +1319,8 @@ void CodeGenFunction::StartFunction(GlobalDecl GD, QualType RetTy,
     Addr = Builder.CreateAlignedLoad(Ty, Addr, getPointerAlign(), "agg.result");
     ReturnValue = Address(Addr, ConvertType(RetTy),
                           CGM.getNaturalTypeAlignment(RetTy), KnownNonNull);
+  } else if (SSA && canReturnSSAValue(*this, RetTy)) {
+    SSAReturnValue = SSA->createVariable(ConvertType(RetTy), "retval");
   } else {
     ReturnValue = CreateIRTempWithoutCast(RetTy, "retval");
 
@@ -1548,6 +1581,14 @@ void CodeGenFunction::GenerateCode(GlobalDecl GD, llvm::Function *Fn,
       Loc = SpecDecl->getLocation();
 
   Stmt *Body = FD->getBody();
+
+  if (CGM.getCodeGenOpts().DirectSSA) {
+    SSA = SSABuilder::create(CGM, *FD, Body);
+    if (SSA)
+      for (const VarDecl *Arg : Args)
+        if (isa<ImplicitParamDecl>(Arg))
+          SSA->addCandidate(Arg);
+  }
 
   // Emit the standard function prologue.
   StartFunction(GD, ResTy, Fn, FnInfo, Args, Loc, BodyRange.getBegin());
@@ -1956,7 +1997,7 @@ void CodeGenFunction::EmitBranchOnBoolExpr(
           incrementProfileCounter(UseSkipPath, CondBOp);
           EmitBranch(FalseBlock);
         }
-        EmitBlock(LHSTrue);
+        EmitSealedBlock(LHSTrue);
       }
 
       incrementProfileCounter(UseExecPath, CondBOp);
@@ -2017,7 +2058,7 @@ void CodeGenFunction::EmitBranchOnBoolExpr(
           incrementProfileCounter(UseSkipPath, CondBOp);
           EmitBranch(TrueBlock);
         }
-        EmitBlock(LHSFalse);
+        EmitSealedBlock(LHSFalse);
       }
 
       incrementProfileCounter(UseExecPath, CondBOp);
@@ -2076,7 +2117,7 @@ void CodeGenFunction::EmitBranchOnBoolExpr(
     }
 
     cond.begin(*this);
-    EmitBlock(LHSBlock);
+    EmitSealedBlock(LHSBlock);
     incrementProfileCounter(UseExecPath, CondOp);
     {
       ApplyDebugLocation DL(*this, Cond);
@@ -2086,7 +2127,7 @@ void CodeGenFunction::EmitBranchOnBoolExpr(
     cond.end(*this);
 
     cond.begin(*this);
-    EmitBlock(RHSBlock);
+    EmitSealedBlock(RHSBlock);
     incrementProfileCounter(UseSkipPath, CondOp);
     EmitBranchOnBoolExpr(CondOp->getRHS(), TrueBlock, FalseBlock,
                          TrueCount - LHSScaledTrueCount, LH, CondOp);

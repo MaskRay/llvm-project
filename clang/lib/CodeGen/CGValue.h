@@ -188,7 +188,8 @@ class LValue {
     ExtVectorElt, // This is an extended vector subset, use getExtVectorComp
     GlobalReg,    // This is a register l-value, use getGlobalReg()
     MatrixElt,    // This is a matrix element, use getVector*
-    MatrixRow     // This is a matrix vector subset, use getVector*
+    MatrixRow,    // This is a matrix vector subset, use getVector*
+    SSAVar        // This is a variable in SSA form, use getSSAVar()
   } LVType;
 
   union {
@@ -208,6 +209,9 @@ class LValue {
 
     // BitField start bit and size
     const CGBitFieldInfo *BitFieldInfo;
+
+    // The variable's index in SSABuilder.
+    unsigned SSAVarIdx;
   };
 
   // Note: Only meaningful when isMatrixRow() and the row is swizzled.
@@ -254,7 +258,8 @@ private:
     this->Quals = Quals;
     const unsigned MaxAlign = 1U << 31;
     CharUnits Alignment = Addr.getAlignment();
-    assert((isGlobalReg() || !Alignment.isZero() || Type->isIncompleteType()) &&
+    assert((isGlobalReg() || isSSAVar() || !Alignment.isZero() ||
+            Type->isIncompleteType()) &&
            "initializing l-value with zero alignment!");
     if (Alignment.getQuantity() > MaxAlign) {
       assert(false && "Alignment exceeds allowed max!");
@@ -290,6 +295,7 @@ public:
   bool isGlobalReg() const { return LVType == GlobalReg; }
   bool isMatrixElt() const { return LVType == MatrixElt; }
   bool isMatrixRow() const { return LVType == MatrixRow; }
+  bool isSSAVar() const { return LVType == SSAVar; }
   bool isMatrixRowSwizzle() const {
     return isMatrixRow() && MatrixRowElts != nullptr;
   }
@@ -376,7 +382,10 @@ public:
                                    CodeGenFunction &CGF) const;
   llvm::Value *emitRawPointer(CodeGenFunction &CGF) const;
 
-  Address getAddress() const { return Addr; }
+  Address getAddress() const {
+    assert(!isSSAVar() && "SSA variables have no address");
+    return Addr;
+  }
 
   void setAddress(Address address) { Addr = address; }
 
@@ -510,6 +519,21 @@ public:
     R.Initialize(type, type.getQualifiers(), Address::invalid(),
                  LValueBaseInfo(AlignmentSource::Decl), TBAAAccessInfo());
     R.V = V;
+    return R;
+  }
+
+  // SSA variable lvalue
+  unsigned getSSAVar() const {
+    assert(isSSAVar());
+    return SSAVarIdx;
+  }
+
+  static LValue MakeSSAVar(unsigned Var, QualType type) {
+    LValue R;
+    R.LVType = SSAVar;
+    R.SSAVarIdx = Var;
+    R.Initialize(type, type.getQualifiers(), Address::invalid(),
+                 LValueBaseInfo(AlignmentSource::Decl), TBAAAccessInfo());
     return R;
   }
 

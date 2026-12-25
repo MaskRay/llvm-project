@@ -608,8 +608,7 @@ static void EmitMemberInitializer(CodeGenFunction &CGF,
                    CGF.getContext()))) {
       unsigned SrcArgIndex =
           CGF.CGM.getCXXABI().getSrcArgforCopyCtor(Constructor, Args);
-      llvm::Value *SrcPtr =
-          CGF.Builder.CreateLoad(CGF.GetAddrOfLocalVar(Args[SrcArgIndex]));
+      llvm::Value *SrcPtr = CGF.EmitLoadOfLocalVar(Args[SrcArgIndex]);
       LValue ThisRHSLV = CGF.MakeNaturalAlignAddrLValue(SrcPtr, RecordTy);
       LValue Src = CGF.EmitLValueForFieldInitialization(ThisRHSLV, Field);
 
@@ -933,7 +932,7 @@ public:
     Address ThisPtr = CGF.LoadCXXThisAddress();
     LValue DestLV = CGF.MakeAddrLValue(ThisPtr, RecordTy);
     LValue Dest = CGF.EmitLValueForFieldInitialization(DestLV, FirstField);
-    llvm::Value *SrcPtr = CGF.Builder.CreateLoad(CGF.GetAddrOfLocalVar(SrcRec));
+    llvm::Value *SrcPtr = CGF.EmitLoadOfLocalVar(SrcRec);
     LValue SrcLV = CGF.MakeNaturalAlignAddrLValue(SrcPtr, RecordTy);
     LValue Src = CGF.EmitLValueForFieldInitialization(SrcLV, FirstField);
 

@@ -104,6 +104,7 @@ class BlockByrefHelpers;
 class BlockByrefInfo;
 class BlockFieldFlags;
 class RegionCodeGenTy;
+class SSABuilder;
 class TargetCodeGenInfo;
 struct OMPTaskDataTy;
 struct CGCoroData;
@@ -304,6 +305,23 @@ public:
   // Stores variables for which we can't generate correct lifetime markers
   // because of jumps.
   VarBypassDetector Bypasses;
+
+  /// With -fdirect-ssa, the values of the local variables that do not need an
+  /// address. Null if the function being emitted is unsupported.
+  std::unique_ptr<SSABuilder> SSA;
+
+  /// The debug info of an SSA variable, indexed by variable.
+  struct SSADebugVar {
+    llvm::DILocalVariable *Var = nullptr;
+    QualType Ty;
+  };
+  SmallVector<SSADebugVar, 0> SSADebugVars;
+
+  /// The return value if it is an SSA variable. ReturnValue is then invalid.
+  std::optional<unsigned> SSAReturnValue;
+  /// The location of the only write to SSAReturnValue.
+  llvm::DebugLoc SSAReturnLoc;
+  unsigned NumSSAReturnWrites = 0;
 
   // Addresses of bypassed variables, for re-emitting their
   // trivial-auto-var-init at a jump that re-enters their scope.
@@ -1951,7 +1969,8 @@ public:
           OldCXXThisValue(CGF.CXXThisValue),
           OldCXXABIThisAlignment(CGF.CXXABIThisAlignment),
           OldCXXThisAlignment(CGF.CXXThisAlignment),
-          OldReturnValue(CGF.ReturnValue), OldFnRetTy(CGF.FnRetTy),
+          OldReturnValue(CGF.ReturnValue),
+          OldSSAReturnValue(CGF.SSAReturnValue), OldFnRetTy(CGF.FnRetTy),
           OldCXXInheritedCtorInitExprArgs(
               std::move(CGF.CXXInheritedCtorInitExprArgs)) {
       CGF.CurGD = GD;
@@ -1963,6 +1982,7 @@ public:
       CGF.CXXABIThisAlignment = CharUnits();
       CGF.CXXThisAlignment = CharUnits();
       CGF.ReturnValue = Address::invalid();
+      CGF.SSAReturnValue = std::nullopt;
       CGF.FnRetTy = QualType();
       CGF.CXXInheritedCtorInitExprArgs.clear();
     }
@@ -1976,6 +1996,7 @@ public:
       CGF.CXXABIThisAlignment = OldCXXABIThisAlignment;
       CGF.CXXThisAlignment = OldCXXThisAlignment;
       CGF.ReturnValue = OldReturnValue;
+      CGF.SSAReturnValue = OldSSAReturnValue;
       CGF.FnRetTy = OldFnRetTy;
       CGF.CXXInheritedCtorInitExprArgs =
           std::move(OldCXXInheritedCtorInitExprArgs);
@@ -1992,6 +2013,7 @@ public:
     CharUnits OldCXXABIThisAlignment;
     CharUnits OldCXXThisAlignment;
     Address OldReturnValue;
+    std::optional<unsigned> OldSSAReturnValue;
     QualType OldFnRetTy;
     CallArgList OldCXXInheritedCtorInitExprArgs;
   };
@@ -2798,6 +2820,10 @@ public:
   /// means the block can be ignored if it is unreachable.
   void EmitBlock(llvm::BasicBlock *BB, bool IsFinished = false);
 
+  /// Emit a block whose predecessors have all been emitted. See
+  /// SSABuilder::seal.
+  void EmitSealedBlock(llvm::BasicBlock *BB, bool IsFinished = false);
+
   /// EmitBlockAfterUses - Emit the given block somewhere hopefully
   /// near its uses, and leave the insertion point in it.
   void EmitBlockAfterUses(llvm::BasicBlock *BB);
@@ -3197,6 +3223,23 @@ public:
   void EmitAggregateCopy(LValue Dest, LValue Src, QualType EltTy,
                          AggValueSlot::Overlap_t MayOverlap,
                          bool isVolatile = false);
+
+  /// Create the SSA variable for \p D. \p ArgNo is set for a parameter.
+  unsigned declareSSAVar(const VarDecl &D, std::optional<unsigned> ArgNo);
+
+  /// Emit an automatic variable that has no address.
+  void EmitSSAAutoVarDecl(const VarDecl &D);
+
+  /// Set or get the value of an SSA variable at the insertion point.
+  void EmitSSAWrite(unsigned Var, llvm::Value *V);
+  llvm::Value *EmitSSARead(unsigned Var);
+  bool isWrittenToSSAVar(const llvm::Value *V) const;
+
+  /// Return the value of a scalar local variable that may not have an address.
+  llvm::Value *EmitLoadOfLocalVar(const VarDecl *VD, const Twine &Name = "");
+
+  /// Set the scalar return value. Return the store if there is one.
+  llvm::StoreInst *EmitStoreToReturnValue(llvm::Value *V);
 
   /// GetAddrOfLocalVar - Return the address of a local variable.
   Address GetAddrOfLocalVar(const VarDecl *VD) {

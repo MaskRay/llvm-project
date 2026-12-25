@@ -18,6 +18,7 @@
 
 #include "CGCleanup.h"
 #include "CodeGenFunction.h"
+#include "SSABuilder.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
@@ -538,6 +539,8 @@ static llvm::BasicBlock *SimplifyCleanupEntry(CodeGenFunction &CGF,
   llvm::UncondBrInst *Br = dyn_cast<llvm::UncondBrInst>(Pred->getTerminator());
   if (!Br)
     return Entry;
+  if (CGF.SSA && CGF.SSA->hasValues(Entry))
+    return Entry;
   assert(Br->getSuccessor() == Entry);
 
   // If we were previously inserting at the end of the cleanup entry
@@ -578,7 +581,7 @@ static void EmitCleanup(CodeGenFunction &CGF,
     llvm::Value *IsActive
       = CGF.Builder.CreateLoad(ActiveFlag, "cleanup.is_active");
     CGF.Builder.CreateCondBr(IsActive, CleanupBB, ContBB);
-    CGF.EmitBlock(CleanupBB);
+    CGF.EmitSealedBlock(CleanupBB);
   }
 
   // Ask the cleanup to emit itself.
@@ -587,7 +590,7 @@ static void EmitCleanup(CodeGenFunction &CGF,
 
   // Emit the continuation block if there was an active flag.
   if (ActiveFlag.isValid())
-    CGF.EmitBlock(ContBB);
+    CGF.EmitSealedBlock(ContBB);
 }
 
 static void ForwardPrebranchedFallthrough(llvm::BasicBlock *Exit,
@@ -855,7 +858,10 @@ void CodeGenFunction::PopCleanupBlock(bool FallthroughIsBranchThrough,
       // II.  Emit the entry block.  This implicitly branches to it if
       // we have fallthrough.  All the fixups and existing branches
       // should already be branched to it.
-      EmitBlock(NormalEntry);
+      if (HasFixups)
+        EmitBlock(NormalEntry);
+      else
+        EmitSealedBlock(NormalEntry);
 
       // intercept normal cleanup to mark SEH scope end
       if (IsEHa && getInvokeDest()) {
@@ -1002,7 +1008,7 @@ void CodeGenFunction::PopCleanupBlock(bool FallthroughIsBranchThrough,
       // cleanup.
       } else if (HasFallthrough && FallthroughDest) {
         assert(!FallthroughIsBranchThrough);
-        EmitBlock(FallthroughDest);
+        EmitSealedBlock(FallthroughDest);
 
       // Case 3: a fallthrough source exists and should branch to the
       // cleanup and then through to the next.

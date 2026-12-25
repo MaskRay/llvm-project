@@ -1667,24 +1667,20 @@ void MicrosoftCXXABI::EmitInstanceFunctionProlog(CodeGenFunction &CGF) {
   // 2) in theory, an ABI could implement 'this' returns some other way;
   //    HasThisReturn only specifies a contract, not the implementation
   if (HasThisReturn(CGF.CurGD) || hasMostDerivedReturn(CGF.CurGD))
-    CGF.Builder.CreateStore(getThisValue(CGF), CGF.ReturnValue);
+    CGF.EmitStoreToReturnValue(getThisValue(CGF));
 
   if (isa<CXXConstructorDecl>(MD) && MD->getParent()->getNumVBases()) {
     assert(getStructorImplicitParamDecl(CGF) &&
            "no implicit parameter for a constructor with virtual bases?");
-    getStructorImplicitParamValue(CGF)
-      = CGF.Builder.CreateLoad(
-          CGF.GetAddrOfLocalVar(getStructorImplicitParamDecl(CGF)),
-          "is_most_derived");
+    getStructorImplicitParamValue(CGF) = CGF.EmitLoadOfLocalVar(
+        getStructorImplicitParamDecl(CGF), "is_most_derived");
   }
 
   if (isDeletingDtor(CGF.CurGD)) {
     assert(getStructorImplicitParamDecl(CGF) &&
            "no implicit parameter for a deleting destructor?");
-    getStructorImplicitParamValue(CGF)
-      = CGF.Builder.CreateLoad(
-          CGF.GetAddrOfLocalVar(getStructorImplicitParamDecl(CGF)),
-          "should_call_delete");
+    getStructorImplicitParamValue(CGF) = CGF.EmitLoadOfLocalVar(
+        getStructorImplicitParamDecl(CGF), "should_call_delete");
   }
 }
 
