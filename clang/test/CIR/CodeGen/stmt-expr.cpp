@@ -149,3 +149,22 @@ int test_stmt_expr_lvalue() {
 // LLVM:         call void @llvm.memcpy.p0.p0.i64(ptr align 4 %[[REF_TMP]], ptr align 4 %[[S]], i64 4, i1 false)
 // LLVM:         %[[MEM:.*]] = getelementptr inbounds nuw i8, ptr %[[REF_TMP]], i64 0
 // LLVM:         %{{.+}} = load i32, ptr %[[MEM]], align 4
+
+// The conditional in the nested statement does not open a cleanup scope for the
+// enclosing full-expression.
+int test_stmt_expr_conditional(int a, int b) {
+  return a ? ({ if (a && b) b = 1; b; }) : [=] { return b; }();
+}
+
+// CIR-LABEL: cir.func {{.*}} @_Z26test_stmt_expr_conditionalii(
+// CIR:         cir.ternary(%{{.*}}, true {
+// CIR-NOT:       cir.cleanup.scope
+// CIR:           cir.if
+// CIR:           cir.yield %{{.*}} : !s32i
+// CIR:         }, false {
+
+// LLVM-LABEL: @_Z26test_stmt_expr_conditionalii(
+// LLVM:         store i32 1,
+// LLVM-NEXT:    br label %[[THEN_END:.*]]
+// LLVM:       [[THEN_END]]:
+// LLVM-NEXT:    load i32,

@@ -2928,18 +2928,22 @@ public:
     // StmtExpr is.
     ConditionalEvaluation *savedOutermostConditional;
     ConditionalEvaluation *savedHiddenOutermostConditional;
+    cir::CleanupScopeOp savedFullExprCleanupScope;
 
   public:
     StmtExprEvaluation(CIRGenFunction &cgf)
         : cgf(cgf), savedOutermostConditional(cgf.outermostConditional),
-          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional) {
+          savedHiddenOutermostConditional(cgf.hiddenOutermostConditional),
+          savedFullExprCleanupScope(cgf.currentFullExprCleanupScope) {
       cgf.outermostConditional = nullptr;
       cgf.hiddenOutermostConditional = nullptr;
+      cgf.currentFullExprCleanupScope = nullptr;
     }
 
     ~StmtExprEvaluation() {
       cgf.outermostConditional = savedOutermostConditional;
       cgf.hiddenOutermostConditional = savedHiddenOutermostConditional;
+      cgf.currentFullExprCleanupScope = savedFullExprCleanupScope;
     }
   };
 
