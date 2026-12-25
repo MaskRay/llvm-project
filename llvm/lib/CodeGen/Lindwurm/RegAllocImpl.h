@@ -417,6 +417,9 @@ struct Allocator {
                   SortedValueSet &Pinned, bool KeepDying,
                   const RegUnits &ExclusiveUnits);
   bool carriedBack(RegAllocState &S, Value *Result, Value *Dying);
+  bool isReadBehind(RegAllocState &S, Value *V, Operation &Op);
+  bool moveHome(RegAllocState &S, Operation &Op, Value *Carried,
+                BlockEdge &Edge, AllocState &Boundary, unsigned MaxDepth);
   bool moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
                         unsigned Reg);
   void claimDesired(RegAllocState &S, Operation &Op, Value *Result,

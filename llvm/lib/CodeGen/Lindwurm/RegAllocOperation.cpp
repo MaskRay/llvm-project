@@ -234,6 +234,14 @@ void Allocator::pinFixedAndTied(
         Keep.insert(origin(Other->get()));
       claimDesired(S, Op, TiedResult, DesiredReg, Keep);
     }
+    // The result is the next round of a loop argument that the loop reads
+    // behind Op: one of the two needs a copy. If it is the old value, none is
+    // left for the back edge.
+    if (DesiredReg && DesiredReg == CurrentReg && !LastUse &&
+        !available(S.AssignedUnits, DesiredReg) &&
+        carriedBack(S, TiedResult, OperandValue) &&
+        isReadBehind(S, OperandValue, Op))
+      tryPreserve(S, origin(OperandValue), Op);
     if (DesiredReg && available(S.AssignedUnits, DesiredReg))
       CopyToReg = DesiredReg;
     if (!CopyToReg)
@@ -394,6 +402,19 @@ bool Allocator::carriedBack(RegAllocState &S, Value *Result, Value *Dying) {
   return false;
 }
 
+// Whether an operation of the loop being allocated reads V behind Op, which is
+// in the current block, or in another block.
+bool Allocator::isReadBehind(RegAllocState &S, Value *V, Operation &Op) {
+  const Loop *L = getLoop(S.B);
+  return any_of(origin(V)->uses(), [&](Operand &Use) {
+    Operation *Reader = Use.getOperation();
+    if (!Reader || !Loops.contains(*L, *Reader->Parent))
+      return false;
+    return Reader->Parent != &S.B ||
+           Flow->getPosition(*Reader) > Flow->getPosition(Op);
+  });
+}
+
 void Allocator::findCarriedHomes(Block &B) {
   CarriedHomes.clear();
   if (getLoop(B)->Depth == 0)
@@ -442,9 +463,36 @@ RegUnits Allocator::homesTakenOver(RegAllocState &S, Operation &Op,
   return Homes;
 }
 
+// Move Carried, an old carried value that Op may read, to the register that
+// Boundary, the entry of the loop that Edge leads back to, expects it in. The
+// one that is there may be another such value and moves first: a loop can shift
+// several values by a place on each round.
+bool Allocator::moveHome(RegAllocState &S, Operation &Op, Value *Carried,
+                         BlockEdge &Edge, AllocState &Boundary,
+                         unsigned MaxDepth) {
+  for (unsigned I = 0, E = Edge.Operands.size(); I != E; ++I) {
+    if (origin(Edge.Operands[I]->get()) != Carried)
+      continue;
+    unsigned Home = Boundary.getRegister(Edge.Dest->Arguments[I]);
+    if (!Home || clobbered(S.NextUses.lookahead(*Carried).MayClobber, Home))
+      continue;
+    if (!available(S.AssignedUnits, Home) && MaxDepth) {
+      Value *Occupant = registerOccupant(S, Home);
+      if (!Occupant || Occupant == Carried ||
+          Occupant->getDefiningOperation() == &Op ||
+          !moveHome(S, Op, Occupant, Edge, Boundary, MaxDepth - 1))
+        continue;
+    }
+    if (tryPreserve(S, Carried, Op, Home))
+      return true;
+  }
+  return false;
+}
+
 // Move an old carried value to its home before its successor is defined.
 bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
                                  unsigned Reg) {
+  constexpr unsigned MaxDepth = 3;
   if (getLoop(S.B)->Depth == 0)
     return false;
   Value *Occupant = registerOccupant(S, Reg);
@@ -465,15 +513,8 @@ bool Allocator::moveCarriedValue(RegAllocState &S, Operation &Op, Value *Result,
       continue;
     if (edgeWeight(*Edge) < 0.5 * weight(S.B))
       continue;
-    for (unsigned I = 0, E = Edge->Operands.size(); I != E; ++I) {
-      if (origin(Edge->Operands[I]->get()) != Occupant)
-        continue;
-      unsigned TargetReg = Boundary->getRegister(Dest.Arguments[I]);
-      if (TargetReg &&
-          !clobbered(S.NextUses.lookahead(*Occupant).MayClobber, TargetReg) &&
-          tryPreserve(S, Occupant, Op, TargetReg))
-        return true;
-    }
+    if (moveHome(S, Op, Occupant, *Edge, *Boundary, MaxDepth))
+      return true;
   }
   return false;
 }
