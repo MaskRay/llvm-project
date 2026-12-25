@@ -569,6 +569,17 @@ public:
                             CGBuilderTy &Builder,
                             const bool UsePointerValue = false);
 
+  /// Create the descriptor of a variable that is not in memory. Return null if
+  /// the variable is not described.
+  llvm::DILocalVariable *createSSAVariable(const VarDecl *VD,
+                                           std::optional<unsigned> ArgNo,
+                                           CGBuilderTy &Builder);
+
+  /// Emit a #dbg_value record saying that the variable \p Var of type \p Ty has
+  /// the value \p V.
+  void emitSSAValue(llvm::DILocalVariable *Var, QualType Ty, llvm::Value *V,
+                    llvm::InsertPosition InsertPt);
+
   /// Emit call to \c llvm.dbg.label for an label.
   void EmitLabel(const LabelDecl *D, CGBuilderTy &Builder);
 

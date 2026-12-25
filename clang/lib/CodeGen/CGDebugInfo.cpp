@@ -5788,6 +5788,8 @@ llvm::DILocalVariable *CGDebugInfo::EmitDeclare(const VarDecl *VD,
           Scope, Name, Unit, Line, Ty,
           CGM.getCodeGenOpts().OptimizationLevel != 0, Flags, Align);
   }
+  if (!Storage)
+    return D;
   // Insert an llvm.dbg.declare into the current block.
   DBuilder.insertDeclare(Storage, D, DBuilder.createExpression(Expr),
                          llvm::DILocation::get(CGM.getLLVMContext(), Line,
@@ -5919,6 +5921,30 @@ CGDebugInfo::EmitDeclareOfAutoVariable(const VarDecl *VD, llvm::Value *Storage,
   }
 
   return EmitDeclare(VD, Storage, std::nullopt, Builder, UsePointerValue);
+}
+
+llvm::DILocalVariable *
+CGDebugInfo::createSSAVariable(const VarDecl *VD, std::optional<unsigned> ArgNo,
+                               CGBuilderTy &Builder) {
+  return EmitDeclare(VD, /*Storage=*/nullptr, ArgNo, Builder);
+}
+
+void CGDebugInfo::emitSSAValue(llvm::DILocalVariable *Var, QualType Ty,
+                               llvm::Value *V, llvm::InsertPosition InsertPt) {
+  llvm::DIExpression *Expr = DBuilder.createExpression();
+  // The value of a bool or _BitInt may be narrower than the variable.
+  if (V->getType()->isIntegerTy()) {
+    unsigned Width = V->getType()->getIntegerBitWidth();
+    unsigned VarWidth = CGM.getContext().getTypeSize(Ty);
+    if (Width < VarWidth)
+      Expr = llvm::DIExpression::appendExt(Expr, Width, VarWidth,
+                                           Ty->isSignedIntegerType());
+  }
+  // Like mem2reg, use line 0, as the record is not a source location.
+  DBuilder.insertDbgValue(V, Var, Expr,
+                          llvm::DILocation::get(CGM.getLLVMContext(), 0, 0,
+                                                Var->getScope(), CurInlinedAt),
+                          InsertPt);
 }
 
 void CGDebugInfo::EmitLabel(const LabelDecl *D, CGBuilderTy &Builder) {

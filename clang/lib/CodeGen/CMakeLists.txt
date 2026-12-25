@@ -168,6 +168,7 @@ add_clang_library(clangCodeGen
   Targets/XCore.cpp
   Targets/Xtensa.cpp
   TrapReasonBuilder.cpp
+  SSABuilder.cpp
   VarBypassDetector.cpp
 
   DISABLE_PCH_REUSE # PCH contains private headers

@@ -479,7 +479,7 @@ public:
         // If there aren't any more uses, zap the instruction to save space.
         // Note that there can be more uses, for example if this
         // is the result of an assignment.
-        if (ZI->use_empty())
+        if (ZI->use_empty() && !CGF.isWrittenToSSAVar(ZI))
           ZI->eraseFromParent();
         return Result;
       }
@@ -4716,7 +4716,9 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   bool NegLHS = false;
   if (auto *LHSUnOp = dyn_cast<llvm::UnaryOperator>(LHS)) {
     if (LHSUnOp->getOpcode() == llvm::Instruction::FNeg &&
-        LHSUnOp->use_empty() && LHSUnOp->getOperand(0)->hasOneUse()) {
+        LHSUnOp->use_empty() && LHSUnOp->getOperand(0)->hasOneUse() &&
+        !CGF.isWrittenToSSAVar(LHSUnOp) &&
+        !CGF.isWrittenToSSAVar(LHSUnOp->getOperand(0))) {
       LHS = LHSUnOp->getOperand(0);
       NegLHS = true;
     }
@@ -4725,7 +4727,9 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   bool NegRHS = false;
   if (auto *RHSUnOp = dyn_cast<llvm::UnaryOperator>(RHS)) {
     if (RHSUnOp->getOpcode() == llvm::Instruction::FNeg &&
-        RHSUnOp->use_empty() && RHSUnOp->getOperand(0)->hasOneUse()) {
+        RHSUnOp->use_empty() && RHSUnOp->getOperand(0)->hasOneUse() &&
+        !CGF.isWrittenToSSAVar(RHSUnOp) &&
+        !CGF.isWrittenToSSAVar(RHSUnOp->getOperand(0))) {
       RHS = RHSUnOp->getOperand(0);
       NegRHS = true;
     }
@@ -4736,7 +4740,7 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   // there's no point creating a muladd operation.
   if (auto *LHSBinOp = dyn_cast<llvm::BinaryOperator>(LHS)) {
     if (LHSBinOp->getOpcode() == llvm::Instruction::FMul &&
-        (LHSBinOp->use_empty() || NegLHS)) {
+        (LHSBinOp->use_empty() || NegLHS) && !CGF.isWrittenToSSAVar(LHSBinOp)) {
       // If we looked through fneg, erase it.
       if (NegLHS)
         cast<llvm::Instruction>(op.LHS)->eraseFromParent();
@@ -4745,7 +4749,7 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   }
   if (auto *RHSBinOp = dyn_cast<llvm::BinaryOperator>(RHS)) {
     if (RHSBinOp->getOpcode() == llvm::Instruction::FMul &&
-        (RHSBinOp->use_empty() || NegRHS)) {
+        (RHSBinOp->use_empty() || NegRHS) && !CGF.isWrittenToSSAVar(RHSBinOp)) {
       // If we looked through fneg, erase it.
       if (NegRHS)
         cast<llvm::Instruction>(op.RHS)->eraseFromParent();
@@ -4756,7 +4760,7 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   if (auto *LHSBinOp = dyn_cast<llvm::CallBase>(LHS)) {
     if (LHSBinOp->getIntrinsicID() ==
             llvm::Intrinsic::experimental_constrained_fmul &&
-        (LHSBinOp->use_empty() || NegLHS)) {
+        (LHSBinOp->use_empty() || NegLHS) && !CGF.isWrittenToSSAVar(LHSBinOp)) {
       // If we looked through fneg, erase it.
       if (NegLHS)
         cast<llvm::Instruction>(op.LHS)->eraseFromParent();
@@ -4766,7 +4770,7 @@ static Value* tryEmitFMulAdd(const BinOpInfo &op,
   if (auto *RHSBinOp = dyn_cast<llvm::CallBase>(RHS)) {
     if (RHSBinOp->getIntrinsicID() ==
             llvm::Intrinsic::experimental_constrained_fmul &&
-        (RHSBinOp->use_empty() || NegRHS)) {
+        (RHSBinOp->use_empty() || NegRHS) && !CGF.isWrittenToSSAVar(RHSBinOp)) {
       // If we looked through fneg, erase it.
       if (NegRHS)
         cast<llvm::Instruction>(op.RHS)->eraseFromParent();
@@ -5662,7 +5666,7 @@ Value *ScalarExprEmitter::VisitBinLAnd(const BinaryOperator *E) {
     PN->addIncoming(llvm::ConstantInt::getFalse(VMContext), *PI);
 
   eval.begin(CGF);
-  CGF.EmitBlock(RHSBlock);
+  CGF.EmitSealedBlock(RHSBlock);
   CGF.incrementProfileCounter(CGF.UseExecPath, E);
   Value *RHSCond = CGF.EvaluateExprAsBool(E->getRHS());
   eval.end(CGF);
@@ -5697,7 +5701,7 @@ Value *ScalarExprEmitter::VisitBinLAnd(const BinaryOperator *E) {
   {
     // There is no need to emit line number for unconditional branch.
     auto NL = ApplyDebugLocation::CreateEmpty(CGF);
-    CGF.EmitBlock(ContBlock);
+    CGF.EmitSealedBlock(ContBlock);
   }
   // Insert an entry into the phi node for the edge with the value of RHSCond.
   PN->addIncoming(RHSCond, ContIncoming);
@@ -5833,7 +5837,7 @@ Value *ScalarExprEmitter::VisitBinLOr(const BinaryOperator *E) {
   eval.begin(CGF);
 
   // Emit the RHS condition as a bool value.
-  CGF.EmitBlock(RHSBlock);
+  CGF.EmitSealedBlock(RHSBlock);
   CGF.incrementProfileCounter(CGF.UseExecPath, E);
   Value *RHSCond = CGF.EvaluateExprAsBool(E->getRHS());
 
@@ -5867,7 +5871,7 @@ Value *ScalarExprEmitter::VisitBinLOr(const BinaryOperator *E) {
 
   // Emit an unconditional branch from this block to ContBlock.  Insert an entry
   // into the phi node for the edge with the value of RHSCond.
-  CGF.EmitBlock(ContBlock);
+  CGF.EmitSealedBlock(ContBlock);
   PN->addIncoming(RHSCond, ContIncoming);
 
   // If the top of the logical operator nest, update the MCDC bitmap.
@@ -6024,7 +6028,7 @@ VisitAbstractConditionalOperator(const AbstractConditionalOperator *E) {
   CGF.EmitBranchOnBoolExpr(condExpr, LHSBlock, RHSBlock,
                            CGF.getProfileCount(lhsExpr));
 
-  CGF.EmitBlock(LHSBlock);
+  CGF.EmitSealedBlock(LHSBlock);
 
   // If the top of the logical operator nest, update the MCDC bitmap for the
   // ConditionalOperator prior to visiting its LHS and RHS blocks, since they
@@ -6040,7 +6044,7 @@ VisitAbstractConditionalOperator(const AbstractConditionalOperator *E) {
   LHSBlock = Builder.GetInsertBlock();
   Builder.CreateBr(ContBlock);
 
-  CGF.EmitBlock(RHSBlock);
+  CGF.EmitSealedBlock(RHSBlock);
 
   // If the top of the logical operator nest, update the MCDC bitmap for the
   // ConditionalOperator prior to visiting its LHS and RHS blocks, since they
@@ -6054,7 +6058,7 @@ VisitAbstractConditionalOperator(const AbstractConditionalOperator *E) {
   eval.end(CGF);
 
   RHSBlock = Builder.GetInsertBlock();
-  CGF.EmitBlock(ContBlock);
+  CGF.EmitSealedBlock(ContBlock);
 
   // If the LHS or RHS is a throw expression, it will be legitimately null.
   if (!LHS)

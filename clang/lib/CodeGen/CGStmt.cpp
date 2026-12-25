@@ -15,6 +15,7 @@
 #include "CodeGenFunction.h"
 #include "CodeGenModule.h"
 #include "CodeGenPGO.h"
+#include "SSABuilder.h"
 #include "TargetInfo.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Expr.h"
@@ -147,7 +148,10 @@ void CodeGenFunction::EmitStmt(const Stmt *S, ArrayRef<const Attr *> Attrs) {
     // the function.  This occurs with, e.g., labels that are not
     // reachable by fallthrough.
     if (incoming != outgoing && outgoing->use_empty()) {
-      outgoing->eraseFromParent();
+      if (SSA)
+        SSA->eraseBlock(outgoing);
+      else
+        outgoing->eraseFromParent();
       Builder.ClearInsertionPoint();
     }
     break;
@@ -653,6 +657,8 @@ void CodeGenFunction::SimplifyForwardingBlocks(llvm::BasicBlock *BB) {
   // Can only simplify empty blocks.
   if (BI->getIterator() != BB->begin())
     return;
+  if (SSA && SSA->hasValues(BB))
+    return;
 
   BB->replaceAllUsesWith(BI->getSuccessor());
   BI->eraseFromParent();
@@ -677,6 +683,12 @@ void CodeGenFunction::EmitBlock(llvm::BasicBlock *BB, bool IsFinished) {
   else
     CurFn->insert(CurFn->end(), BB);
   Builder.SetInsertPoint(BB);
+}
+
+void CodeGenFunction::EmitSealedBlock(llvm::BasicBlock *BB, bool IsFinished) {
+  EmitBlock(BB, IsFinished);
+  if (SSA && HaveInsertPoint())
+    SSA->seal(Builder.GetInsertBlock());
 }
 
 void CodeGenFunction::EmitBranch(llvm::BasicBlock *Target) {
@@ -1015,7 +1027,7 @@ void CodeGenFunction::EmitIfStmt(const IfStmt &S) {
   }
 
   // Emit the 'then' code.
-  EmitBlock(ThenBlock);
+  EmitSealedBlock(ThenBlock);
   incrementProfileCounter(UseExecPath, &S);
   EmitArm(S.getThen());
   EmitBranch(ContBlock);
@@ -1025,7 +1037,7 @@ void CodeGenFunction::EmitIfStmt(const IfStmt &S) {
     {
       // There is no need to emit line number for an unconditional branch.
       auto NL = ApplyDebugLocation::CreateEmpty(*this);
-      EmitBlock(ElseBlock);
+      EmitSealedBlock(ElseBlock);
     }
     // Add a counter to else block unless it has CounterExpr.
     if (HasSkip)
@@ -1037,13 +1049,13 @@ void CodeGenFunction::EmitIfStmt(const IfStmt &S) {
       EmitBranch(ContBlock);
     }
   } else if (HasSkip) {
-    EmitBlock(ElseBlock);
+    EmitSealedBlock(ElseBlock);
     incrementProfileCounter(UseSkipPath, &S);
     EmitBranch(ContBlock);
   }
 
   // Emit the continuation block for code after the if.
-  EmitBlock(ContBlock, true);
+  EmitSealedBlock(ContBlock, true);
 }
 
 bool CodeGenFunction::checkIfLoopMustProgress(const Expr *ControllingExpression,
@@ -1123,7 +1135,7 @@ void CodeGenFunction::EmitWhileStmt(const WhileStmt &S,
     addInstToNewSourceAtom(I, nullptr);
 
     if (ExitBlock != LoopExit.getBlock()) {
-      EmitBlock(ExitBlock);
+      EmitSealedBlock(ExitBlock);
       incrementProfileCounter(UseSkipPath, &S);
       EmitBranchThroughCleanup(LoopExit);
     }
@@ -1141,7 +1153,7 @@ void CodeGenFunction::EmitWhileStmt(const WhileStmt &S,
   // because it might be a singleton DeclStmt.
   {
     RunCleanupsScope BodyScope(*this);
-    EmitBlock(LoopBody);
+    EmitSealedBlock(LoopBody);
     incrementProfileCounter(UseExecPath, &S);
     EmitStmt(S.getBody());
   }
@@ -1158,7 +1170,7 @@ void CodeGenFunction::EmitWhileStmt(const WhileStmt &S,
   LoopStack.pop();
 
   // Emit the exit block.
-  EmitBlock(LoopExit.getBlock(), true);
+  EmitSealedBlock(LoopExit.getBlock(), true);
 
   // The LoopHeader typically is just a branch if we skipped emitting
   // a branch, try to erase it.
@@ -1194,7 +1206,7 @@ void CodeGenFunction::EmitDoStmt(const DoStmt &S,
     EmitStmt(S.getBody());
   }
 
-  EmitBlock(LoopCond.getBlock());
+  EmitSealedBlock(LoopCond.getBlock());
 
   // C99 6.8.5.2: "The evaluation of the controlling expression takes place
   // after each execution of the loop body."
@@ -1240,12 +1252,12 @@ void CodeGenFunction::EmitDoStmt(const DoStmt &S,
   LoopStack.pop();
 
   if (LoopFalse != LoopExit.getBlock()) {
-    EmitBlock(LoopFalse);
+    EmitSealedBlock(LoopFalse);
     incrementProfileCounter(UseSkipPath, &S, /*UseBoth=*/true);
   }
 
   // Emit the exit block.
-  EmitBlock(LoopExit.getBlock());
+  EmitSealedBlock(LoopExit.getBlock());
 
   // The DoCond block typically is just a branch if we skipped
   // emitting a branch, try to erase it.
@@ -1351,12 +1363,12 @@ void CodeGenFunction::EmitForStmt(const ForStmt &S,
     addInstToNewSourceAtom(I, nullptr);
 
     if (ExitBlock != LoopExit.getBlock()) {
-      EmitBlock(ExitBlock);
+      EmitSealedBlock(ExitBlock);
       incrementProfileCounter(UseSkipPath, &S);
       EmitBranchThroughCleanup(LoopExit);
     }
 
-    EmitBlock(ForBody);
+    EmitSealedBlock(ForBody);
   } else {
     // Treat it as a non-zero constant.  Don't even create a new block for the
     // body, just fall into it.
@@ -1378,7 +1390,7 @@ void CodeGenFunction::EmitForStmt(const ForStmt &S,
 
   // If there is an increment, emit it next.
   if (S.getInc()) {
-    EmitBlock(Continue.getBlock());
+    EmitSealedBlock(Continue.getBlock());
     EmitStmt(S.getInc());
   }
 
@@ -1395,7 +1407,7 @@ void CodeGenFunction::EmitForStmt(const ForStmt &S,
   LoopStack.pop();
 
   // Emit the fall-through block.
-  EmitBlock(LoopExit.getBlock(), true);
+  EmitSealedBlock(LoopExit.getBlock(), true);
 
   if (CGM.shouldEmitConvergenceTokens())
     ConvergenceTokenStack.pop_back();
@@ -1462,12 +1474,12 @@ CodeGenFunction::EmitCXXForRangeStmt(const CXXForRangeStmt &S,
   addInstToNewSourceAtom(I, nullptr);
 
   if (ExitBlock != LoopExit.getBlock()) {
-    EmitBlock(ExitBlock);
+    EmitSealedBlock(ExitBlock);
     incrementProfileCounter(UseSkipPath, &S);
     EmitBranchThroughCleanup(LoopExit);
   }
 
-  EmitBlock(ForBody);
+  EmitSealedBlock(ForBody);
   incrementProfileCounter(UseExecPath, &S);
 
   // Create a block for the increment. In case of a 'continue', we jump there.
@@ -1488,7 +1500,7 @@ CodeGenFunction::EmitCXXForRangeStmt(const CXXForRangeStmt &S,
 
   EmitStopPoint(&S);
   // If there is an increment, emit it next.
-  EmitBlock(Continue.getBlock());
+  EmitSealedBlock(Continue.getBlock());
   EmitStmt(S.getInc());
 
   BreakContinueStack.pop_back();
@@ -1500,7 +1512,7 @@ CodeGenFunction::EmitCXXForRangeStmt(const CXXForRangeStmt &S,
   LoopStack.pop();
 
   // Emit the fall-through block.
-  EmitBlock(LoopExit.getBlock(), true);
+  EmitSealedBlock(LoopExit.getBlock(), true);
 
   if (CGM.shouldEmitConvergenceTokens())
     ConvergenceTokenStack.pop_back();
@@ -1538,9 +1550,18 @@ void CodeGenFunction::EmitCXXExpansionStmtInstantiation(
   }
 }
 
+llvm::StoreInst *CodeGenFunction::EmitStoreToReturnValue(llvm::Value *V) {
+  if (!SSAReturnValue)
+    return Builder.CreateStore(V, ReturnValue);
+  EmitSSAWrite(*SSAReturnValue, V);
+  SSAReturnLoc = Builder.getCurrentDebugLocation();
+  ++NumSSAReturnWrites;
+  return nullptr;
+}
+
 void CodeGenFunction::EmitReturnOfRValue(RValue RV, QualType Ty) {
   if (RV.isScalar()) {
-    Builder.CreateStore(RV.getScalarVal(), ReturnValue);
+    EmitStoreToReturnValue(RV.getScalarVal());
   } else if (RV.isAggregate()) {
     LValue Dest = MakeAddrLValue(ReturnValue, Ty);
     LValue Src = MakeAddrLValue(RV.getAggregateAddress(), Ty);
@@ -1657,7 +1678,8 @@ void CodeGenFunction::EmitReturnStmt(const ReturnStmt &S) {
     // that the cleanup code should not destroy the variable.
     if (llvm::Value *NRVOFlag = NRVOFlags[S.getNRVOCandidate()])
       Builder.CreateFlagStore(Builder.getTrue(), NRVOFlag);
-  } else if (!ReturnValue.isValid() || (RV && RV->getType()->isVoidType())) {
+  } else if ((!ReturnValue.isValid() && !SSAReturnValue) ||
+             (RV && RV->getType()->isVoidType())) {
     // Make sure not to return anything, but evaluate the expression
     // for side effects.
     if (RV) {
@@ -1669,8 +1691,8 @@ void CodeGenFunction::EmitReturnStmt(const ReturnStmt &S) {
     // If this function returns a reference, take the address of the expression
     // rather than the value.
     RValue Result = EmitReferenceBindingToExpr(RV);
-    auto *I = Builder.CreateStore(Result.getScalarVal(), ReturnValue);
-    addInstToCurrentSourceAtom(I, I->getValueOperand());
+    if (auto *I = EmitStoreToReturnValue(Result.getScalarVal()))
+      addInstToCurrentSourceAtom(I, I->getValueOperand());
   } else {
     switch (getEvaluationKind(RV->getType())) {
     case TEK_Scalar: {
@@ -1679,8 +1701,8 @@ void CodeGenFunction::EmitReturnStmt(const ReturnStmt &S) {
         EmitStoreOfScalar(Ret, MakeAddrLValue(ReturnValue, RV->getType()),
                           /*isInit*/ true);
       } else {
-        auto *I = Builder.CreateStore(Ret, ReturnValue);
-        addInstToCurrentSourceAtom(I, I->getValueOperand());
+        if (auto *I = EmitStoreToReturnValue(Ret))
+          addInstToCurrentSourceAtom(I, I->getValueOperand());
       }
       break;
     }
@@ -2051,6 +2073,11 @@ void CodeGenFunction::EmitCaseStmt(const CaseStmt &S,
     SwitchInsn->addCase(CaseVal, CaseDest);
     NextCase = dyn_cast<CaseStmt>(CurCase->getSubStmt());
   }
+
+  // A relocated case would move the switch to another block.
+  if (SSA && !CGM.getCodeGenOpts().hasProfileClangInstr() &&
+      !getTarget().getTriple().isBPF())
+    SSA->seal(CaseDest);
 
   // Generate a stop point for debug info if the case statement is
   // followed by a default statement. A fallthrough case before a
@@ -2633,7 +2660,7 @@ void CodeGenFunction::EmitSwitchStmt(const SwitchStmt &S) {
   }
 
   // Emit continuation.
-  EmitBlock(SwitchExit.getBlock(), true);
+  EmitSealedBlock(SwitchExit.getBlock(), true);
   incrementProfileCounter(&S);
 
   // If the switch has a condition wrapped by __builtin_unpredictable,

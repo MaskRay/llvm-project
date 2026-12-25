@@ -1388,7 +1388,7 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
   Dest.setExternallyDestructed(isExternallyDestructed);
 
   eval.begin(CGF);
-  CGF.EmitBlock(LHSBlock);
+  CGF.EmitSealedBlock(LHSBlock);
   CGF.incrementProfileCounter(CGF.UseExecPath, E);
   Visit(E->getTrueExpr());
   eval.end(CGF);
@@ -1403,7 +1403,7 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
   Dest.setExternallyDestructed(isExternallyDestructed);
 
   eval.begin(CGF);
-  CGF.EmitBlock(RHSBlock);
+  CGF.EmitSealedBlock(RHSBlock);
   CGF.incrementProfileCounter(CGF.UseSkipPath, E);
   Visit(E->getFalseExpr());
   eval.end(CGF);
@@ -1412,7 +1412,7 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
     CGF.pushDestroy(QualType::DK_nontrivial_c_struct, Dest.getAddress(),
                     E->getType());
 
-  CGF.EmitBlock(ContBlock);
+  CGF.EmitSealedBlock(ContBlock);
 }
 
 void AggExprEmitter::VisitChooseExpr(const ChooseExpr *CE) {

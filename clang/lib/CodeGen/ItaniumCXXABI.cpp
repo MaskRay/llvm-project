@@ -1931,8 +1931,8 @@ void ItaniumCXXABI::EmitInstanceFunctionProlog(CodeGenFunction &CGF) {
 
   /// Initialize the 'vtt' slot if needed.
   if (getStructorImplicitParamDecl(CGF)) {
-    getStructorImplicitParamValue(CGF) = CGF.Builder.CreateLoad(
-        CGF.GetAddrOfLocalVar(getStructorImplicitParamDecl(CGF)), "vtt");
+    getStructorImplicitParamValue(CGF) =
+        CGF.EmitLoadOfLocalVar(getStructorImplicitParamDecl(CGF), "vtt");
   }
 
   /// If this is a function that the ABI specifies returns 'this', initialize
@@ -1944,7 +1944,7 @@ void ItaniumCXXABI::EmitInstanceFunctionProlog(CodeGenFunction &CGF) {
   /// 2) in theory, an ABI could implement 'this' returns some other way;
   ///    HasThisReturn only specifies a contract, not the implementation
   if (HasThisReturn(CGF.CurGD))
-    CGF.Builder.CreateStore(getThisValue(CGF), CGF.ReturnValue);
+    CGF.EmitStoreToReturnValue(getThisValue(CGF));
 }
 
 CGCXXABI::AddedStructorArgs ItaniumCXXABI::getImplicitConstructorArgs(

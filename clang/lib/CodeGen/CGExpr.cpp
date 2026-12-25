@@ -25,6 +25,7 @@
 #include "CodeGenModule.h"
 #include "CodeGenPGO.h"
 #include "ConstantEmitter.h"
+#include "SSABuilder.h"
 #include "TargetInfo.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
@@ -2062,6 +2063,11 @@ llvm::Value *CodeGenFunction::emitScalarConstant(
 
 llvm::Value *CodeGenFunction::EmitLoadOfScalar(LValue lvalue,
                                                SourceLocation Loc) {
+  if (lvalue.isSSAVar()) {
+    llvm::Value *Value = EmitSSARead(lvalue.getSSAVar());
+    EmitScalarRangeCheck(Value, lvalue.getType(), Loc);
+    return Value;
+  }
   return EmitLoadOfScalar(lvalue.getAddress(), lvalue.isVolatile(),
                           lvalue.getType(), Loc, lvalue.getBaseInfo(),
                           lvalue.getTBAAInfo(), lvalue.isNontemporal());
@@ -2487,6 +2493,8 @@ void CodeGenFunction::EmitStoreOfScalar(llvm::Value *Value, Address Addr,
 
 void CodeGenFunction::EmitStoreOfScalar(llvm::Value *value, LValue lvalue,
                                         bool isInit) {
+  if (lvalue.isSSAVar())
+    return EmitSSAWrite(lvalue.getSSAVar(), value);
   if (lvalue.getType()->isConstantMatrixType()) {
     EmitStoreOfMatrixScalar(value, lvalue, isInit, *this);
     return;
@@ -2550,6 +2558,9 @@ RValue CodeGenFunction::EmitLoadOfLValue(LValue LV, SourceLocation Loc) {
                                                 LV.getAddress(),
                                                 /*known nonnull*/ false));
   }
+
+  if (LV.isSSAVar())
+    return RValue::get(EmitLoadOfScalar(LV, Loc));
 
   if (LV.isObjCWeak()) {
     // load of a __weak object.
@@ -2796,6 +2807,9 @@ RValue CodeGenFunction::EmitLoadOfGlobalRegLValue(LValue LV) {
 void CodeGenFunction::EmitStoreThroughLValue(RValue Src, LValue Dst,
                                              bool isInit) {
   if (!Dst.isSimple()) {
+    if (Dst.isSSAVar())
+      return EmitSSAWrite(Dst.getSSAVar(), Src.getScalarVal());
+
     if (Dst.isVectorElt()) {
       if (getLangOpts().HLSL) {
         // HLSL allows direct access to vector elements, so storing to
@@ -3796,6 +3810,16 @@ LValue CodeGenFunction::EmitDeclRefLValue(const DeclRefExpr *E) {
     if (VD->hasLinkage() || VD->isStaticDataMember())
       return EmitGlobalVarDeclLValue(*this, E, VD);
 
+    if (SSA)
+      if (std::optional<unsigned> Var = SSA->lookup(VD)) {
+        if (!VD->getType()->isReferenceType())
+          return LValue::MakeSSAVar(*Var, T);
+        LValue LV = MakeNaturalAlignPointeeAddrLValue(
+            EmitSSARead(*Var), VD->getType()->getPointeeType());
+        LV.setARCPreciseLifetime(ARCImpreciseLifetime);
+        return LV;
+      }
+
     Address addr = Address::invalid();
 
     // The variable should generally be present in the local decl map.
@@ -4449,7 +4473,7 @@ void CodeGenFunction::EmitCheck(
                          Cont, NoMerge);
   }
 
-  EmitBlock(Cont);
+  EmitSealedBlock(Cont);
 }
 
 void CodeGenFunction::EmitCfiSlowPathCheck(
@@ -4492,7 +4516,7 @@ void CodeGenFunction::EmitCfiSlowPathCheck(
       cast<llvm::GlobalValue>(SlowPathFn.getCallee()->stripPointerCasts()));
   CheckCall->setDoesNotThrow();
 
-  EmitBlock(Cont);
+  EmitSealedBlock(Cont);
 }
 
 std::array<llvm::Constant *, 3>
@@ -4737,7 +4761,7 @@ void CodeGenFunction::EmitTrapCheck(llvm::Value *Checked,
     Builder.CreateUnreachable();
   }
 
-  EmitBlock(Cont);
+  EmitSealedBlock(Cont);
 }
 
 llvm::CallInst *CodeGenFunction::EmitTrapCall(llvm::Intrinsic::ID IntrID,

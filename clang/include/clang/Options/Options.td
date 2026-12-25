@@ -8455,6 +8455,12 @@ def disable_llvm_passes : Flag<["-"], "disable-llvm-passes">,
   MarshallingInfoFlag<CodeGenOpts<"DisableLLVMPasses">>;
 def disable_llvm_optzns : Flag<["-"], "disable-llvm-optzns">,
   Alias<disable_llvm_passes>;
+defm direct_ssa : BoolOption<"f", "direct-ssa",
+  CodeGenOpts<"DirectSSA">, DefaultTrue,
+  PosFlag<SetTrue, [], [CC1Option], "Emit">,
+  NegFlag<SetFalse, [], [CC1Option], "Do not emit">,
+  BothFlags<[], [], " scalar local variables whose address is not needed in "
+            "SSA form instead of using allocas">>;
 def disable_lifetimemarkers : Flag<["-"], "disable-lifetime-markers">,
   HelpText<"Disable lifetime-markers emission even when optimizations are "
            "enabled">,
