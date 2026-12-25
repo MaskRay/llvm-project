@@ -43,17 +43,15 @@ define void @guard(ptr %p) nounwind sspreq {
 ; CHECK-NEXT:    ldr x1, [x0]
 ; CHECK-NEXT:    cbnz x1, .LBB0_2
 ; CHECK-NEXT:  .LBB0_8: // %call1
-; CHECK-NEXT:    mov x1, x0
+; CHECK-NEXT:    mov x19, x0
 ; CHECK-NEXT:    mov w0, #1 // =0x1
-; CHECK-NEXT:    mov x19, x1
 ; CHECK-NEXT:    bl f
 ; CHECK-NEXT:    mov x0, x19
 ; CHECK-NEXT:    ldr x1, [x0]
 ; CHECK-NEXT:    cbnz x1, .LBB0_3
 ; CHECK-NEXT:  .LBB0_9: // %call2
-; CHECK-NEXT:    mov x1, x0
+; CHECK-NEXT:    mov x19, x0
 ; CHECK-NEXT:    mov w0, #2 // =0x2
-; CHECK-NEXT:    mov x19, x1
 ; CHECK-NEXT:    bl f
 ; CHECK-NEXT:    mov x0, x19
 ; CHECK-NEXT:    ldr x0, [x0]

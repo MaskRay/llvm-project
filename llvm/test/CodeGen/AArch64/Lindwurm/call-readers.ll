@@ -71,5 +71,25 @@ define i64 @extended_result(i64 %n) nounwind {
   ret i64 %sum
 }
 
+; %a leaves the register of the first argument for one that calls preserve, at
+; once.
+define i64 @displaced_argument(i64 %a) nounwind {
+; CHECK-LABEL: displaced_argument:
+; CHECK:       // %bb.0:
+; CHECK-NEXT:    stp x30, x19, [sp, #-16]! // 16-byte Folded Spill
+; CHECK-NEXT:    mov x19, x0
+; CHECK-NEXT:    mov w0, #1 // =0x1
+; CHECK-NEXT:    bl f
+; CHECK-NEXT:    mov x0, x19
+; CHECK-NEXT:    bl g
+; CHECK-NEXT:    add x0, x19, x0
+; CHECK-NEXT:    ldp x30, x19, [sp], #16 // 16-byte Folded Reload
+; CHECK-NEXT:    ret
+  %x = call i32 @f(i64 1)
+  %y = call i64 @g(i64 %a)
+  %z = add i64 %a, %y
+  ret i64 %z
+}
+
 declare i32 @f(i64)
 declare i64 @g(i64)

@@ -534,13 +534,17 @@ bool Allocator::tryPreserve(RegAllocState &S, Value *Original,
         !available(Forbidden | S.AssignedUnits, Reg))
       return false;
   } else {
-    Reg = availableFromClass(Forbidden | S.AssignedUnits, Class,
-                             avoidUnits(S, Original), getCheaper(Class));
-    if (!Reg && Before.hasTrait(Trait::Call))
-      Reg = exchangeEntryValue(
-          S, Before, Class, Forbidden,
-          spillStoreCost(S, Original) + laterReloads(S, Original, Before) -
-              Target.CopyCost * weight(S.B));
+    RegUnits AvoidUnits = avoidUnits(S, Original);
+    Reg = availableFromClass(Forbidden | S.AssignedUnits, Class, AvoidUnits,
+                             getCheaper(Class));
+    // A register that a call ahead overwrites would take another copy.
+    if (Reg ? clobbered(AvoidUnits, Reg) && CallsAhead.contains(&S.B)
+            : Before.hasTrait(Trait::Call))
+      if (unsigned Saved = exchangeEntryValue(
+              S, Before, Class, Forbidden | (Reg ? AvoidUnits : RegUnits()),
+              spillStoreCost(S, Original) + laterReloads(S, Original, Before) -
+                  Target.CopyCost * weight(S.B)))
+        Reg = Saved;
   }
   if (!Reg)
     return false;
