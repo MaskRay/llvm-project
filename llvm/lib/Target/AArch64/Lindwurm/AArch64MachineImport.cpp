@@ -725,8 +725,9 @@ bool Importer::importCopy(const MachineInstr &MI) {
   return true;
 }
 
-// The value of a register of which an instruction wrote a part and cleared the
-// rest: the same value, if one did.
+// The value of a register of which an instruction wrote a part and perhaps
+// cleared the rest: the same value, if one did. The rest is undefined where Src
+// is part of a value that fills the register, which stands for itself then.
 bool Importer::importSubregToReg(const MachineInstr &MI) {
   const MachineOperand &Dst = MI.getOperand(0);
   const MachineOperand &Src = MI.getOperand(1);
@@ -756,6 +757,8 @@ bool Importer::importSubregToReg(const MachineInstr &MI) {
   // Nor is one of a wider value.
   if (Src.getSubReg() && Tgt.getVectorBits(V->Type) != 64)
     Same = V->Type.SubReg == SubReg && clearsUpperBits(*V);
+  if (!V->Type.SubReg && Tgt.getVectorBits(V->Type) == Bits)
+    Same = true;
   if (Bits == 128 && V->Type.TiedTo >= 0 && Tgt.getVectorBits(V->Type) == 64)
     Same = false;
   if (!Same) {
