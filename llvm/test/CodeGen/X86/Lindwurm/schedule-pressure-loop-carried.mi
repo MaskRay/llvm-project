@@ -1,12 +1,10 @@
 // RUN: lindwurm-opt --check --run-pass=schedule %s
 // Two lanes of an XXH64 round: each loop-carried accumulator is read by the
 // lea that adds its lane's product and passed back after the second
-// multiply. The pressure scheduler keeps each lane together: computing both
-// lanes' rotations first leaves the first rotation live in the register the
-// old accumulator freed when the new one is defined, so the back edge would
-// copy. The constants and the
-// callee-saved values pass through the loop unread and do not count as its
-// pressure.
+// multiply. Both lanes' rotations may come before the second multiplies:
+// nothing ties a rotation to the register an old accumulator frees, so the
+// back edge needs no copy. The constants and the callee-saved values pass
+// through the loop unread and do not count as its pressure.
 // A rotated loop's header compares its counter and computes the next one,
 // which the rest of the loop carries to the back edge. The compare reads
 // the old counter first, though putting the lea in front would fuse the
@@ -64,16 +62,16 @@ func @lanes {
 //     %8:state, %9:x.gr64 = x.MOV64rm [(#1)] %s:state, %q:x.gr64
 //     %10:x.gr64, %11:x.eflags = x.IMUL64rr %9:x.gr64, %m2:x.gr64
 //     %sa:x.gr64 = x.LEA64r [(#0,#1)] %10:x.gr64, %a:x.gr64
-//     %va:x.gr64 = x.RORX64ri [33] %sa:x.gr64
-//     %na:x.gr64, %ga:x.eflags = x.IMUL64rr %va:x.gr64, %m1:x.gr64
 //     %12:state, %13:x.gr64 = x.MOV64rm [8(#1)] %s:state, %q:x.gr64
 //     %14:x.gr64, %15:x.eflags = x.IMUL64rr %13:x.gr64, %m2:x.gr64
 //     %sb:x.gr64 = x.LEA64r [(#0,#1)] %14:x.gr64, %b:x.gr64
+//     %va:x.gr64 = x.RORX64ri [33] %sa:x.gr64
 //     %vb:x.gr64 = x.RORX64ri [33] %sb:x.gr64
-//     %nb:x.gr64, %gb:x.eflags = x.IMUL64rr %vb:x.gr64, %m1:x.gr64
-//     %sj:state = g.state_join %8:state, %12:state
 //     %next:x.gr64 = x.LEA64r [16(#0)] %q:x.gr64
+//     %na:x.gr64, %ga:x.eflags = x.IMUL64rr %va:x.gr64, %m1:x.gr64
+//     %nb:x.gr64, %gb:x.eflags = x.IMUL64rr %vb:x.gr64, %m1:x.gr64
 //     %c:x.eflags = x.CMP64rr %next:x.gr64, %end:x.gr64
+//     %sj:state = g.state_join %8:state, %12:state
 //     x.JCC_1 [$x.below] %c:x.eflags
 //     > ^loop_loop
 //     > ^done %sj

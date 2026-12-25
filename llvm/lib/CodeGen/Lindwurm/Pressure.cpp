@@ -798,26 +798,23 @@ bool BlockProblem::score(const State &Old, unsigned Index, Score &New) {
     if (IsThrough(Tied) && all_of(Partners, IsThrough))
       ++New.Copies;
 
-  // Whether the result takes the register of another input that dies here
-  // although the old value does as well.
-  auto TakesOtherRegister = [&](unsigned Old) {
-    return containsNumber(Info.Uses, Old) &&
-           any_of(Info.Ties, [&](const auto &Tie) {
-             auto Dies = [&](unsigned V) { return V != Old && !IsThrough(V); };
-             return Dies(Tie.first) || any_of(Tie.second, Dies);
-           });
+  // Whether a result can only have the register of Old, which dies here.
+  auto TakesRegister = [&](unsigned Old) {
+    return any_of(Info.Ties, [&](const auto &Tie) {
+      return Tie.first == Old && all_of(Tie.second, IsThrough);
+    });
   };
 
   // Follow each carried value upwards from its definition to the last read of
   // its old value. The edge needs a copy if the old value is still live where
-  // the new one is defined, or if something defined in between lives across
-  // that definition: it can take the register of the old value, which the
-  // new value then cannot have.
+  // the new one is defined, or if a tied result takes the register of the old
+  // value and lives across that definition. Any other result leaves the
+  // register free.
   for (unsigned K = 0, E = Carried.size(); K != E; ++K) {
     const Word *Competitors = watch(Old, K);
     if (any_of(Info.Definitions,
                [&](unsigned V) { return testBit(Competitors, V); }) &&
-        !TakesOtherRegister(Carried[K].Old))
+        TakesRegister(Carried[K].Old))
       ++New.CarriedCopies;
     if (Info.TouchesCarried && Index == Carried[K].Definition &&
         IsThrough(Carried[K].Old))

@@ -73,3 +73,50 @@ loop:
 exit:
   ret void
 }
+
+; Two loads of a stencil pass their results to the next round. They may take
+; any registers, so the back edge needs no copy.
+define double @sweep(ptr %p, i64 %n, double %x, double %y, double %z) {
+; CHECK-LABEL: sweep:
+; CHECK:       // %bb.0: // %entry
+; CHECK-NEXT:    fmov d3, #9.00000000
+; CHECK-NEXT:    sub x1, x1, #1
+; CHECK-NEXT:  .LBB2_1: // %loop
+; CHECK-NEXT:    // =>This Inner Loop Header: Depth=1
+; CHECK-NEXT:    fadd d2, d2, d0
+; CHECK-NEXT:    subs x1, x1, #1
+; CHECK-NEXT:    fadd d0, d2, d1
+; CHECK-NEXT:    ldr d2, [x0, #336]
+; CHECK-NEXT:    ldr d1, [x0, #16]
+; CHECK-NEXT:    fadd d0, d0, d2
+; CHECK-NEXT:    fadd d0, d0, d1
+; CHECK-NEXT:    fdiv d0, d0, d3
+; CHECK-NEXT:    str d0, [x0, #8]!
+; CHECK-NEXT:    b.ne .LBB2_1
+; CHECK-NEXT:  // %bb.2: // %exit
+; CHECK-NEXT:    ret
+entry:
+  br label %loop
+loop:
+  %i = phi i64 [ 1, %entry ], [ %i.next, %loop ]
+  %left = phi double [ %x, %entry ], [ %new, %loop ]
+  %here = phi double [ %y, %entry ], [ %right, %loop ]
+  %up = phi double [ %z, %entry ], [ %above, %loop ]
+  %row = getelementptr [40 x double], ptr %p, i64 1, i64 %i
+  %row1 = getelementptr double, ptr %row, i64 1
+  %above = load double, ptr %row1
+  %pi = getelementptr double, ptr %p, i64 %i
+  %pi1 = getelementptr double, ptr %pi, i64 1
+  %right = load double, ptr %pi1
+  %a = fadd double %up, %left
+  %b = fadd double %a, %here
+  %c = fadd double %b, %above
+  %d = fadd double %c, %right
+  %new = fdiv double %d, 9.0
+  store double %new, ptr %pi
+  %i.next = add i64 %i, 1
+  %done = icmp eq i64 %i.next, %n
+  br i1 %done, label %exit, label %loop
+exit:
+  ret double %new
+}
