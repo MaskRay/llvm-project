@@ -741,3 +741,83 @@ void Allocator::simplifyBoundaryParameters() {
         return Replacements.lookup(&Argument) != nullptr;
       });
 }
+
+// A loop can carry a constant in a register for what is behind it only and
+// recreate it on the way to the back edge, as the loop needs the register.
+// Recreate it in front of each reader in the loop and at each exit instead
+// where these run less often. What carried it is dead then.
+void Allocator::sinkRecreations() {
+  for (unsigned Number = 1; Number != Loops.getNumLoops(); ++Number) {
+    const Loop &L = Loops.getLoop(Number);
+    for (Value *Argument : L.getHeader()->Arguments)
+      if (Value *V = origin(Argument); V != Argument && isRematerializable(V))
+        sinkRecreations(L, V, Argument);
+  }
+}
+
+void Allocator::sinkRecreations(const Loop &L, Value *V, Value *Argument) {
+  double Saved = 0.0;
+  SetVector<Value *> Carrying;
+  SmallSetVector<Operation *, 4> Readers;
+  SmallSetVector<Block *, 4> Exits;
+  SmallVector<std::pair<Operand *, Block *>, 8> Outside;
+  Carrying.insert(Argument);
+  for (unsigned I = 0; I != Carrying.size(); ++I) {
+    Value *Current = Carrying[I];
+    if (Operation *Definition = Current->getDefiningOperation()) {
+      Saved += weight(*Definition->Parent);
+    } else {
+      for (BlockEdge *Edge : cast<Block>(Current->Owner)->Ins) {
+        Value *Passed = Edge->Operands[Current->Number]->get();
+        if (!Loops.contains(L, *Passed->getBlock()))
+          continue;
+        if (origin(Passed) != V)
+          return;
+        Carrying.insert(Passed);
+      }
+    }
+    for (Operand &Use : Current->uses()) {
+      BlockEdge *Edge = Use.getEdge();
+      Block *User = Edge ? Edge->Source : Use.getOperation()->Parent;
+      if (Loops.contains(L, *User)) {
+        if (!Edge) {
+          Readers.insert(Use.getOperation());
+          continue;
+        }
+        Value *Next = Edge->Dest->Arguments[Use.Number];
+        if (origin(Next) != V || !Loops.contains(L, *Edge->Dest))
+          return;
+        Carrying.insert(Next);
+        continue;
+      }
+      // Critical edges are split, so an exit is entered from the loop only.
+      while (User->Ins.size() != 1 ||
+             !Loops.contains(L, *User->Ins[0]->Source)) {
+        auto *Above = Dominators.getNode(User)->getIDom();
+        if (!Above || Loops.contains(L, *Above->getBlock()))
+          return;
+        User = Above->getBlock();
+      }
+      Exits.insert(User);
+      Outside.push_back({&Use, User});
+    }
+  }
+  for (Operation *Reader : Readers)
+    Saved -= weight(*Reader->Parent);
+  for (Block *Exit : Exits)
+    Saved -= weight(*Exit);
+  if (Saved <= 0.0)
+    return;
+  unsigned Reg = Argument->Type.Reg;
+  for (Operation *Reader : Readers) {
+    Value *Recreated = emitRestore(*Reader, V, Reg);
+    for (Operand *O : Reader->Operands)
+      if (Carrying.contains(O->get()))
+        O->set(Recreated);
+  }
+  SmallDenseMap<Block *, Value *, 4> AtExit;
+  for (Block *Exit : Exits)
+    AtExit[Exit] = emitRestore(topOf(*Exit), V, Reg);
+  for (auto &[Use, Exit] : Outside)
+    Use->set(AtExit.lookup(Exit));
+}

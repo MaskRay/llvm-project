@@ -28,6 +28,7 @@ Value *Allocator::emitRestore(Operation &At, Value *Source, unsigned Reg) {
   Value *Reloaded = isRematerializable(Source)
                         ? &Target.rematerialize(At, *Source)
                         : &Target.reload(At, *SpillInfos.find(Source)->second);
+  standIn(Reloaded, origin(Source));
   setRegister(Reloaded, Reg);
   return Reloaded;
 }
@@ -50,6 +51,7 @@ void Allocator::setRegister(Value *V, unsigned Reg) {
 // Copy V into Reg as a new value.
 Value *Allocator::emitMove(Operation &At, Value *V, unsigned Reg) {
   Value *Copy = duplicateValue(At, V);
+  standIn(Copy, origin(V));
   setRegister(Copy, Reg);
   return Copy;
 }

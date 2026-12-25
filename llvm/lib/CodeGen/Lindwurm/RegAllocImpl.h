@@ -539,6 +539,8 @@ struct Allocator {
   void coalesceSpillSlots();
   void computeValueOrder();
   void simplifyBoundaryParameters();
+  void sinkRecreations();
+  void sinkRecreations(const Loop &L, Value *V, Value *Argument);
   // RegAllocFinish.cpp
   void coalesceHeaderRegisters(RegAllocState &S, Block &B);
 };

@@ -198,6 +198,7 @@ void Allocator::run() {
         removeBlockArgument(*Parameter);
       }
   simplifyBoundaryParameters();
+  sinkRecreations();
   foldAllocatedReloads();
   // Allocation leaves values nobody reads: a chain of preservation copies
   // that a later spill made unnecessary, a definition every use of which got
