@@ -633,7 +633,7 @@ void Allocator::demoteArgument(Block &B, Value *Argument) {
 BlockEdge &Allocator::joinModelEdge(Block &B, ArrayRef<Value *> LiveIns) {
   SmallVector<BlockEdge *, 4> Edges;
   for (BlockEdge *Edge : B.Ins)
-    if (AllocatedBlocks.contains(Edge->Source))
+    if (exitState(*Edge->Source))
       Edges.push_back(Edge);
   BlockEdge *Hottest = Edges.front();
   for (BlockEdge *Edge : Edges)

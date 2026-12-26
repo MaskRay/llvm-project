@@ -180,7 +180,6 @@ struct Allocator {
   std::vector<RegUnits> LoopClobbers;
   // The same of each block.
   std::vector<RegUnits> BlockClobbers;
-  IdSet AllocatedBlocks;
   // Scratch space of markLastUses().
   IdSet SeenBelow;
   // One slot per value the function had before allocation.
@@ -276,6 +275,7 @@ struct Allocator {
   const Loop *getLoop(Block &B) const { return Loops.getLoopFor(B); }
   FlowCursor cursor(Block &B) const { return FlowCursor(*Flow, B); }
   AllocState *entryState(Block &B) { return EntryStates.get(B); }
+  // Null while B is not allocated.
   AllocState *exitState(Block &B) { return ExitStates.get(B); }
   const RegUnits &loopClobbers(const Loop &L) const {
     return LoopClobbers[L.Number];
@@ -466,13 +466,14 @@ struct Allocator {
                                                   const FlowCursor &NextUses);
   LoopEntryBudget loopEntryBudgets(Block &B, ArrayRef<Value *> Entries);
   // RegAllocLoops.cpp
-  RegUnits incomingUnits(Block &B, Value *V, ArrayRef<Block *> Allocated);
-  unsigned incomingHome(Block &B, Value *V, ArrayRef<Block *> Allocated);
+  SmallMapVector<unsigned, double, 4> incomingRegisters(Block &B, Value *V);
+  RegUnits incomingUnits(Block &B, Value *V);
+  unsigned incomingHome(Block &B, Value *V);
   const DenseMap<Value *, double> &dispatchReads(Block &B);
   bool rarelyReadAfterDispatch(Block &B, AllocState &State, Value *V);
   void placeLoopLiveIn(Block &B, AllocState &State, Value *V,
-                       ArrayRef<Block *> Allocated, const FlowCursor &NextUses,
-                       LoopEntryBudget &Budgets, const RegUnits &ReservedUnits,
+                       const FlowCursor &NextUses, LoopEntryBudget &Budgets,
+                       const RegUnits &ReservedUnits,
                        const RegUnits &ReservedHomes);
   bool slotServesLoop(AllocState &State, Value *V, Value *Source, const Loop *L,
                       unsigned Reg);
@@ -489,20 +490,17 @@ struct Allocator {
   double memoryWrites(Block &B, Value *Argument, Value *V, double Weight,
                       unsigned Depth);
   double argumentMemoryCost(Block &B, Value *Argument,
-                            const FlowCursor &NextUses,
-                            ArrayRef<Block *> Allocated);
+                            const FlowCursor &NextUses);
   double dormantEvictionCost(Block &B, AllocState &State,
                              const FlowCursor &NextUses, Value *V);
   void exchangeLoopEntryRegisters(Block &B, AllocState &State,
-                                  const FlowCursor &NextUses,
-                                  ArrayRef<Block *> Allocated);
+                                  const FlowCursor &NextUses);
   unsigned exchangeDormantLiveIn(Block &B, AllocState &State,
                                  const FlowCursor &NextUses, Value *Argument,
-                                 unsigned Class, const RegUnits &AssignedUnits,
-                                 ArrayRef<Block *> Allocated);
+                                 unsigned Class, const RegUnits &AssignedUnits);
   void yieldRegister(AllocState &State, Value *V);
   std::pair<RegUnits, SmallVector<FlowHint, 4>>
-  carriedPreferences(Block &B, Value *Argument, ArrayRef<Block *> Allocated);
+  carriedPreferences(Block &B, Value *Argument);
   double edgeWeight(BlockEdge &Edge);
   bool isBackEdge(BlockEdge &Edge);
   SmallVector<std::pair<unsigned, double>, 2> headerRegisters(Value *Argument);
@@ -510,9 +508,8 @@ struct Allocator {
                                                       bool Onward = false);
   unsigned argumentRegister(Block &B, Value *Argument,
                             const RegUnits &AssignedUnits,
-                            ArrayRef<Block *> Allocated,
                             const RegUnits &ReservedUnits = RegUnits());
-  bool storedOnSomeEdge(Block &B, Value *Argument, ArrayRef<Block *> Allocated);
+  bool storedOnSomeEdge(Block &B, Value *Argument);
   // RegAllocBlock.cpp
   Operation &foldReload(RegAllocState &S, Operation &Op);
   void commuteReload(const Commutation &Swap, Operation &Op);

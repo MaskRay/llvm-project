@@ -170,7 +170,6 @@ void Allocator::allocateBlock(RegAllocState &S, Block &B) {
                   return Live->isLiveOut(B, *Entry.first);
                 }) &&
          "a register holds a value that dies in the block");
-  AllocatedBlocks.insert(&B);
 }
 
 // Start the allocation of a block from the state its edges agreed on. A

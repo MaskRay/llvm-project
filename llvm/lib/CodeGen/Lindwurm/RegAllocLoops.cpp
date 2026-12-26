@@ -18,39 +18,37 @@
 using namespace llvm;
 using namespace llvm::lindwurm;
 
-// The registers V arrives in on the allocated edges into B; for an argument,
-// those of the values the edges pass it.
-RegUnits Allocator::incomingUnits(Block &B, Value *V,
-                                  ArrayRef<Block *> Allocated) {
-  RegUnits Units;
+// The registers V arrives in on the allocated edges into B, with how often
+// those edges run; for an argument, those of the values the edges pass it.
+SmallMapVector<unsigned, double, 4> Allocator::incomingRegisters(Block &B,
+                                                                 Value *V) {
+  SmallMapVector<unsigned, double, 4> Weights;
   for (BlockEdge *Edge : B.Ins) {
-    if (!is_contained(Allocated, Edge->Source))
+    AllocState *Exit = exitState(*Edge->Source);
+    if (!Exit)
       continue;
     Value *Incoming = V->Owner == &B ? Edge->Operands[V->Number]->get() : V;
-    if (unsigned Reg = exitState(*Edge->Source)->getRegister(Incoming))
-      Units |= units(Reg);
+    if (unsigned Reg = Exit->getRegister(Incoming))
+      Weights[Reg] += edgeWeight(*Edge);
   }
+  return Weights;
+}
+
+RegUnits Allocator::incomingUnits(Block &B, Value *V) {
+  RegUnits Units;
+  for (auto &[Reg, Weight] : incomingRegisters(B, V))
+    Units |= units(Reg);
   return Units;
 }
 
-// The register V arrives in on the most frequent allocated edges.
-unsigned Allocator::incomingHome(Block &B, Value *V,
-                                 ArrayRef<Block *> Allocated) {
-  SmallMapVector<unsigned, double, 4> Weights;
-  for (BlockEdge *Edge : B.Ins) {
-    if (!is_contained(Allocated, Edge->Source))
-      continue;
-    if (unsigned Reg = exitState(*Edge->Source)->getRegister(V))
-      Weights[Reg] += edgeWeight(*Edge);
-  }
-  unsigned Home = 0;
-  double Best = 0;
-  for (auto &[Reg, Weight] : Weights)
-    if (!Home || Weight > Best) {
-      Home = Reg;
-      Best = Weight;
-    }
-  return Home;
+// The register of Incoming that the most frequent edges bring, 0 without one.
+static unsigned getHome(const SmallMapVector<unsigned, double, 4> &Incoming) {
+  auto It = max_element(Incoming, less_second());
+  return It == Incoming.end() ? 0 : It->first;
+}
+
+unsigned Allocator::incomingHome(Block &B, Value *V) {
+  return getHome(incomingRegisters(B, V));
 }
 
 // For each value, the share of the outgoing edges of B, by frequency, from
@@ -149,7 +147,6 @@ bool Allocator::rarelyReadAfterDispatch(Block &B, AllocState &State, Value *V) {
 // chooses like an argument among the unclaimed registers, leaving those that
 // other resident values arrive in alone.
 void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
-                                ArrayRef<Block *> Allocated,
                                 const FlowCursor &NextUses,
                                 LoopEntryBudget &Budgets,
                                 const RegUnits &ReservedUnits,
@@ -159,9 +156,8 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
   // Spare registers can carry a value through a loop, but filling them for
   // a value only needed behind it makes work on the entry and back edges.
   int64_t Distance = nextUseDistance(NextUses, V);
-  if (Distance >= FlowInfo::LoopExitPenalty &&
-      none_of(Allocated,
-              [&](Block *P) { return exitState(*P)->Register.contains(V); }))
+  SmallMapVector<unsigned, double, 4> Incoming = incomingRegisters(B, V);
+  if (Distance >= FlowInfo::LoopExitPenalty && Incoming.empty())
     return;
   const Loop *L = getLoop(B);
   RegUnits Assigned = assignedUnits(State) | UnallocatableUnits;
@@ -198,21 +194,8 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
   SmallDenseMap<unsigned, double, 4> Votes;
   for (const FlowHint &Hint : Ahead.Hints)
     Votes[Hint.Reg] = Hint.Weight;
-  SmallMapVector<unsigned, double, 4> Incoming;
-  for (BlockEdge *Edge : B.Ins) {
-    if (!is_contained(Allocated, Edge->Source))
-      continue;
-    if (unsigned Reg = exitState(*Edge->Source)->getRegister(V))
-      Incoming[Reg] += edgeWeight(*Edge);
-  }
   RegUnits AvoidUnits = loopEntryClobbers(B, Ahead.MayClobber);
-  unsigned Home = 0;
-  double HomeWeight = 0;
-  for (auto &[Reg, Weight] : Incoming)
-    if (!Home || Weight > HomeWeight) {
-      Home = Reg;
-      HomeWeight = Weight;
-    }
+  unsigned Home = getHome(Incoming);
   unsigned Reg = 0;
   if (Home && is_contained(Candidates, Home) && !clobbered(AvoidUnits, Home)) {
     Reg = Home;
@@ -399,7 +382,7 @@ double Allocator::memoryWrites(Block &B, Value *Argument, Value *V,
   if (CarriedIt != Carried.end() && V == CarriedIt->second.V)
     return 0.0;
   auto *Owner = dyn_cast<Block>(V->Owner);
-  if (Owner && Owner != &B && !AllocatedBlocks.contains(Owner) && Depth > 0) {
+  if (Owner && Owner != &B && !exitState(*Owner) && Depth > 0) {
     double Writes = 0.0;
     for (BlockEdge *Edge : Owner->Ins)
       Writes += memoryWrites(B, Argument, Edge->Operands[V->Number]->get(),
@@ -412,19 +395,17 @@ double Allocator::memoryWrites(Block &B, Value *Argument, Value *V,
 // The stores into the slot of a loop header argument and the reloads at its
 // next uses, in weighted instructions, were it kept in memory.
 double Allocator::argumentMemoryCost(Block &B, Value *Argument,
-                                     const FlowCursor &NextUses,
-                                     ArrayRef<Block *> Allocated) {
+                                     const FlowCursor &NextUses) {
   double Writes = 0.0;
   for (BlockEdge *Edge : B.Ins) {
     Value *Passed = Edge->Operands[Argument->Number]->get();
     if (isArbitrary(Passed))
       continue;
-    if (is_contained(Allocated, Edge->Source)) {
-      AllocState &Exit = *exitState(*Edge->Source);
-      if (Exit.InMemory.contains(Passed) && !Exit.Register.contains(Passed) &&
-          leaderOf(Passed) == leaderOf(Argument))
-        continue;
-    }
+    AllocState *Exit = exitState(*Edge->Source);
+    if (Exit && Exit->InMemory.contains(Passed) &&
+        !Exit->Register.contains(Passed) &&
+        leaderOf(Passed) == leaderOf(Argument))
+      continue;
     Writes += memoryWrites(B, Argument, Passed, edgeWeight(*Edge), 4);
   }
   return 2.0 * (Writes + NextUses.lookahead(*Argument).UseWeight);
@@ -454,9 +435,8 @@ double Allocator::dormantEvictionCost(Block &B, AllocState &State,
 unsigned Allocator::exchangeDormantLiveIn(Block &B, AllocState &State,
                                           const FlowCursor &NextUses,
                                           Value *Argument, unsigned Class,
-                                          const RegUnits &AssignedUnits,
-                                          ArrayRef<Block *> Allocated) {
-  double Cost = argumentMemoryCost(B, Argument, NextUses, Allocated);
+                                          const RegUnits &AssignedUnits) {
+  double Cost = argumentMemoryCost(B, Argument, NextUses);
   // Living through all of the loop, the argument would lose any register
   // the loop overwrites.
   const RegUnits &AvoidUnits = loopClobbers(*getLoop(B));
@@ -498,8 +478,7 @@ unsigned Allocator::exchangeDormantLiveIn(Block &B, AllocState &State,
 // allocated edges and in front of the uses in fixed registers. No value moves
 // to a register that the loop overwrites.
 void Allocator::exchangeLoopEntryRegisters(Block &B, AllocState &State,
-                                           const FlowCursor &NextUses,
-                                           ArrayRef<Block *> Allocated) {
+                                           const FlowCursor &NextUses) {
   struct Resident {
     Value *V;
     unsigned Reg;
@@ -515,14 +494,7 @@ void Allocator::exchangeLoopEntryRegisters(Block &B, AllocState &State,
   for (auto &[V, Reg] : State.Register) {
     if (V->Type.Kind != Constraint::RegClass)
       continue;
-    Resident R{V, Reg, unsigned(V->Type.Class), {}, {}};
-    for (BlockEdge *Edge : B.Ins) {
-      if (!is_contained(Allocated, Edge->Source))
-        continue;
-      Value *Incoming = V->Owner == &B ? Edge->Operands[V->Number]->get() : V;
-      if (unsigned From = exitState(*Edge->Source)->getRegister(Incoming))
-        R.Saved[From] += edgeWeight(*Edge);
-    }
+    Resident R{V, Reg, unsigned(V->Type.Class), {}, incomingRegisters(B, V)};
     Displaced |= !R.Saved.empty() && !R.Saved.contains(Reg);
     Occupants[Reg] = Residents.size();
     Residents.push_back(std::move(R));
@@ -533,7 +505,7 @@ void Allocator::exchangeLoopEntryRegisters(Block &B, AllocState &State,
     FlowSummary Ahead = NextUses.lookahead(*R.V);
     SmallVector<FlowHint, 8> Hints(Ahead.Hints.begin(), Ahead.Hints.end());
     if (R.V->Owner == &B) {
-      auto [Units, Carried] = carriedPreferences(B, R.V, Allocated);
+      auto [Units, Carried] = carriedPreferences(B, R.V);
       append_range(Hints, Carried);
       R.AvoidUnits = loopEntryClobbers(B, Ahead.AffinityClobbers | Units);
     } else {
@@ -610,12 +582,11 @@ void Allocator::yieldRegister(AllocState &State, Value *V) {
 // loop, typically, and the value one carries is best in the register of the
 // argument.
 std::pair<RegUnits, SmallVector<FlowHint, 4>>
-Allocator::carriedPreferences(Block &B, Value *Argument,
-                              ArrayRef<Block *> Allocated) {
+Allocator::carriedPreferences(Block &B, Value *Argument) {
   RegUnits Units;
   SmallVector<FlowHint, 4> Hints;
   for (BlockEdge *Edge : B.Ins) {
-    if (is_contained(Allocated, Edge->Source))
+    if (exitState(*Edge->Source))
       continue;
     Value *V = Edge->Operands[Argument->Number]->get();
     Operation *Definition = V->getDefiningOperation();
@@ -737,24 +708,13 @@ SmallVector<FlowHint, 2> Allocator::allocatedHeaderPreferences(Value *Argument,
 // preferences of the body decide first.
 unsigned Allocator::argumentRegister(Block &B, Value *Argument,
                                      const RegUnits &AssignedUnits,
-                                     ArrayRef<Block *> Allocated,
                                      const RegUnits &ReservedUnits) {
   unsigned Class = Argument->Type.Class;
-  SmallMapVector<unsigned, double, 4> Incoming;
-  for (BlockEdge *Edge : B.Ins) {
-    if (!is_contained(Allocated, Edge->Source))
-      continue;
-    if (unsigned Reg =
-            exitState(*Edge->Source)
-                ->getRegister(Edge->Operands[Argument->Number]->get()))
-      Incoming[Reg] += edgeWeight(*Edge);
-  }
-  if (any_of(B.Ins, [&](BlockEdge *Edge) {
-        return !AllocatedBlocks.contains(Edge->Source);
-      })) {
+  SmallMapVector<unsigned, double, 4> Incoming = incomingRegisters(B, Argument);
+  if (any_of(B.Ins,
+             [&](BlockEdge *Edge) { return !exitState(*Edge->Source); })) {
     FlowSummary Ahead = cursor(B).lookahead(*Argument);
-    auto [CarriedUnits, CarriedHints] =
-        carriedPreferences(B, Argument, Allocated);
+    auto [CarriedUnits, CarriedHints] = carriedPreferences(B, Argument);
     RegUnits AvoidUnits = Ahead.AffinityClobbers | CarriedUnits;
     SmallDenseMap<unsigned, double, 4> Votes;
     for (const FlowHint &Hint : CarriedHints)
@@ -804,16 +764,10 @@ unsigned Allocator::argumentRegister(Block &B, Value *Argument,
 // Whether an allocated edge into B has the value it passes to Argument
 // outside memory, and so would store it into the slot of the argument if
 // that went to memory.
-bool Allocator::storedOnSomeEdge(Block &B, Value *Argument,
-                                 ArrayRef<Block *> Allocated) {
-  for (BlockEdge *Edge : B.Ins) {
-    if (!is_contained(Allocated, Edge->Source))
-      continue;
+bool Allocator::storedOnSomeEdge(Block &B, Value *Argument) {
+  return any_of(B.Ins, [&](BlockEdge *Edge) {
+    AllocState *Exit = exitState(*Edge->Source);
     Value *V = Edge->Operands[Argument->Number]->get();
-    if (isArbitrary(V))
-      continue;
-    if (!exitState(*Edge->Source)->InMemory.contains(V))
-      return true;
-  }
-  return false;
+    return Exit && !isArbitrary(V) && !Exit->InMemory.contains(V);
+  });
 }

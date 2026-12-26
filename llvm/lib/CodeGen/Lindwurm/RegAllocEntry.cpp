@@ -106,18 +106,14 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     return State;
   }
 
-  SmallVector<Block *, 4> Allocated;
-  for (BlockEdge *Edge : B.Ins)
-    if (AllocatedBlocks.contains(Edge->Source))
-      Allocated.push_back(Edge->Source);
-  assert(!Allocated.empty() && "block allocated before its predecessors");
   std::vector<Value *> LiveIns;
   for (Value *V : Live->getLiveIn(B))
     if (tracked(V))
       LiveIns.push_back(V);
   BlockEdge &ModelEdge = joinModelEdge(B, LiveIns);
   AllocState &Model = *exitState(*ModelEdge.Source);
-  bool LoopEntry = Allocated.size() < B.Ins.size();
+  bool LoopEntry =
+      any_of(B.Ins, [&](BlockEdge *Edge) { return !exitState(*Edge->Source); });
   for (Value *V : LiveIns) {
     assert(Model.Register.contains(V) || Model.InMemory.contains(V) ||
            isRematerializable(V));
@@ -160,13 +156,11 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     // the loop as well. A resident value keeps its register where it can.
     std::vector<Value *> Resident, Others;
     for (Value *V : Entries) {
-      bool Resides = V->Owner != &B && any_of(Allocated, [&](Block *P) {
-                       return exitState(*P)->Register.contains(V);
-                     });
-      (Resides ? Resident : Others).push_back(V);
+      unsigned Home = V->Owner == &B ? 0 : incomingHome(B, V);
+      if (Home)
+        Homes[V] = Home;
+      (Home ? Resident : Others).push_back(V);
     }
-    for (Value *V : Resident)
-      Homes[V] = incomingHome(B, V, Allocated);
     Order.add(std::move(Resident));
     Order.add(std::move(Others));
   } else {
@@ -204,10 +198,10 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
       // that of another: that would only move the cost.
       RegUnits ReservedHomes;
       for (auto &[Other, Home] : Homes)
-        if (Other != Argument && Home)
+        if (Other != Argument)
           ReservedHomes |= units(Home);
-      placeLoopLiveIn(B, State, Argument, Allocated, NextUses, Budgets,
-                      ReservedUnits, ReservedHomes);
+      placeLoopLiveIn(B, State, Argument, NextUses, Budgets, ReservedUnits,
+                      ReservedHomes);
       AssignedUnits = assignedUnits(State) | UnallocatableUnits;
       continue;
     }
@@ -248,8 +242,8 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     if (LoopEntry && !Budgets.fits(*this, Banks, NextUses, Argument)) {
       // The register of a dormant resident leaves the pressure of the loop
       // as it is: trade it where turning that value out costs less.
-      unsigned Exchanged = exchangeDormantLiveIn(
-          B, State, NextUses, Argument, Class, AssignedUnits, Allocated);
+      unsigned Exchanged = exchangeDormantLiveIn(B, State, NextUses, Argument,
+                                                 Class, AssignedUnits);
       if (!Exchanged) {
         demoteArgument(B, Argument);
         State.InMemory.insert(Argument);
@@ -259,26 +253,24 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
       AssignedUnits = assignedUnits(State) | UnallocatableUnits;
       continue;
     }
-    unsigned Reg =
-        argumentRegister(B, Argument, AssignedUnits, Allocated, ReservedUnits);
+    unsigned Reg = argumentRegister(B, Argument, AssignedUnits, ReservedUnits);
     RegUnits AvoidUnits;
     if (LoopEntry)
-      AvoidUnits = loopEntryClobbers(
-          B, NextUses.lookahead(*Argument).AffinityClobbers |
-                 carriedPreferences(B, Argument, Allocated).first);
+      AvoidUnits =
+          loopEntryClobbers(B, NextUses.lookahead(*Argument).AffinityClobbers |
+                                   carriedPreferences(B, Argument).first);
     if (LoopEntry && (!Reg || clobbered(AvoidUnits, Reg))) {
       if (auto Displaced =
               displacedLiveIn(State, NextUses, Class, AssignedUnits, AvoidUnits,
                               nextUseDistance(NextUses, Argument),
-                              incomingUnits(B, Argument, Allocated))) {
+                              incomingUnits(B, Argument))) {
         Displace(*Displaced);
-        Reg = argumentRegister(B, Argument, AssignedUnits, Allocated,
-                               ReservedUnits);
+        Reg = argumentRegister(B, Argument, AssignedUnits, ReservedUnits);
       }
     }
     if (!Reg && !LoopEntry && !CarriedArgument &&
         nextUseDistance(NextUses, Argument) < FlowInfo::LoopExitPenalty &&
-        storedOnSomeEdge(B, Argument, Allocated)) {
+        storedOnSomeEdge(B, Argument)) {
       // No edge brings the argument in a register, but it is read before the
       // loop is left: in memory, an edge stores it and the read reloads it.
       // A free register costs at most the reload on the edge. Failing one, a
@@ -288,7 +280,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
         if (auto Displaced = displacedLiveIn(
                 State, NextUses, Class, AssignedUnits, ReservedUnits,
                 nextUseDistance(NextUses, Argument),
-                incomingUnits(B, Argument, Allocated))) {
+                incomingUnits(B, Argument))) {
           Displace(*Displaced);
           Reg = Displaced->second;
         }
@@ -313,7 +305,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
       Budgets.consume(Banks);
   }
   if (LoopEntry)
-    exchangeLoopEntryRegisters(B, State, NextUses, Allocated);
+    exchangeLoopEntryRegisters(B, State, NextUses);
   return State;
 }
 

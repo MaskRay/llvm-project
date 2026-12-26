@@ -168,7 +168,7 @@ void Allocator::run() {
     AllocState &Entry = EntryStates.set(*B, computeEntryState(*B, NextUses));
     // Each edge is recorded once, when both of its ends are allocated.
     for (BlockEdge *Edge : B->Ins)
-      if (AllocatedBlocks.contains(Edge->Source))
+      if (exitState(*Edge->Source))
         Edges.push_back(Edge);
 
     RegAllocState State(*this, *B, UnallocatableUnits, NextUses);
@@ -177,7 +177,7 @@ void Allocator::run() {
     coalesceHeaderRegisters(State, *B);
     ExitStates.set(*B, snapshot(State));
     for (BlockEdge *Edge : B->Outs)
-      if (AllocatedBlocks.contains(Edge->Dest))
+      if (exitState(*Edge->Dest))
         Edges.push_back(Edge);
   }
 
