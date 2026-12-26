@@ -107,10 +107,15 @@ static bool canMergeToProgbits(Ctx &ctx, unsigned type) {
 // 3. Call commitSection(isec).
 void OutputSection::recordSection(InputSection *isec) {
   isec->parent = this;
+  getLastInputSectionDescription().sectionBases.push_back(isec);
+}
+
+// Return the last command if it is an InputSectionDescription, otherwise add
+// one.
+InputSectionDescription &OutputSection::getLastInputSectionDescription() {
   if (commands.empty() || !isa<InputSectionDescription>(commands.back()))
     commands.push_back(make<InputSectionDescription>(""));
-  auto *isd = cast<InputSectionDescription>(commands.back());
-  isd->sectionBases.push_back(isec);
+  return *cast<InputSectionDescription>(commands.back());
 }
 
 // Update fields (type, flags, alignment, etc) according to the InputSection

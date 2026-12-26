@@ -21,6 +21,7 @@
 #include "Target.h"
 #include "Writer.h"
 #include "lld/Common/CommonLinkerContext.h"
+#include "lld/Common/Parallel.h"
 #include "lld/Common/Strings.h"
 #include "llvm/ADT/RadixTree.h"
 #include "llvm/ADT/STLExtras.h"
@@ -1092,17 +1093,78 @@ static OutputDesc *addInputSec(Ctx &ctx,
   return osd;
 }
 
+// Without -r, --emit-relocs or --unique, the name of an orphan alone decides
+// its output section. Group each chunk of orphans by name in parallel, so that
+// the serial part visits groups instead of sections. Append new output sections
+// to newSecs.
+void LinkerScript::placeOrphansByName(SmallVectorImpl<OutputDesc *> &newSecs) {
+  struct Group {
+    StringRef name;
+    SmallVector<InputSection *, 0> sections;
+    // Where to place the sections.
+    OutputSection *osec;
+    InputSectionDescription *isd;
+    size_t index;
+  };
+  constexpr size_t chunkSize = 4096;
+  ArrayRef<InputSection *> inputs = ctx.inputSections;
+  SmallVector<SmallVector<Group, 0>, 0> chunks(
+      divideCeil(inputs.size(), chunkSize));
+  parallelForFineGrained(chunks.size(), [&](size_t c) {
+    DenseMap<CachedHashStringRef, size_t> nameToGroup;
+    SmallVector<Group, 0> groups;
+    size_t cur = 0;
+    for (InputSection *s :
+         inputs.drop_front(c * chunkSize).take_front(chunkSize)) {
+      if (!s->isLive() || s->parent)
+        continue;
+      StringRef name = getOutputSectionName(s);
+      if (groups.empty() || groups[cur].name != name) {
+        cur = nameToGroup.try_emplace(CachedHashStringRef(name), groups.size())
+                  .first->second;
+        if (cur == groups.size())
+          groups.push_back({name, {}, nullptr, nullptr, 0});
+      }
+      groups[cur].sections.push_back(s);
+    }
+    chunks[c] = std::move(groups);
+  });
+
+  SmallVector<Group *, 0> groups;
+  DenseMap<CachedHashStringRef, OutputSection *> nameToOsec;
+  for (SmallVector<Group, 0> &chunk : chunks) {
+    for (Group &g : chunk) {
+      OutputSection *&osec = nameToOsec[CachedHashStringRef(g.name)];
+      if (!osec)
+        osec = findByName(sectionCommands, g.name);
+      if (!osec) {
+        newSecs.push_back(createOutputSection(g.name, "<internal>"));
+        osec = &newSecs.back()->osec;
+      }
+      g.osec = osec;
+      g.isd = &osec->getLastInputSectionDescription();
+      g.index = g.isd->sectionBases.size();
+      g.isd->sectionBases.resize_for_overwrite(g.index + g.sections.size());
+      groups.push_back(&g);
+    }
+  }
+  parallelForEachFineGrained(groups, [](Group *g) {
+    for (InputSection *s : g->sections)
+      s->parent = g->osec;
+    llvm::copy(g->sections, g->isd->sectionBases.begin() + g->index);
+  });
+}
+
 // Add sections that didn't match any sections command.
 void LinkerScript::addOrphanSections() {
   StringMap<TinyPtrVector<OutputSection *>> map;
   SmallVector<OutputDesc *, 0> v;
 
-  auto add = [&](InputSection *s, StringRef name = {}) {
+  auto add = [&](InputSection *s) {
     if (s->isLive() && !s->parent) {
       orphanSections.push_back(s);
 
-      if (name.empty())
-        name = getOutputSectionName(s);
+      StringRef name = getOutputSectionName(s);
       if (ctx.arg.unique) {
         v.push_back(createSection(ctx, s, name));
       } else if (OutputSection *sec = findByName(sectionCommands, name)) {
@@ -1117,49 +1179,47 @@ void LinkerScript::addOrphanSections() {
 
   const bool copyRelocs = ctx.arg.copyRelocs;
   const bool relocatable = ctx.arg.relocatable;
-  // Under --emit-relocs/-r, getOutputSectionName derives the name from the
-  // relocated section, and saving it is not thread-safe. Otherwise, the names
-  // can be precomputed in parallel.
-  SmallVector<StringRef, 0> names(ctx.inputSections.size());
-  if (!copyRelocs) {
-    parallelFor(0, ctx.inputSections.size(), [&](size_t i) {
-      InputSection *s = ctx.inputSections[i];
-      if (s->isLive() && !s->parent)
-        names[i] = getOutputSectionName(s);
-    });
-  }
-  size_t n = 0;
-  for (auto [i, isec] : llvm::enumerate(ctx.inputSections)) {
-    // Process direct sections and MergeInputSections.
-    if (LLVM_LIKELY(isec->isDirectToOS()))
-      ctx.inputSections[n++] = isec;
+  if (!copyRelocs && !ctx.arg.unique) {
+    if (hasSectionsCommand &&
+        ctx.arg.orphanHandling != OrphanHandlingPolicy::Place)
+      llvm::copy_if(ctx.inputSections, std::back_inserter(orphanSections),
+                    [](InputSection *s) { return s->isLive() && !s->parent; });
+    placeOrphansByName(v);
+  } else {
+    for (InputSection *isec : ctx.inputSections) {
+      if (LLVM_UNLIKELY(copyRelocs)) {
+        // In -r links, SHF_LINK_ORDER sections are added while adding their
+        // parent sections because we need to know the parent's output section
+        // before we can select an output section for the SHF_LINK_ORDER
+        // section.
+        if (relocatable && (isec->flags & SHF_LINK_ORDER))
+          continue;
 
-    if (LLVM_UNLIKELY(copyRelocs)) {
-      // In -r links, SHF_LINK_ORDER sections are added while adding their
-      // parent sections because we need to know the parent's output section
-      // before we can select an output section for the SHF_LINK_ORDER section.
-      if (relocatable && (isec->flags & SHF_LINK_ORDER))
-        continue;
-
-      if (InputSection *relocated = isec->getRelocatedSection()) {
-        // For --emit-relocs and -r, ensure the output section for .text.foo
-        // is created before the output section for .rela.text.foo.
-        // .eh_frame input sections are placed through the synthetic
-        // EhFrameSection.
-        if (isa<EhInputSection>(relocated))
-          relocated = ctx.in.ehFrame.get();
-        add(relocated);
+        if (InputSection *relocated = isec->getRelocatedSection()) {
+          // For --emit-relocs and -r, ensure the output section for .text.foo
+          // is created before the output section for .rela.text.foo.
+          // .eh_frame input sections are placed through the synthetic
+          // EhFrameSection.
+          if (isa<EhInputSection>(relocated))
+            relocated = ctx.in.ehFrame.get();
+          add(relocated);
+        }
       }
-    }
 
-    add(isec, names[i]);
-    if (LLVM_UNLIKELY(relocatable))
-      for (InputSection *depSec : isec->dependentSections())
-        if (depSec->flags & SHF_LINK_ORDER)
-          add(depSec);
+      add(isec);
+      if (LLVM_UNLIKELY(relocatable))
+        for (InputSection *depSec : isec->dependentSections())
+          if (depSec->flags & SHF_LINK_ORDER)
+            add(depSec);
+    }
   }
   // Keep just direct sections.
-  ctx.inputSections.resize(n);
+  ctx.inputSections = parallelFlatMap<InputSection *>(
+      ctx.inputSections, 4096,
+      [](InputSection *s, SmallVectorImpl<InputSection *> &out) {
+        if (s->isDirectToOS())
+          out.push_back(s);
+      });
 
   // If no SECTIONS command was given, we should insert sections commands
   // before others, so that we can handle scripts which refers them,

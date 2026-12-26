@@ -81,6 +81,7 @@ public:
   uint32_t shName = 0;
 
   void recordSection(InputSection *isec);
+  InputSectionDescription &getLastInputSectionDescription();
   void commitSection(InputSection *isec);
   void finalizeInputSections();
 
