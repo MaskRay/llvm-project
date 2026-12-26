@@ -159,25 +159,16 @@ void Allocator::pinFixedAndTied(
         Commuted = true;
         break;
       }
-      if (!LastUse && CurrentReg && !OtherReg && !isArbitrary(OtherValue) &&
-          isRematerializable(origin(OtherValue))) {
+      if (!LastUse && CurrentReg && !OtherCurrent && !isArbitrary(OtherValue) &&
+          (OtherLastUse || isRematerializable(origin(OtherValue)))) {
         Target.commute(Op, Swap);
-        // Last uses mark operands: that of the constant moves with it, and
+        // Last uses mark operands: that of the other value moves with it, and
         // the value now read in place keeps its register while that of the
         // result is chosen.
         if (OtherLastUse) {
           OtherOperand.LastUse = false;
           O.LastUse = true;
         }
-        Pinned.insert(CurrentValue);
-        Rebuilt = true;
-        break;
-      }
-      if (!LastUse && OtherLastUse && CurrentReg && !OtherCurrent &&
-          !isArbitrary(OtherValue) && !isRematerializable(origin(OtherValue))) {
-        Target.commute(Op, Swap);
-        OtherOperand.LastUse = false;
-        O.LastUse = true;
         Pinned.insert(CurrentValue);
         Rebuilt = true;
         break;
