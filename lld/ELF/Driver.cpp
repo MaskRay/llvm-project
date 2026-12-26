@@ -3388,16 +3388,23 @@ void LinkerDriver::link(opt::InputArgList &args) {
     // Now that we have a complete list of input files.
     // Beyond this point, no new files are added.
     // Aggregate all input sections into one place.
-    for (InputFile *f : ctx.objectFiles) {
-      for (InputSection *s : f->getSections()) {
-        if (!s || s == ctx.discardedSec)
-          continue;
-        if (LLVM_UNLIKELY(isa<EhInputSection>(s)))
-          ctx.ehInputSections.push_back(cast<EhInputSection>(s));
-        else
-          ctx.inputSections.push_back(s);
-      }
-    }
+    SmallVector<SmallVector<EhInputSection *, 0>, 0> ehSections(
+        ctx.objectFiles.size());
+    ctx.inputSections.append(parallelFlatMap<InputSection *>(
+        ctx.objectFiles, 16,
+        [&](ELFFileBase *&f, SmallVectorImpl<InputSection *> &out) {
+          for (InputSection *s : f->getSections()) {
+            if (!s || s == ctx.discardedSec)
+              continue;
+            if (LLVM_UNLIKELY(isa<EhInputSection>(s)))
+              ehSections[&f - ctx.objectFiles.data()].push_back(
+                  cast<EhInputSection>(s));
+            else
+              out.push_back(s);
+          }
+        }));
+    for (ArrayRef<EhInputSection *> v : ehSections)
+      ctx.ehInputSections.append(v.begin(), v.end());
     for (BinaryFile *f : ctx.binaryFiles)
       for (InputSection *s : f->getSections())
         ctx.inputSections.push_back(s);
