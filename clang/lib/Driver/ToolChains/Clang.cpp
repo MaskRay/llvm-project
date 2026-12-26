@@ -5592,7 +5592,10 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     }
   }
 
-  if (Args.hasFlag(options::OPT_fclangir, options::OPT_fno_clangir, false))
+  // beman-execution needs coroutine features that CIR doesn't support yet.
+  const Arg *CIRStd = Args.getLastArg(options::OPT_std_EQ);
+  bool CIRDefault = !CIRStd || !StringRef(CIRStd->getValue()).ends_with("23");
+  if (Args.hasFlag(options::OPT_fclangir, options::OPT_fno_clangir, CIRDefault))
     CmdArgs.push_back("-fclangir");
 
   // cc1 parses these in order and rejects values that are not ClangIR
