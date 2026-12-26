@@ -21,6 +21,7 @@
 #include "Target.h"
 #include "Writer.h"
 #include "lld/Common/CommonLinkerContext.h"
+#include "lld/Common/Parallel.h"
 #include "lld/Common/Strings.h"
 #include "llvm/ADT/RadixTree.h"
 #include "llvm/ADT/STLExtras.h"
@@ -1266,6 +1267,56 @@ static OutputSection *findFirstSection(Ctx &ctx, PhdrEntry *load) {
   return nullptr;
 }
 
+// Assign outSecOff to sections laid out from address pos and return the end
+// address.
+uint64_t LinkerScript::assignInputOffsets(ArrayRef<InputSection *> sections,
+                                          uint64_t pos, uint64_t secAddr,
+                                          bool synthesizeAlign) {
+  // In parallel, lay out each chunk from its first section of the largest
+  // alignment on: the distances from that section do not depend on where the
+  // chunk starts. Then place the chunks. A spill takes no space.
+  constexpr size_t chunkSize = 4096;
+  if (sections.size() > chunkSize && ctx.arg.threadCount > 1 &&
+      !synthesizeAlign && potentialSpillLists.empty()) {
+    struct Chunk {
+      ArrayRef<InputSection *> prefix, rest;
+      // The size of rest, then its offset in the output section.
+      uint64_t offset;
+    };
+    SmallVector<Chunk, 0> chunks(divideCeil(sections.size(), chunkSize));
+    parallelForFineGrained(chunks.size(), [&](size_t i) {
+      auto v = sections.drop_front(i * chunkSize).take_front(chunkSize);
+      auto it = llvm::max_element(
+          v, [](auto *a, auto *b) { return a->p2align < b->p2align; });
+      ArrayRef<InputSection *> rest(it, v.end());
+      chunks[i] = {
+          {v.begin(), it}, rest, assignInputOffsets(rest, 0, 0, false)};
+    });
+    for (Chunk &c : chunks) {
+      pos = assignInputOffsets(c.prefix, pos, secAddr, false);
+      pos = alignToPowerOf2(pos, c.rest[0]->addralign());
+      pos += std::exchange(c.offset, pos - secAddr);
+    }
+    parallelForFineGrained(chunks.size(), [&](size_t i) {
+      for (InputSection *isec : chunks[i].rest)
+        isec->outSecOff += chunks[i].offset;
+    });
+    return pos;
+  }
+
+  for (InputSection *isec : sections) {
+    if (isa<PotentialSpillSection>(isec))
+      continue;
+    // If synthesized ALIGN may be needed, call synthesizeAlign and disable the
+    // default handling if the return value is true.
+    if (!(synthesizeAlign && ctx.target->synthesizeAlign(pos, isec)))
+      pos = alignToPowerOf2(pos, isec->addralign());
+    isec->outSecOff = pos - secAddr;
+    pos += isec->getSize();
+  }
+  return pos;
+}
+
 // Assign addresses to an output section and offsets to its input sections and
 // symbol assignments. Return true if the output section's address has changed.
 bool LinkerScript::assignOffsets(OutputSection *sec) {
@@ -1371,23 +1422,13 @@ bool LinkerScript::assignOffsets(OutputSection *sec) {
     // updates the output section size.
 
     auto &sections = cast<InputSectionDescription>(cmd)->sections;
-    for (InputSection *isec : sections) {
-      assert(isec->getParent() == sec);
-      if (isa<PotentialSpillSection>(isec))
-        continue;
-      const uint64_t pos = dot;
-      // If synthesized ALIGN may be needed, call maybeSynthesizeAlign and
-      // disable the default handling if the return value is true.
-      if (!(synthesizeAlign && ctx.target->synthesizeAlign(dot, isec)))
-        dot = alignToPowerOf2(dot, isec->addralign());
-      isec->outSecOff = dot - sec->addr;
-      dot += isec->getSize();
+    const uint64_t pos = dot;
+    dot = assignInputOffsets(sections, dot, sec->addr, synthesizeAlign);
 
-      // Update output section size after adding each section. This is so that
-      // SIZEOF works correctly in the case below:
-      // .foo { *(.aaa) a = SIZEOF(.foo); *(.bbb) }
-      expandOutputSection(dot - pos);
-    }
+    // Update output section size after each command. This is so that SIZEOF
+    // works correctly in the case below:
+    // .foo { *(.aaa) a = SIZEOF(.foo); *(.bbb) }
+    expandOutputSection(dot - pos);
   }
 
   // If .relro_padding is present, round up the end to a common-page-size

@@ -339,6 +339,8 @@ class LinkerScript final {
   std::pair<MemoryRegion *, MemoryRegion *>
   findMemoryRegion(OutputSection *sec, MemoryRegion *hint);
 
+  uint64_t assignInputOffsets(ArrayRef<InputSection *> sections, uint64_t pos,
+                              uint64_t secAddr, bool synthesizeAlign);
   bool assignOffsets(OutputSection *sec);
 
   // This captures the local AddressState and makes it accessible
