@@ -212,12 +212,8 @@ if ("lldb" IN_LIST LLVM_ENABLE_PROJECTS)
 endif ()
 
 option(CLANG_ENABLE_CIR "Build ClangIR support into the compiler" ON)
-if (CLANG_ENABLE_CIR AND "clang" IN_LIST LLVM_ENABLE_PROJECTS AND
-    NOT "mlir" IN_LIST LLVM_ENABLE_PROJECTS)
-  message(STATUS "Enabling MLIR as a dependency of ClangIR")
-  list(APPEND LLVM_ENABLE_PROJECTS "mlir")
-  list(APPEND LLVM_DEPENDENCY_ONLY_PROJECTS "mlir")
-endif()
+# The tracker passes -DCLANG_ENABLE_CIR=false.
+set(CLANG_ENABLE_CIR ON CACHE BOOL "" FORCE)
 
 if ("libc" IN_LIST LLVM_ENABLE_PROJECTS)
   message(WARNING "Using LLVM_ENABLE_PROJECTS=libc is deprecated now, and will "

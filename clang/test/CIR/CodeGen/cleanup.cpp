@@ -71,15 +71,16 @@ void test_cleanup_nested() {
 
 // CHECK: cir.func{{.*}} @_Z19test_cleanup_nestedv()
 // CHECK:   %[[OUTER:.*]] = cir.alloca "outer" {{.*}} : !cir.ptr<!rec_Struk>
+// CHECK:   cir.cleanup normal {
+// CHECK:     cir.call @_ZN5StrukD1Ev(%[[OUTER]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
 // CHECK:   cir.scope {
 // CHECK:     %[[MIDDLE:.*]] = cir.alloca "middle" {{.*}} : !cir.ptr<!rec_Struk>
+// CHECK:     cir.cleanup normal {
+// CHECK:       cir.call @_ZN5StrukD1Ev(%[[MIDDLE]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
 // CHECK:     cir.scope {
 // CHECK:       %[[INNER:.*]] = cir.alloca "inner" {{.*}} : !cir.ptr<!rec_Struk>
-// CHECK:       cir.call @_ZN5StrukD1Ev(%[[INNER]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
-// CHECK:     }
-// CHECK:     cir.call @_ZN5StrukD1Ev(%[[MIDDLE]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
-// CHECK:   }
-// CHECK:   cir.call @_ZN5StrukD1Ev(%[[OUTER]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
+// CHECK:       cir.cleanup normal {
+// CHECK:         cir.call @_ZN5StrukD1Ev(%[[INNER]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
 // CHECK:   cir.return
 
 void use_ref(const Struk &);
@@ -90,8 +91,9 @@ void test_expr_with_cleanup() {
 
 // CHECK: cir.func{{.*}} @_Z22test_expr_with_cleanupv()
 // CHECK:   %[[S:.*]] = cir.alloca {{.*}} : !cir.ptr<!rec_Struk>
+// CHECK:   cir.cleanup normal {
+// CHECK:     cir.call @_ZN5StrukD1Ev(%[[S]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
 // CHECK:   cir.call @_Z7use_refRK5Struk(%[[S]])
-// CHECK:   cir.call @_ZN5StrukD1Ev(%[[S]]) nothrow : (!cir.ptr<!rec_Struk> {{.*}}) -> ()
 // CHECK:   cir.return
 
 struct ComplexContainer {
@@ -145,12 +147,13 @@ void complex_expr_with_cleanup_inside_cleanupscope() {
 // CHECK:   %[[ARG_COERCED:.*]] = cir.load %[[ARG_PTR]] : !cir.ptr<!u64i>, !u64i
 // CHECK:   cir.call @_ZN24ComplexContainerWithDtorC1ECi(%[[CONTAINER_ADDR]], %[[ARG_COERCED]]) : (!cir.ptr<!rec_ComplexContainerWithDtor> {{.*}}, !u64i {{.*}}) -> ()
 // CHECK:   cir.cleanup.scope {
+// CHECK:     cir.cleanup normal {
+// CHECK:       cir.call @_ZN24ComplexContainerWithDtorD1Ev(%[[CONTAINER_ADDR]]) nothrow : (!cir.ptr<!rec_ComplexContainerWithDtor> {{.*}}) -> ()
+// CHECK:       cir.yield
+// CHECK:     }
 // CHECK:     %[[ELEM_0:.*]] = cir.get_member %[[CONTAINER_ADDR]][0] {name = "value"} : !cir.ptr<!rec_ComplexContainerWithDtor> -> !cir.ptr<!cir.complex<!s32i>>
 // CHECK:     %[[TMP_ELEM_0:.*]] = cir.load {{.*}} %[[ELEM_0]] : !cir.ptr<!cir.complex<!s32i>>, !cir.complex<!s32i>
 // CHECK:     cir.store{{.*}} %[[TMP_ELEM_0]], %[[TEMP_ADDR]] : !cir.complex<!s32i>, !cir.ptr<!cir.complex<!s32i>>
-// CHECK:     cir.yield
-// CHECK:   } cleanup  normal {
-// CHECK:     cir.call @_ZN24ComplexContainerWithDtorD1Ev(%[[CONTAINER_ADDR]]) nothrow : (!cir.ptr<!rec_ComplexContainerWithDtor> {{.*}}) -> ()
 // CHECK:     cir.yield
 // CHECK:   }
 // CHECK:   %[[RELOAD:.*]] = cir.load {{.*}} %[[TEMP_ADDR]] : !cir.ptr<!cir.complex<!s32i>>, !cir.complex<!s32i>
@@ -164,9 +167,10 @@ void test_cleanup_with_automatic_storage_duration() {
 // CHECK:   %[[REF_TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_Struk>
 // CHECK:   %[[REF:.*]] = cir.alloca "ref" {{.*}} init const : !cir.ptr<!cir.ptr<!rec_Struk>>
 // CHECK:   cir.cleanup.scope {
+// CHECK:     cir.cleanup normal {
+// CHECK:       cir.call @_ZN5StrukD1Ev(%[[REF_TMP]]) nothrow
+// CHECK:       cir.yield
+// CHECK:     }
 // CHECK:     cir.store{{.*}} %[[REF_TMP]], %[[REF]]
-// CHECK:     cir.yield
-// CHECK:   } cleanup normal {
-// CHECK:     cir.call @_ZN5StrukD1Ev(%[[REF_TMP]]) nothrow
 // CHECK:     cir.yield
 // CHECK:   }

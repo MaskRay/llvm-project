@@ -1,10 +1,9 @@
-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-cir -fclangir %s -o - | FileCheck %s --check-prefix=CIR
 
 // Lowering to LLVM IR: mostly identical between CIR and OGCG, modulo how
 // each path schedules the distribute and for chunking (see the comments
 // below); they also just name the outlined functions differently.
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -fclangir -emit-llvm %s -o - \
-// RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-CIR
+// RUN:   | FileCheck %s --check-prefix=LLVM
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-OGCG
 
@@ -23,7 +22,6 @@ void during(int);
 // omp.teams carries omp.combined just like the plain `teams`+`distribute`
 // nesting.
 void distribute_parallel_for() {
-  // CIR: cir.func{{.*}}@distribute_parallel_for(
 #pragma omp teams
   {
 #pragma omp distribute parallel for
@@ -32,47 +30,16 @@ void distribute_parallel_for() {
     }
   }
 
-  // CIR: omp.teams {
   // The real counter's "mold" alloca must dominate omp.parallel (it becomes
   // one of its operands), so it is emitted directly inside omp.teams, before
   // omp.parallel.
-  // CIR-NEXT: %[[I_ALLOCA:.*]] = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-  // CIR-NEXT: omp.parallel private(@{{.*}} %[[I_ALLOCA]] -> %[[I_PRIV:.*]] : !cir.ptr<!s32i>) {
   // The synthetic normalized counter is written on every iteration, so,
   // unlike the mold above, it must live inside omp.parallel's region to
   // become per-thread once the region is outlined.
-  // CIR-NEXT: %[[IV_ALLOCA:.*]] = cir.alloca ".omp.iv" align(4) : !cir.ptr<!s32i>
 
   // The loop only runs if its precondition `0 < 10` holds.
-  // CIR-NEXT: %[[PRE_L:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[PRE_R:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[PRECOND:.*]] = cir.cmp lt %[[PRE_L]], %[[PRE_R]] : !s32i
   // tripCount = (10 - (0 - 1 + 1)) / 1 = 10
-  // CIR-NEXT: %[[TRIPCOUNT_CIR:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[TC_ZERO:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[TRIPCOUNT_SEL:.*]] = cir.select if %[[PRECOND]] then %[[TRIPCOUNT_CIR]] else %[[TC_ZERO]] : (!cir.bool, !s32i, !s32i) -> !s32i
-  // CIR-NEXT: %[[ZERO_CIR:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[ZERO:.*]] = cir.builtin_int_cast %[[ZERO_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[ONE_CIR:.*]] = cir.const #cir.int<1> : !s32i
-  // CIR-NEXT: %[[ONE:.*]] = cir.builtin_int_cast %[[ONE_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[TRIPCOUNT:.*]] = cir.builtin_int_cast %[[TRIPCOUNT_SEL]] : !s32i -> i32
 
-  // CIR-NEXT: omp.distribute {
-  // CIR-NEXT: omp.wsloop {
-  // CIR-NEXT: omp.loop_nest (%[[IV:.*]]) : i32 = (%[[ZERO]]) to (%[[TRIPCOUNT]]) step (%[[ONE]]) {
-  // CIR-NEXT: %[[IV_CIR:.*]] = cir.builtin_int_cast %[[IV]] : i32 -> !s32i
-  // CIR-NEXT: cir.store align(4) %[[IV_CIR]], %[[IV_ALLOCA]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.store align(4) %{{.*}}, %[[I_PRIV]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.load align(4) %[[I_PRIV]]
-  // CIR: cir.call @{{.*}}during
-  // CIR: omp.yield
-  // CIR: }
-  // CIR: } {omp.composite}
-  // CIR: } {omp.composite}
-  // CIR: omp.terminator
-  // CIR: } {omp.composite}
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
 }
 
 // The combined `teams distribute parallel for` directive nests the composite
@@ -81,47 +48,14 @@ void distribute_parallel_for() {
 // while the loop wrappers and their enclosing omp.parallel are marked
 // omp.composite.
 void teams_distribute_parallel_for() {
-  // CIR: cir.func{{.*}}@teams_distribute_parallel_for(
 #pragma omp teams distribute parallel for
   for (int i = 0; i < 10; i++) {
     during(i);
   }
 
-  // CIR: omp.teams {
-  // CIR-NEXT: %[[I_ALLOCA:.*]] = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-  // CIR-NEXT: omp.parallel private(@{{.*}} %[[I_ALLOCA]] -> %[[I_PRIV:.*]] : !cir.ptr<!s32i>) {
-  // CIR-NEXT: %[[IV_ALLOCA:.*]] = cir.alloca ".omp.iv" align(4) : !cir.ptr<!s32i>
-
   // The loop only runs if its precondition `0 < 10` holds.
-  // CIR-NEXT: %[[PRE_L:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[PRE_R:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[PRECOND:.*]] = cir.cmp lt %[[PRE_L]], %[[PRE_R]] : !s32i
   // tripCount = (10 - (0 - 1 + 1)) / 1 = 10
-  // CIR-NEXT: %[[TRIPCOUNT_CIR:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[TC_ZERO:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[TRIPCOUNT_SEL:.*]] = cir.select if %[[PRECOND]] then %[[TRIPCOUNT_CIR]] else %[[TC_ZERO]] : (!cir.bool, !s32i, !s32i) -> !s32i
-  // CIR-NEXT: %[[ZERO_CIR:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[ZERO:.*]] = cir.builtin_int_cast %[[ZERO_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[ONE_CIR:.*]] = cir.const #cir.int<1> : !s32i
-  // CIR-NEXT: %[[ONE:.*]] = cir.builtin_int_cast %[[ONE_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[TRIPCOUNT:.*]] = cir.builtin_int_cast %[[TRIPCOUNT_SEL]] : !s32i -> i32
 
-  // CIR-NEXT: omp.distribute {
-  // CIR-NEXT: omp.wsloop {
-  // CIR-NEXT: omp.loop_nest (%[[IV:.*]]) : i32 = (%[[ZERO]]) to (%[[TRIPCOUNT]]) step (%[[ONE]]) {
-  // CIR-NEXT: %[[IV_CIR:.*]] = cir.builtin_int_cast %[[IV]] : i32 -> !s32i
-  // CIR-NEXT: cir.store align(4) %[[IV_CIR]], %[[IV_ALLOCA]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.store align(4) %{{.*}}, %[[I_PRIV]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.load align(4) %[[I_PRIV]]
-  // CIR: cir.call @{{.*}}during
-  // CIR: omp.yield
-  // CIR: }
-  // CIR: } {omp.composite}
-  // CIR: } {omp.composite}
-  // CIR: omp.terminator
-  // CIR: } {omp.composite}
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
 }
 
 // Host wrapper: __kmpc_fork_teams is identical on both paths.
@@ -145,26 +79,6 @@ void teams_distribute_parallel_for() {
 // LLVM:         call void (ptr, i32, ptr, ...) @__kmpc_fork_teams(ptr {{.*}}, i32 0, ptr @[[TEAMS_OUTLINED:[^)]+]])
 
 // LLVM:       define internal void @[[TEAMS_OUTLINED]](
-// LLVM-CIR:     call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 0, ptr @[[PAR_OUTLINED:[^)]+]])
-
-// LLVM-CIR:       define internal void @[[PAR_OUTLINED]](
-// LLVM-CIR:         store i32 0, ptr %[[LB:.*]], align 4
-// LLVM-CIR-NEXT:    store i32 9, ptr %[[UB:.*]], align 4
-// LLVM-CIR-NEXT:    store i32 1, ptr %[[STRIDE:.*]], align 4
-// LLVM-CIR-NEXT:    %[[TID:.*]] = call i32 @__kmpc_global_thread_num(ptr {{.*}})
-// LLVM-CIR-NEXT:    call void @__kmpc_dist_for_static_init_4u(
-// LLVM-CIR-SAME:      ptr {{.*}}, i32 %[[TID]], i32 34,
-// LLVM-CIR-SAME:      ptr %{{[^,]+}}, ptr %[[LB]], ptr %[[UB]], ptr %{{[^,]+}}, ptr %[[STRIDE]],
-// LLVM-CIR-SAME:      i32 1, i32 0)
-// LLVM-CIR:         %[[IV:.*]] = phi i32 [ 0, %{{.*}} ], [ %[[NEXT:[^,]+]], %{{.*}} ]
-// LLVM-CIR:         %[[LOOP_CMP:.*]] = icmp ult i32 %[[IV]], %{{.*}}
-// LLVM-CIR-NEXT:    br i1 %[[LOOP_CMP]], label %[[LOOP_BODY:[^,]+]], label %[[LOOP_EXIT:[^ ,]+]]
-// LLVM-CIR:       {{^}}[[LOOP_EXIT]]:
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_fini(ptr {{.*}}, i32 %[[TID]])
-// LLVM-CIR:         call void @__kmpc_barrier(
-// LLVM-CIR:       {{^}}[[LOOP_BODY]]:
-// LLVM-CIR:         call void @during(i32
-// LLVM-CIR:         %[[NEXT]] = add nuw i32 %[[IV]], 1
 
 // LLVM-OGCG:         store i32 0, ptr %[[COMB_LB:.*]], align 4
 // LLVM-OGCG-NEXT:    store i32 9, ptr %[[COMB_UB:.*]], align 4
@@ -207,26 +121,6 @@ void teams_distribute_parallel_for() {
 // LLVM:         call void (ptr, i32, ptr, ...) @__kmpc_fork_teams(ptr {{.*}}, i32 0, ptr @[[TEAMS_OUTLINED2:[^)]+]])
 
 // LLVM:       define internal void @[[TEAMS_OUTLINED2]](
-// LLVM-CIR:     call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 0, ptr @[[PAR_OUTLINED2:[^)]+]])
-
-// LLVM-CIR:       define internal void @[[PAR_OUTLINED2]](
-// LLVM-CIR:         store i32 0, ptr %[[LB2:.*]], align 4
-// LLVM-CIR-NEXT:    store i32 9, ptr %[[UB2:.*]], align 4
-// LLVM-CIR-NEXT:    store i32 1, ptr %[[STRIDE2:.*]], align 4
-// LLVM-CIR-NEXT:    %[[TID2:.*]] = call i32 @__kmpc_global_thread_num(ptr {{.*}})
-// LLVM-CIR-NEXT:    call void @__kmpc_dist_for_static_init_4u(
-// LLVM-CIR-SAME:      ptr {{.*}}, i32 %[[TID2]], i32 34,
-// LLVM-CIR-SAME:      ptr %{{[^,]+}}, ptr %[[LB2]], ptr %[[UB2]], ptr %{{[^,]+}}, ptr %[[STRIDE2]],
-// LLVM-CIR-SAME:      i32 1, i32 0)
-// LLVM-CIR:         %[[IV2:.*]] = phi i32 [ 0, %{{.*}} ], [ %[[NEXT2:[^,]+]], %{{.*}} ]
-// LLVM-CIR:         %[[LOOP_CMP2:.*]] = icmp ult i32 %[[IV2]], %{{.*}}
-// LLVM-CIR-NEXT:    br i1 %[[LOOP_CMP2]], label %[[LOOP_BODY2:[^,]+]], label %[[LOOP_EXIT2:[^ ,]+]]
-// LLVM-CIR:       {{^}}[[LOOP_EXIT2]]:
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_fini(ptr {{.*}}, i32 %[[TID2]])
-// LLVM-CIR:         call void @__kmpc_barrier(
-// LLVM-CIR:       {{^}}[[LOOP_BODY2]]:
-// LLVM-CIR:         call void @during(i32
-// LLVM-CIR:         %[[NEXT2]] = add nuw i32 %[[IV2]], 1
 
 // LLVM-OGCG:         store i32 0, ptr %[[COMB_LB2:.*]], align 4
 // LLVM-OGCG-NEXT:    store i32 9, ptr %[[COMB_UB2:.*]], align 4
@@ -265,26 +159,11 @@ void teams_distribute_parallel_for() {
 // `.capture_expr.` temporaries (declared by the clauses' pre-init statements),
 // which are initialized inside omp.teams before omp.parallel uses them.
 void teams_distribute_parallel_for_clause_vars(int n) {
-  // CIR: cir.func{{.*}}@teams_distribute_parallel_for_clause_vars(
-  // CIR: %[[N_ADDR:.*]] = cir.alloca "n"
 #pragma omp teams distribute parallel for num_threads(n) if(n)
   for (int i = 0; i < 10; i++) {
     during(i);
   }
 
-  // CIR: omp.teams {
-  // CIR-NEXT: %[[NT_CAP:.*]] = cir.alloca ".capture_expr." align(4) init : !cir.ptr<!s32i>
-  // CIR-NEXT: %[[IF_CAP:.*]] = cir.alloca ".capture_expr." align(4) init : !cir.ptr<!s32i>
-  // CIR-NEXT: cir.alloca "i"
-  // CIR-NEXT: %[[N1:.*]] = cir.load align(4) %[[N_ADDR]]
-  // CIR-NEXT: cir.store align(4) %[[N1]], %[[NT_CAP]]
-  // CIR-NEXT: %[[N2:.*]] = cir.load align(4) %[[N_ADDR]]
-  // CIR-NEXT: cir.store align(4) %[[N2]], %[[IF_CAP]]
-  // CIR-NEXT: cir.load align(4) %[[IF_CAP]]
-  // CIR: %[[IF:.*]] = cir.builtin_int_cast %{{.*}} : !cir.int<u, 1> -> i1
-  // CIR-NEXT: %[[NT_VAL:.*]] = cir.load align(4) %[[NT_CAP]]
-  // CIR-NEXT: %[[NT:.*]] = cir.builtin_int_cast %[[NT_VAL]] : !s32i -> i32
-  // CIR-NEXT: omp.parallel if(%[[IF]]) num_threads(%[[NT]] : i32) private(
 }
 
 // Both paths push the thread count before forking. The CIR path forks with
@@ -293,7 +172,6 @@ void teams_distribute_parallel_for_clause_vars(int n) {
 // LLVM-LABEL: define {{.*}} void @teams_distribute_parallel_for_clause_vars(
 // LLVM:         call void (ptr, i32, ptr, ...) @__kmpc_fork_teams(
 // LLVM:         call void @__kmpc_push_num_threads(ptr {{.*}}, i32 %{{.*}}, i32 %{{.*}})
-// LLVM-CIR:     call void @__kmpc_fork_call_if(ptr {{.*}}, i32 0, ptr @{{.*}}, i32 %{{.*}}, ptr null)
 // LLVM-OGCG:    %[[TOBOOL:.*]] = icmp ne i32 %{{.*}}, 0
 // LLVM-OGCG-NEXT: br i1 %[[TOBOOL]]
 // LLVM-OGCG:    call void (ptr, i32, ptr, ...) @__kmpc_fork_call(

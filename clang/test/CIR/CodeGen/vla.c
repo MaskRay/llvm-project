@@ -17,9 +17,10 @@ void f0(int len) {
 // CIR:   %[[LEN_SIZE_T:.*]] = cir.cast integral %[[LEN]] : !s32i -> !u64i
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   cir.cleanup normal {
+// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[ARR:.*]] = cir.alloca "arr" {{.*}} size(%[[LEN_SIZE_T]]) : !cir.ptr<!s32i>
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 
 // LLVM: define{{.*}} void @f0(i32 {{.*}} %[[LEN_ARG:.*]])
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32
@@ -60,9 +61,10 @@ void vla_bool_size(_Bool len) {
 // CIR:   %[[LEN_SIZE_T:.*]] = cir.cast bool_to_int %[[LEN]] : !cir.bool -> !u64i
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   cir.cleanup normal {
+// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[ARR:.*]] = cir.alloca "arr" {{.*}} size(%[[LEN_SIZE_T]]) : !cir.ptr<!s32i>
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 //
 // LLVM-LABEL: define {{.*}}@vla_bool_size
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i8
@@ -103,10 +105,11 @@ void f1(int len) {
 // CIR:   %[[LEN_SIZE_T:.*]] = cir.cast integral %[[LEN]] : !s32i -> !u64i
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   cir.cleanup normal {
+// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[TOTAL_LEN:.*]] = cir.mul nuw %[[SIXTEEN]], %[[LEN_SIZE_T]]
 // CIR:   %[[ARR:.*]] = cir.alloca "arr" {{.*}} size(%[[TOTAL_LEN]]) : !cir.ptr<!s32i>
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 
 // LLVM: define{{.*}} void @f1(i32 {{.*}} %[[LEN_ARG:.*]])
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32
@@ -152,9 +155,10 @@ void f2(int len) {
 // CIR:   %[[TOTAL_LEN_SIZE_T:.*]] = cir.cast integral %[[TOTAL_LEN]] : !s32i -> !u64i
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   cir.cleanup normal {
+// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[ARR:.*]] = cir.alloca "arr" {{.*}} size(%[[TOTAL_LEN_SIZE_T]]) : !cir.ptr<!s32i>
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
   
 // LLVM: define{{.*}} void @f2(i32 {{.*}} %[[LEN_ARG:.*]])
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32
@@ -203,6 +207,8 @@ void f3(unsigned len) {
 // CIR:   %[[LEN_SIZE_T:.*]] = cir.cast integral %[[LEN]] : !u32i -> !u64i
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[S1:.*]] = cir.alloca "s1" {{.*}} size(%[[LEN_SIZE_T]]) : !cir.ptr<!s8i>
 // CIR:   %[[ZERO:.*]] = cir.const #cir.int<0> : !u32i
 // CIR:   cir.store{{.*}} %[[ZERO]], %[[I]]
@@ -221,15 +227,13 @@ void f3(unsigned len) {
 // CIR:         %[[I_LEN_SIZE_T2:.*]] = cir.cast integral %[[I_LEN]] : !u32i -> !u64i
 // CIR:         %[[STACK_PTR2:.*]] = cir.stacksave
 // CIR:         cir.store{{.*}} %[[STACK_PTR2]], %[[SAVED_STACK2]]
-// CIR:         %[[S2:.*]] = cir.alloca "s2" {{.*}} size(%[[I_LEN_SIZE_T2]]) : !cir.ptr<!s8i>
 // CIR:         %[[SAVED_RESTORE_PTR2:.*]] = cir.load{{.*}} %[[SAVED_STACK2]]
 // CIR:         cir.stackrestore %[[SAVED_RESTORE_PTR2]]
+// CIR:         %[[S2:.*]] = cir.alloca "s2" {{.*}} size(%[[I_LEN_SIZE_T2]]) : !cir.ptr<!s8i>
 // CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 
 // LLVM: define{{.*}} void @f3(i32 {{.*}} %[[LEN_ARG:.*]])
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32
@@ -245,8 +249,6 @@ void f3(unsigned len) {
 // LLVM:   store i32 0, ptr %[[I]]
 // LLVM:   br label %[[WHILE_START:.*]]
 // LLVM: [[WHILE_START]]:
-// LLVM:   br label %[[WHILE_COND:.*]]
-// LLVM: [[WHILE_COND]]:
 // LLVM:   %[[CUR_I:.*]] = load i32, ptr %[[I]]
 // LLVM:   %[[NEXT:.*]] = add i32 %[[CUR_I]], 1
 // LLVM:   store i32 %[[NEXT]], ptr %[[I]]
@@ -261,9 +263,7 @@ void f3(unsigned len) {
 // LLVM:   %[[S2:.*]] = alloca i8, i64 %[[I_LEN_SIZE_T2]]
 // LLVM:   %[[STACK_RESTORE_PTR2:.*]] = load ptr, ptr %[[SAVED_STACK2]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR2]])
-// LLVM:   br label %[[WHILE_BODY_END:.*]]
-// LLVM: [[WHILE_BODY_END]]:
-// LLVM:   br label %[[WHILE_COND]]
+// LLVM:   br label %{{.*}}
 // LLVM: [[WHILE_END]]:
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
@@ -332,18 +332,18 @@ int f5(unsigned long len) {
 // CIR:   %[[LEN:.*]] = cir.load{{.*}} %[[LEN_ADDR]]
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave
 // CIR:   cir.store{{.*}} %[[STACK_PTR]], %[[SAVED_STACK]]
+// CIR:   cir.cleanup normal {
+// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
+// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[ARR:.*]] = cir.alloca "arr" {{.*}} size(%[[LEN]]) : !cir.ptr<!s32i>
 // CIR:   %[[TWO:.*]] = cir.const #cir.int<2> : !s64i
 // CIR:   %[[ARR_2:.*]] = cir.ptr_stride inbounds %[[ARR]], %[[TWO]]
 // CIR:   %[[ARR_VAL:.*]] = cir.load{{.*}} %[[ARR_2]] : !cir.ptr<!s32i>, !s32i
 // CIR:   cir.store{{.*}} %[[ARR_VAL]], %[[RET_ADDR]] : !s32i, !cir.ptr<!s32i>
-// CIR:   %[[STACK_RESTORE_PTR:.*]] = cir.load{{.*}} %[[SAVED_STACK]]
-// CIR:   cir.stackrestore %[[STACK_RESTORE_PTR]]
 // CIR:   %[[RET_VAL:.*]] = cir.load{{.*}} %[[RET_ADDR]]
-// CIR:   cir.return implicit %[[RET_VAL]] : !s32i
+// CIR:   cir.return %[[RET_VAL]] : !s32i
 
 // LLVM: define{{.*}} i32 @f5(i64 {{.*}} %[[LEN_ARG:.*]])
-// LLVM:   %[[RET_ADDR:.*]] = alloca i32
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i64
 // LLVM:   %[[SAVED_STACK:.*]] = alloca ptr
 // LLVM:   store i64 %[[LEN_ARG]], ptr %[[LEN_ADDR]]
@@ -353,11 +353,9 @@ int f5(unsigned long len) {
 // LLVM:   %[[ARR:.*]] = alloca i32, i64 %[[LEN]]
 // LLVM:   %[[ARR_2:.*]] = getelementptr inbounds i8, ptr %[[ARR]], i64 8
 // LLVM:   %[[ARR_VAL:.*]] = load i32, ptr %[[ARR_2]]
-// LLVM:   store i32 %[[ARR_VAL]], ptr %[[RET_ADDR]]
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]]
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
-// LLVM:   %[[RET_VAL:.*]] = load i32, ptr %[[RET_ADDR]]
-// LLVM:   ret i32 %[[RET_VAL]]
+// LLVM:   ret i32 %[[ARR_VAL]]
 
 // Note: VLA_EXPR0 below is emitted to capture debug info.
 
@@ -466,6 +464,7 @@ double vla_param_2d(int n, double m[n][n], int i, int j) {
 // LLVM:   store ptr %[[M_ARG]], ptr %[[M_ADDR]]
 // LLVM:   store i32 %[[I_ARG]], ptr %[[I_ADDR]]
 // LLVM:   store i32 %[[J_ARG]], ptr %[[J_ADDR]]
+// LLVM:   load i32, ptr %[[N_ADDR]]
 // LLVM:   %[[N:.*]] = load i32, ptr %[[N_ADDR]]
 // LLVM:   %[[VLA_SIZE:.*]] = sext i32 %[[N]] to i64
 // LLVM:   %[[M:.*]] = load ptr, ptr %[[M_ADDR]]
@@ -516,11 +515,12 @@ void complex_vla_cast(int n) {
 // CIR:   %[[STACK_PTR:.*]] = cir.stacksave : !cir.ptr<!u8i>
 // CIR:   cir.store {{.*}} %[[STACK_PTR]], %[[SAVED_STACK]] : !cir.ptr<!u8i>, !cir.ptr<!cir.ptr<!u8i>>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       %[[STACK_RESTORE_PTR:.*]] = cir.load {{.*}} %[[SAVED_STACK]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
+// CIR:       cir.stackrestore %[[STACK_RESTORE_PTR]] : !cir.ptr<!u8i>
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[ArR:.*]] = cir.alloca "arr" {{.*}} size(%3) : !cir.ptr<!cir.complex<!cir.float>>
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[STACK_RESTORE_PTR:.*]] = cir.load {{.*}} %[[SAVED_STACK]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
-// CIR:     cir.stackrestore %[[STACK_RESTORE_PTR]] : !cir.ptr<!u8i>
 // CIR:     cir.yield
 // CIR:   }
 
@@ -528,19 +528,14 @@ void complex_vla_cast(int n) {
 // LLVM:   %[[LEN_ADDR:.*]] = alloca i32, align 4
 // LLVM:   %[[SAVED_STACK:.*]] = alloca ptr, align 8
 // LLVM:   store i32 %{{.*}}, ptr %[[LEN_ADDR]], align 4
+// LLVM:   load i32, ptr %[[LEN_ADDR]], align 4
 // LLVM:   %[[LEN:.*]] = load i32, ptr %[[LEN_ADDR]], align 4
 // LLVM:   %[[LEN_SIZE_T:.*]] = sext i32 %[[LEN]] to i64
 // LLVM:   %[[STACK_PTR:.*]] = call ptr @llvm.stacksave.p0()
 // LLVM:   store ptr %[[STACK_PTR]], ptr %[[SAVED_STACK]], align 8
-// LLVM:   br label %[[CLEANUP_SCOPE:.*]]
-// LLVM: [[CLEANUP_SCOPE]]:
 // LLVM:   %[[ARR:.*]] = alloca { float, float }, i64 %[[LEN_SIZE_T]], align 16
-// LLVM:   br label %[[CLEANUP_BODY:.*]]
-// LLVM: [[CLEANUP_BODY]]:
 // LLVM:   %[[STACK_RESTORE_PTR:.*]] = load ptr, ptr %[[SAVED_STACK]], align 8
 // LLVM:   call void @llvm.stackrestore.p0(ptr %[[STACK_RESTORE_PTR]])
-// LLVM:   br label %[[DONE:.*]]
-// LLVM: [[DONE]]:
 // LLVM:   ret void
 
 // OGCG: define {{.*}} void @complex_vla_cast

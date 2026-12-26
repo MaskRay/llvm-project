@@ -29,10 +29,10 @@ class AtomicInfo {
   TypeEvaluationKind evaluationKind = cir::TEK_Scalar;
   bool useLibCall = true;
   LValue lvalue;
-  mlir::Location loc;
+  cir::Location loc;
 
 public:
-  AtomicInfo(CIRGenFunction &cgf, LValue &lvalue, mlir::Location loc)
+  AtomicInfo(CIRGenFunction &cgf, LValue &lvalue, cir::Location loc)
       : cgf(cgf), loc(loc) {
     assert(!lvalue.isGlobalReg());
     ASTContext &ctx = cgf.getContext();
@@ -71,7 +71,7 @@ public:
   QualType getAtomicType() const { return atomicTy; }
   CharUnits getAtomicAlignment() const { return atomicAlign; }
   TypeEvaluationKind getEvaluationKind() const { return evaluationKind; }
-  mlir::Value getAtomicPointer() const {
+  cir::Value getAtomicPointer() const {
     if (lvalue.isSimple())
       return lvalue.getPointer();
     assert(!cir::MissingFeatures::atomicInfoGetAtomicPointer());
@@ -80,7 +80,7 @@ public:
   bool shouldUseLibCall() const { return useLibCall; }
   const LValue &getAtomicLValue() const { return lvalue; }
   Address getAtomicAddress() const {
-    mlir::Type elemTy;
+    cir::Type elemTy;
     if (lvalue.isSimple()) {
       elemTy = lvalue.getAddress().getElementType();
     } else {
@@ -90,43 +90,43 @@ public:
     return Address(getAtomicPointer(), elemTy, getAtomicAlignment());
   }
 
-  /// Is the atomic size larger than the underlying value type?
-  ///
-  /// Note that the absence of padding does not mean that atomic
-  /// objects are completely interchangeable with non-atomic
-  /// objects: we might have promoted the alignment of a type
-  /// without making it bigger.
+  // Is the atomic size larger than the underlying value type?
+  //
+  // Note that the absence of padding does not mean that atomic
+  // objects are completely interchangeable with non-atomic
+  // objects: we might have promoted the alignment of a type
+  // without making it bigger.
   bool hasPadding() const { return (valueSizeInBits != atomicSizeInBits); }
 
   bool emitMemSetZeroIfNecessary() const;
 
-  mlir::Value getScalarRValValueOrNull(RValue rvalue) const;
+  cir::Value getScalarRValValueOrNull(RValue rvalue) const;
 
-  /// Cast the given pointer to an integer pointer suitable for atomic
-  /// operations on the source.
+  // Cast the given pointer to an integer pointer suitable for atomic
+  // operations on the source.
   Address castToAtomicIntPointer(Address addr) const;
 
-  /// If addr is compatible with the iN that will be used for an atomic
-  /// operation, bitcast it. Otherwise, create a temporary that is suitable and
-  /// copy the value across.
-  Address convertToAtomicIntPointer(Address addr, mlir::Location loc) const;
+  // If addr is compatible with the iN that will be used for an atomic
+  // operation, bitcast it. Otherwise, create a temporary that is suitable and
+  // copy the value across.
+  Address convertToAtomicIntPointer(Address addr, cir::Location loc) const;
 
-  /// Turn an atomic-layout object into an r-value.
+  // Turn an atomic-layout object into an r-value.
   RValue convertAtomicTempToRValue(Address addr, AggValueSlot resultSlot,
                                    SourceLocation loc, bool asValue) const;
 
-  /// Converts a rvalue to integer value.
-  mlir::Value convertRValueToInt(RValue rvalue, mlir::Location loc,
-                                 bool cmpxchg = false) const;
+  // Converts a rvalue to integer value.
+  cir::Value convertRValueToInt(RValue rvalue, cir::Location loc,
+                                bool cmpxchg = false) const;
 
-  RValue convertToValueOrAtomic(mlir::Value intVal, AggValueSlot resultSlot,
+  RValue convertToValueOrAtomic(cir::Value intVal, AggValueSlot resultSlot,
                                 SourceLocation loc, bool asValue,
                                 bool cmpxchg = false) const;
 
-  /// Copy an atomic r-value into atomic-layout memory.
+  // Copy an atomic r-value into atomic-layout memory.
   void emitCopyIntoMemory(RValue rvalue) const;
 
-  /// Project an l-value down to the value field.
+  // Project an l-value down to the value field.
   LValue projectValue() const {
     assert(lvalue.isSimple());
     Address addr = getAtomicAddress();
@@ -139,31 +139,31 @@ public:
                             lvalue.getTBAAInfo());
   }
 
-  /// Emits atomic load.
-  /// \returns Loaded value.
+  // Emits atomic load.
+  // \returns Loaded value.
   RValue emitAtomicLoad(AggValueSlot resultSlot, SourceLocation loc,
                         bool asValue, cir::MemOrder order, bool isVolatile);
 
-  /// Materialize an atomic r-value in atomic-layout memory.
-  Address materializeRValue(RValue rvalue, mlir::Location loc) const;
+  // Materialize an atomic r-value in atomic-layout memory.
+  Address materializeRValue(RValue rvalue, cir::Location loc) const;
 
-  /// Creates temp alloca for intermediate operations on atomic value.
+  // Creates temp alloca for intermediate operations on atomic value.
   Address createTempAlloca() const;
 
 private:
-  bool requiresMemSetZero(mlir::Type ty) const;
+  bool requiresMemSetZero(cir::Type ty) const;
 
-  /// Emits atomic load as a CIR operation.
-  mlir::Value emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
-                               bool cmpxchg = false);
+  // Emits atomic load as a CIR operation.
+  cir::Value emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
+                              bool cmpxchg = false);
 };
 } // namespace
 
-/// Attach the AMDGPU atomic metadata markers that the current atomic options
-/// call for. The "no.X" metadata is emitted when the corresponding option is
-/// off, since it asserts the absence of that memory kind. The clang::atomic
-/// attribute is what turns the options on and off.
-static void setAMDGPUAtomicMetadata(CIRGenFunction &cgf, mlir::Operation *op,
+// Attach the AMDGPU atomic metadata markers that the current atomic options
+// call for. The "no.X" metadata is emitted when the corresponding option is
+// off, since it asserts the absence of that memory kind. The clang::atomic
+// attribute is what turns the options on and off.
+static void setAMDGPUAtomicMetadata(CIRGenFunction &cgf, cir::Operation op,
                                     const AtomicExpr *expr) {
   // TODO: AMDGPUTargetCodeGenInfo::setTargetAtomicMetadata also calls
   // CGF.AddAMDGPUAvailableVisibleMMRA on every atomic instruction; this is
@@ -179,25 +179,25 @@ static void setAMDGPUAtomicMetadata(CIRGenFunction &cgf, mlir::Operation *op,
 
   // Lowering keeps this only on a flat pointer.
   if (isAMDGCN && expr->threadPrivateMemoryAtomicsAreUndefined())
-    cir::setUnitAttr(op, cir::UnitAttrKind::AMDGPUNoPrivateAddrSpace);
+    op.setAttr(cir::AttrName::AMDGPUNoPrivateAddrSpace);
 
   // Only a read-modify-write instruction carries these; a plain load, store or
   // cmpxchg does not.
-  if (!mlir::isa<cir::AtomicFetchOp, cir::AtomicXchgOp>(op))
+  if (!cir::isa<cir::AtomicFetchOp, cir::AtomicXchgOp>(op))
     return;
 
   clang::AtomicOptions atomicOpts = cgf.cgm.getAtomicOpts();
   if (!atomicOpts.getOption(clang::AtomicOptionKind::FineGrainedMemory))
-    cir::setUnitAttr(op, cir::UnitAttrKind::AMDGPUNoFineGrainedMemory);
+    op.setAttr(cir::AttrName::AMDGPUNoFineGrainedMemory);
   if (!atomicOpts.getOption(clang::AtomicOptionKind::RemoteMemory))
-    cir::setUnitAttr(op, cir::UnitAttrKind::AMDGPUNoRemoteMemory);
+    op.setAttr(cir::AttrName::AMDGPUNoRemoteMemory);
   // Denormal flushing only matters for a float add.
-  auto fetchOp = mlir::dyn_cast<cir::AtomicFetchOp>(op);
+  auto fetchOp = cir::dyn_cast<cir::AtomicFetchOp>(op);
   if (fetchOp &&
       atomicOpts.getOption(clang::AtomicOptionKind::IgnoreDenormalMode) &&
       fetchOp.getBinop() == cir::AtomicFetchKind::Add &&
-      mlir::isa<cir::SingleType>(fetchOp.getVal().getType()))
-    cir::setUnitAttr(op, cir::UnitAttrKind::AMDGPUIgnoreDenormalMode);
+      cir::isa<cir::SingleType>(fetchOp.getVal().getType(cgf.getBuilder())))
+    op.setAttr(cir::AttrName::AMDGPUIgnoreDenormalMode);
 }
 
 // This function emits any expression (scalar, complex, or aggregate)
@@ -210,16 +210,16 @@ static Address emitValToTemp(CIRGenFunction &cgf, Expr *e) {
   return declPtr;
 }
 
-/// Does a store of the given IR type modify the full expected width?
-static bool isFullSizeType(CIRGenModule &cgm, mlir::Type ty,
+// Does a store of the given IR type modify the full expected width?
+static bool isFullSizeType(CIRGenModule &cgm, cir::Type ty,
                            uint64_t expectedSize) {
   return cgm.getDataLayout().getTypeStoreSize(ty) * 8 == expectedSize;
 }
 
-/// Does the atomic type require memsetting to zero before initialization?
-///
-/// The IR type is provided as a way of making certain queries faster.
-bool AtomicInfo::requiresMemSetZero(mlir::Type ty) const {
+// Does the atomic type require memsetting to zero before initialization?
+//
+// The IR type is provided as a way of making certain queries faster.
+bool AtomicInfo::requiresMemSetZero(cir::Type ty) const {
   // If the atomic type has size padding, we definitely need a memset.
   if (hasPadding())
     return true;
@@ -232,7 +232,7 @@ bool AtomicInfo::requiresMemSetZero(mlir::Type ty) const {
     return !isFullSizeType(cgf.cgm, ty, atomicSizeInBits);
   case cir::TEK_Complex:
     return !isFullSizeType(cgf.cgm,
-                           mlir::cast<cir::ComplexType>(ty).getElementType(),
+                           cir::cast<cir::ComplexType>(ty).getElementType(),
                            atomicSizeInBits / 2);
   // Padding in structs has an undefined bit pattern.  User beware.
   case cir::TEK_Aggregate:
@@ -242,17 +242,17 @@ bool AtomicInfo::requiresMemSetZero(mlir::Type ty) const {
 }
 
 Address AtomicInfo::convertToAtomicIntPointer(Address addr,
-                                              mlir::Location loc) const {
-  mlir::Type ty = addr.getElementType();
+                                              cir::Location loc) const {
+  cir::Type ty = addr.getElementType();
   uint64_t sourceSizeInBits = cgf.cgm.getDataLayout().getTypeSizeInBits(ty);
   if (sourceSizeInBits != atomicSizeInBits) {
     CIRGenBuilderTy &builder = cgf.getBuilder();
 
     Address tmp = createTempAlloca();
-    mlir::Value zero = builder.getConstInt(loc, cgf.cgm.uInt8Ty, 0);
+    cir::Value zero = builder.getConstInt(loc, cgf.cgm.uInt8Ty, 0);
     unsigned size =
         cgf.getContext().toCharUnitsFromBits(atomicSizeInBits).getQuantity();
-    mlir::Value memSetSize = builder.getConstInt(loc, cgf.cgm.uInt64Ty, size);
+    cir::Value memSetSize = builder.getConstInt(loc, cgf.cgm.uInt64Ty, size);
     addr = addr.withElementType(builder, cgf.cgm.voidTy);
     tmp = tmp.withElementType(builder, cgf.cgm.voidTy);
     builder.createMemSet(loc, tmp, zero, memSetSize);
@@ -303,7 +303,7 @@ RValue AtomicInfo::emitAtomicLoad(AggValueSlot resultSlot, SourceLocation loc,
   }
 
   // Okay, we're doing this natively.
-  mlir::Value loadOp = emitAtomicLoadOp(order, isVolatile);
+  cir::Value loadOp = emitAtomicLoadOp(order, isVolatile);
 
   // If we're ignoring an aggregate return, don't do anything.
   if (getEvaluationKind() == TEK_Aggregate && resultSlot.isIgnored())
@@ -331,14 +331,14 @@ Address AtomicInfo::createTempAlloca() const {
   return tempAlloca;
 }
 
-mlir::Value AtomicInfo::getScalarRValValueOrNull(RValue rvalue) const {
+cir::Value AtomicInfo::getScalarRValValueOrNull(RValue rvalue) const {
   if (rvalue.isScalar() && (!hasPadding() || !lvalue.isSimple()))
     return rvalue.getValue();
   return nullptr;
 }
 
 Address AtomicInfo::castToAtomicIntPointer(Address addr) const {
-  auto intTy = mlir::dyn_cast<cir::IntType>(addr.getElementType());
+  auto intTy = cir::dyn_cast<cir::IntType>(addr.getElementType());
   // Don't bother with int casts if the integer size is the same.
   if (intTy && intTy.getWidth() == atomicSizeInBits)
     return addr;
@@ -353,8 +353,8 @@ bool AtomicInfo::emitMemSetZeroIfNecessary() const {
     return false;
 
   addr = addr.withElementType(cgf.getBuilder(), cgf.cgm.voidTy);
-  mlir::Value zero = cgf.getBuilder().getConstInt(loc, cgf.cgm.uInt8Ty, 0);
-  mlir::Value memSetSize = cgf.getBuilder().getConstInt(
+  cir::Value zero = cgf.getBuilder().getConstInt(loc, cgf.cgm.uInt8Ty, 0);
+  cir::Value memSetSize = cgf.getBuilder().getConstInt(
       loc, cgf.cgm.uInt64Ty,
       cgf.getContext().toCharUnitsFromBits(atomicSizeInBits).getQuantity());
 
@@ -362,19 +362,19 @@ bool AtomicInfo::emitMemSetZeroIfNecessary() const {
   return true;
 }
 
-/// Return true if \param valueTy is a type that should be casted to integer
-/// around the atomic memory operation. If \param cmpxchg is true, then the
-/// cast of a floating point type is made as that instruction can not have
-/// floating point operands.  TODO: Allow compare-and-exchange and FP - see
-/// comment in CIRGenAtomicExpandPass.cpp.
-static bool shouldCastToInt(mlir::Type valueTy, bool cmpxchg) {
+// Return true if \param valueTy is a type that should be casted to integer
+// around the atomic memory operation. If \param cmpxchg is true, then the
+// cast of a floating point type is made as that instruction can not have
+// floating point operands.  TODO: Allow compare-and-exchange and FP - see
+// comment in CIRGenAtomicExpandPass.cpp.
+static bool shouldCastToInt(cir::Type valueTy, bool cmpxchg) {
   if (cir::isAnyFloatingPointType(valueTy))
     return isa<cir::FP80Type>(valueTy) || cmpxchg;
   return !isa<cir::IntType>(valueTy) && !isa<cir::PointerType>(valueTy);
 }
 
-mlir::Value AtomicInfo::emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
-                                         bool cmpxchg) {
+cir::Value AtomicInfo::emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
+                                        bool cmpxchg) {
   Address addr = getAtomicAddress();
   if (shouldCastToInt(addr.getElementType(), cmpxchg))
     addr = castToAtomicIntPointer(addr);
@@ -386,12 +386,12 @@ mlir::Value AtomicInfo::emitAtomicLoadOp(cir::MemOrder order, bool isVolatile,
   return op;
 }
 
-mlir::Value AtomicInfo::convertRValueToInt(RValue rvalue, mlir::Location loc,
-                                           bool cmpxchg) const {
+cir::Value AtomicInfo::convertRValueToInt(RValue rvalue, cir::Location loc,
+                                          bool cmpxchg) const {
   // If we've got a scalar value of the right size, try to avoid going
   // through memory. Floats get casted if needed by AtomicExpandPass.
-  if (mlir::Value value = getScalarRValValueOrNull(rvalue)) {
-    if (!shouldCastToInt(value.getType(), cmpxchg))
+  if (cir::Value value = getScalarRValValueOrNull(rvalue)) {
+    if (!shouldCastToInt(value.getType(cgf.getBuilder()), cmpxchg))
       return cgf.emitToMemory(value, valueTy);
 
     cgf.cgm.errorNYI(
@@ -409,23 +409,24 @@ mlir::Value AtomicInfo::convertRValueToInt(RValue rvalue, mlir::Location loc,
   return cgf.getBuilder().createLoad(loc, addr);
 }
 
-RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
+RValue AtomicInfo::convertToValueOrAtomic(cir::Value intVal,
                                           AggValueSlot resultSlot,
                                           SourceLocation loc, bool asValue,
                                           bool cmpxchg) const {
   // Try not to in some easy cases.
-  assert((mlir::isa<cir::IntType, cir::PointerType, cir::FPTypeInterface>(
-             intVal.getType())) &&
+  assert((cir::isa<cir::IntType, cir::PointerType, cir::FPTypeInterface>(
+             intVal.getType(cgf.getBuilder()))) &&
          "Expected integer, pointer or floating point value when converting "
          "result.");
   bool isWholeValue =
       !lvalue.isBitField() || lvalue.getBitFieldInfo().size == valueSizeInBits;
   if (getEvaluationKind() == TEK_Scalar &&
       ((isWholeValue && !hasPadding()) || !asValue)) {
-    mlir::Type valTy = asValue ? cgf.convertTypeForMem(valueTy)
-                               : getAtomicAddress().getElementType();
+    cir::Type valTy = asValue ? cgf.convertTypeForMem(valueTy)
+                              : getAtomicAddress().getElementType();
     if (!shouldCastToInt(valTy, cmpxchg)) {
-      assert((!mlir::isa<cir::IntType>(valTy) || intVal.getType() == valTy) &&
+      assert((!cir::isa<cir::IntType>(valTy) ||
+              intVal.getType(cgf.getBuilder()) == valTy) &&
              "Different integer types.");
       return RValue::get(cgf.emitFromMemory(intVal, valueTy));
     }
@@ -453,8 +454,8 @@ RValue AtomicInfo::convertToValueOrAtomic(mlir::Value intVal,
   return convertAtomicTempToRValue(temp, resultSlot, loc, asValue);
 }
 
-/// Copy an r-value into memory as part of storing to an atomic type.
-/// This needs to create a bit-pattern suitable for atomic operations.
+// Copy an r-value into memory as part of storing to an atomic type.
+// This needs to create a bit-pattern suitable for atomic operations.
 void AtomicInfo::emitCopyIntoMemory(RValue rvalue) const {
   assert(lvalue.isSimple());
 
@@ -483,9 +484,9 @@ void AtomicInfo::emitCopyIntoMemory(RValue rvalue) const {
   }
 }
 
-/// Materialize an r-value into memory for the purposes of storing it
-/// to an atomic type.
-Address AtomicInfo::materializeRValue(RValue rvalue, mlir::Location loc) const {
+// Materialize an r-value into memory for the purposes of storing it
+// to an atomic type.
+Address AtomicInfo::materializeRValue(RValue rvalue, cir::Location loc) const {
   // Aggregate r-values are already in memory, and EmitAtomicStore
   // requires them to be values of the atomic type.
   if (rvalue.isAggregate())
@@ -499,9 +500,9 @@ Address AtomicInfo::materializeRValue(RValue rvalue, mlir::Location loc) const {
   return tempLV.getAddress();
 }
 
-static void emitDefaultCaseLabel(CIRGenBuilderTy &builder, mlir::Location loc) {
-  mlir::ArrayAttr valuesAttr = builder.getArrayAttr({});
-  mlir::OpBuilder::InsertPoint insertPoint;
+static void emitDefaultCaseLabel(CIRGenBuilderTy &builder, cir::Location loc) {
+  cir::ArrayAttr valuesAttr = builder.getArrayAttr({});
+  cir::OpBuilder::InsertPoint insertPoint;
   cir::CaseOp::create(builder, loc, valuesAttr, cir::CaseOpKind::Default,
                       insertPoint);
   builder.restoreInsertionPoint(insertPoint);
@@ -509,15 +510,15 @@ static void emitDefaultCaseLabel(CIRGenBuilderTy &builder, mlir::Location loc) {
 
 // Create a "case" operation with the given list of orders as its values. Also
 // create the region that will hold the body of the switch-case label.
-static void emitMemOrderCaseLabel(CIRGenBuilderTy &builder, mlir::Location loc,
-                                  mlir::Type orderType,
+static void emitMemOrderCaseLabel(CIRGenBuilderTy &builder, cir::Location loc,
+                                  cir::Type orderType,
                                   llvm::ArrayRef<cir::MemOrder> orders) {
-  llvm::SmallVector<mlir::Attribute, 2> orderAttrs;
+  llvm::SmallVector<cir::Attribute, 2> orderAttrs;
   for (cir::MemOrder order : orders)
     orderAttrs.push_back(cir::IntAttr::get(orderType, static_cast<int>(order)));
-  mlir::ArrayAttr ordersAttr = builder.getArrayAttr(orderAttrs);
+  cir::ArrayAttr ordersAttr = builder.getArrayAttr(orderAttrs);
 
-  mlir::OpBuilder::InsertPoint insertPoint;
+  cir::OpBuilder::InsertPoint insertPoint;
   cir::CaseOp::create(builder, loc, ordersAttr, cir::CaseOpKind::Anyof,
                       insertPoint);
   builder.restoreInsertionPoint(insertPoint);
@@ -529,39 +530,37 @@ static void emitAtomicCmpXchg(CIRGenFunction &cgf, AtomicExpr *e, bool isWeak,
                               uint64_t size, cir::MemOrder successOrder,
                               cir::MemOrder failureOrder,
                               cir::SyncScopeKind scope) {
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value expected = builder.createLoad(loc, val1);
-  mlir::Value desired = builder.createLoad(loc, val2);
+  cir::Value expected = builder.createLoad(loc, val1);
+  cir::Value desired = builder.createLoad(loc, val2);
 
   auto cmpxchg = cir::AtomicCmpXchgOp::create(
-      builder, loc, expected.getType(), builder.getBoolTy(), ptr.getPointer(),
-      expected, desired,
-      cir::MemOrderAttr::get(&cgf.getMLIRContext(), successOrder),
-      cir::MemOrderAttr::get(&cgf.getMLIRContext(), failureOrder),
-      cir::SyncScopeKindAttr::get(&cgf.getMLIRContext(), scope),
-      builder.getAlignmentAttr(ptr.getAlignment()));
+      builder, loc, expected.getType(builder), builder.getBoolTy(),
+      ptr.getPointer(), expected, desired, successOrder, failureOrder, scope,
+      builder.alignmentOrNone(ptr.getAlignment()));
 
   cmpxchg.setIsVolatile(e->isVolatile());
   cmpxchg.setWeak(isWeak);
   setAMDGPUAtomicMetadata(cgf, cmpxchg, e);
 
-  mlir::Value failed = builder.createNot(cmpxchg.getSuccess());
+  cir::Value failed = builder.createNot(cmpxchg.getSuccess());
   cir::IfOp::create(
       builder, loc, failed, /*withElseRegion=*/false,
-      [&](mlir::OpBuilder &, mlir::Location) {
+      [&](cir::OpBuilder &, cir::Location) {
         uint64_t expectedSizeInBytes = cgf.cgm.getDataLayout().getTypeStoreSize(
             expectedResult.getElementType());
 
         if (expectedSizeInBytes == size) {
           Address storeAddr = expectedResult.withElementType(
-              builder, cmpxchg.getOld().getType());
+              builder, cmpxchg.getOld().getType(builder));
           builder.createStore(loc, cmpxchg.getOld(), storeAddr);
           assert(!MissingFeatures::generateDebugInfo());
         } else {
-          Address oldTmp = cgf.createTempAlloca(
-              cmpxchg.getOld().getType(), ptr.getAlignment(), loc, "old.tmp");
+          Address oldTmp =
+              cgf.createTempAlloca(cmpxchg.getOld().getType(builder),
+                                   ptr.getAlignment(), loc, "old.tmp");
           builder.createStore(loc, cmpxchg.getOld(), oldTmp);
           assert(!MissingFeatures::generateDebugInfo());
 
@@ -624,12 +623,12 @@ static void emitAtomicCmpXchgFailureSet(
   // require a constant value, so that memory order is known at compile time. In
   // this case, we can switch based on the memory order and call each variant
   // individually.
-  mlir::Value failureOrderVal = cgf.emitScalarExpr(failureOrderExpr);
-  mlir::Location atomicLoc = cgf.getLoc(e->getSourceRange());
+  cir::Value failureOrderVal = cgf.emitScalarExpr(failureOrderExpr);
+  cir::Location atomicLoc = cgf.getLoc(e->getSourceRange());
   cir::SwitchOp::create(
       cgf.getBuilder(), atomicLoc, failureOrderVal,
-      [&](mlir::OpBuilder &b, mlir::Location loc, mlir::OperationState &os) {
-        mlir::Block *switchBlock = cgf.getBuilder().getBlock();
+      [&](cir::OpBuilder &b, cir::Location loc) {
+        cir::Block switchBlock = cgf.getBuilder().getBlock();
 
         // case cir::MemOrder::Relaxed:
         //   // 31.7.2.18: "The failure argument shall not be
@@ -649,7 +648,8 @@ static void emitAtomicCmpXchgFailureSet(
 
         // case cir::MemOrder::Consume:
         // case cir::MemOrder::Acquire:
-        emitMemOrderCaseLabel(cgf.getBuilder(), loc, failureOrderVal.getType(),
+        emitMemOrderCaseLabel(cgf.getBuilder(), loc,
+                              failureOrderVal.getType(cgf.getBuilder()),
                               {cir::MemOrder::Consume, cir::MemOrder::Acquire});
         emitAtomicCmpXchg(cgf, e, isWeak, dest, ptr, val1, val2, expectedResult,
                           size, successOrder, cir::MemOrder::Acquire, scope);
@@ -657,7 +657,8 @@ static void emitAtomicCmpXchgFailureSet(
         cgf.getBuilder().setInsertionPointToEnd(switchBlock);
 
         // case cir::MemOrder::SequentiallyConsistent:
-        emitMemOrderCaseLabel(cgf.getBuilder(), loc, failureOrderVal.getType(),
+        emitMemOrderCaseLabel(cgf.getBuilder(), loc,
+                              failureOrderVal.getType(cgf.getBuilder()),
                               {cir::MemOrder::SequentiallyConsistent});
         emitAtomicCmpXchg(cgf, e, isWeak, dest, ptr, val1, val2, expectedResult,
                           size, successOrder,
@@ -677,24 +678,24 @@ static void emitAtomicCmpXchgFailureSetCheckWeak(
     Address ptr, Address val1, Address val2, Address expectedResult,
     Expr *failureOrderExpr, uint64_t size, cir::MemOrder successOrder,
     cir::SyncScopeKind scope) {
-  mlir::Value isWeakVal = cgf.emitScalarExpr(isWeakExpr);
+  cir::Value isWeakVal = cgf.emitScalarExpr(isWeakExpr);
   // The AST seems to be inserting a 'bool' cast (even in C mode) here, so we'll
   // just emit it like a scalar.
-  assert(isWeakVal.getType() == cgf.getBuilder().getBoolTy());
-  mlir::Location atomicLoc = cgf.getLoc(e->getSourceRange());
+  assert(isWeakVal.getType(cgf.getBuilder()) == cgf.getBuilder().getBoolTy());
+  cir::Location atomicLoc = cgf.getLoc(e->getSourceRange());
 
   // Unlike classic compiler, we use an 'if' here instead of a switch, simply to
   // make this more readable/logical, plus we don't allow switch over a bool in
   // CIR.
   cir::IfOp::create(
       cgf.getBuilder(), atomicLoc, isWeakVal, /*elseRegion=*/true,
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         emitAtomicCmpXchgFailureSet(cgf, e, /*isWeak=*/true, dest, ptr, val1,
                                     val2, expectedResult, failureOrderExpr,
                                     size, successOrder, scope);
         cgf.getBuilder().createYield(atomicLoc);
       },
-      [&](mlir::OpBuilder &b, mlir::Location loc) {
+      [&](cir::OpBuilder &b, cir::Location loc) {
         emitAtomicCmpXchgFailureSet(cgf, e, /*isWeak=*/false, dest, ptr, val1,
                                     val2, expectedResult, failureOrderExpr,
                                     size, successOrder, scope);
@@ -708,19 +709,13 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
                          Expr *failureOrderExpr, int64_t size,
                          cir::MemOrder order, cir::SyncScopeKind scope) {
   assert(!cir::MissingFeatures::atomicSyncScopeID());
-  llvm::StringRef opName;
-
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getSourceRange());
-  auto orderAttr = cir::MemOrderAttr::get(builder.getContext(), order);
-  auto scopeAttr = cir::SyncScopeKindAttr::get(builder.getContext(), scope);
-  cir::AtomicFetchKindAttr fetchAttr;
+  cir::Location loc = cgf.getLoc(expr->getSourceRange());
+  // Unset for an exchange.
+  std::optional<cir::AtomicFetchKind> fetchKind;
   bool fetchFirst = true;
 
-  auto handleFetchOp = [&](cir::AtomicFetchKind kind) {
-    opName = cir::AtomicFetchOp::getOperationName();
-    fetchAttr = cir::AtomicFetchKindAttr::get(builder.getContext(), kind);
-  };
+  auto handleFetchOp = [&](cir::AtomicFetchKind kind) { fetchKind = kind; };
 
   switch (expr->getOp()) {
   case AtomicExpr::AO__c11_atomic_init:
@@ -769,8 +764,8 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
     cir::LoadOp load =
         builder.createLoad(loc, ptr, /*isVolatile=*/expr->isVolatile());
 
-    load->setAttr("mem_order", orderAttr);
-    load->setAttr("sync_scope", scopeAttr);
+    load.setMemOrder(order);
+    load.setSyncScope(scope);
 
     builder.createStore(loc, load->getResult(0), dest);
     return;
@@ -789,7 +784,7 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
 
     builder.createStore(loc, loadVal1, ptr, expr->isVolatile(),
                         /*isNontemporal=*/false,
-                        /*align=*/mlir::IntegerAttr{}, scopeAttr, orderAttr);
+                        /*align=*/{}, scope, order);
     return;
   }
 
@@ -800,7 +795,6 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
   case AtomicExpr::AO__scoped_atomic_exchange:
   case AtomicExpr::AO__hip_atomic_exchange:
   case AtomicExpr::AO__opencl_atomic_exchange:
-    opName = cir::AtomicXchgOp::getOperationName();
     break;
 
   case AtomicExpr::AO__atomic_add_fetch:
@@ -928,14 +922,14 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
   case AtomicExpr::AO__atomic_test_and_set: {
     auto op = cir::AtomicTestAndSetOp::create(
         builder, loc, ptr.getPointer(), order,
-        builder.getAlignmentAttr(ptr.getAlignment()), expr->isVolatile());
+        builder.alignmentOrNone(ptr.getAlignment()), expr->isVolatile());
     builder.createStore(loc, op, dest);
     return;
   }
 
   case AtomicExpr::AO__atomic_clear: {
     cir::AtomicClearOp::create(builder, loc, ptr.getPointer(), order,
-                               builder.getAlignmentAttr(ptr.getAlignment()),
+                               builder.alignmentOrNone(ptr.getAlignment()),
                                expr->isVolatile());
     return;
   }
@@ -955,27 +949,21 @@ static void emitAtomicOp(CIRGenFunction &cgf, AtomicExpr *expr, Address dest,
     return;
   }
 
-  assert(!opName.empty() && "expected operation name to build");
-  mlir::Value loadVal1 = builder.createLoad(loc, val1);
-
-  SmallVector<mlir::Value> atomicOperands = {ptr.getPointer(), loadVal1};
-  SmallVector<mlir::Type> atomicResTys = {loadVal1.getType()};
-  mlir::Operation *rmwOp = builder.create(loc, builder.getStringAttr(opName),
-                                          atomicOperands, atomicResTys);
-
-  if (fetchAttr)
-    rmwOp->setAttr("binop", fetchAttr);
-  rmwOp->setAttr("mem_order", orderAttr);
-  rmwOp->setAttr("sync_scope", scopeAttr);
-  rmwOp->setAttr("alignment", builder.getAlignmentAttr(ptr.getAlignment()));
-  if (expr->isVolatile())
-    rmwOp->setAttr("is_volatile", builder.getUnitAttr());
-  if (fetchFirst && opName == cir::AtomicFetchOp::getOperationName())
-    rmwOp->setAttr("fetch_first", builder.getUnitAttr());
+  cir::Value loadVal1 = builder.createLoad(loc, val1);
+  std::optional<uint64_t> align = builder.alignmentOrNone(ptr.getAlignment());
+  cir::Operation rmwOp;
+  if (fetchKind)
+    rmwOp = cir::AtomicFetchOp::create(
+        builder, loc, loadVal1.getType(builder), ptr.getPointer(), loadVal1,
+        *fetchKind, order, scope, align, expr->isVolatile(), fetchFirst);
+  else
+    rmwOp = cir::AtomicXchgOp::create(builder, loc, loadVal1.getType(builder),
+                                      ptr.getPointer(), loadVal1, order, scope,
+                                      align, expr->isVolatile());
 
   setAMDGPUAtomicMetadata(cgf, rmwOp, expr);
 
-  mlir::Value result = rmwOp->getResult(0);
+  cir::Value result = rmwOp.getResult(0);
 
   builder.createStore(loc, result, dest);
 }
@@ -1053,7 +1041,7 @@ getEffectiveAtomicMemOrder(cir::MemOrder oriOrder, bool isStore, bool isLoad,
 }
 
 static void emitAtomicExprWithDynamicMemOrder(
-    CIRGenFunction &cgf, mlir::Value order, bool isStore, bool isLoad,
+    CIRGenFunction &cgf, cir::Value order, bool isStore, bool isLoad,
     bool isFence, llvm::function_ref<void(cir::MemOrder)> emitAtomicOpFn) {
   if (!order)
     return;
@@ -1063,9 +1051,9 @@ static void emitAtomicExprWithDynamicMemOrder(
   // compile-time value.
   CIRGenBuilderTy &builder = cgf.getBuilder();
   cir::SwitchOp::create(
-      builder, order.getLoc(), order,
-      [&](mlir::OpBuilder &, mlir::Location loc, mlir::OperationState &) {
-        mlir::Block *switchBlock = builder.getBlock();
+      builder, order.getLoc(builder), order,
+      [&](cir::OpBuilder &, cir::Location loc) {
+        cir::Block switchBlock = builder.getBlock();
 
         auto emitMemOrderCase = [&](llvm::ArrayRef<cir::MemOrder> caseOrders) {
           // Checking there are same effective memory order for each case.
@@ -1091,7 +1079,8 @@ static void emitAtomicExprWithDynamicMemOrder(
             // Creating case operation for effective memory order. If there are
             // multiple cases in `caseOrders`, the actual order of each case
             // must be same, this needs to be guaranteed by the caller.
-            emitMemOrderCaseLabel(builder, loc, order.getType(), caseOrders);
+            emitMemOrderCaseLabel(builder, loc, order.getType(builder),
+                                  caseOrders);
             emitAtomicOpFn(actualOrder.value());
           } else {
             // Do nothing if (!caseOrders.empty() && !actualOrder)
@@ -1113,16 +1102,16 @@ static void emitAtomicExprWithDynamicMemOrder(
 }
 
 static void emitAtomicExprWithDynamicSyncScope(
-    CIRGenFunction &cgf, const AtomicScopeModel *scopeModel, mlir::Value scope,
+    CIRGenFunction &cgf, const AtomicScopeModel *scopeModel, cir::Value scope,
     llvm::function_ref<void(cir::SyncScopeKind)> emitAtomicOp) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
   llvm::ArrayRef<unsigned> allScopes = scopeModel->getRuntimeValues();
   unsigned fallback = scopeModel->getFallBackValue();
 
   cir::SwitchOp::create(
-      builder, scope.getLoc(), scope,
-      [&](mlir::OpBuilder &, mlir::Location loc, mlir::OperationState &) {
-        mlir::Block *switchBlock = builder.getBlock();
+      builder, scope.getLoc(builder), scope,
+      [&](cir::OpBuilder &, cir::Location loc) {
+        cir::Block switchBlock = builder.getBlock();
 
         // Default case -- use fallback scope
         cir::SyncScopeKind fallbackScope =
@@ -1140,9 +1129,9 @@ static void emitAtomicExprWithDynamicSyncScope(
           cir::SyncScopeKind cirScope =
               convertSyncScopeToCIR(cgf, scopeModel->map(runtimeScopeValue));
 
-          mlir::ArrayAttr casesAttr = builder.getArrayAttr(
-              {cir::IntAttr::get(scope.getType(), runtimeScopeValue)});
-          mlir::OpBuilder::InsertPoint insertPoint;
+          cir::ArrayAttr casesAttr = builder.getArrayAttr(
+              {cir::IntAttr::get(scope.getType(builder), runtimeScopeValue)});
+          cir::OpBuilder::InsertPoint insertPoint;
           cir::CaseOp::create(builder, loc, casesAttr, cir::CaseOpKind::Equal,
                               insertPoint);
 
@@ -1203,7 +1192,7 @@ static RValue emitAtomicLibCall(CIRGenFunction &cgf, llvm::StringRef funcName,
       cgf.cgm.getTypes().arrangeBuiltinFunctionCall(resultType, args);
   cir::FuncType fnTy = cgf.cgm.getTypes().getFunctionType(fnInfo);
 
-  mlir::NamedAttrList fnAttrs;
+  cir::NamedAttrList fnAttrs;
   assert(!cir::MissingFeatures::opFuncExtraAttrs());
 
   cir::FuncOp fn = cgf.cgm.createRuntimeFunction(fnTy, funcName, fnAttrs);
@@ -1216,7 +1205,7 @@ static RValue emitLibCallForAtomicExpr(
     CIRGenFunction &cgf, AtomicExpr *e, Address atomicPtr, Address dest,
     Address val1, Address val2, uint64_t atomicTySize, QualType resultTy,
     const CIRGenFunction::EmittedOrderOrScope &successOrder) {
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   CallArgList args;
   // For non-optimized library calls, the size is the first parameter.
@@ -1227,7 +1216,7 @@ static RValue emitLibCallForAtomicExpr(
   // The atomic address is the second parameter.
   // The OpenCL atomic library functions only accept pointer arguments to
   // generic address space.
-  auto castToGenericAddrSpace = [&](mlir::Value v, QualType pt) {
+  auto castToGenericAddrSpace = [&](cir::Value v, QualType pt) {
     if (!e->isOpenCL())
       return cgf.getBuilder().createPtrBitcast(v, cgf.voidTy);
 
@@ -1239,7 +1228,7 @@ static RValue emitLibCallForAtomicExpr(
                                               e->getPtr()->getType())),
            cgf.getContext().VoidPtrTy);
 
-  mlir::Value order = successOrder.value;
+  cir::Value order = successOrder.value;
 
   // The next 1-3 parameters are op-dependent.
   llvm::StringRef calleeName;
@@ -1268,7 +1257,7 @@ static RValue emitLibCallForAtomicExpr(
     calleeName = "__atomic_compare_exchange";
     retTy = cgf.getContext().BoolTy;
     hasRetTy = true;
-    mlir::Value orderFail = cgf.emitScalarExpr(e->getOrderFail());
+    cir::Value orderFail = cgf.emitScalarExpr(e->getOrderFail());
     args.add(RValue::get(castToGenericAddrSpace(val1.emitRawPointer(),
                                                 e->getVal1()->getType())),
              cgf.getContext().VoidPtrTy);
@@ -1523,12 +1512,12 @@ RValue CIRGenFunction::emitAtomicExpr(AtomicExpr *e) {
       // ... but only for the C11 builtins. The GNU builtins expect the
       // user to multiply by sizeof(T).
       QualType val1Ty = e->getVal1()->getType();
-      mlir::Location loc = getLoc(e->getSourceRange());
-      mlir::Value val1Scalar = emitScalarExpr(e->getVal1());
+      cir::Location loc = getLoc(e->getSourceRange());
+      cir::Value val1Scalar = emitScalarExpr(e->getVal1());
       CharUnits pointeeIncAmt =
           getContext().getTypeSizeInChars(memTy->getPointeeType());
-      mlir::Value scale = builder.getConstInt(loc, val1Scalar.getType(),
-                                              pointeeIncAmt.getQuantity());
+      cir::Value scale = builder.getConstInt(loc, val1Scalar.getType(builder),
+                                             pointeeIncAmt.getQuantity());
       val1Scalar = builder.createMul(loc, val1Scalar, scale);
       val1 = createMemTemp(val1Ty, loc, ".atomictmp");
       emitStoreOfScalar(val1Scalar, makeAddrLValue(val1, val1Ty),
@@ -1632,7 +1621,7 @@ RValue CIRGenFunction::emitAtomicExpr(AtomicExpr *e) {
   // The inlined atomics only function on iN types, where N is a power of 2. We
   // need to make sure (via temporaries if necessary) that all incoming values
   // are compatible.
-  mlir::Location loc = getLoc(e->getSourceRange());
+  cir::Location loc = getLoc(e->getSourceRange());
   LValue atomicValue = makeAddrLValue(ptr, atomicTy);
   AtomicInfo atomics(*this, atomicValue, loc);
 
@@ -1735,17 +1724,17 @@ void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest, bool isInit) {
   return emitAtomicStore(rvalue, dest, order, isVolatile, isInit);
 }
 
-/// Emit a store to an l-value of atomic type.
-///
-/// Note that the r-value is expected to be an r-value of the atomic type; this
-/// means that for aggregate r-values, it should include storage for any padding
-/// that was necessary.
+// Emit a store to an l-value of atomic type.
+//
+// Note that the r-value is expected to be an r-value of the atomic type; this
+// means that for aggregate r-values, it should include storage for any padding
+// that was necessary.
 void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest,
                                      cir::MemOrder order, bool isVolatile,
                                      bool isInit) {
   // If this is an aggregate r-value, it should agree in type except
   // maybe for address-space qualification.
-  mlir::Location loc = dest.getPointer().getLoc();
+  cir::Location loc = dest.getPointer().getLoc(builder);
   assert(!rvalue.isAggregate() ||
          rvalue.getAggregateAddress().getElementType() ==
              dest.getAddress().getElementType());
@@ -1768,12 +1757,12 @@ void CIRGenFunction::emitAtomicStore(RValue rvalue, LValue dest,
     }
 
     // Okay, we're doing this natively.
-    mlir::Value valueToStore = atomics.convertRValueToInt(rvalue, loc);
+    cir::Value valueToStore = atomics.convertRValueToInt(rvalue, loc);
 
     // Do the atomic store.
     Address addr = atomics.getAtomicAddress();
-    if (mlir::Value value = atomics.getScalarRValValueOrNull(rvalue)) {
-      if (shouldCastToInt(value.getType(), /*CmpXchg=*/false)) {
+    if (cir::Value value = atomics.getScalarRValValueOrNull(rvalue)) {
+      if (shouldCastToInt(value.getType(builder), /*CmpXchg=*/false)) {
         addr = atomics.castToAtomicIntPointer(addr);
         valueToStore =
             builder.createIntCast(valueToStore, addr.getElementType());
@@ -1803,13 +1792,13 @@ void CIRGenFunction::emitAtomicInit(Expr *init, LValue dest) {
 
   switch (atomics.getEvaluationKind()) {
   case cir::TEK_Scalar: {
-    mlir::Value value = emitScalarExpr(init);
+    cir::Value value = emitScalarExpr(init);
     atomics.emitCopyIntoMemory(RValue::get(value));
     return;
   }
 
   case cir::TEK_Complex: {
-    mlir::Value value = emitComplexExpr(init);
+    cir::Value value = emitComplexExpr(init);
     atomics.emitCopyIntoMemory(RValue::get(value));
     return;
   }

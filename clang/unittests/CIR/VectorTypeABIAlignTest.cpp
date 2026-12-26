@@ -11,63 +11,56 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/Dialect/DLTI/DLTI.h"
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/MLIRContext.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
-#include "clang/CIR/Dialect/IR/CIRDataLayout.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "gtest/gtest.h"
 #include <optional>
 
-using namespace mlir;
 using namespace cir;
 
 namespace {
 
 class VectorTypeABIAlignTest : public ::testing::Test {
 protected:
-  VectorTypeABIAlignTest() {
-    context.loadDialect<cir::CIRDialect, mlir::DLTIDialect>();
-  }
-
-  MLIRContext context;
+  Context context;
 
   struct Alignments {
     uint64_t abi;
     uint64_t language;
   };
 
-  /// The ABI and language alignments of a vector of \p size elements of
-  /// \p elementType, in a module whose #cir.vector_spec entry caps vector
-  /// alignment at \p maxAlignBits, if given.
-  Alignments alignments(mlir::Type elementType, uint64_t size,
+  // Adds the entry that caps vector alignment at `maxAlignBits`.
+  void setMaxAlign(Module module, uint32_t maxAlignBits) {
+    module.setDataLayoutSpec(DataLayoutSpecAttr::get(
+        &context,
+        "!cir.vector<1 x !cir.int<u, 8>> = #cir.vector_spec<max_align = " +
+            std::to_string(maxAlignBits) + ">"));
+  }
+
+  // The ABI and language alignments of a vector of `size` elements of
+  // `elementType`, in a module whose #cir.vector_spec entry caps vector
+  // alignment at `maxAlignBits`, if given.
+  Alignments alignments(Type elementType, uint64_t size,
                         std::optional<uint32_t> maxAlignBits = std::nullopt) {
-    cir::VectorType ty = cir::VectorType::getFixed(elementType, size);
-    OpBuilder builder(&context);
-    auto module = ModuleOp::create(builder.getUnknownLoc());
-    if (maxAlignBits) {
-      auto key = cir::VectorType::getMaxAlignKey(&context);
-      auto spec = cir::VectorSpecAttr::get(&context, *maxAlignBits);
-      auto entry = mlir::DataLayoutEntryAttr::get(key, spec);
-      module->setAttr(mlir::DLTIDialect::kDataLayoutAttrName,
-                      mlir::DataLayoutSpecAttr::get(&context, {entry}));
-    }
-    cir::CIRDataLayout dl(module);
-    Alignments result{dl.layout.getTypeABIAlignment(ty),
+    VectorType ty = VectorType::getFixed(elementType, size);
+    auto module = Module::create(UnknownLoc::get(&context));
+    if (maxAlignBits)
+      setMaxAlign(module, *maxAlignBits);
+    DataLayout dl(module);
+    Alignments result{dl.getTypeABIAlignment(ty),
                       dl.getTypeLanguageAlignment(ty)};
     module->erase();
     return result;
   }
 
-  uint64_t abiAlign(mlir::Type elementType, uint64_t size) {
+  uint64_t abiAlign(Type elementType, uint64_t size) {
     return alignments(elementType, size).abi;
   }
 
-  mlir::Type f32() { return cir::SingleType::get(&context); }
-  mlir::Type f64() { return cir::DoubleType::get(&context); }
-  mlir::Type u8() { return cir::IntType::get(&context, 8, /*isSigned=*/false); }
+  Type f32() { return SingleType::get(&context); }
+  Type f64() { return DoubleType::get(&context); }
+  Type u8() { return IntType::get(&context, 8, /*isSigned=*/false); }
 };
 
 // The hook answers in bytes, so a vector holding one double aligns to 8 and
@@ -131,35 +124,29 @@ TEST_F(VectorTypeABIAlignTest, NoMaxAlignEntry) {
 // ABI alignment of 64, which sets its allocation size, the stride of an array
 // of it, and its placement in a record, as for the LLVM type <9 x float>.
 TEST_F(VectorTypeABIAlignTest, MaxAlignLeavesABIAlignment) {
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  auto key = cir::VectorType::getMaxAlignKey(&context);
-  auto spec = cir::VectorSpecAttr::get(&context, 128);
-  auto entry = mlir::DataLayoutEntryAttr::get(key, spec);
-  module->setAttr(mlir::DLTIDialect::kDataLayoutAttrName,
-                  mlir::DataLayoutSpecAttr::get(&context, {entry}));
-  cir::CIRDataLayout dl(module);
+  auto module = Module::create(UnknownLoc::get(&context));
+  setMaxAlign(module, 128);
+  DataLayout dl(module);
 
-  cir::VectorType v9f32 = cir::VectorType::getFixed(f32(), 9);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(v9f32), 64u);
+  VectorType v9f32 = VectorType::getFixed(f32(), 9);
+  EXPECT_EQ(dl.getTypeABIAlignment(v9f32), 64u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(v9f32), 16u);
-  EXPECT_EQ(dl.layout.getTypeSize(v9f32), 36u);
-  EXPECT_EQ(dl.layout.getTypeAllocSize(v9f32), 64u);
+  EXPECT_EQ(dl.getTypeSize(v9f32), 36u);
+  EXPECT_EQ(dl.getTypeAllocSize(v9f32), 64u);
 
-  auto arrayTy = cir::ArrayType::get(v9f32, 2);
-  EXPECT_EQ(dl.layout.getTypeSize(arrayTy), 128u);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(arrayTy), 64u);
+  auto arrayTy = ArrayType::get(v9f32, 2);
+  EXPECT_EQ(dl.getTypeSize(arrayTy), 128u);
+  EXPECT_EQ(dl.getTypeABIAlignment(arrayTy), 64u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(arrayTy), 16u);
 
-  auto structTy = cir::StructType::get(
-      &context, mlir::StringAttr::get(&context, "T"), /*is_class=*/false);
-  mlir::Type members[] = {v9f32,
-                          cir::IntType::get(&context, 32, /*isSigned=*/true)};
+  auto structTy = StructType::get(&context, StringAttr::get(&context, "T"),
+                                  /*is_class=*/false);
+  Type members[] = {v9f32, IntType::get(&context, 32, /*isSigned=*/true)};
   structTy.complete(members, /*packed=*/false,
-                    cir::RecordType::getAllDataKinds(members));
-  EXPECT_EQ(structTy.getElementOffset(dl.layout, 1), 64u);
-  EXPECT_EQ(dl.layout.getTypeSize(structTy), 128u);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(structTy), 64u);
+                    RecordType::getAllDataKinds(members));
+  EXPECT_EQ(structTy.getElementOffset(dl, 1), 64u);
+  EXPECT_EQ(dl.getTypeSize(structTy), 128u);
+  EXPECT_EQ(dl.getTypeABIAlignment(structTy), 64u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(structTy), 16u);
 
   module->erase();
@@ -169,31 +156,26 @@ TEST_F(VectorTypeABIAlignTest, MaxAlignLeavesABIAlignment) {
 // a predicate, whether it is scalable or fixed-length. The ABI alignment
 // follows the vector's size, as for a generic vector.
 TEST_F(VectorTypeABIAlignTest, SVEVectorLanguageAlignment) {
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  cir::CIRDataLayout dl(module);
-  mlir::Type u1 = cir::IntType::get(&context, 1, /*isSigned=*/false);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
+  Type u1 = IntType::get(&context, 1, /*isSigned=*/false);
 
-  auto svfloat32 =
-      cir::VectorType::getScalable(f32(), 4, cir::VectorAbiKind::SVEData);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(svfloat32), 16u);
+  auto svfloat32 = VectorType::getScalable(f32(), 4, VectorAbiKind::SVEData);
+  EXPECT_EQ(dl.getTypeABIAlignment(svfloat32), 16u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(svfloat32), 16u);
 
-  auto svbool =
-      cir::VectorType::getScalable(u1, 16, cir::VectorAbiKind::SVEPredicate);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(svbool), 2u);
+  auto svbool = VectorType::getScalable(u1, 16, VectorAbiKind::SVEPredicate);
+  EXPECT_EQ(dl.getTypeABIAlignment(svbool), 2u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(svbool), 2u);
 
   // A 512-bit fixed_float32_t.
-  auto fixedFloat32 =
-      cir::VectorType::getFixed(f32(), 16, cir::VectorAbiKind::SVEData);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(fixedFloat32), 64u);
+  auto fixedFloat32 = VectorType::getFixed(f32(), 16, VectorAbiKind::SVEData);
+  EXPECT_EQ(dl.getTypeABIAlignment(fixedFloat32), 64u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(fixedFloat32), 16u);
 
   // A 512-bit fixed_bool_t.
-  auto fixedBool =
-      cir::VectorType::getFixed(u8(), 8, cir::VectorAbiKind::SVEPredicate);
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(fixedBool), 8u);
+  auto fixedBool = VectorType::getFixed(u8(), 8, VectorAbiKind::SVEPredicate);
+  EXPECT_EQ(dl.getTypeABIAlignment(fixedBool), 8u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(fixedBool), 2u);
 
   module->erase();
@@ -202,15 +184,13 @@ TEST_F(VectorTypeABIAlignTest, SVEVectorLanguageAlignment) {
 // An SVE count has the size of an svbool_t, a scalable 16 bits, and is 2-byte
 // aligned.
 TEST_F(VectorTypeABIAlignTest, SveCountLayout) {
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  cir::CIRDataLayout dl(module);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
 
-  auto svcount = cir::SveCountType::get(&context);
-  EXPECT_TRUE(cir::isSized(svcount));
-  EXPECT_EQ(dl.layout.getTypeSizeInBits(svcount),
-            llvm::TypeSize::getScalable(16));
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(svcount), 2u);
+  auto svcount = SveCountType::get(&context);
+  EXPECT_TRUE(isSized(svcount));
+  EXPECT_EQ(dl.getTypeSizeInBits(svcount), llvm::TypeSize::getScalable(16));
+  EXPECT_EQ(dl.getTypeABIAlignment(svcount), 2u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(svcount), 2u);
 
   module->erase();
@@ -219,26 +199,22 @@ TEST_F(VectorTypeABIAlignTest, SveCountLayout) {
 // An SVE tuple is the number of vectors times the size of its vector, and has
 // the alignment of its vector.
 TEST_F(VectorTypeABIAlignTest, SveTupleLayout) {
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  cir::CIRDataLayout dl(module);
-  mlir::Type u1 = cir::IntType::get(&context, 1, /*isSigned=*/false);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
+  Type u1 = IntType::get(&context, 1, /*isSigned=*/false);
 
-  auto svfloat32 =
-      cir::VectorType::getScalable(f32(), 4, cir::VectorAbiKind::SVEData);
-  auto svfloat32x3 = cir::SveTupleType::get(svfloat32, 3);
-  EXPECT_TRUE(cir::isSized(svfloat32x3));
-  EXPECT_EQ(dl.layout.getTypeSizeInBits(svfloat32x3),
+  auto svfloat32 = VectorType::getScalable(f32(), 4, VectorAbiKind::SVEData);
+  auto svfloat32x3 = SveTupleType::get(svfloat32, 3);
+  EXPECT_TRUE(isSized(svfloat32x3));
+  EXPECT_EQ(dl.getTypeSizeInBits(svfloat32x3),
             llvm::TypeSize::getScalable(384));
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(svfloat32x3), 16u);
+  EXPECT_EQ(dl.getTypeABIAlignment(svfloat32x3), 16u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(svfloat32x3), 16u);
 
-  auto svbool =
-      cir::VectorType::getScalable(u1, 16, cir::VectorAbiKind::SVEPredicate);
-  auto svboolx4 = cir::SveTupleType::get(svbool, 4);
-  EXPECT_EQ(dl.layout.getTypeSizeInBits(svboolx4),
-            llvm::TypeSize::getScalable(64));
-  EXPECT_EQ(dl.layout.getTypeABIAlignment(svboolx4), 2u);
+  auto svbool = VectorType::getScalable(u1, 16, VectorAbiKind::SVEPredicate);
+  auto svboolx4 = SveTupleType::get(svbool, 4);
+  EXPECT_EQ(dl.getTypeSizeInBits(svboolx4), llvm::TypeSize::getScalable(64));
+  EXPECT_EQ(dl.getTypeABIAlignment(svboolx4), 2u);
   EXPECT_EQ(dl.getTypeLanguageAlignment(svboolx4), 2u);
 
   module->erase();

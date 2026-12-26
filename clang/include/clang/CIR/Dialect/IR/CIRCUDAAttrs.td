@@ -32,7 +32,7 @@ def CIR_CUDAKernelNameAttr : CIR_Attr<"CUDAKernelName", "cu.kernel_name"> {
     respective function runtime registration on the host.
   }];
 
-  let parameters = (ins "mlir::StringAttr":$kernel_name);
+  let parameters = (ins "cir::StringAttr":$kernel_name);
   let assemblyFormat = "`<` $kernel_name `>`";
   let canHaveIllegalCXXABIType = 0;
 }
@@ -93,12 +93,12 @@ def CIR_CUDAOffloadEntryAttr : CIR_Attr<"CUDAOffloadEntry", "cu.offload_entry"> 
   }];
   let parameters = (ins
     "uint16_t":$kind,
-    "mlir::FlatSymbolRefAttr":$addr,
-    "mlir::StringAttr":$name,
+    "cir::SymbolRefAttr":$addr,
+    "cir::StringAttr":$name,
     "uint64_t":$size,
     "uint32_t":$flags,
     "uint64_t":$data,
-    OptionalParameter<"mlir::FlatSymbolRefAttr">:$aux_addr
+    OptionalParameter<"cir::SymbolRefAttr">:$aux_addr
   );
   let assemblyFormat = "`<` struct(params) `>`";
   let canHaveIllegalCXXABIType = 0;

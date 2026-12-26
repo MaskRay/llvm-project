@@ -1,4 +1,4 @@
-//===- RecordTypeConverter.cpp - Record-rebuilding type converter ---------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -8,176 +8,169 @@
 
 #include "RecordTypeConverter.h"
 
-#include "llvm/ADT/STLExtras.h"
-#include "llvm/ADT/ScopeExit.h"
-#include "llvm/Support/Threading.h"
-
-#include <mutex>
-#include <shared_mutex>
+#include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Rewriter.h"
+#include "llvm/ADT/SmallVectorExtras.h"
+#include "llvm/ADT/TypeSwitch.h"
 
 using namespace cir;
 
-RecordRewritingTypeConverter::RecordRewritingTypeConverter(
-    mlir::MLIRContext &context)
-    : context(context) {
-  addConversion([&](mlir::Type type) -> mlir::Type { return type; });
-  // This is necessary in order to convert CIR pointer types that are pointing
-  // to CIR types that are being converted.
-  addConversion([&](cir::PointerType type) -> mlir::Type {
-    mlir::Type loweredPointeeType = convertType(type.getPointee());
-    if (!loweredPointeeType)
-      return {};
-    return cir::PointerType::get(type.getContext(), loweredPointeeType,
-                                 type.getAddrSpace());
-  });
-  addConversion([&](cir::ArrayType type) -> mlir::Type {
-    mlir::Type loweredElementType = convertType(type.getElementType());
-    if (!loweredElementType)
-      return {};
-    return cir::ArrayType::get(loweredElementType, type.getSize());
-  });
-  // This is necessary in order to convert CIR function types that have
-  // argument or return types that use CIR types that are being converted.
-  addConversion([&](cir::FuncType type) -> mlir::Type {
-    llvm::SmallVector<mlir::Type> loweredInputTypes;
-    loweredInputTypes.reserve(type.getNumInputs());
-    if (mlir::failed(convertTypes(type.getInputs(), loweredInputTypes)))
-      return {};
+RecordRewritingTypeConverter::RecordRewritingTypeConverter() {
+  // convertType() converts nested types, so don't walk into the result.
+  attrReplacer.addReplacement(
+      [this](Type type) -> std::optional<std::pair<Type, WalkResult>> {
+        return std::make_pair(convertType(type), WalkResult::skip());
+      });
+}
 
-    mlir::Type loweredReturnType = convertType(type.getReturnType());
-    if (!loweredReturnType)
-      return {};
+Type RecordRewritingTypeConverter::convertType(Type type) {
+  if (Type converted = convertedTypes.lookup(type))
+    return converted;
+  Type converted = convertTypeImpl(type);
+  convertedTypes[type] = converted;
+  return converted;
+}
 
-    return cir::FuncType::get(loweredInputTypes, loweredReturnType,
-                              /*isVarArg=*/type.getVarArg());
+Type RecordRewritingTypeConverter::convertTypeImpl(Type type) {
+  if (typeMayChange(type))
+    return convertChangingType(type);
+  return llvm::TypeSwitch<Type, Type>(type)
+      .Case<PointerType>([&](PointerType ptr) {
+        return PointerType::get(convertType(ptr.getPointee()),
+                                ptr.getAddrSpace());
+      })
+      .Case<ArrayType>([&](ArrayType array) {
+        return ArrayType::get(convertType(array.getElementType()),
+                              array.getSize());
+      })
+      .Case<FuncType>([&](FuncType func) {
+        return FuncType::get(convertTypes(func.getInputs()),
+                             convertType(func.getReturnType()),
+                             /*isVarArg=*/func.getVarArg());
+      })
+      .Case<StructType, UnionType>(
+          [&](auto record) { return convertRecordType(record); })
+      .Default([](Type other) { return other; });
+}
+
+Attribute RecordRewritingTypeConverter::convertAttr(Attribute attr) {
+  return attrReplacer.replace(attr);
+}
+
+llvm::SmallVector<Type>
+RecordRewritingTypeConverter::convertTypes(llvm::ArrayRef<Type> types) {
+  return llvm::map_to_vector(types,
+                             [this](Type type) { return convertType(type); });
+}
+
+bool RecordRewritingTypeConverter::hasChangingType(Operation op) {
+  auto changes = [this](Type type) { return convertType(type) != type; };
+  return llvm::any_of(op.getOperandTypes(), changes) ||
+         llvm::any_of(op.getResultTypes(), changes);
+}
+
+// Whether `op`, one of whose types changes, may be replaced by its fold.
+static bool isFoldable(Operation op, RecordRewritingTypeConverter &tc) {
+  if (auto select = llvm::dyn_cast<SelectOp>(op))
+    return bool(select.getCondition().getDefiningOp<ConstantOp>(op));
+  if (auto cast = llvm::dyn_cast<CastOp>(op)) {
+    Value src = cast.getSrc();
+    auto constant = src.getDefiningOp<ConstantOp>(op);
+    return constant && tc.convertType(src.getType(op)) == src.getType(op) &&
+           llvm::isa<UndefAttr, PoisonAttr>(constant.getValue());
+  }
+  return llvm::isa<ScopeOp>(op);
+}
+
+void RecordRewritingTypeConverter::foldChangingOps(Module module) {
+  Rewriter rewriter(module->getContext());
+  module->walk<WalkOrder::PreOrder>([&](Operation op) {
+    if (!llvm::isa<SelectOp, CastOp, ScopeOp>(op) || !hasChangingType(op) ||
+        !isFoldable(op, *this))
+      return WalkResult::advance();
+    rewriter.setInsertionPoint(op);
+    llvm::SmallVector<Value, 1> results;
+    if (failed(rewriter.tryFold(op, results)) || results.empty())
+      return WalkResult::advance();
+    rewriter.replaceOp(op, results);
+    return WalkResult::skip();
   });
-  addConversion([&](cir::StructType type) -> mlir::Type {
-    return convertRecordType(type);
-  });
-  addConversion([&](cir::UnionType type) -> mlir::Type {
-    return convertRecordType(type);
+}
+
+void RecordRewritingTypeConverter::convertModuleTypes(Module module) {
+  module->walk([&](Operation op) {
+    if (op == module)
+      return;
+    for (Value result : op.getResults())
+      result.setType(op, convertType(result.getType(op)));
+    for (Region region : op.getRegions())
+      for (Block block : region)
+        for (BlockArgument arg : block.getArguments())
+          arg.setType(op, convertType(arg.getType(op)));
+    for (auto [i, field] : llvm::enumerate(op.getInfo().fields))
+      if (field.kind == FieldInfo::Node)
+        if (auto attr = op.getNodeField<Attribute>(i))
+          op.setNodeField(i, convertAttr(attr));
   });
 }
 
 void RecordRewritingTypeConverter::restoreRecordTypeNames() {
-  std::unique_lock<decltype(recordTypeMutex)> lock(recordTypeMutex);
-
-  for (auto rt : convertedRecordTypes)
-    rt.removeABIConversionNamePrefix();
-}
-
-// This provides a stack for the RecordTypes being processed on the current
-// thread, which lets us solve recursive conversions. This implementation is
-// cribbed from the LLVMTypeConverter which solves a similar but not identical
-// problem.
-llvm::SmallVector<cir::RecordType> &
-RecordRewritingTypeConverter::getCurrentThreadRecursiveStack() {
-  {
-    // Most of the time, the entry already exists in the map.
-    std::shared_lock<decltype(callStackMutex)> lock(callStackMutex,
-                                                    std::defer_lock);
-    if (context.isMultithreadingEnabled())
-      lock.lock();
-    auto recursiveStack = conversionCallStack.find(llvm::get_threadid());
-    if (recursiveStack != conversionCallStack.end())
-      return *recursiveStack->second;
-  }
-
-  // First time this thread gets here, we have to get an exclusive access to
-  // insert in the map
-  std::unique_lock<decltype(callStackMutex)> lock(callStackMutex);
-  auto recursiveStackInserted = conversionCallStack.insert(
-      std::make_pair(llvm::get_threadid(),
-                     std::make_unique<llvm::SmallVector<cir::RecordType>>()));
-  return *recursiveStackInserted.first->second;
-}
-
-void RecordRewritingTypeConverter::addConvertedRecordType(cir::RecordType rt) {
-  std::unique_lock<decltype(recordTypeMutex)> lock(recordTypeMutex);
-  convertedRecordTypes.push_back(rt);
-}
-
-llvm::SmallVector<mlir::Type>
-RecordRewritingTypeConverter::convertRecordMemberTypes(cir::RecordType type) {
-  llvm::SmallVector<mlir::Type> loweredMemberTypes;
-  loweredMemberTypes.reserve(type.getNumElements());
-
-  if (mlir::failed(convertTypes(type.getMembers(), loweredMemberTypes)))
-    return {};
-
-  return loweredMemberTypes;
+  for (RecordType type : convertedRecordTypes)
+    type.removeABIConversionNamePrefix();
 }
 
 bool RecordRewritingTypeConverter::reachesChangingType(
-    mlir::Type type, llvm::SmallPtrSetImpl<mlir::Type> &visiting) const {
+    Type type, llvm::SmallPtrSetImpl<Type> &visiting) const {
   if (typeMayChange(type))
     return true;
 
-  // The sub-element walk skips record members. Stop on cycles.
-  if (auto rt = mlir::dyn_cast<cir::RecordType>(type)) {
-    if (!visiting.insert(type).second)
-      return false;
-    for (mlir::Type member : rt.getMembers())
-      if (reachesChangingType(member, visiting))
-        return true;
-    if (auto u = mlir::dyn_cast<cir::UnionType>(type))
-      if (mlir::Type pad = u.getPadding())
-        return reachesChangingType(pad, visiting);
+  // Only records can be cyclic.
+  if (llvm::isa<RecordType>(type) && !visiting.insert(type).second)
     return false;
-  }
 
   bool found = false;
-  type.walkImmediateSubElements([](mlir::Attribute) {},
-                                [&](mlir::Type sub) {
-                                  found = found ||
-                                          reachesChangingType(sub, visiting);
-                                });
+  if (auto walk = type.getInfo().walk)
+    walk(
+        type.getImpl(), [](Attribute) {},
+        [&](Type sub) { found = found || reachesChangingType(sub, visiting); });
   return found;
 }
 
-bool RecordRewritingTypeConverter::recordNeedsConversion(cir::RecordType type) {
-  {
-    std::shared_lock<decltype(recordNeedsConversionMutex)> lock(
-        recordNeedsConversionMutex);
-    auto it = recordNeedsConversionCache.find(type);
-    if (it != recordNeedsConversionCache.end())
-      return it->second;
-  }
+bool RecordRewritingTypeConverter::recordNeedsConversion(RecordType type) {
+  auto it = recordNeedsConversionCache.find(type);
+  if (it != recordNeedsConversionCache.end())
+    return it->second;
 
   // Nested results may be partial inside a cycle, so cache only this one.
-  llvm::SmallPtrSet<mlir::Type, 8> visiting;
+  llvm::SmallPtrSet<Type, 8> visiting;
   bool result = reachesChangingType(type, visiting);
-
-  std::unique_lock<decltype(recordNeedsConversionMutex)> lock(
-      recordNeedsConversionMutex);
   recordNeedsConversionCache[type] = result;
   return result;
 }
 
-cir::RecordType
-RecordRewritingTypeConverter::convertRecordType(cir::RecordType type) {
+RecordType RecordRewritingTypeConverter::convertRecordType(RecordType type) {
   // Keep records that reach no changing type, including through nested ones.
   if (!recordNeedsConversion(type))
     return type;
+
+  auto convertPadding = [&]() -> Type {
+    if (auto u = llvm::dyn_cast<UnionType>(type))
+      if (Type pad = u.getPadding())
+        return convertType(pad);
+    return {};
+  };
 
   // Unnamed record types can't be referred to recursively, so we can just
   // convert this one. It also doesn't have uniqueness problems, so we can
   // just do a conversion on it.
   if (!type.getName()) {
-    llvm::SmallVector<mlir::Type> converted = convertRecordMemberTypes(type);
-    assert(converted.size() == type.getNumElements() &&
-           "member conversion must be one type in, one type out for the "
-           "kinds to carry over by index");
-    if (auto u = mlir::dyn_cast<cir::UnionType>(type)) {
-      mlir::Type loweredPadding;
-      if (mlir::Type pad = u.getPadding())
-        loweredPadding = convertType(pad);
-      return cir::UnionType::get(type.getContext(), converted, type.getPacked(),
-                                 loweredPadding, u.getMemberKinds());
-    }
-    auto s = mlir::cast<cir::StructType>(type);
-    return cir::StructType::get(type.getContext(), converted, type.getPacked(),
-                                s.getIsClass(), s.getMemberKinds());
+    llvm::SmallVector<Type> members = convertTypes(type.getMembers());
+    if (llvm::isa<UnionType>(type))
+      return UnionType::get(type.getContext(), members, type.getPacked(),
+                            convertPadding(), type.getMemberKinds());
+    return StructType::get(type.getContext(), members, type.getPacked(),
+                           llvm::cast<StructType>(type).getIsClass(),
+                           type.getMemberKinds());
   }
 
   assert(!type.isIncomplete() || type.getMembers().empty());
@@ -188,45 +181,27 @@ RecordRewritingTypeConverter::convertRecordType(cir::RecordType type) {
   if (type.isIncomplete() || type.isABIConvertedRecord())
     return type;
 
-  llvm::SmallVectorImpl<cir::RecordType> &recursiveStack =
-      getCurrentThreadRecursiveStack();
-
-  cir::RecordType convertedType;
-  if (mlir::isa<cir::UnionType>(type))
+  RecordType convertedType;
+  if (llvm::isa<UnionType>(type))
     convertedType =
-        cir::UnionType::get(type.getContext(), type.getABIConvertedName());
+        UnionType::get(type.getContext(), type.getABIConvertedName());
   else
     convertedType =
-        cir::StructType::get(type.getContext(), type.getABIConvertedName(),
-                             mlir::cast<cir::StructType>(type).getIsClass());
+        StructType::get(type.getContext(), type.getABIConvertedName(),
+                        llvm::cast<StructType>(type).getIsClass());
 
-  // This type has already been converted, just return it.
-  if (convertedType.isComplete())
+  // Return the type if it is already converted, or the incomplete version if
+  // `type` is being converted: the outer call completes it.
+  if (convertedType.isComplete() || llvm::is_contained(recordStack, type))
     return convertedType;
 
-  // We put the existing 'type' into the vector if we're in the process of
-  // converting it (and pop it when we're done).  To prevent recursion,
-  // just return the 'incomplete' version, and the 'top level' version of this
-  // call will call 'complete' on it.
-  if (llvm::is_contained(recursiveStack, type))
-    return convertedType;
+  recordStack.push_back(type);
+  llvm::SmallVector<Type> members = convertTypes(type.getMembers());
+  Type padding = convertPadding();
+  recordStack.pop_back();
 
-  recursiveStack.push_back(type);
-  llvm::scope_exit popConvertingType(
-      [&recursiveStack]() { recursiveStack.pop_back(); });
-
-  llvm::SmallVector<mlir::Type> convertedMembers =
-      convertRecordMemberTypes(type);
-  assert(convertedMembers.size() == type.getNumElements() &&
-         "member conversion must be one type in, one type out for the kinds "
-         "to carry over by index");
-
-  mlir::Type loweredPadding;
-  if (auto u = mlir::dyn_cast<cir::UnionType>(type))
-    if (mlir::Type pad = u.getPadding())
-      loweredPadding = convertType(pad);
-  convertedType.complete(convertedMembers, type.getPacked(), loweredPadding,
+  convertedType.complete(members, type.getPacked(), padding,
                          type.getMemberKinds());
-  addConvertedRecordType(convertedType);
+  convertedRecordTypes.push_back(convertedType);
   return convertedType;
 }

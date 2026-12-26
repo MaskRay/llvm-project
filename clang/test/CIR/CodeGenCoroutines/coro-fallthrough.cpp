@@ -6,8 +6,10 @@
 // RUN: FileCheck --input-file=%t-O1.cir %s -check-prefixes=CIR-O1,CIR-O1-NOEH
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -O1 -fcxx-exceptions -fexceptions -fclangir -emit-cir %s -o %t-O1-eh.cir
 // RUN: FileCheck --input-file=%t-O1-eh.cir %s -check-prefixes=CIR-O1,CIR-O1-EH
-// RUN: cir-opt -cir-flatten-cfg %t.cir -o %t-flat.cir
-// RUN: FileCheck --input-file=%t-flat.cir %s -check-prefix=CIR-FLAT
+// RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm -disable-llvm-passes %s -o %t-cir.ll
+// RUN: FileCheck --input-file=%t-cir.ll %s -check-prefixes=LLVM,LLVM-NOEH --implicit-check-not='call void @dead('
+// RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-llvm -disable-llvm-passes %s -o %t-cir-eh.ll
+// RUN: FileCheck --input-file=%t-cir-eh.ll %s -check-prefixes=LLVM,LLVM-EH --implicit-check-not='call void @dead('
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -emit-llvm -disable-llvm-passes %s -o %t.ll
 // RUN: FileCheck --input-file=%t.ll %s -check-prefixes=OGCG,OGCG-NOEH --implicit-check-not='@dead('
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -emit-llvm -disable-llvm-passes %s -o %t-eh.ll
@@ -66,18 +68,24 @@ Task falls_off_end() {
 // CIR-EH:        cir.try {
 // CIR:             cir.await(user,
 // CIR:             cir.cleanup.scope {
+// CIR-NOEH-NEXT:               cir.cleanup normal {
+// CIR-EH-NEXT:               cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[S]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:               }
 // CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[S]])
-// CIR-NEXT:          cir.yield
-// CIR-NEXT:        }
+// CIR-NEXT:             }
 // CIR-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
 // CIR-NEXT:        cir.co_return
 // CIR-EH-NEXT:   ^bb1:
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   } catch all
 // CIR:         }, finalSuspend : {
+
+// LLVM-LABEL: define {{.*}} void @_Z13falls_off_endv(
+// LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S:.*]])
+// LLVM-NOEH:      call void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:        invoke void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} void @_Z13falls_off_endv(
 // OGCG:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S:.*]])
@@ -106,11 +114,12 @@ Task falls_off_end_with_extended_temporary() {
 // CIR:             cir.await(user,
 // CIR:             cir.call @_Z4makev(%[[TMP:[0-9]+]])
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NOEH-NEXT:          cir.cleanup normal {
+// CIR-EH-NEXT:          cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          cir.store {{.*}} %[[TMP]], %{{.+}} :
-// CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
@@ -119,6 +128,13 @@ Task falls_off_end_with_extended_temporary() {
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   } catch all
 // CIR:         }, finalSuspend : {
+
+// LLVM-LABEL: define {{.*}} void @_Z37falls_off_end_with_extended_temporaryv(
+// LLVM:         {{call|invoke}} void @_Z4makev(ptr {{.*}} %[[TMP:[0-9]+]])
+// LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM-NOT:     return_void
+// LLVM-NOEH:      call void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:        invoke void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} void @_Z37falls_off_end_with_extended_temporaryv(
 // OGCG:         {{call|invoke}} void @_Z4makev(ptr {{.*}} %[[TMP:[a-z.0-9]+]])
@@ -147,11 +163,12 @@ Task falls_off_end_with_trivial_local() {
 // CIR-O1-EH:        cir.try {
 // CIR-O1:             cir.lifetime.start %[[I]]
 // CIR-O1-NEXT:        cir.cleanup.scope {
+// CIR-O1-NOEH-NEXT:          cir.cleanup normal {
+// CIR-O1-EH-NEXT:          cir.cleanup all {
+// CIR-O1-NEXT:            cir.lifetime.end %[[I]]
+// CIR-O1-NEXT:            cir.yield
+// CIR-O1-NEXT:          }
 // CIR-O1:               cir.call @_Z3useRi(%[[I]])
-// CIR-O1-NEXT:          cir.yield
-// CIR-O1-NOEH-NEXT:   } cleanup normal {
-// CIR-O1-EH-NEXT:     } cleanup all {
-// CIR-O1-NEXT:          cir.lifetime.end %[[I]]
 // CIR-O1-NEXT:          cir.yield
 // CIR-O1-NEXT:        }
 // CIR-O1-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
@@ -179,6 +196,11 @@ Task co_return_in_if(bool b) {
 // CIR-EH:        %[[S:.*]] = cir.alloca "s"
 // CIR-EH:        cir.try {
 // CIR:             cir.cleanup.scope {
+// CIR-NOEH-NEXT:               cir.cleanup normal {
+// CIR-EH-NEXT:               cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[S]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:               }
 // CIR-NEXT:          cir.scope {
 // CIR-NEXT:            %[[B:.*]] = cir.load
 // CIR-NEXT:            cir.if %[[B]] {
@@ -187,17 +209,20 @@ Task co_return_in_if(bool b) {
 // CIR-NEXT:            }
 // CIR-NEXT:          }
 // CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[S]])
-// CIR-NEXT:          cir.yield
-// CIR-NEXT:        }
+// CIR-NEXT:             }
 // CIR-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
 // CIR-NEXT:        cir.co_return
 // CIR-EH-NEXT:   ^bb1:
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   } catch all
 // CIR:         }, finalSuspend : {
+
+// LLVM-LABEL: define {{.*}} void @_Z15co_return_in_ifb(
+// LLVM-NOEH:    call void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:      invoke void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:         call void @_ZN1SD1Ev(
+// LLVM-NOEH:    call void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:      invoke void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} void @_Z15co_return_in_ifb(
 // OGCG:       if.then:
@@ -230,17 +255,25 @@ Task co_return_at_end() {
 // CIR-EH:        cir.try {
 // CIR:             cir.await(user,
 // CIR:             cir.cleanup.scope {
+// CIR-NOEH-NEXT:               cir.cleanup normal {
+// CIR-EH-NEXT:               cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[S]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:               }
 // CIR-NEXT:          cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
 // CIR-NEXT:          cir.co_return
 // CIR-NEXT:        ^bb1:
 // CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[S]])
-// CIR-NEXT:          cir.yield
-// CIR-NEXT:        }
+// CIR-NEXT:             }
 // CIR-NOT:         cir.call @_ZN4Task12promise_type11return_voidEv
 // CIR:         }, finalSuspend : {
+
+// LLVM-LABEL: define {{.*}} void @_Z16co_return_at_endv(
+// LLVM-NOEH:    call void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-NOEH:      call void @_ZN1SD1Ev(
+// LLVM-EH:      invoke void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:        call void @_ZN1SD1Ev(
+// LLVM-NOT:     return_void
 
 // OGCG-LABEL: define {{.*}} void @_Z16co_return_at_endv(
 // OGCG-NOEH:    call void @_ZN4Task12promise_type11return_voidEv(
@@ -271,13 +304,8 @@ IntTask co_return_value(int v) {
 // CIR-EH-NEXT:   } catch all
 // CIR:         }, finalSuspend : {
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z15co_return_valuei(
-// CIR-FLAT:         cir.call @_ZN7IntTask12promise_type12return_valueEi(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN7IntTask12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z15co_return_valuei(
+// LLVM:         {{call|invoke}} void @_ZN7IntTask12promise_type12return_valueEi(
 
 // OGCG-LABEL: define {{.*}} @_Z15co_return_valuei(
 // OGCG:         {{call|invoke}} void @_ZN7IntTask12promise_type12return_valueEi(
@@ -298,11 +326,12 @@ Task co_return_void() {
 // CIR-NEXT:        cir.co_return
 // CIR-NEXT:      ^bb1:  // no predecessors
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NOEH-NEXT:          cir.cleanup normal {
+// CIR-EH-NEXT:          cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          cir.call @dead()
-// CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(
 // CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
@@ -310,15 +339,9 @@ Task co_return_void() {
 // CIR-NOT:       @_ZN4Task12promise_type11return_voidEv
 // CIR:         }, finalSuspend : {
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z14co_return_voidv(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT:         cir.call @dead()
-// CIR-FLAT:         cir.call @_ZN1SD1Ev(
-// CIR-FLAT-NOT:     @_ZN4Task12promise_type11return_voidEv
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z14co_return_voidv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-NOT:     @_ZN1SD1Ev
 
 // OGCG-LABEL: define {{.*}} @_Z14co_return_voidv(
 // OGCG:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
@@ -343,11 +366,8 @@ Task co_return_at_end_without_cleanup() {
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   } catch all
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z32co_return_at_end_without_cleanupv(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z32co_return_at_end_without_cleanupv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z32co_return_at_end_without_cleanupv(
 // OGCG:       await.ready:
@@ -366,35 +386,22 @@ Task co_return_in_block() {
 // CIR:         }, body : {
 // CIR:             cir.scope {
 // CIR:               cir.cleanup.scope {
+// CIR-NOEH-NEXT:                 cir.cleanup normal {
+// CIR-EH-NEXT:                 cir.cleanup all {
+// CIR-NEXT:              cir.call @_ZN1SD1Ev(
+// CIR-NEXT:              cir.yield
+// CIR-NEXT:                 }
 // CIR-NEXT:            cir.call @_ZN4Task12promise_type11return_voidEv(
 // CIR-NEXT:            cir.co_return
 // CIR-NEXT:          ^bb1:  // no predecessors
 // CIR-NEXT:            cir.call @dead()
 // CIR-NEXT:            cir.yield
-// CIR-NOEH-NEXT:     } cleanup normal {
-// CIR-EH-NEXT:       } cleanup all {
-// CIR-NEXT:            cir.call @_ZN1SD1Ev(
-// CIR-NEXT:            cir.yield
-// CIR-NEXT:          }
+// CIR-NEXT:               }
 // CIR-NEXT:        }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z18co_return_in_blockv(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    %[[DEST:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:    cir.store %[[DEST]], %{{.*}}
-// CIR-FLAT-NEXT:    cir.br ^[[DTOR:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:       ^[[DTOR]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN1SD1Ev(
-// CIR-FLAT:         cir.switch.flat %{{.*}} : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:      0: ^{{.*}},
-// CIR-FLAT-NEXT:      1: ^[[FROM_RET:bb[0-9]+]]
-// CIR-FLAT-NEXT:    ]
-// CIR-FLAT:       ^[[FROM_RET]]:
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z18co_return_in_blockv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:         call void @_ZN1SD1Ev(
 
 // OGCG-LABEL: define {{.*}} @_Z18co_return_in_blockv(
 // OGCG:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
@@ -426,17 +433,9 @@ Task co_return_in_if_with_dead_code(bool b) {
 // CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z30co_return_in_if_with_dead_codeb(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z30co_return_in_if_with_dead_codeb(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z30co_return_in_if_with_dead_codeb(
 // OGCG:       if.then:
@@ -465,13 +464,9 @@ Task co_return_in_loop(bool b) {
 // CIR-NEXT:            cir.yield
 // CIR-NEXT:          }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z17co_return_in_loopb(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z17co_return_in_loopb(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z17co_return_in_loopb(
 // OGCG:       while.body:
@@ -501,13 +496,9 @@ Task co_return_in_switch(int i) {
 // CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z19co_return_in_switchi(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.call @dead()
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z19co_return_in_switchi(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z19co_return_in_switchi(
 // OGCG:       sw.bb:
@@ -534,15 +525,9 @@ Task dead_co_await() {
 // CIR-NOT:       @_ZN4Task12promise_type11return_voidEv
 // CIR:         }, finalSuspend : {
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z13dead_co_awaitv(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.br ^[[DEAD_AWAIT:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^[[DEAD_AWAIT]]:
-// CIR-FLAT-NEXT:    cir.call @_ZNSt13suspend_never11await_readyEv(
-// CIR-FLAT:       ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z13dead_co_awaitv(
+// LLVM-NOT:     @_ZNSt13suspend_never11await_readyEv(
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z13dead_co_awaitv(
 // OGCG-NOT:     suspend_never
@@ -575,17 +560,9 @@ l:
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   } catch all
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z21label_after_co_returnb(
-// CIR-FLAT:         cir.goto "l"
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.label "l"
-// CIR-FLAT-NEXT:    cir.call @live()
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL]]
-// CIR-FLAT-NEXT:  ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z21label_after_co_returnb(
+// LLVM:         {{call|invoke}} void @live()
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z21label_after_co_returnb(
 // OGCG:       {{^}}l:
@@ -616,6 +593,10 @@ Task label_in_block_after_co_return(bool b) {
 // CIR-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
 // CIR-NEXT:        cir.co_return
 
+// LLVM-LABEL: define {{.*}} @_Z30label_in_block_after_co_returnb(
+// LLVM:         {{call|invoke}} void @live()
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+
 // OGCG-LABEL: define {{.*}} @_Z30label_in_block_after_co_returnb(
 // OGCG:       {{^}}l:
 // OGCG-NEXT:    {{call|invoke}} void @live()
@@ -637,6 +618,9 @@ l:;
 // CIR-NEXT:        cir.label "l"
 // CIR-NEXT:        cir.call @_ZN4Task12promise_type11return_voidEv(%[[PROMISE]])
 // CIR-NEXT:        cir.co_return
+
+// LLVM-LABEL: define {{.*}} @_Z27empty_label_after_co_returnb(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
 
 // OGCG-LABEL: define {{.*}} @_Z27empty_label_after_co_returnb(
 // OGCG:       {{^}}l:
@@ -662,6 +646,12 @@ l:
 // CIR-NEXT:        cir.co_return
 // CIR-NOT:         @_ZN4Task12promise_type11return_voidEv
 // CIR:         }, finalSuspend : {
+
+// LLVM-LABEL: define {{.*}} @_Z21co_return_after_labelb(
+// LLVM:         {{call|invoke}} void @live()
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-NOT:     @_ZN4Task12promise_type11return_voidEv(
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z21co_return_after_labelb(
 // OGCG:       {{^}}l:
@@ -689,14 +679,9 @@ l:
 // CIR-NOEH-NEXT: }, finalSuspend : {
 // CIR-EH-NEXT:   } catch all
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z11goto_at_endv(
-// CIR-FLAT:         cir.goto "l"
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.br ^[[FALLTHROUGH:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^[[FALLTHROUGH]]:
-// CIR-FLAT-NEXT:    cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:    {{.*}} = cir.coro.intrinsic.free
+// LLVM-LABEL: define {{.*}} @_Z11goto_at_endv(
+// LLVM-NOT:     @_ZN7IntTask12promise_type13final_suspendEv(
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z11goto_at_endv(
 // OGCG:       {{^}}l:
@@ -723,15 +708,9 @@ l:
 // CIR-NOEH-NEXT: }, finalSuspend : {
 // CIR-EH-NEXT:   } catch all
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z20goto_after_co_returnv(
-// CIR-FLAT:         cir.call @_ZN4Task12promise_type11return_voidEv(
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.goto "l"
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL]]
-// CIR-FLAT-NEXT:  ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN4Task12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z20goto_after_co_returnv(
+// LLVM:         {{call|invoke}} void @_ZN4Task12promise_type11return_voidEv(
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z20goto_after_co_returnv(
 // OGCG:       await.ready:
@@ -759,12 +738,10 @@ IntTask unreachable_after_switch(int i) {
 // CIR-NOEH-NEXT: }, finalSuspend : {
 // CIR-EH-NEXT:   } catch all
 
-// CIR-FLAT-LABEL: cir.func {{.*}} @_Z24unreachable_after_switchi(
-// CIR-FLAT:         cir.unreachable
-// CIR-FLAT-NEXT:  ^bb{{[0-9]+}}:  // no predecessors
-// CIR-FLAT-NEXT:    cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT-NEXT:  ^[[FINAL]]:
-// CIR-FLAT-NEXT:    cir.call @_ZN7IntTask12promise_type13final_suspendEv(
+// LLVM-LABEL: define {{.*}} @_Z24unreachable_after_switchi(
+// LLVM:         {{call|invoke}} void @_ZN7IntTask12promise_type12return_valueEi({{.*}}i32{{.*}} 1)
+// LLVM:         {{call|invoke}} void @_ZN7IntTask12promise_type12return_valueEi({{.*}}i32{{.*}} 2)
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z24unreachable_after_switchi(
 // OGCG:       sw.bb:
@@ -788,6 +765,12 @@ IntTask trap_at_end() {
 // CIR-NEXT:        cir.yield
 // CIR-NOEH-NEXT: }, finalSuspend : {
 // CIR-EH-NEXT:   } catch all
+
+// LLVM-LABEL: define {{.*}} @_Z11trap_at_endv(
+// LLVM:         call void @llvm.trap()
+// LLVM:         unreachable
+// LLVM-NOT:     @_ZN7IntTask12promise_type13final_suspendEv(
+// LLVM:       {{^}}}
 
 // OGCG-LABEL: define {{.*}} @_Z11trap_at_endv(
 // OGCG:       await.ready:
@@ -820,13 +803,22 @@ Task co_return_in_try() {
 // CIR-EH-NEXT:        } catch all
 // CIR-EH-NEXT:          cir.begin_catch
 // CIR-EH-NEXT:          cir.cleanup.scope {
+// CIR-EH-NEXT:            cir.cleanup all {
+// CIR-EH-NEXT:              cir.end_catch
+// CIR-EH:              cir.yield
+// CIR-EH-NEXT:            }
 // CIR-EH-NEXT:            cir.call @_ZN4Task12promise_type11return_voidEv(
 // CIR-EH-NEXT:            cir.co_return
 // CIR-EH-NEXT:          ^bb1:  // no predecessors
 // CIR-EH-NEXT:            cir.call @dead()
 // CIR-EH-NEXT:            cir.yield
-// CIR-EH-NEXT:          } cleanup all {
-// CIR-EH-NEXT:            cir.end_catch
+// CIR-EH-NEXT:          }
+
+// LLVM-EH-LABEL: define {{.*}} @_Z16co_return_in_tryv(
+// LLVM-EH:         invoke void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:         call ptr @__cxa_begin_catch(
+// LLVM-EH:         invoke void @_ZN4Task12promise_type11return_voidEv(
+// LLVM-EH:         call void @__cxa_end_catch(
 
 // OGCG-EH-LABEL: define {{.*}} @_Z16co_return_in_tryv(
 // OGCG-EH:         invoke void @_ZN4Task12promise_type11return_voidEv(

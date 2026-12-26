@@ -13,7 +13,7 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRENUMATTR_TD
 #define CLANG_CIR_DIALECT_IR_CIRENUMATTR_TD
 
-include "mlir/IR/EnumAttr.td"
+include "clang/CIR/IR/Base.td"
 include "clang/CIR/Dialect/IR/CIRDialect.td"
 
 // A CIR enum describes a C++ enum and nothing else. It either gets a

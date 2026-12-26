@@ -171,9 +171,10 @@ struct coro_nt_t {
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
-// CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR-NEXT:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   cir.yield
 // CIR-NEXT: }
 
@@ -186,18 +187,19 @@ struct coro_nt_t {
 // CIR-EH-NEXT: cir.yield
 // CIR-EH-NEXT: },)
 // CIR-EH-NEXT: cir.cleanup.scope {
+// CIR-EH-NEXT:   cir.cleanup all {
+// CIR-EH-NEXT:     cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR-EH:     cir.yield
+// CIR-EH-NEXT:   }
 // CIR-EH-NEXT:   cir.yield
-// CIR-EH-NEXT: } cleanup all {
-// CIR-EH-NEXT:   cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR-EH-NEXT: }
 
 // The destroy case skips the destructor: the result does not exist yet.
 // LLVM-LABEL: define dso_local void @_Z18discard_nontrivialv
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
 // LLVM: switch i8 %{{.*}}, label %{{.*}} [
 // LLVM-NEXT:   i8 0, label %{{.*}}
-// LLVM-NEXT:   i8 1, label %[[AWAIT_CLEANUP:[0-9]+]]
-// LLVM: [[AWAIT_CLEANUP]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP:[0-9]+]]
+// LLVM-NEXT:   i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} sret(%struct.NT) {{.*}} %[[TMP:[0-9]+]], ptr
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
@@ -222,19 +224,20 @@ coro_t discard_nontrivial() { co_await AwaitNT{}; }
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR-NEXT:   cir.call @_Z3usei(%[[ONE]])
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR-NEXT: }
 
 // LLVM-LABEL: define dso_local void @_Z16comma_nontrivialv
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[TMP:[0-9]+]], ptr
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z3usei(i32 noundef 1)
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[TMP]])
 
 // OGCG-LABEL: define dso_local void @_Z16comma_nontrivialv
@@ -251,18 +254,19 @@ coro_t comma_nontrivial() { (co_await AwaitNT{}, use(1)); }
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[ARG]])
+// CIR:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   cir.call @_Z7consume2NT(%[[ARG]])
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[ARG]])
+// CIR-NEXT: }
 
 // LLVM-LABEL: define dso_local void @_Z16byval_nontrivialv
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[ARG:[0-9]+]], ptr
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z7consume2NT(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
 
 // OGCG-LABEL: define dso_local void @_Z16byval_nontrivialv
@@ -282,49 +286,47 @@ coro_t byval_nontrivial() { consume(co_await AwaitNT{}); }
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[A0]])
 // CIR:        cir.await(user, ready : {
 // CIR:        }, resume : {
 // CIR-NEXT:     cir.call @_ZN7AwaitNT12await_resumeEv(%[[A1:.*]], %{{.*}})
 // CIR-NEXT:     cir.yield
 // CIR-NEXT:   },)
-// CIR-NEXT:   cir.cleanup.scope {
-// CIR-NEXT:     cir.call @_Z8consume22NTS_(%[[A0]], %[[A1]])
-// CIR-NEXT:     cir.yield
-// CIR-NEXT:   } cleanup normal {
+// CIR-NEXT:   cir.cleanup normal {
 // CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[A1]])
 // CIR-NEXT:     cir.yield
 // CIR-NEXT:   }
+// CIR-NEXT:   cir.call @_Z8consume22NTS_(%[[A0]], %[[A1]])
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[A0]])
+// CIR-NEXT: }
 
 // CIR-EH-LABEL: cir.func coroutine {{.*}} @_Z19two_args_nontrivialv
 // CIR-EH:   cir.call @_ZN7AwaitNT12await_resumeEv(%[[A0:[0-9]+]], %{{.*}})
 // CIR-EH-NEXT: cir.yield
 // CIR-EH-NEXT: },)
 // CIR-EH-NEXT: cir.cleanup.scope {
+// CIR-EH-NEXT:   cir.cleanup all {
+// CIR-EH-NEXT:     cir.call @_ZN2NTD1Ev(%[[A0]])
+// CIR-EH:     cir.yield
+// CIR-EH-NEXT:   }
 // CIR-EH-NEXT:   cir.await(user, ready : {
 // CIR-EH:          cir.call @_ZN7AwaitNT12await_resumeEv(%[[A1:[0-9]+]], %{{.*}})
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   },)
-// CIR-EH-NEXT:   cir.cleanup.scope {
-// CIR-EH-NEXT:     cir.call @_Z8consume22NTS_(%[[A0]], %[[A1]])
-// CIR-EH-NEXT:     cir.yield
-// CIR-EH-NEXT:   } cleanup all {
+// CIR-EH-NEXT:   cir.cleanup all {
 // CIR-EH-NEXT:     cir.call @_ZN2NTD1Ev(%[[A1]])
 // CIR-EH-NEXT:     cir.yield
 // CIR-EH-NEXT:   }
+// CIR-EH-NEXT:   cir.call @_Z8consume22NTS_(%[[A0]], %[[A1]])
 // CIR-EH-NEXT:   cir.yield
-// CIR-EH-NEXT: } cleanup all {
-// CIR-EH-NEXT:   cir.call @_ZN2NTD1Ev(%[[A0]])
+// CIR-EH-NEXT: }
 
 // Destroying the coroutine at the second await runs ~NT on the first
 // argument (slot 1) before the coroutine cleanup.
 // LLVM-LABEL: define dso_local void @_Z19two_args_nontrivialv
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
-// LLVM: i8 1, label %[[AWAIT1_CLEANUP:[0-9]+]]
-// LLVM: [[AWAIT1_CLEANUP]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP:[0-9]+]]
+// LLVM: i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[A0:[0-9]+]], ptr
 // LLVM: call noundef zeroext i1 @_ZN7AwaitNT11await_readyEv(
 // LLVM: i8 1, label %[[AWAIT2_CLEANUP:[0-9]+]]
@@ -335,21 +337,14 @@ coro_t byval_nontrivial() { consume(co_await AwaitNT{}); }
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_Z8consume22NTS_(ptr {{.*}} %[[A0]], ptr {{.*}} %[[A1]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[A1]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: store i32 0, ptr %[[SLOT]], align 4
 // LLVM-NEXT: br label %[[A0_DTOR]]
 // LLVM: [[A0_DTOR]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[A0]])
-// LLVM: switch i32 %{{.*}}, label %{{.*}} [
+// LLVM: switch i32 %{{.*}}, label %[[CORO_CLEANUP]] [
 // LLVM-NEXT:   i32 0, label %{{.*}}
-// LLVM-NEXT:   i32 1, label %[[DESTROY:[0-9]+]]
 // LLVM-NEXT: ]
-// LLVM: [[DESTROY]]:
-// LLVM-NEXT: br label %[[CORO_CLEANUP]]
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT: call ptr @llvm.coro.free(
 
@@ -376,21 +371,20 @@ coro_t two_args_nontrivial() { consume2(co_await AwaitNT{}, co_await AwaitNT{});
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[ARG]])
+// CIR:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   cir.call @_ZN9coro_nt_t12promise_type12return_valueE2NT(%{{.*}}, %[[ARG]])
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[ARG]])
+// CIR-NEXT: }
 
 // LLVM-LABEL: define dso_local void @_Z27coreturn_coyield_nontrivialv
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[ARG:[0-9]+]], ptr
 // LLVM-NEXT: br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
 // LLVM-NEXT: call void @_ZN9coro_nt_t12promise_type12return_valueE2NT(ptr {{.*}}, ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: call void @_ZN9coro_nt_t12promise_type13final_suspendEv(
 
 // OGCG-LABEL: define dso_local void @_Z27coreturn_coyield_nontrivialv
@@ -405,20 +399,23 @@ coro_nt_t coreturn_coyield_nontrivial() { co_return co_yield 42; }
 // CIR-LABEL: cir.func coroutine {{.*}} @_Z23cond_discard_nontrivialb
 // CIR:   %[[FLAG:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR-NEXT:    %[[ACTIVE:.*]] = cir.load {{.*}} %[[FLAG]] :
+// CIR-NEXT:    cir.if %[[ACTIVE]] {
+// CIR-NEXT:      cir.call @_ZN2NTD1Ev(%[[TMP:[0-9]+]])
+// CIR:       cir.yield
+// CIR-NEXT:     }
 // CIR-NEXT: %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT: cir.store %[[FALSE]], %[[FLAG]] : !cir.bool
 // CIR:     cir.ternary(%{{.*}}, true {
 // CIR:       cir.await(user, ready : {
 // CIR:       }, resume : {
-// CIR-NEXT:    cir.call @_ZN7AwaitNT12await_resumeEv(%[[TMP:.*]], %{{.*}})
+// CIR-NEXT:    cir.call @_ZN7AwaitNT12await_resumeEv(%[[TMP]], %{{.*}})
 // CIR-NEXT:    cir.yield
 // CIR-NEXT:  },)
 // CIR-NEXT:  %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:  cir.store %[[TRUE]], %[[FLAG]] : !cir.bool
-// CIR:     } cleanup normal {
-// CIR-NEXT:  %[[ACTIVE:.*]] = cir.load {{.*}} %[[FLAG]] :
-// CIR-NEXT:  cir.if %[[ACTIVE]] {
-// CIR-NEXT:    cir.call @_ZN2NTD1Ev(%[[TMP]])
+// CIR:   }
 
 // The destroy case reaches the guarded cleanup with the flag still unset.
 // LLVM-LABEL: define dso_local void @_Z23cond_discard_nontrivialb
@@ -464,11 +461,12 @@ coro_t cond_discard_nontrivial(bool c) { c ? (void)co_await AwaitNT{} : (void)0;
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[V]])
 // CIR-NOT:    @_ZN2NTD1Ev
-// CIR:      } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[V]])
-// CIR-NOT:  @_ZN2NTD1Ev
-// CIR:      }, finalSuspend : {
+// CIR:   }
+// CIR-NOT:    @_ZN2NTD1Ev
+// CIR: }
 
 // LLVM-LABEL: define dso_local void @_Z19var_init_nontrivialv
 // LLVM: call void @_ZN7AwaitNT12await_resumeEv(ptr {{.*}} %[[V:[0-9]+]], ptr
@@ -477,14 +475,8 @@ coro_t cond_discard_nontrivial(bool c) { c ? (void)co_await AwaitNT{} : (void)0;
 // LLVM-NEXT: %[[X_ADDR:.*]] = getelementptr inbounds nuw i8, ptr %[[V]], i64 0
 // LLVM-NEXT: %[[X:.*]] = load i32, ptr %[[X_ADDR]], align 4
 // LLVM-NEXT: call void @_Z3usei(i32 noundef %[[X]])
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[V]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: call void @_ZN6coro_t12promise_type11return_voidEv(
-// LLVM-NEXT: br label %[[BB4:[0-9]+]]
-// LLVM: [[BB4]]:
 // LLVM-NEXT: call void @_ZN6coro_t12promise_type13final_suspendEv(
 
 // OGCG-LABEL: define dso_local void @_Z19var_init_nontrivialv
@@ -510,11 +502,12 @@ bool check(NT);
 // CIR-NEXT:  cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[ARG]])
+// CIR-NEXT:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   %[[CHECK:.*]] = cir.call @_Z5check2NT(%[[ARG]])
 // CIR-NEXT:   cir.store {{.*}} %[[CHECK]], %[[SPILL:.*]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[ARG]])
 // CIR-NEXT:   cir.yield
 // CIR-NEXT: }
 // CIR-NEXT: %[[COND:.*]] = cir.load {{.*}} %[[SPILL]] : !cir.ptr<!cir.bool>, !cir.bool
@@ -527,11 +520,7 @@ bool check(NT);
 // LLVM-NEXT: %[[CHECK:.*]] = call {{.*}} i1 @_Z5check2NT(ptr {{.*}} %[[ARG]])
 // LLVM-NEXT: %[[EXT:.*]] = zext i1 %[[CHECK]] to i8
 // LLVM-NEXT: store i8 %[[EXT]], ptr %[[SPILL:[0-9]+]], align 1
-// LLVM-NEXT: br label %[[BB2:[0-9]+]]
-// LLVM: [[BB2]]:
 // LLVM-NEXT: call void @_ZN2NTD1Ev(ptr {{.*}} %[[ARG]])
-// LLVM-NEXT: br label %[[BB3:[0-9]+]]
-// LLVM: [[BB3]]:
 // LLVM-NEXT: load i8, ptr %[[SPILL]], align 1
 
 // OGCG-LABEL: define dso_local void @_Z20loop_cond_nontrivialv
@@ -575,19 +564,23 @@ struct coro_init_final_nt_t {
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[INIT]])
+// CIR:   }
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[INIT]])
-// CIR: }, finalSuspend : {
+// CIR-NEXT: }
 // CIR:   cir.await(final, ready : {
 // CIR:   }, resume : {
 // CIR-NEXT: cir.call @_ZN12FinalAwaitNT12await_resumeEv(%[[FINAL:.*]], %{{.*}})
 // CIR-NEXT: cir.yield
 // CIR-NEXT: },)
 // CIR-NEXT: cir.cleanup.scope {
+// CIR-NEXT:   cir.cleanup normal {
+// CIR-NEXT:     cir.call @_ZN2NTD1Ev(%[[FINAL]])
+// CIR:     cir.yield
+// CIR-NEXT:   }
 // CIR-NEXT:   cir.yield
-// CIR-NEXT: } cleanup normal {
-// CIR-NEXT:   cir.call @_ZN2NTD1Ev(%[[FINAL]])
+// CIR-NEXT: }
 
 // With exceptions, destroy the initial resume result in the try block before
 // setting the flag that allows the body to run.
@@ -599,9 +592,10 @@ struct coro_init_final_nt_t {
 // CIR-EH:     cir.try {
 // CIR-EH-NEXT:  cir.call @_ZN11InitAwaitNT12await_resumeEv(%[[INIT:.*]], %{{.*}})
 // CIR-EH-NEXT:  cir.cleanup.scope {
-// CIR-EH-NEXT:    cir.yield
-// CIR-EH-NEXT:  } cleanup all {
-// CIR-EH-NEXT:    cir.call @_ZN2NTD1Ev(%[[INIT]])
+// CIR-EH-NEXT:    cir.cleanup all {
+// CIR-EH-NEXT:      cir.call @_ZN2NTD1Ev(%[[INIT]])
+// CIR-EH-NEXT:      cir.yield
+// CIR-EH-NEXT:    }
 // CIR-EH-NEXT:    cir.yield
 // CIR-EH-NEXT:  }
 // CIR-EH-NEXT:  %[[TRUE:.*]] = cir.const #true
@@ -618,9 +612,12 @@ struct coro_init_final_nt_t {
 // CIR-EH-NEXT: cir.yield
 // CIR-EH-NEXT: },)
 // CIR-EH-NEXT: cir.cleanup.scope {
+// CIR-EH-NEXT:   cir.cleanup all {
+// CIR-EH-NEXT:     cir.call @_ZN2NTD1Ev(%[[FINAL]])
+// CIR-EH:     cir.yield
+// CIR-EH-NEXT:   }
 // CIR-EH-NEXT:   cir.yield
-// CIR-EH-NEXT: } cleanup all {
-// CIR-EH-NEXT:   cir.call @_ZN2NTD1Ev(%[[FINAL]])
+// CIR-EH-NEXT: }
 
 // LLVM-LABEL: define dso_local void @_Z21init_final_nontrivialv
 // LLVM: call void @_ZN11InitAwaitNT12await_resumeEv(ptr {{.*}} %[[INIT:[0-9]+]], ptr
@@ -686,10 +683,11 @@ NoexceptInitTask noexcept_initial_resume() {
 // CIR-COMMON-NEXT:        cir.yield
 // CIR-COMMON-NEXT:      },)
 // CIR-COMMON-NEXT:      cir.cleanup.scope {
-// CIR-COMMON-NEXT:        cir.yield
-// CIR-NOEH-NEXT: } cleanup normal {
-// CIR-EH-NEXT:   } cleanup all {
-// CIR-COMMON-NEXT:        cir.call @_ZN2NTD1Ev(%[[INIT]])
+// CIR-NOEH-NEXT:          cir.cleanup normal {
+// CIR-EH-NEXT:            cir.cleanup all {
+// CIR-COMMON-NEXT:          cir.call @_ZN2NTD1Ev(%[[INIT]])
+// CIR-COMMON-NEXT:          cir.yield
+// CIR-COMMON-NEXT:        }
 // CIR-COMMON-NEXT:        cir.yield
 // CIR-COMMON-NEXT:      }
 // CIR-COMMON-NEXT:      cir.yield
@@ -741,9 +739,10 @@ ThrowingDtorInitTask throwing_dtor_initial_resume() {
 // CIR-EH:          cir.try {
 // CIR-EH-NEXT:       cir.call @_ZN18ThrowingDtorInitAw12await_resumeEv(%[[INIT:.*]], %{{.*}})
 // CIR-EH-NEXT:       cir.cleanup.scope {
-// CIR-EH-NEXT:         cir.yield
-// CIR-EH-NEXT:       } cleanup all {
-// CIR-EH-NEXT:         cir.call @_ZN2TDD1Ev(%[[INIT]])
+// CIR-EH-NEXT:         cir.cleanup all {
+// CIR-EH-NEXT:           cir.call @_ZN2TDD1Ev(%[[INIT]])
+// CIR-EH-NEXT:           cir.yield
+// CIR-EH-NEXT:         }
 // CIR-EH-NEXT:         cir.yield
 // CIR-EH-NEXT:       }
 // CIR-EH-NEXT:       %[[TRUE:.*]] = cir.const #true
@@ -831,6 +830,11 @@ struct Task {
 // RESUME-LABEL: cir.func coroutine {{.*}} @defarg_condtemp(
 // RESUME: %[[TMP:[^,]+]] = cir.alloca "ref.tmp{{[0-9]+}}" {{.*}} : !cir.ptr<!rec_S>
 // RESUME: %[[FLAG:.*]] = cir.alloca "cleanup.cond"
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
+// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
+// RESUME-NEXT: cir.if %[[LIVE]] {
+// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP]])
 // RESUME: %[[FALSE:.*]] = cir.const #false
 // RESUME-NEXT: cir.store %[[FALSE]], %[[FLAG]]
 // RESUME: cir.await(user, ready : {
@@ -842,11 +846,6 @@ struct Task {
 // RESUME: cir.call @_ZN3DCC12await_resumeEi(
 // RESUME: },)
 // RESUME: cir.call @resume_use(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
-// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
-// RESUME-NEXT: cir.if %[[LIVE]] {
-// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP]])
 
 extern "C" Task defarg_condtemp() {
   resume_use(co_await DCC{});
@@ -860,6 +859,11 @@ extern "C" Task defarg_condtemp() {
 // RESUME-DAG: %[[FLAG1:.*]] = cir.alloca "cleanup.cond"
 // RESUME-DAG: %[[TMP2:[^,]+]] = cir.alloca "agg.tmp{{[0-9]+}}" {{.*}} : !cir.ptr<!rec_S>
 // RESUME-DAG: %[[FLAG2:.*]] = cir.alloca "cleanup.cond"
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
+// RESUME: %[[LIVE1:.*]] = cir.load {{.*}} %[[FLAG1]]
+// RESUME-NEXT: cir.if %[[LIVE1]] {
+// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP1]])
 // RESUME: %[[FALSE1:.*]] = cir.const #false
 // RESUME-NEXT: cir.store %[[FALSE1]], %[[FLAG1]]
 // RESUME: cir.await(user, ready : {
@@ -869,6 +873,11 @@ extern "C" Task defarg_condtemp() {
 // RESUME-NEXT: cir.store %[[TRUE1]], %[[FLAG1]]
 // RESUME: cir.call @_ZN2DA12await_resumeERK1S(
 // RESUME: },)
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
+// RESUME: %[[LIVE2:.*]] = cir.load {{.*}} %[[FLAG2]]
+// RESUME-NEXT: cir.if %[[LIVE2]] {
+// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP2]])
 // RESUME: %[[FALSE2:.*]] = cir.const #false
 // RESUME-NEXT: cir.store %[[FALSE2]], %[[FLAG2]]
 // RESUME: cir.await(user, ready : {
@@ -879,16 +888,6 @@ extern "C" Task defarg_condtemp() {
 // RESUME: cir.call @_ZN2DV12await_resumeE1S(
 // RESUME: },)
 // RESUME: cir.call @resume_use_pair(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
-// RESUME: %[[LIVE2:.*]] = cir.load {{.*}} %[[FLAG2]]
-// RESUME-NEXT: cir.if %[[LIVE2]] {
-// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP2]])
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
-// RESUME: %[[LIVE1:.*]] = cir.load {{.*}} %[[FLAG1]]
-// RESUME-NEXT: cir.if %[[LIVE1]] {
-// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP1]])
 // RESUME: cir.call @mark()
 
 // RESUME-IR-LABEL: define {{.*}} void @two_awaits(
@@ -907,12 +906,12 @@ extern "C" Task two_awaits() {
 }
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @class_result(
+// RESUME: cir.call @_ZN1SD1Ev(
 // RESUME: cir.await(user, ready : {
 // RESUME: cir.call @_ZN2RA12await_resumeERK1S(
 // RESUME: },)
-// RESUME: cir.call @resume_use_result(
 // RESUME: cir.call @_ZN2NTD1Ev(
-// RESUME: cir.call @_ZN1SD1Ev(
+// RESUME: cir.call @resume_use_result(
 
 // RESUME-IR-LABEL: define {{.*}} void @class_result(
 // RESUME-IR: {{(call|invoke)}} void @_ZN2RA12await_resumeERK1S(
@@ -926,16 +925,16 @@ extern "C" Task class_result() {
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @in_conditional(
 // RESUME: %[[FLAG:.*]] = cir.alloca "cleanup.cond"
+// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
+// RESUME-NEXT: cir.if %[[LIVE]] {
+// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP:[0-9]+]])
 // RESUME: %[[FALSE:.*]] = cir.const #false
 // RESUME-NEXT: cir.store %[[FALSE]], %[[FLAG]]
 // RESUME: cir.ternary(
 // RESUME: cir.await(user, ready : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP]],
 // RESUME: },)
 // RESUME: cir.call @resume_use(
-// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
-// RESUME-NEXT: cir.if %[[LIVE]] {
-// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP]])
 
 extern "C" Task in_conditional() {
   resume_use(resume_flag() ? co_await DA{} : 0);
@@ -944,18 +943,18 @@ extern "C" Task in_conditional() {
 // RESUME-LABEL: cir.func coroutine {{.*}} @agg_init(
 // RESUME: cir.call @_ZN1SC1Ei(
 // RESUME-NEXT: %[[TRUE:.*]] = cir.const #true
-// RESUME-NEXT: cir.store %[[TRUE]], %[[ACTIVE:.*]]
+// RESUME-NEXT: cir.store %[[TRUE]], %[[ACTIVE:.*]] :
+// RESUME: cir.call @_ZN1SD1Ev(
+// RESUME: cir.call @_ZN1SD1Ev(%[[TMP:[0-9]+]])
 // RESUME: cir.await(user, ready : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP]],
 // RESUME: cir.call @_ZN2DA12await_resumeERK1S(
 // RESUME: },)
 // RESUME: %[[FALSE:.*]] = cir.const #false
 // RESUME-NEXT: cir.store %[[FALSE]], %[[ACTIVE]]
-// RESUME-NOT: cir.call @_ZN1SD1Ev(%[[TMP]])
+// RESUME: cir.call @_ZN3AggD1Ev(
 // RESUME: cir.call @resume_next()
 // RESUME: cir.call @resume_use_aggregate(
-// RESUME: cir.call @_ZN3AggD1Ev(
-// RESUME: cir.call @_ZN1SD1Ev(%[[TMP]])
 
 // RESUME-IR-LABEL: define {{.*}} void @agg_init(
 // RESUME-IR: {{(call|invoke)}} {{.*}} i32 @_ZN2DA12await_resumeERK1S(
@@ -974,8 +973,8 @@ extern "C" Task agg_init() {
 // RESUME: cir.await(user, ready : {
 // RESUME: cir.call @_ZN2PL12await_resumeEv(
 // RESUME: },)
-// RESUME: cir.call @resume_use_aggregate(
 // RESUME: cir.call @_ZN3AggD1Ev(
+// RESUME: cir.call @resume_use_aggregate(
 // RESUME: cir.call @mark()
 
 extern "C" Task agg_plain_resume() {
@@ -1008,18 +1007,18 @@ struct AN {
 // RESUME: }, resume : {
 // RESUME: cir.do {
 // RESUME: cir.call @_ZN1SC1Ei(%[[TMP1:[^,]+]],
-// RESUME: cir.call @_ZN1EC1ERK1S(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
 // RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP1]])
+// RESUME: cir.call @_ZN1EC1ERK1S(
 // RESUME: } while {
 // RESUME: cir.call @take(
 // RESUME: cir.do {
 // RESUME: cir.call @_ZN1SC1Ei(%[[TMP2:[^,]+]],
-// RESUME: cir.call @_ZN1EC1ERK1S(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
 // RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP2]])
+// RESUME: cir.call @_ZN1EC1ERK1S(
 // RESUME: } while {
 // RESUME: cir.call @take2(
 // RESUME: cir.call @_ZN2AN12await_resumeEi(
@@ -1032,11 +1031,11 @@ extern "C" Task array_elements() {
 }
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @asm_operand(
+// RESUME: cir.call @_ZN1SD1Ev(%[[TMP:[0-9]+]])
 // RESUME: cir.await(user, ready : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP]],
 // RESUME: },)
 // RESUME: cir.asm(
-// RESUME: cir.call @_ZN1SD1Ev(%[[TMP]])
 // RESUME: cir.call @mark()
 
 extern "C" Task asm_operand() {
@@ -1045,11 +1044,11 @@ extern "C" Task asm_operand() {
 }
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @coyield_arg(
+// RESUME: cir.call @_ZN1SD1Ev(%[[TMP:[0-9]+]])
 // RESUME: cir.await(yield, ready : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP]],
 // RESUME: },)
 // RESUME: cir.call @resume_use(
-// RESUME: cir.call @_ZN1SD1Ev(%[[TMP]])
 
 extern "C" Task coyield_arg() {
   resume_use(co_yield 1);
@@ -1068,15 +1067,15 @@ struct TransformTask {
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @transform_condtemp(
 // RESUME: %[[FLAG:.*]] = cir.alloca "cleanup.cond"
+// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
+// RESUME-NEXT: cir.if %[[LIVE]] {
+// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP:[0-9]+]])
 // RESUME: cir.ternary(
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP]],
 // RESUME: cir.call @_ZN13TransformTask12promise_type15await_transformEii(
 // RESUME: cir.await(user, ready : {
 // RESUME: },)
 // RESUME: cir.call @resume_use(
-// RESUME: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
-// RESUME-NEXT: cir.if %[[LIVE]] {
-// RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[TMP]])
 
 extern "C" TransformTask transform_condtemp() {
   resume_use(co_await 1);
@@ -1106,18 +1105,18 @@ struct DefaultInitTask {
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @init_final_noexcept(
 // RESUME-NOT: resume.eh
+// RESUME: cir.call @_ZN1SD1Ev(%[[INIT_TMP:[0-9]+]])
 // RESUME: cir.await(init, ready : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[INIT_TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[INIT_TMP]],
 // RESUME: cir.call @_ZN19NoexceptInitAwaiter12await_resumeERK1S(
 // RESUME: },)
-// RESUME: cir.call @_ZN1SD1Ev(%[[INIT_TMP]])
 // RESUME: }, body : {
 // RESUME: cir.call @mark()
 // RESUME: }, finalSuspend : {
-// RESUME: cir.call @_ZN1SC1Ei(%[[FINAL_TMP:[^,]+]],
+// RESUME: cir.call @_ZN1SD1Ev(%[[FINAL_TMP:[0-9]+]])
+// RESUME: cir.call @_ZN1SC1Ei(%[[FINAL_TMP]],
 // RESUME: cir.call @_ZN20NoexceptFinalAwaiter12await_resumeERK1S(
 // RESUME: },)
-// RESUME: cir.call @_ZN1SD1Ev(%[[FINAL_TMP]])
 
 extern "C" DefaultInitTask init_final_noexcept() {
   mark();
@@ -1142,14 +1141,19 @@ struct InitTask {
 
 // RESUME-LABEL: cir.func coroutine {{.*}} @init_try(
 // RESUME-EH: %[[RESUMED:.*]] = cir.alloca "resume.eh"
+// RESUME-NOEH: cir.call @_ZN1SD1Ev(%[[TMP2:[0-9]+]])
+// RESUME-NOEH: cir.call @_ZN1SD1Ev(%[[TMP1:[0-9]+]])
 // RESUME: cir.await(init, ready : {
 // RESUME-EH: cir.try {
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP1:[^,]+]],
+// RESUME-EH: cir.call @_ZN1SC1Ei(%[[TMP1:[0-9]+]],
+// RESUME-EH: cir.call @_ZN1SD1Ev(%[[TMP1]])
+// RESUME-EH: cir.call @_ZN1SD1Ev(%[[TMP2:[0-9]+]])
+// RESUME-NOEH: cir.call @_ZN1SC1Ei(%[[TMP1]],
 // RESUME: cir.ternary(
-// RESUME: cir.call @_ZN1SC1Ei(%[[TMP2:[^,]+]],
+// RESUME: cir.call @_ZN1SC1Ei(%[[TMP2]],
 // RESUME: cir.call @_ZN11InitAwaiter12await_resumeERK1Si(
-// RESUME: cir.call @_ZN1SD1Ev(%[[TMP2]])
-// RESUME: cir.call @_ZN1SD1Ev(%[[TMP1]])
+// RESUME-EH-NEXT: cir.yield
+// RESUME-EH-NEXT: }
 // RESUME-EH-NEXT: cir.yield
 // RESUME-EH-NEXT: }
 // RESUME-EH-NEXT: %[[TRUE:.*]] = cir.const #true
@@ -1174,16 +1178,16 @@ struct ReadySuspendArgs {
 // RESUME: cir.ternary(
 // RESUME: cir.await(user, ready : {
 // RESUME: cir.call @_ZN1SC1Ei(%[[READY:[^,]+]],
-// RESUME: cir.call @_ZN16ReadySuspendArgs11await_readyERK1S(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
 // RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[READY]])
+// RESUME: cir.call @_ZN16ReadySuspendArgs11await_readyERK1S(
 // RESUME: }, suspend : {
 // RESUME: cir.call @_ZN1SC1Ei(%[[SUSPEND:[^,]+]],
-// RESUME: cir.call @_ZN16ReadySuspendArgs13await_suspendESt16coroutine_handleIvERK1S(
-// RESUME-NOEH: } cleanup normal {
-// RESUME-EH: } cleanup all {
+// RESUME-NOEH: cir.cleanup normal {
+// RESUME-EH: cir.cleanup all {
 // RESUME-NEXT: cir.call @_ZN1SD1Ev(%[[SUSPEND]])
+// RESUME: cir.call @_ZN16ReadySuspendArgs13await_suspendESt16coroutine_handleIvERK1S(
 // RESUME: cir.coro.suspend_point
 // RESUME: }, resume : {
 // RESUME: cir.call @_ZN16ReadySuspendArgs12await_resumeEv(

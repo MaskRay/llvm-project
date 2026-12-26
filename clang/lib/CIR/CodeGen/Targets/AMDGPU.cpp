@@ -25,7 +25,7 @@ using namespace clang::CIRGen;
 
 namespace {
 
-/// Handle amdgpu-flat-work-group-size attribute.
+// Handle amdgpu-flat-work-group-size attribute.
 static void
 handleAMDGPUFlatWorkGroupSizeAttr(const FunctionDecl *fd, cir::FuncOp func,
                                   CIRGenModule &cgm, CIRGenBuilderTy &builder,
@@ -59,13 +59,13 @@ handleAMDGPUFlatWorkGroupSizeAttr(const FunctionDecl *fd, cir::FuncOp func,
     if (min != 0) {
       assert(min <= max && "Min must be less than or equal Max");
       std::string attrVal = llvm::utostr(min) + "," + llvm::utostr(max);
-      func->setAttr(cir::CIRDialect::getAMDGPUFlatWorkGroupSizeAttrName(),
+      func->setAttr(cir::AttrName::AMDGPUFlatWorkGroupSize,
                     builder.getStringAttr(attrVal));
     } else {
       assert(max == 0 && "Max must be zero");
     }
   } else if (lbMaxThreads > 0) {
-    func->setAttr(cir::CIRDialect::getAMDGPUFlatWorkGroupSizeAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUFlatWorkGroupSize,
                   builder.getStringAttr("1," + llvm::utostr(lbMaxThreads)));
   } else if (isOpenCLKernel || isHIPKernel) {
     // By default, restrict the maximum size to a value specified by
@@ -76,12 +76,12 @@ handleAMDGPUFlatWorkGroupSizeAttr(const FunctionDecl *fd, cir::FuncOp func,
                        : cgm.getLangOpts().GPUMaxThreadsPerBlock;
     std::string attrVal =
         std::string("1,") + llvm::utostr(defaultMaxWorkGroupSize);
-    func->setAttr(cir::CIRDialect::getAMDGPUFlatWorkGroupSizeAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUFlatWorkGroupSize,
                   builder.getStringAttr(attrVal));
   }
 }
 
-/// Handle amdgpu-waves-per-eu attribute.
+// Handle amdgpu-waves-per-eu attribute.
 static void handleAMDGPUWavesPerEUAttr(const FunctionDecl *fd, cir::FuncOp func,
                                        CIRGenModule &cgm,
                                        CIRGenBuilderTy &builder,
@@ -90,7 +90,7 @@ static void handleAMDGPUWavesPerEUAttr(const FunctionDecl *fd, cir::FuncOp func,
   if (!attr) {
     // HIP maps __launch_bounds__ min blocks to min waves per EU.
     if (lbMinWaves > 0)
-      func->setAttr(cir::CIRDialect::getAMDGPUWavesPerEUAttrName(),
+      func->setAttr(cir::AttrName::AMDGPUWavesPerEU,
                     builder.getStringAttr(llvm::utostr(lbMinWaves)));
     return;
   }
@@ -107,14 +107,14 @@ static void handleAMDGPUWavesPerEUAttr(const FunctionDecl *fd, cir::FuncOp func,
     std::string attrVal = llvm::utostr(min);
     if (max != 0)
       attrVal = attrVal + "," + llvm::utostr(max);
-    func->setAttr(cir::CIRDialect::getAMDGPUWavesPerEUAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUWavesPerEU,
                   builder.getStringAttr(attrVal));
   } else {
     assert(max == 0 && "Max must be zero");
   }
 }
 
-/// Handle amdgpu-num-sgpr attribute.
+// Handle amdgpu-num-sgpr attribute.
 static void handleAMDGPUNumSGPRAttr(const FunctionDecl *fd, cir::FuncOp func,
                                     CIRGenModule &cgm,
                                     CIRGenBuilderTy &builder) {
@@ -124,12 +124,12 @@ static void handleAMDGPUNumSGPRAttr(const FunctionDecl *fd, cir::FuncOp func,
 
   uint32_t numSGPR = attr->getNumSGPR();
   if (numSGPR != 0) {
-    func->setAttr(cir::CIRDialect::getAMDGPUNumSGPRAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUNumSGPR,
                   builder.getStringAttr(llvm::utostr(numSGPR)));
   }
 }
 
-/// Handle amdgpu-num-vgpr attribute.
+// Handle amdgpu-num-vgpr attribute.
 static void handleAMDGPUNumVGPRAttr(const FunctionDecl *fd, cir::FuncOp func,
                                     CIRGenModule &cgm,
                                     CIRGenBuilderTy &builder) {
@@ -139,12 +139,12 @@ static void handleAMDGPUNumVGPRAttr(const FunctionDecl *fd, cir::FuncOp func,
 
   uint32_t numVGPR = attr->getNumVGPR();
   if (numVGPR != 0) {
-    func->setAttr(cir::CIRDialect::getAMDGPUNumVGPRAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUNumVGPR,
                   builder.getStringAttr(llvm::utostr(numVGPR)));
   }
 }
 
-/// Handle amdgpu-max-num-workgroups attribute.
+// Handle amdgpu-max-num-workgroups attribute.
 static void handleAMDGPUMaxNumWorkGroupsAttr(const FunctionDecl *fd,
                                              cir::FuncOp func,
                                              CIRGenModule &cgm,
@@ -169,11 +169,11 @@ static void handleAMDGPUMaxNumWorkGroupsAttr(const FunctionDecl *fd,
   llvm::SmallString<32> attrVal;
   llvm::raw_svector_ostream os(attrVal);
   os << x << ',' << y << ',' << z;
-  func->setAttr(cir::CIRDialect::getAMDGPUMaxNumWorkGroupsAttrName(),
+  func->setAttr(cir::AttrName::AMDGPUMaxNumWorkGroups,
                 builder.getStringAttr(attrVal.str()));
 }
 
-/// Handle amdgpu-cluster-dims attribute.
+// Handle amdgpu-cluster-dims attribute.
 static void handleAMDGPUClusterDimsAttr(const FunctionDecl *fd,
                                         cir::FuncOp func, CIRGenModule &cgm,
                                         CIRGenBuilderTy &builder,
@@ -191,7 +191,7 @@ static void handleAMDGPUClusterDimsAttr(const FunctionDecl *fd,
     llvm::SmallString<32> attrVal;
     llvm::raw_svector_ostream os(attrVal);
     os << x << ',' << y << ',' << z;
-    func->setAttr(cir::CIRDialect::getAMDGPUClusterDimsAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUClusterDims,
                   builder.getStringAttr(attrVal.str()));
   }
 
@@ -200,25 +200,24 @@ static void handleAMDGPUClusterDimsAttr(const FunctionDecl *fd,
        targetInfo.hasFeatureEnabled(targetInfo.getTargetOpts().FeatureMap,
                                     "clusters")) ||
       fd->hasAttr<CUDANoClusterAttr>()) {
-    func->setAttr(cir::CIRDialect::getAMDGPUClusterDimsAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUClusterDims,
                   builder.getStringAttr("0,0,0"));
   }
 }
 
-/// Handle amdgpu-ieee attribute.
+// Handle amdgpu-ieee attribute.
 static void handleAMDGPUIEEEAttr(cir::FuncOp func, CIRGenModule &cgm,
                                  CIRGenBuilderTy &builder) {
   if (!cgm.getCodeGenOpts().EmitIEEENaNCompliantInsts)
-    func->setAttr(cir::CIRDialect::getAMDGPUIEEEAttrName(),
-                  builder.getStringAttr("false"));
+    func->setAttr(cir::AttrName::AMDGPUIEEE, builder.getStringAttr("false"));
 }
 
-/// Handle amdgpu-expand-waitcnt-profiling attribute.
+// Handle amdgpu-expand-waitcnt-profiling attribute.
 static void handleAMDGPUExpandWaitcntProfilingAttr(cir::FuncOp func,
                                                    CIRGenModule &cgm,
                                                    CIRGenBuilderTy &builder) {
   if (cgm.getCodeGenOpts().AMDGPUExpandWaitcntProfiling)
-    func->setAttr(cir::CIRDialect::getAMDGPUExpandWaitcntProfilingAttrName(),
+    func->setAttr(cir::AttrName::AMDGPUExpandWaitcntProfiling,
                   builder.getStringAttr(""));
 }
 

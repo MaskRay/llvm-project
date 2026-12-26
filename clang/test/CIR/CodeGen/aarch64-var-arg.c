@@ -66,7 +66,7 @@ int va_int(int count, ...) {
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %[[STACK_P]], align 8
 // LLVM:  %[[NEW_STACK:.*]] = getelementptr inbounds i8, ptr %[[STACK]], i64 8
 // LLVM:   store ptr %[[NEW_STACK]], ptr %[[STACK_P]], align 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   %{{.*}} = load i32, ptr %[[ADDR]], align 8
 
@@ -176,7 +176,7 @@ struct HFA va_hfa(int count, ...) {
 // LLVM:   store float %[[ELEM2]], ptr %{{.*}}, align 4
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK]], i64 16
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[HFA_TMP]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[HFA_TMP]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[HFA_TMP]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %{{.*}}, ptr align 4 %[[ADDR]], i64 12, i1 false)
 
@@ -223,7 +223,7 @@ struct Align16 va_align16(int count, ...) {
 // LLVM:   %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %{{.*}}, i64 %[[ALIGNED_EXT]]
 // LLVM:   %[[STACK_ALIGNED:.*]] = call ptr @llvm.ptrmask.p0.i64(ptr %{{.*}}, i64 -16)
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK_ALIGNED]], i64 16
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK_ALIGNED]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK_ALIGNED]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK_ALIGNED]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %{{.*}}, ptr align 8 %[[ADDR]], i64 16, i1 false)
 

@@ -44,10 +44,8 @@ void while_cond_var(int n) {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
 // The loop header branches into the condition region or to the loop exit.
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // Unlike OGCG, the LLVM path emits an invoke here because our cleanup scope is
 // the entire condition region. The active flag is used to skip the cleanup if
@@ -79,11 +77,8 @@ void while_cond_var(int n) {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]]
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
+// LLVM:         switch i32 %[[SEL]], label %[[BREAK:.*]] [
 // LLVM:           i32 0, label %[[BACKEDGE:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -161,10 +156,8 @@ void while_cond_var_break() {
 // LLVM-LABEL: define dso_local void @_Z20while_cond_var_breakv() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CTOR_CONT:.*]] unwind label %[[LPAD:.*]]
@@ -173,12 +166,8 @@ void while_cond_var_break() {
 // LLVM:         %[[CALL:.*]] = invoke zeroext i1 @_ZN1ScvbEv(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CVB_CONT:.*]] unwind label %[[LPAD]]
 // LLVM:       [[CVB_CONT]]:
-// LLVM:         br i1 %[[CALL]], label %[[BODY:.*]], label %[[COND_FALSE:.*]]
+// LLVM:         br i1 %[[CALL]], label %[[CLEANUP:.*]], label %[[CLEANUP]]
 // Both exits are breaks, so they share one path out of the cleanup.
-// LLVM:       [[BODY]]:
-// LLVM-NEXT:    br label %[[CLEANUP:.*]]
-// LLVM:       [[COND_FALSE]]:
-// LLVM-NEXT:    br label %[[CLEANUP]]
 // LLVM:       [[CLEANUP]]:
 // LLVM:         %[[ACT:.*]] = load i8, ptr %[[FLAG]]
 // LLVM:         %[[ACTB:.*]] = trunc i8 %[[ACT]] to i1
@@ -186,8 +175,6 @@ void while_cond_var_break() {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:    br label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -258,10 +245,8 @@ void while_cond_var_continue() {
 // LLVM-LABEL: define dso_local void @_Z23while_cond_var_continuev() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CTOR_CONT:.*]] unwind label %[[LPAD:.*]]
@@ -284,13 +269,10 @@ void while_cond_var_continue() {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
+// LLVM:         switch i32 %[[SEL]], label %[[BREAK:.*]] [
 // LLVM:           i32 0, label %[[CONTINUE:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
 // LLVM:       [[CONTINUE]]:
 // LLVM:         br label %[[COND]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -365,10 +347,8 @@ void for_cond_var_break() {
 // LLVM-LABEL: define dso_local void @_Z18for_cond_var_breakv() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CTOR_CONT:.*]] unwind label %[[LPAD:.*]]
@@ -377,26 +357,15 @@ void for_cond_var_break() {
 // LLVM:         %[[CALL:.*]] = invoke zeroext i1 @_ZN1ScvbEv(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CVB_CONT:.*]] unwind label %[[LPAD]]
 // LLVM:       [[CVB_CONT]]:
-// LLVM:         br i1 %[[CALL]], label %[[BODY:.*]], label %[[COND_FALSE:.*]]
-// LLVM:       [[BODY]]:
-// LLVM:         store i32 1, ptr %[[DEST:.*]], align 4
-// LLVM:         br label %[[CLEANUP:.*]]
+// LLVM:         br i1 %[[CALL]], label %[[CLEANUP:.*]], label %[[CLEANUP]]
 // The condition-false exit is a break and shares the body break's destination.
-// LLVM:       [[COND_FALSE]]:
-// LLVM:         store i32 1, ptr %[[DEST]], align 4
-// LLVM:         br label %[[CLEANUP]]
 // LLVM:       [[CLEANUP]]:
 // LLVM:         %[[ACT:.*]] = load i8, ptr %[[FLAG]]
 // LLVM:         %[[ACTB:.*]] = trunc i8 %[[ACT]] to i1
-// LLVM:         br i1 %[[ACTB]], label %[[DTOR:.*]], label %{{.*}}
+// LLVM:         br i1 %[[ACTB]], label %[[DTOR:.*]], label %[[BREAK:.*]]
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
-// LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
-// LLVM:           i32 0, label %[[CONTINUE:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
+// LLVM-NEXT:    br label %[[BREAK]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -406,6 +375,8 @@ void for_cond_var_break() {
 // LLVM:       [[EHDTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         resume { ptr, i32 }
+// LLVM:       [[BREAK]]:
+// LLVM-NEXT:    ret void
 
 // OGCG-LABEL: define dso_local void @_Z18for_cond_var_breakv() {{.*}} personality ptr @__gxx_personality_v0 {
 // OGCG:         %[[S:.*]] = alloca %struct.S
@@ -468,10 +439,8 @@ void for_cond_var_continue() {
 // LLVM-LABEL: define dso_local void @_Z21for_cond_var_continuev() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CTOR_CONT:.*]] unwind label %[[LPAD:.*]]
@@ -482,9 +451,7 @@ void for_cond_var_continue() {
 // LLVM:       [[CVB_CONT]]:
 // LLVM:         br i1 %[[CALL]], label %[[BODY:.*]], label %[[COND_FALSE:.*]]
 // LLVM:       [[BODY]]:
-// LLVM:         br label %[[STEP:.*]]
-// LLVM:       [[STEP]]:
-// LLVM:         store i32 0, ptr %[[DEST:.*]], align 4
+// LLVM-NEXT:    store i32 0, ptr %[[DEST:.*]], align 4
 // LLVM:         br label %[[CLEANUP:.*]]
 // LLVM:       [[COND_FALSE]]:
 // LLVM:         store i32 1, ptr %[[DEST]], align 4
@@ -496,11 +463,8 @@ void for_cond_var_continue() {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
+// LLVM:         switch i32 %[[SEL]], label %[[BREAK:.*]] [
 // LLVM:           i32 0, label %[[BACKEDGE1:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -578,10 +542,8 @@ void for_cond_var(int n) {
 // LLVM-LABEL: define dso_local void @_Z12for_cond_vari(i32 %0) {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]]
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[CTOR_CONT:.*]] unwind label %[[LPAD:.*]]
@@ -592,8 +554,6 @@ void for_cond_var(int n) {
 // LLVM:       [[CVB_CONT]]:
 // LLVM:         br i1 %[[CALL]], label %[[BODY:.*]], label %[[COND_FALSE:.*]]
 // LLVM:       [[BODY]]:
-// LLVM:         br label %[[STEP:.*]]
-// LLVM:       [[STEP]]:
 // LLVM:         store i32 0, ptr %[[DEST:.*]], align 4
 // LLVM:         br label %[[CLEANUP:.*]]
 // LLVM:       [[COND_FALSE]]:
@@ -606,11 +566,8 @@ void for_cond_var(int n) {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
+// LLVM:         switch i32 %[[SEL]], label %[[BREAK:.*]] [
 // LLVM:           i32 0, label %[[BACKEDGE1:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -677,10 +634,11 @@ void while_cond_var_temp(int n) {
 // CIR:       cir.store %[[FALSE]], %[[FLAG]]
 // CIR:       cir.call @_Z5makeSv(%[[TMP]]) : (!cir.ptr<!rec_S> {{.*}}llvm.sret = !rec_S{{.*}}) -> ()
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup all {
+// CIR:           cir.call @_ZN1SD1Ev(%[[TMP]]) nothrow
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         cir.call @_Z6chainSRK1S(%[[S]], %[[TMP]]) : (!cir.ptr<!rec_S> {{.*}}llvm.sret = !rec_S{{.*}}, !cir.ptr<!rec_S> {{.*}}) -> ()
-// CIR:       } cleanup all {
-// CIR:         cir.call @_ZN1SD1Ev(%[[TMP]]) nothrow
-// CIR:         cir.yield
 // CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[FLAG]]
@@ -700,10 +658,8 @@ void while_cond_var_temp(int n) {
 // LLVM:         %[[FLAG:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
 // LLVM:         %[[TMP:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[COND:.*]]
 // LLVM:       [[COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG]], align 1
 // LLVM:         invoke void @_Z5makeSv(ptr {{.*}} sret(%struct.S) {{.*}} %[[TMP]])
 // LLVM-NEXT:            to label %[[MK_CONT:.*]] unwind label %[[LPAD_OUTER:.*]]
@@ -712,14 +668,14 @@ void while_cond_var_temp(int n) {
 // LLVM-NEXT:            to label %[[CH_CONT:.*]] unwind label %[[LPAD_TMP:.*]]
 // LLVM:       [[CH_CONT]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
+// LLVM:         store i8 1, ptr %[[FLAG]], align 1
+// LLVM:         %[[CALL:.*]] = invoke zeroext i1 @_ZN1ScvbEv(ptr {{.*}} %[[S]])
+// LLVM-NEXT:            to label %[[CVB_CONT:.*]] unwind label %[[LPAD_OUTER]]
 // LLVM:       [[LPAD_TMP]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:         br label %[[EHCOMMON:.*]]
-// LLVM:         store i8 1, ptr %[[FLAG]], align 1
-// LLVM:         %[[CALL:.*]] = invoke zeroext i1 @_ZN1ScvbEv(ptr {{.*}} %[[S]])
-// LLVM-NEXT:            to label %[[CVB_CONT:.*]] unwind label %[[LPAD_OUTER]]
 // LLVM:       [[CVB_CONT]]:
 // LLVM:         br i1 %[[CALL]], label %[[BODY:.*]], label %[[COND_FALSE:.*]]
 // LLVM:       [[BODY]]:
@@ -735,11 +691,8 @@ void while_cond_var_temp(int n) {
 // LLVM:       [[DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[SEL]], label %{{.*}}
+// LLVM:         switch i32 %[[SEL]], label %[[BREAK:.*]] [
 // LLVM:           i32 0, label %[[BACKEDGE:.*]]
-// LLVM:           i32 1, label %[[BREAK:.*]]
-// LLVM:       [[BREAK]]:
-// LLVM:         br label %[[EXIT]]
 // LLVM:       [[LPAD_OUTER]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -826,9 +779,10 @@ void while_cond_var_nested(int n) {
 // CIR:         %[[BV:.*]] = cir.alloca {{.*}}"bodyVar"{{.*}} : !cir.ptr<!rec_S>
 // CIR:         cir.call @_ZN1SC1Ev(%[[BV]])
 // CIR:         cir.cleanup.scope {
-// CIR:         } cleanup all {
-// CIR:           cir.call @_ZN1SD1Ev(%[[BV]]) nothrow
-// CIR:           cir.yield
+// CIR:           cir.cleanup all {
+// CIR:             cir.call @_ZN1SD1Ev(%[[BV]]) nothrow
+// CIR:             cir.yield
+// CIR:           }
 // CIR:         }
 // CIR:       } cleanup all {
 // CIR:         %[[IACT:.*]] = cir.load {{.*}}%[[FLAG_INNER]]
@@ -854,15 +808,11 @@ void while_cond_var_nested(int n) {
 // LLVM:         %[[FLAG_OUTER:.*]] = alloca i8
 // LLVM:         %[[FLAG_INNER:.*]] = alloca i8
 // LLVM:         %[[S:.*]] = alloca %struct.S
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[OUTER_COND:.*]]
 // LLVM:       [[OUTER_COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[OUTER_EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG_OUTER]], align 1
-// LLVM:         br label %{{.*}}
 // LLVM:         br label %[[INNER_COND:.*]]
 // LLVM:       [[INNER_COND]]:
-// LLVM:         br i1 true, label %{{.*}}, label %[[INNER_EXIT:.*]]
 // LLVM:         store i8 0, ptr %[[FLAG_INNER]], align 1
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[T:.*]])
 // LLVM-NEXT:            to label %[[ICTOR_CONT:.*]] unwind label %[[INNER_LPAD:.*]]
@@ -889,11 +839,8 @@ void while_cond_var_nested(int n) {
 // LLVM:       [[IDTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[T]])
 // LLVM:         %[[ISEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[ISEL]], label %{{.*}}
+// LLVM:         switch i32 %[[ISEL]], label %[[IBREAK:.*]] [
 // LLVM:           i32 0, label %[[IBACKEDGE:.*]]
-// LLVM:           i32 1, label %[[IBREAK:.*]]
-// LLVM:       [[IBREAK]]:
-// LLVM:         br label %[[INNER_EXIT]]
 // LLVM:       [[INNER_LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -902,11 +849,12 @@ void while_cond_var_nested(int n) {
 // LLVM:         br i1 %[[EIACTB]], label %[[EIDTOR:.*]], label %{{.*}}
 // LLVM:       [[EIDTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[T]])
-// LLVM:         br label %{{.*}}
-// LLVM:         br label %[[OUTER_EH:.*]]
+// LLVM:         br label %[[INNER_RESUME:.*]]
+// LLVM:       [[INNER_RESUME]]:
+// LLVM-NEXT:    br label %[[OUTER_EH:.*]]
 // LLVM:       [[IBACKEDGE]]:
 // LLVM:         br label %[[INNER_COND]]
-// LLVM:       [[INNER_EXIT]]:
+// LLVM:       [[IBREAK]]:
 // LLVM:         invoke void @_ZN1SC1Ev(ptr {{.*}} %[[S]])
 // LLVM-NEXT:            to label %[[OCTOR_CONT:.*]] unwind label %[[OUTER_LPAD:.*]]
 // LLVM:       [[OCTOR_CONT]]:
@@ -928,11 +876,8 @@ void while_cond_var_nested(int n) {
 // LLVM:       [[ODTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[S]])
 // LLVM:         %[[OSEL:.*]] = load i32, ptr %[[DEST]], align 4
-// LLVM:         switch i32 %[[OSEL]], label %{{.*}}
+// LLVM:         switch i32 %[[OSEL]], label %[[OBREAK:.*]] [
 // LLVM:           i32 0, label %[[OBACKEDGE:.*]]
-// LLVM:           i32 1, label %[[OBREAK:.*]]
-// LLVM:       [[OBREAK]]:
-// LLVM:         br label %[[OUTER_EXIT]]
 // LLVM:       [[OUTER_LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -946,6 +891,8 @@ void while_cond_var_nested(int n) {
 // LLVM:         resume { ptr, i32 }
 // LLVM:       [[OBACKEDGE]]:
 // LLVM:         br label %[[OUTER_COND]]
+// LLVM:       [[OBREAK]]:
+// LLVM-NEXT:    ret void
 
 // OGCG-LABEL: define dso_local void @_Z21while_cond_var_nestedi(i32 %n) {{.*}} personality ptr @__gxx_personality_v0 {
 // OGCG:         %[[S:.*]] = alloca %struct.S
@@ -1040,11 +987,11 @@ void for_cond_var_extended_member() {
 // CIR:           cir.call @_Z5makeSv(%[[A]])
 // The first temporary is protected while the second is initialized.
 // CIR:           cir.cleanup.scope {
+// CIR:             cir.cleanup eh {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[A]]) nothrow
 // CIR:             cir.call @_Z5makeSv(%[[B]])
-// CIR:           } cleanup eh {
-// CIR:             cir.call @_ZN1SD1Ev(%[[B]]) nothrow
-// CIR:           } cleanup eh {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[A]]) nothrow
+// CIR:             cir.cleanup eh {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[B]]) nothrow
 // CIR:           %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:      cir.store %[[TRUE]], %[[FLAG]]
 // CIR:           cir.condition
@@ -1119,10 +1066,12 @@ void while_cond_var_extended_in_stmt_expr() {
 // CIR:             %[[INNER_TMP:.*]] = cir.alloca {{.*}}"ref.tmp1"{{.*}} : !cir.ptr<!rec_S>
 // CIR:             cir.call @_Z5makeSv(%[[INNER_TMP]])
 // CIR:             cir.cleanup.scope {
+// CIR:               cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[INNER_TMP]]) nothrow{{.*}}
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:               }
 // CIR:               cir.call @_Z4pickR1S(%[[OUTER_TMP]],
-// CIR:             } cleanup all {
-// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[INNER_TMP]]) nothrow{{.*}}
-// CIR-NEXT:          cir.yield
+// CIR:               cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.store {{.*}}%[[OUTER_TMP]], %[[S]]
@@ -1164,11 +1113,12 @@ void while_cond_var_extended_default_init() {
 // CIR-NEXT:      cir.store %[[FALSE]], %[[FLAG]]
 // CIR:           cir.call @_Z5makeSv(%[[TMP]])
 // CIR:           cir.cleanup.scope {
-// CIR:           } cleanup eh {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]]) nothrow
-// CIR:           %[[TRUE:.*]] = cir.const #true
-// CIR-NEXT:      cir.store %[[TRUE]], %[[FLAG]]
-// CIR-NOT:       @_ZN1SD1Ev
+// CIR:             cir.cleanup eh {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]]) nothrow
+// CIR:             %[[TRUE:.*]] = cir.const #true
+// CIR-NEXT:        cir.store %[[TRUE]], %[[FLAG]]
+// CIR-NOT:         @_ZN1SD1Ev
+// CIR:           }
 // CIR:         } cleanup all {
 // CIR-NEXT:      %[[ACTIVE:.*]] = cir.load {{.*}}%[[FLAG]]
 // CIR-NEXT:      cir.if %[[ACTIVE]] {
@@ -1213,15 +1163,18 @@ void while_cond_var_extended_init_list() {
 // CIR-NEXT:      cir.store %[[FALSE]], %[[FLAG]]
 // The elements constructed so far are destroyed if a constructor throws.
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:        cir.cleanup eh {
 // CIR:             cir.call @_ZN1SC1Ev(
 // CIR:             cir.call @_ZN1SC1Ev(
-// CIR-NEXT:          cir.yield
-// CIR-NEXT:        } cleanup eh {
+// CIR-NEXT:        cir.yield
+// CIR-NEXT:      }
 // The whole array is destroyed if the rest of the initialization throws.
-// CIR:           cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup.scope {
+// CIR-NEXT:        cir.cleanup eh {
 // CIR:             cir.get_member {{.*}} {name = "n"}
-// CIR:           } cleanup eh {
-// CIR:           %[[TRUE:.*]] = cir.const #true
+// CIR:             cir.yield
+// CIR-NEXT:      }
+// CIR-NEXT:      %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:      cir.store %[[TRUE]], %[[FLAG]]
 // CIR:         } cleanup all {
 // CIR-NEXT:      %[[ACTIVE:.*]] = cir.load {{.*}}%[[FLAG]]
@@ -1318,9 +1271,6 @@ int while_cond_var_extended_return(int n) {
 // LLVM:         %[[SEL:.*]] = load i32, ptr %[[DEST]]
 // LLVM:         switch i32 %[[SEL]], label %{{.*}} [
 // LLVM:           i32 [[RET_DEST]], label %[[RETURN:.*]]
-// LLVM:       [[RETURN]]:
-// LLVM-NEXT:    %[[RV:.*]] = load i32, ptr %[[RETVAL]]
-// LLVM-NEXT:    ret i32 %[[RV]]
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
@@ -1330,6 +1280,9 @@ int while_cond_var_extended_return(int n) {
 // LLVM:       [[EH_DTOR]]:
 // LLVM:         call void @_ZN1SD1Ev(ptr {{.*}} %[[TMP]])
 // LLVM:         resume { ptr, i32 }
+// LLVM:       [[RETURN]]:
+// LLVM-NEXT:    %[[RV:.*]] = load i32, ptr %[[RETVAL]]
+// LLVM-NEXT:    ret i32 %[[RV]]
 
 // OGCG-LABEL: define dso_local {{.*}}i32 @_Z30while_cond_var_extended_returni(
 // OGCG:         call void @_Z5makeSv(ptr {{.*}} %[[TMP:.*]])
@@ -1387,14 +1340,17 @@ void while_cond_var_extended_conditional(int n) {
 // CIR:           %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[FLAG]]
 // CIR:           cir.cleanup.scope {
+// CIR:             cir.cleanup all {
+// CIR:               cir.call @_ZN1SD1Ev(%[[ARG_TMP]]) nothrow
+// CIR:             }
 // CIR:             cir.if {{.*}} {
 // CIR:               cir.call @_Z6chainSRK1S(%[[TMP]], %[[ARG_TMP]])
 // CIR:             } else {
 // CIR:               cir.call @_Z5makeSv(%[[TMP]])
 // CIR:             }
-// CIR:           } cleanup all {
-// CIR:             cir.call @_ZN1SD1Ev(%[[ARG_TMP]]) nothrow
-// CIR:           }
+// CIR:             cir.cleanup.scope {
+// CIR-NEXT:          cir.cleanup eh {
+// CIR-NEXT:            cir.call @_ZN1SD1Ev(%[[TMP]]) nothrow
 // CIR-NOT:       @_ZN1SD1Ev
 // CIR:           %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:      cir.store %[[TRUE]], %[[FLAG]]
@@ -1432,9 +1388,13 @@ void while_cond_var_extended_subobject() {
 // CIR-NEXT:      cir.store %[[FALSE]], %[[FLAG]]
 // CIR-NEXT:      cir.call @_Z5makePv(%[[TMP]])
 // CIR-NEXT:      cir.cleanup.scope {
+// CIR-NEXT:        cir.cleanup eh {
+// CIR-NEXT:          cir.call @_ZN1PD1Ev(%[[TMP]]) nothrow
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        cir.get_member %[[TMP]][0] {name = "x"}
-// CIR:           } cleanup eh {
-// CIR-NEXT:        cir.call @_ZN1PD1Ev(%[[TMP]]) nothrow
+// CIR:             cir.yield
+// CIR-NEXT:      }
 // CIR:           %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:      cir.store %[[TRUE]], %[[FLAG]]
 // CIR:           cir.condition

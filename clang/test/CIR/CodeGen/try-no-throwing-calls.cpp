@@ -6,7 +6,7 @@
 // RUN: FileCheck --check-prefix=OGCG --input-file=%t.ll %s
 
 // Regression test: try block with catch handlers but no throwing calls
-// must not crash during TryOp flattening when handler regions reference
+// must not crash in the lowering of cir.try when handler regions reference
 // values inlined from the try body.
 
 int nonThrowing() noexcept { return 42; }

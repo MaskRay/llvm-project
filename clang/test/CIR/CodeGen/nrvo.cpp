@@ -66,17 +66,18 @@ NonTrivial test_nrvo() {
 // CIR:   %[[FALSE:.*]] = cir.const #false
 // CIR:   cir.store{{.*}} %[[FALSE]], %[[NRVO_FLAG]]
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       %[[NRVO_FLAG_VAL:.*]] = cir.load{{.*}} %[[NRVO_FLAG]]
+// CIR:       %[[NOT_NRVO_VAL:.*]] = cir.not %[[NRVO_FLAG_VAL]]
+// CIR:       cir.if %[[NOT_NRVO_VAL]] {
+// CIR:         cir.call @_ZN10NonTrivialD1Ev(%[[RESULT]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.call @_Z10maybeThrowv() : () -> ()
 // CIR:     %[[TRUE:.*]] = cir.const #true
 // CIR:     cir.store{{.*}} %[[TRUE]], %[[NRVO_FLAG]]
 // CIR:     cir.return
-// CIR:   } cleanup normal {
-// CIR:     %[[NRVO_FLAG_VAL:.*]] = cir.load{{.*}} %[[NRVO_FLAG]]
-// CIR:     %[[NOT_NRVO_VAL:.*]] = cir.not %[[NRVO_FLAG_VAL]]
-// CIR:     cir.if %[[NOT_NRVO_VAL]] {
-// CIR:       cir.call @_ZN10NonTrivialD1Ev(%[[RESULT]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
 //
 // TODO(cir): This is unreachable, but it really shouldn't be here. This is an
@@ -95,8 +96,7 @@ NonTrivial test_nrvo() {
 // OGCG:   store i1 true, ptr %[[NRVO_FLAG]]
 // LLVMCIR:   %[[NRVO_VAL:.*]] = load i8, ptr %[[NRVO_FLAG]]
 // LLVMCIR:   %[[NRVO_VAL_TRUNC:.*]] = trunc i8 %[[NRVO_VAL]] to i1
-// LLVMCIR:   %[[NOT_NRVO_VAL:.*]] = xor i1 %[[NRVO_VAL_TRUNC]], true
-// LLVMCIR:   br i1 %[[NOT_NRVO_VAL]], label %[[NRVO_UNUSED:.*]], label %[[NRVO_DONE:.*]]
+// LLVMCIR:   br i1 %[[NRVO_VAL_TRUNC]], label %[[NRVO_DONE:.*]], label %[[NRVO_UNUSED:.*]]
 // OGCG:   %[[NRVO_VAL:.*]] = load i1, ptr %[[NRVO_FLAG]]
 // OGCG:   br i1 %[[NRVO_VAL]], label %[[NRVO_DONE:.*]], label %[[NRVO_UNUSED:.*]]
 // LLVM: [[NRVO_UNUSED]]:

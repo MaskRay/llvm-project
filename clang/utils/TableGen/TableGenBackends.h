@@ -24,7 +24,12 @@ class RecordKeeper;
 
 namespace clang {
 
-void EmitCIRLowering(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIREnums(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIRTypes(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIRAttrs(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIROps(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIROpInterfaces(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
+void EmitCIRTypeInterfaces(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
 void EmitClangDeclContext(const llvm::RecordKeeper &RK, llvm::raw_ostream &OS);
 /**
   @param PriorizeIfSubclassOf These classes should be prioritized in the output.

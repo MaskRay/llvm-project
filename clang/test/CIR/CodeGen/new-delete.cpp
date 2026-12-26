@@ -18,38 +18,31 @@ A *a() {
 // CIR:   %[[ALLOC_SIZE:.*]] = cir.const #cir.int<8> : !u64i
 // CIR:   %[[PTR:.*]] = cir.call @_Znwm(%[[ALLOC_SIZE]]) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[PTR_A:.*]] = cir.cast bitcast %[[PTR]] : !cir.ptr<!void> -> !cir.ptr<!rec_A>
 // CIR:     cir.store{{.*}} %[[PTR_A]], %[[NEW_RESULT]] : !cir.ptr<!rec_A>, !cir.ptr<!cir.ptr<!rec_A>>
 // CIR:     %[[FIVE:.*]] = cir.const #cir.int<5> : !s32i
 // CIR:     cir.call @_ZN1AC1Ei(%[[PTR_A]], %[[FIVE]])
-// CIR:     cir.yield
-// CIR:   } cleanup  eh {
-// CIR:     cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
 // CIR:     cir.yield
 // CIR:   }
 
 // LLVM: define {{.*}} ptr @_Z1av() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:   %[[NEW_RESULT:.*]] = alloca ptr
 // LLVM:   %[[PTR:.*]] = call noalias nonnull ptr @_Znwm(i64 8) #[[ATTR_BUILTIN_NEW:.*]]
-// LLVM:   br label %[[EH_SCOPE:.*]]
-// LLVM: [[EH_SCOPE]]:
 // LLVM:   store ptr %[[PTR]], ptr %[[NEW_RESULT]]
 // LLVM:   invoke void @_ZN1AC1Ei(ptr {{.*}} %[[PTR]], i32 5)
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[UNWIND:.*]]
-// LLVM: [[INVOKE_CONT]]:
-// LLVM:   br label %[[EH_SCOPE_END:.*]]
+// LLVM:           to label %[[EH_SCOPE_END:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[UNWIND]]:
 // LLVM:   %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   %[[EXN_PTR:.*]] = extractvalue { ptr, i32 } %[[EXN]], 0
 // LLVM:   %[[TYPEID:.*]] = extractvalue { ptr, i32 } %[[EXN]], 1
-// LLVM:   br label %[[EH_CLEANUP:.*]]
-// LLVM: [[EH_CLEANUP]]:
-// LLVM:   %[[EXN_PTR_PHI:.*]] = phi ptr [ %[[EXN_PTR]], %[[UNWIND]] ]
-// LLVM:   %[[TYPEID_PHI:.*]] = phi i32 [ %[[TYPEID]], %[[UNWIND]] ]
 // LLVM:   call void @_ZdlPv(ptr allocptr %[[PTR]]) #[[ATTR_BUILTIN_DEL:.*]]
-// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR_PHI]], 0
-// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID_PHI]], 1
+// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR]], 0
+// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID]], 1
 // LLVM:   resume { ptr, i32 } %[[EXN_INSERT_2]]
 // LLVM: [[EH_SCOPE_END]]:
 // LLVM:   %[[LOAD:.*]] = load ptr, ptr %[[NEW_RESULT]]
@@ -90,41 +83,34 @@ A *b() {
 // CIR:   %[[ALLOC_SIZE:.*]] = cir.const #cir.int<8> : !u64i
 // CIR:   %[[PTR:.*]] = cir.call @_Znwm(%[[ALLOC_SIZE]]) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[PTR_A:.*]] = cir.cast bitcast %[[PTR]] : !cir.ptr<!void> -> !cir.ptr<!rec_A>
 // CIR:     cir.store{{.*}} %[[PTR_A]], %[[NEW_RESULT]] : !cir.ptr<!rec_A>, !cir.ptr<!cir.ptr<!rec_A>>
 // CIR:     %[[FOO:.*]] = cir.call @_Z3foov() : () -> !s32i
 // CIR:     cir.call @_ZN1AC1Ei(%[[PTR_A]], %[[FOO]])
-// CIR:     cir.yield
-// CIR:   } cleanup  eh {
-// CIR:     cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
 // CIR:     cir.yield
 // CIR:   }
 
 // LLVM: define {{.*}} ptr @_Z1bv() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:   %[[NEW_RESULT:.*]] = alloca ptr
 // LLVM:   %[[PTR:.*]] = call noalias nonnull ptr @_Znwm(i64 8) #[[ATTR_BUILTIN_NEW]]
-// LLVM:   br label %[[EH_SCOPE:.*]]
-// LLVM: [[EH_SCOPE]]:
 // LLVM:   store ptr %[[PTR]], ptr %[[NEW_RESULT]]
 // LLVM:   %[[FOO:.*]] = invoke i32 @_Z3foov()
 // LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[INVOKE_CONT]]:
 // LLVM:   invoke void @_ZN1AC1Ei(ptr {{.*}} %[[PTR]], i32 %[[FOO]])
-// LLVM:           to label %[[INVOKE_CONT_2:.*]] unwind label %[[UNWIND:.*]]
-// LLVM: [[INVOKE_CONT_2]]:
-// LLVM:   br label %[[EH_SCOPE_END:.*]]
+// LLVM:           to label %[[EH_SCOPE_END:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[UNWIND]]:
 // LLVM:   %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   %[[EXN_PTR:.*]] = extractvalue { ptr, i32 } %[[EXN]], 0
 // LLVM:   %[[TYPEID:.*]] = extractvalue { ptr, i32 } %[[EXN]], 1
-// LLVM:   br label %[[EH_CLEANUP:.*]]
-// LLVM: [[EH_CLEANUP]]:
-// LLVM:   %[[EXN_PTR_PHI:.*]] = phi ptr [ %[[EXN_PTR]], %[[UNWIND]] ]
-// LLVM:   %[[TYPEID_PHI:.*]] = phi i32 [ %[[TYPEID]], %[[UNWIND]] ]
 // LLVM:   call void @_ZdlPv(ptr allocptr %[[PTR]]) #[[ATTR_BUILTIN_DEL]]
-// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR_PHI]], 0
-// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID_PHI]], 1
+// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR]], 0
+// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID]], 1
 // LLVM:   resume { ptr, i32 } %[[EXN_INSERT_2]]
 // LLVM: [[EH_SCOPE_END]]:
 // LLVM:   %[[LOAD:.*]] = load ptr, ptr %[[NEW_RESULT]]
@@ -177,38 +163,31 @@ B *c() {
 // CIR:   %[[ALLOC_SIZE:.*]] = cir.const #cir.int<4> : !u64i
 // CIR:   %[[PTR:.*]] = cir.call @_ZN1BnwEm(%[[ALLOC_SIZE]]) : (!u64i) -> !cir.ptr<!void>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZN1BdlEPv(%[[PTR]]) nothrow : (!cir.ptr<!void>) -> ()
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[PTR_B:.*]] = cir.cast bitcast %[[PTR]] : !cir.ptr<!void> -> !cir.ptr<!rec_B>
 // CIR:     cir.store{{.*}} %[[PTR_B]], %[[NEW_RESULT]] : !cir.ptr<!rec_B>, !cir.ptr<!cir.ptr<!rec_B>>
 // CIR:     %[[FIVE:.*]] = cir.const #cir.int<5> : !s32i
 // CIR:     cir.call @_ZN1BC1Ei(%[[PTR_B]], %[[FIVE]])
-// CIR:     cir.yield
-// CIR:   } cleanup  eh {
-// CIR:     cir.call @_ZN1BdlEPv(%[[PTR]]) nothrow : (!cir.ptr<!void>) -> ()
 // CIR:     cir.yield
 // CIR:   }
 
 // LLVM: define {{.*}} ptr @_Z1cv() {{.*}} personality ptr @__gxx_personality_v0 {
 // LLVM:   %[[NEW_RESULT:.*]] = alloca ptr
 // LLVM:   %[[PTR:.*]] = call ptr @_ZN1BnwEm(i64 4)
-// LLVM:   br label %[[EH_SCOPE:.*]]
-// LLVM: [[EH_SCOPE]]:
 // LLVM:   store ptr %[[PTR]], ptr %[[NEW_RESULT]]
 // LLVM:   invoke void @_ZN1BC1Ei(ptr {{.*}} %[[PTR]], i32 5)
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[UNWIND:.*]]
-// LLVM: [[INVOKE_CONT]]:
-// LLVM:   br label %[[EH_SCOPE_END:.*]]
+// LLVM:           to label %[[EH_SCOPE_END:.*]] unwind label %[[UNWIND:.*]]
 // LLVM: [[UNWIND]]:
 // LLVM:   %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:          cleanup
 // LLVM:   %[[EXN_PTR:.*]] = extractvalue { ptr, i32 } %[[EXN]], 0
 // LLVM:   %[[TYPEID:.*]] = extractvalue { ptr, i32 } %[[EXN]], 1
-// LLVM:   br label %[[EH_CLEANUP:.*]]
-// LLVM: [[EH_CLEANUP]]:
-// LLVM:   %[[EXN_PTR_PHI:.*]] = phi ptr [ %[[EXN_PTR]], %[[UNWIND]] ]
-// LLVM:   %[[TYPEID_PHI:.*]] = phi i32 [ %[[TYPEID]], %[[UNWIND]] ]
 // LLVM:   call void @_ZN1BdlEPv(ptr %[[PTR]])
-// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR_PHI]], 0
-// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID_PHI]], 1
+// LLVM:   %[[EXN_INSERT:.*]] = insertvalue { ptr, i32 } poison, ptr %[[EXN_PTR]], 0
+// LLVM:   %[[EXN_INSERT_2:.*]] = insertvalue { ptr, i32 } %[[EXN_INSERT]], i32 %[[TYPEID]], 1
 // LLVM:   resume { ptr, i32 } %[[EXN_INSERT_2]]
 // LLVM: [[EH_SCOPE_END]]:
 // LLVM:   %[[LOAD:.*]] = load ptr, ptr %[[NEW_RESULT]]
@@ -260,18 +239,19 @@ C *test_new_delete_conditional(bool cond) {
 // CIR:     cir.store {{.*}}%[[NEW_PTR]], %[[PTR_SAVE]]
 // CIR:     cir.store {{.*}}%[[ALLOC_SIZE]], %[[SIZE_SAVE]]
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
+// CIR:           cir.call @_ZdlPv(%[[RESTORED_PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[CLEANUP_COND]]
 // CIR:       %[[NEW_AS_C:.*]] = cir.cast bitcast %[[NEW_PTR]] : !cir.ptr<!void> -> !cir.ptr<!rec_C>
 // CIR:       cir.store{{.*}} %[[NEW_AS_C]], %[[NEW_RESULT]]
 // CIR:       cir.call @_ZN1CC1Ev(%[[NEW_AS_C]])
-// CIR:       cir.yield
-// CIR:     } cleanup eh {
-// CIR:       %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
-// CIR:         cir.call @_ZdlPv(%[[RESTORED_PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:     %[[TRUE_RESULT:.*]] = cir.load{{.*}} %[[NEW_RESULT]]
@@ -339,20 +319,21 @@ C *test_new_delete_conditional_with_placement(bool cond, int tag) {
 // CIR:     cir.store{{.*}} %[[NEW_PTR]], %[[PTR_SAVE]]
 // CIR:     cir.store{{.*}} %[[ONE]], %[[SIZE_SAVE]]
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
+// CIR:           %[[RESTORED_TAG:.*]] = cir.load {{.*}} %[[TAG_SAVE]]
+// CIR:           cir.call @_ZdlPvi(%[[RESTORED_PTR]], %[[RESTORED_TAG]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.store{{.*}} %[[TAG_VAL]], %[[TAG_SAVE]]
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[CLEANUP_COND]]
 // CIR:       %[[NEW_AS_C:.*]] = cir.cast bitcast %[[NEW_PTR]] : !cir.ptr<!void> -> !cir.ptr<!rec_C>
 // CIR:       cir.store{{.*}} %[[NEW_AS_C]], %[[NEW_RESULT]]
 // CIR:       cir.call @_ZN1CC1Ev(%[[NEW_AS_C]])
-// CIR:     } cleanup eh {
-// CIR:       %[[FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
-// CIR:         %[[RESTORED_TAG:.*]] = cir.load {{.*}} %[[TAG_SAVE]]
-// CIR:         cir.call @_ZdlPvi(%[[RESTORED_PTR]], %[[RESTORED_TAG]])
-// CIR:       }
-// CIR:       cir.yield
 // CIR:     }
 // CIR:     %[[TRUE_RESULT:.*]] = cir.load{{.*}} %[[NEW_RESULT]]
 // CIR:     cir.yield %[[TRUE_RESULT]] : !cir.ptr<!rec_C>
@@ -426,17 +407,18 @@ D *test_new_delete_conditional_with_size(bool cond) {
 // CIR:     cir.store {{.*}}%[[NEW_PTR]], %[[PTR_SAVE]]
 // CIR:     cir.store {{.*}}%[[ALLOC_SIZE]], %[[SIZE_SAVE]]
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
+// CIR:           %[[RESTORED_SIZE:.*]] = cir.load {{.*}} %[[SIZE_SAVE]]
+// CIR:           cir.call @_ZN1DdlEPvm(%[[RESTORED_PTR]], %[[RESTORED_SIZE]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[CLEANUP_COND]]
 // CIR:       cir.call @_ZN1DC1Ev
-// CIR:       cir.yield
-// CIR:     } cleanup eh {
-// CIR:       %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
-// CIR:         %[[RESTORED_SIZE:.*]] = cir.load {{.*}} %[[SIZE_SAVE]]
-// CIR:         cir.call @_ZN1DdlEPvm(%[[RESTORED_PTR]], %[[RESTORED_SIZE]])
-// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:     %[[TRUE_RESULT:.*]] = cir.load{{.*}} %[[NEW_RESULT]]
@@ -504,17 +486,18 @@ D *test_new_delete_conditional_array(bool cond, int n) {
 // CIR:     cir.store {{.*}}%[[NEW_PTR]], %[[PTR_SAVE]]
 // CIR:     cir.store {{.*}}%[[ALLOC_SIZE]], %[[SIZE_SAVE]]
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
+// CIR:           %[[RESTORED_SIZE:.*]] = cir.load {{.*}} %[[SIZE_SAVE]]
+// CIR:           cir.call @_ZN1DdaEPvm(%[[RESTORED_PTR]], %[[RESTORED_SIZE]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[CLEANUP_COND]]
 // CIR:       cir.call @_ZN1DC1Ev
-// CIR:       cir.yield
-// CIR:     } cleanup eh {
-// CIR:       %[[FLAG:.*]] = cir.load {{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         %[[RESTORED_PTR:.*]] = cir.load {{.*}} %[[PTR_SAVE]]
-// CIR:         %[[RESTORED_SIZE:.*]] = cir.load {{.*}} %[[SIZE_SAVE]]
-// CIR:         cir.call @_ZN1DdaEPvm(%[[RESTORED_PTR]], %[[RESTORED_SIZE]])
-// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:     %[[TRUE_RESULT:.*]] = cir.load{{.*}} %[[NEW_RESULT]]

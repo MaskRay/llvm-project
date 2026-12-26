@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: %clang_cc1 -fopenacc -triple x86_64-linux-gnu -Wno-openacc-self-if-potential-conflict -emit-cir -fclangir %s -o - | FileCheck %s
 
 // The stride of a bound in the OpenACC dialect is the number of elements in

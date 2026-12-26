@@ -1,0 +1,11 @@
+// RUN: cir-opt %s -verify-diagnostics -split-input-file
+
+// expected-error @below {{expected a dense vector of i64}}
+module attributes {dlti.dl_spec = #dlti.dl_spec<#dlti.dl_entry<i64, : vector<2xi64>>>} {
+}
+
+// -----
+
+// expected-error @below {{expected '>'}}
+module attributes {dlti.dl_spec = #dlti.dl_spec<#dlti.dl_entry<"dlti.alloca_memory_space",,>>} {
+}

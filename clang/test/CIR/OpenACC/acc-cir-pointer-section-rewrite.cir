@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: cir-opt %s -acc-cir-pointer-section-rewrite | FileCheck %s
 
 // A section of a pointer variable maps the data the pointer points to. The

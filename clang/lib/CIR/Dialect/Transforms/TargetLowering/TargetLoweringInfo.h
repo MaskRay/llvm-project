@@ -1,4 +1,4 @@
-//===---- TargetLoweringInfo.h - Encapsulate target details -----*- C++ -*-===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -37,7 +37,7 @@ public:
   };
 };
 
-/// Select target lowering rules without constructing language or ABI state.
+// Select target lowering rules without constructing language or ABI state.
 std::unique_ptr<TargetLoweringInfo>
 createTargetLoweringInfo(const llvm::Triple &triple);
 

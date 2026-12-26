@@ -12,12 +12,10 @@
 #include "Address.h"
 #include "CIRGenRecordLayout.h"
 #include "CIRGenTypeCache.h"
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/Builders.h"
-#include "mlir/IR/BuiltinAttributes.h"
-#include "mlir/Support/LLVM.h"
-#include "clang/CIR/Dialect/IR/CIRDataLayout.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Builder.h"
+#include "clang/CIR/IR/DataLayout.h"
+#include "clang/CIR/IR/Support.h"
 #include "clang/CIR/MissingFeatures.h"
 
 #include "clang/CIR/Dialect/Builder/CIRBaseBuilder.h"
@@ -35,15 +33,15 @@ class CIRGenBuilderTy : public cir::CIRBaseBuilderTy {
   llvm::StringMap<unsigned> globalsVersioning;
 
 public:
-  CIRGenBuilderTy(mlir::MLIRContext &mlirContext, const CIRGenTypeCache &tc)
-      : CIRBaseBuilderTy(mlirContext), typeCache(tc) {}
+  CIRGenBuilderTy(cir::Context &cirContext, const CIRGenTypeCache &tc)
+      : CIRBaseBuilderTy(cirContext), typeCache(tc) {}
 
-  /// Get a cir::ConstArrayAttr for a string literal.
-  /// Note: This is different from what is returned by
-  /// mlir::Builder::getStringAttr() which is an mlir::StringAttr.
-  mlir::Attribute getString(llvm::StringRef str, mlir::Type eltTy,
-                            std::optional<size_t> size,
-                            bool ensureNullTerm = true) {
+  // Get a cir::ConstArrayAttr for a string literal.
+  // Note: This is different from what is returned by
+  // cir::Builder::getStringAttr() which is an cir::StringAttr.
+  cir::Attribute getString(llvm::StringRef str, cir::Type eltTy,
+                           std::optional<size_t> size,
+                           bool ensureNullTerm = true) {
     size_t finalSize = size.value_or(str.size());
 
     size_t lastNonZeroPos = str.find_last_not_of('\0');
@@ -60,8 +58,8 @@ public:
     size_t trailingZerosNum = finalSize - lastNonZeroPos - 1;
     auto truncatedArrayTy =
         cir::ArrayType::get(eltTy, finalSize - trailingZerosNum);
-    auto strAttr = mlir::StringAttr::get(str.drop_back(trailingZerosNum),
-                                         truncatedArrayTy);
+    auto strAttr =
+        cir::StringAttr::get(str.drop_back(trailingZerosNum), truncatedArrayTy);
 
     // Most C strings are null terminated, so if we are ensuring there is one,
     // grow the array size by 1 to add a trailing zero if necessary. The 'auto'
@@ -73,18 +71,18 @@ public:
     return cir::ConstArrayAttr::get(fullArrayTy, strAttr);
   }
 
-  cir::ConstArrayAttr getConstArray(mlir::Attribute attrs,
+  cir::ConstArrayAttr getConstArray(cir::Attribute attrs,
                                     cir::ArrayType arrayTy) const {
     return cir::ConstArrayAttr::get(arrayTy, attrs);
   }
 
-  mlir::Attribute getConstRecordOrZeroAttr(mlir::ArrayAttr arrayAttr,
-                                           cir::RecordType recordTy);
+  cir::Attribute getConstRecordOrZeroAttr(cir::ArrayAttr arrayAttr,
+                                          cir::RecordType recordTy);
 
-  cir::ConstRecordAttr getAnonConstRecord(mlir::ArrayAttr arrayAttr) {
-    llvm::SmallVector<mlir::Type> members;
+  cir::ConstRecordAttr getAnonConstRecord(cir::ArrayAttr arrayAttr) {
+    llvm::SmallVector<cir::Type> members;
     for (auto &f : arrayAttr) {
-      auto ta = mlir::cast<mlir::TypedAttr>(f);
+      auto ta = cir::cast<cir::TypedAttr>(f);
       members.push_back(ta.getType());
     }
 
@@ -93,7 +91,7 @@ public:
     return cir::ConstRecordAttr::get(sTy, arrayAttr);
   }
 
-  cir::TypeInfoAttr getTypeInfo(mlir::ArrayAttr fieldsAttr) {
+  cir::TypeInfoAttr getTypeInfo(cir::ArrayAttr fieldsAttr) {
     cir::ConstRecordAttr anonRecord = getAnonConstRecord(fieldsAttr);
     return cir::TypeInfoAttr::get(anonRecord.getType(), fieldsAttr);
   }
@@ -122,33 +120,33 @@ public:
     llvm_unreachable("Unsupported format for long double");
   }
 
-  mlir::Type getPtrToVPtrType() {
+  cir::Type getPtrToVPtrType() {
     return getPointerTo(cir::VPtrType::get(getContext()));
   }
 
-  cir::FuncType getFuncType(llvm::ArrayRef<mlir::Type> params, mlir::Type retTy,
+  cir::FuncType getFuncType(llvm::ArrayRef<cir::Type> params, cir::Type retTy,
                             bool isVarArg = false) {
     return cir::FuncType::get(params, retTy, isVarArg);
   }
 
-  /// Get a CIR record kind from a AST declaration tag.
-  /// Returns true if the tag kind represents a C++ class (as opposed to a
-  /// plain struct).
+  // Get a CIR record kind from a AST declaration tag.
+  // Returns true if the tag kind represents a C++ class (as opposed to a
+  // plain struct).
   static bool tagKindIsClass(const clang::TagTypeKind kind) {
     return kind == clang::TagTypeKind::Class;
   }
 
-  /// Returns true if the tag kind is a union.
+  // Returns true if the tag kind is a union.
   static bool tagKindIsUnion(const clang::TagTypeKind kind) {
     return kind == clang::TagTypeKind::Union;
   }
 
-  /// Get a CIR named record type.
-  ///
-  /// If a record already exists and is complete, but the client tries to fetch
-  /// it with a different set of attributes, this method will crash.
+  // Get a CIR named record type.
+  //
+  // If a record already exists and is complete, but the client tries to fetch
+  // it with a different set of attributes, this method will crash.
   cir::RecordType getCompleteNamedRecordType(
-      llvm::ArrayRef<mlir::Type> members, bool packed, llvm::StringRef name,
+      llvm::ArrayRef<cir::Type> members, bool packed, llvm::StringRef name,
       llvm::ArrayRef<cir::RecordMemberKind> memberKinds) {
     const auto nameAttr = getStringAttr(name);
     assert(!cir::MissingFeatures::astRecordDeclAttr());
@@ -169,12 +167,12 @@ public:
     return type;
   }
 
-  /// Get an incomplete CIR record type. If we have a complete record
-  /// declaration, we may create an incomplete type and then add the
-  /// members, so \p rd here may be complete.
+  // Get an incomplete CIR record type. If we have a complete record
+  // declaration, we may create an incomplete type and then add the
+  // members, so \p rd here may be complete.
   cir::RecordType getIncompleteRecordTy(llvm::StringRef name,
                                         const clang::RecordDecl *rd) {
-    const mlir::StringAttr nameAttr = getStringAttr(name);
+    const cir::StringAttr nameAttr = getStringAttr(name);
     if (rd && tagKindIsUnion(rd->getTagKind()))
       return cir::UnionType::get(getContext(), nameAttr);
     bool is_class = rd && tagKindIsClass(rd->getTagKind());
@@ -186,41 +184,42 @@ public:
   // --------------------------
   //
   using CIRBaseBuilderTy::createCopy;
+  using CIRBaseBuilderTy::createLoad;
   cir::CopyOp createCopy(Address dst, Address src, bool isVolatile = false,
                          bool skipTailPadding = false) {
     cir::CopyOp op = createCopy(dst.getPointer(), src.getPointer(), isVolatile,
                                 skipTailPadding);
-    op.setDstAlignmentAttr(getAlignmentAttr(dst.getAlignment()));
-    op.setSrcAlignmentAttr(getAlignmentAttr(src.getAlignment()));
+    op.setDstAlignment(alignmentOrNone(dst.getAlignment()));
+    op.setSrcAlignment(alignmentOrNone(src.getAlignment()));
     return op;
   }
 
-  cir::MemCpyOp createMemCpy(mlir::Location loc, Address dst, Address src,
-                             mlir::Value len) {
+  cir::MemCpyOp createMemCpy(cir::Location loc, Address dst, Address src,
+                             cir::Value len) {
     return cir::MemCpyOp::create(*this, loc, dst.getPointer(), src.getPointer(),
-                                 len, getAlignmentAttr(dst.getAlignment()),
-                                 getAlignmentAttr(src.getAlignment()));
+                                 len, alignmentOrNone(dst.getAlignment()),
+                                 alignmentOrNone(src.getAlignment()));
   }
 
-  cir::MemMoveOp createMemMove(mlir::Location loc, Address dst, Address src,
-                               mlir::Value len) {
+  cir::MemMoveOp createMemMove(cir::Location loc, Address dst, Address src,
+                               cir::Value len) {
     return cir::MemMoveOp::create(*this, loc, dst.getPointer(),
                                   src.getPointer(), len,
-                                  getAlignmentAttr(dst.getAlignment()),
-                                  getAlignmentAttr(src.getAlignment()));
+                                  alignmentOrNone(dst.getAlignment()),
+                                  alignmentOrNone(src.getAlignment()));
   }
 
-  cir::MemSetOp createMemSet(mlir::Location loc, mlir::Value dst,
-                             mlir::Value val, mlir::Value len) {
-    assert(val.getType() == getUInt8Ty());
+  cir::MemSetOp createMemSet(cir::Location loc, cir::Value dst, cir::Value val,
+                             cir::Value len) {
+    assert(val.getType(*this) == getUInt8Ty());
     return cir::MemSetOp::create(*this, loc, dst, {}, val, len);
   }
 
-  cir::MemSetOp createMemSet(mlir::Location loc, Address dst, mlir::Value val,
-                             mlir::Value len) {
-    mlir::IntegerAttr align = getAlignmentAttr(dst.getAlignment());
-    assert(val.getType() == getUInt8Ty());
-    return cir::MemSetOp::create(*this, loc, dst.getPointer(), align, val, len);
+  cir::MemSetOp createMemSet(cir::Location loc, Address dst, cir::Value val,
+                             cir::Value len) {
+    assert(val.getType(*this) == getUInt8Ty());
+    return cir::MemSetOp::create(*this, loc, dst.getPointer(),
+                                 alignmentOrNone(dst.getAlignment()), val, len);
   }
   // ---------------------------
 
@@ -235,20 +234,20 @@ public:
 
   // Return true if the value is a null constant such as null pointer, (+0.0)
   // for floating-point or zero initializer
-  bool isNullValue(mlir::Attribute attr) const {
-    if (mlir::isa<cir::ZeroAttr>(attr))
+  bool isNullValue(cir::Attribute attr) const {
+    if (cir::isa<cir::ZeroAttr>(attr))
       return true;
 
-    if (const auto ptrVal = mlir::dyn_cast<cir::ConstPtrAttr>(attr))
+    if (const auto ptrVal = cir::dyn_cast<cir::ConstPtrAttr>(attr))
       return ptrVal.isNullValue();
 
-    if (const auto intVal = mlir::dyn_cast<cir::IntAttr>(attr))
+    if (const auto intVal = cir::dyn_cast<cir::IntAttr>(attr))
       return intVal.isNullValue();
 
-    if (const auto boolVal = mlir::dyn_cast<cir::BoolAttr>(attr))
+    if (const auto boolVal = cir::dyn_cast<cir::BoolAttr>(attr))
       return !boolVal.getValue();
 
-    if (auto fpAttr = mlir::dyn_cast<cir::FPAttr>(attr)) {
+    if (auto fpAttr = cir::dyn_cast<cir::FPAttr>(attr)) {
       auto fpVal = fpAttr.getValue();
       bool ignored;
       llvm::APFloat fv(+0.0);
@@ -256,10 +255,10 @@ public:
                  &ignored);
       return fv.bitwiseIsEqual(fpVal);
     }
-    if (const auto recordVal = mlir::dyn_cast<cir::ConstRecordAttr>(attr)) {
+    if (const auto recordVal = cir::dyn_cast<cir::ConstRecordAttr>(attr)) {
       for (const auto elt : recordVal.getMembers()) {
         // FIXME(cir): the record's ID should not be considered a member.
-        if (mlir::isa<mlir::StringAttr>(elt))
+        if (cir::isa<cir::StringAttr>(elt))
           continue;
         if (!isNullValue(elt))
           return false;
@@ -267,13 +266,13 @@ public:
       return true;
     }
 
-    if (const auto arrayVal = mlir::dyn_cast<cir::ConstArrayAttr>(attr)) {
-      if (mlir::isa<mlir::StringAttr>(arrayVal.getElts()))
+    if (const auto arrayVal = cir::dyn_cast<cir::ConstArrayAttr>(attr)) {
+      if (cir::isa<cir::StringAttr>(arrayVal.getElts()))
         return false;
 
       return llvm::all_of(
-          mlir::cast<mlir::ArrayAttr>(arrayVal.getElts()),
-          [&](const mlir::Attribute &elt) { return isNullValue(elt); });
+          cir::cast<cir::ArrayAttr>(arrayVal.getElts()),
+          [&](const cir::Attribute &elt) { return isNullValue(elt); });
     }
     return false;
   }
@@ -332,29 +331,29 @@ public:
   cir::DoubleType getDoubleTy() { return typeCache.doubleTy; }
   cir::MFloat8Type getMFloat8Ty() { return typeCache.mFloat8Ty; }
 
-  cir::ConstantOp getConstInt(mlir::Location loc, llvm::APSInt intVal);
+  cir::ConstantOp getConstInt(cir::Location loc, llvm::APSInt intVal);
 
-  cir::ConstantOp getConstInt(mlir::Location loc, llvm::APInt intVal,
+  cir::ConstantOp getConstInt(cir::Location loc, llvm::APInt intVal,
                               bool isUnsigned = true);
 
-  cir::ConstantOp getConstInt(mlir::Location loc, mlir::Type t, uint64_t c);
+  cir::ConstantOp getConstInt(cir::Location loc, cir::Type t, uint64_t c);
 
-  cir::ConstantOp getConstFP(mlir::Location loc, mlir::Type t,
+  cir::ConstantOp getConstFP(cir::Location loc, cir::Type t,
                              llvm::APFloat fpVal);
 
-  bool isInt8Ty(mlir::Type i) {
+  bool isInt8Ty(cir::Type i) {
     return i == typeCache.uInt8Ty || i == typeCache.sInt8Ty;
   }
-  bool isInt16Ty(mlir::Type i) {
+  bool isInt16Ty(cir::Type i) {
     return i == typeCache.uInt16Ty || i == typeCache.sInt16Ty;
   }
-  bool isInt32Ty(mlir::Type i) {
+  bool isInt32Ty(cir::Type i) {
     return i == typeCache.uInt32Ty || i == typeCache.sInt32Ty;
   }
-  bool isInt64Ty(mlir::Type i) {
+  bool isInt64Ty(cir::Type i) {
     return i == typeCache.uInt64Ty || i == typeCache.sInt64Ty;
   }
-  bool isInt(mlir::Type i) { return mlir::isa<cir::IntType>(i); }
+  bool isInt(cir::Type i) { return cir::isa<cir::IntType>(i); }
 
   cir::IntType getExtendedIntTy(cir::IntType ty, bool isSigned) {
     switch (ty.getWidth()) {
@@ -385,7 +384,7 @@ public:
   cir::VectorType
   getExtendedOrTruncatedElementVectorType(cir::VectorType vt, bool isExtended,
                                           bool isSigned = false) {
-    auto elementTy = mlir::dyn_cast_or_null<cir::IntType>(vt.getElementType());
+    auto elementTy = cir::dyn_cast_or_null<cir::IntType>(vt.getElementType());
     assert(elementTy && "expected int vector");
     return cir::VectorType::get(isExtended
                                     ? getExtendedIntTy(elementTy, isSigned)
@@ -396,9 +395,9 @@ public:
   // Fetch the type representing a pointer to unsigned int8 values.
   cir::PointerType getUInt8PtrTy() { return typeCache.uInt8PtrTy; }
 
-  /// Get a CIR anonymous struct type.
+  // Get a CIR anonymous struct type.
   cir::StructType
-  getAnonRecordTy(llvm::ArrayRef<mlir::Type> members, bool packed,
+  getAnonRecordTy(llvm::ArrayRef<cir::Type> members, bool packed,
                   llvm::ArrayRef<cir::RecordMemberKind> memberKinds) {
     assert(!cir::MissingFeatures::astRecordDeclAttr());
     return cir::StructType::get(getContext(), members, packed,
@@ -408,23 +407,23 @@ public:
   //===--------------------------------------------------------------------===//
   // Constant creation helpers
   //===--------------------------------------------------------------------===//
-  cir::ConstantOp getSInt32(int32_t c, mlir::Location loc) {
+  cir::ConstantOp getSInt32(int32_t c, cir::Location loc) {
     return getConstantInt(loc, getSInt32Ty(), c);
   }
-  cir::ConstantOp getUInt32(uint32_t c, mlir::Location loc) {
+  cir::ConstantOp getUInt32(uint32_t c, cir::Location loc) {
     return getConstantInt(loc, getUInt32Ty(), c);
   }
-  cir::ConstantOp getSInt64(uint64_t c, mlir::Location loc) {
+  cir::ConstantOp getSInt64(uint64_t c, cir::Location loc) {
     return getConstantInt(loc, getSInt64Ty(), c);
   }
-  cir::ConstantOp getUInt64(uint64_t c, mlir::Location loc) {
+  cir::ConstantOp getUInt64(uint64_t c, cir::Location loc) {
     return getConstantInt(loc, getUInt64Ty(), c);
   }
 
-  cir::ConstantOp getZero(mlir::Location loc, mlir::Type ty) {
+  cir::ConstantOp getZero(cir::Location loc, cir::Type ty) {
     // TODO: dispatch creation for primitive types.
-    assert((mlir::isa<cir::RecordType>(ty) || mlir::isa<cir::ArrayType>(ty) ||
-            mlir::isa<cir::VectorType>(ty)) &&
+    assert((cir::isa<cir::RecordType>(ty) || cir::isa<cir::ArrayType>(ty) ||
+            cir::isa<cir::VectorType>(ty)) &&
            "NYI for other types");
     return cir::ConstantOp::create(*this, loc, cir::ZeroAttr::get(ty));
   }
@@ -432,10 +431,9 @@ public:
   //===--------------------------------------------------------------------===//
   // UnaryOp creation helpers
   //===--------------------------------------------------------------------===//
-  mlir::Value createNeg(mlir::Location loc, mlir::Value value,
-                        bool nsw = false) {
+  cir::Value createNeg(cir::Location loc, cir::Value value, bool nsw = false) {
 
-    if (auto intTy = mlir::dyn_cast<cir::IntType>(value.getType())) {
+    if (auto intTy = cir::dyn_cast<cir::IntType>(value.getType(*this))) {
       // Source is a unsigned integer: first cast it to signed.
       if (intTy.isUnsigned())
         value = createIntCast(value, getSIntNTy(intTy.getWidth()));
@@ -451,23 +449,23 @@ public:
 
   // TODO: split this to createFPExt/createFPTrunc when we have dedicated cast
   // operations.
-  mlir::Value createFloatingCast(mlir::Value v, mlir::Type destType) {
-    return cir::CastOp::create(*this, v.getLoc(), destType,
+  cir::Value createFloatingCast(cir::Value v, cir::Type destType) {
+    return cir::CastOp::create(*this, v.getLoc(*this), destType,
                                cir::CastKind::floating, v,
                                getConstrainedFPAttr());
   }
 
-  mlir::Value createDynCast(mlir::Location loc, mlir::Value src,
-                            cir::PointerType destType, bool isRefCast,
-                            cir::DynamicCastInfoAttr info) {
+  cir::Value createDynCast(cir::Location loc, cir::Value src,
+                           cir::PointerType destType, bool isRefCast,
+                           cir::DynamicCastInfoAttr info) {
     auto castKind =
         isRefCast ? cir::DynamicCastKind::Ref : cir::DynamicCastKind::Ptr;
     return cir::DynamicCastOp::create(*this, loc, destType, castKind, src, info,
                                       /*tbaa=*/cir::TBAATagAttr());
   }
 
-  mlir::Value createDynCastToVoid(mlir::Location loc, mlir::Value src) {
-    auto srcPtrTy = mlir::cast<cir::PointerType>(src.getType());
+  cir::Value createDynCastToVoid(cir::Location loc, cir::Value src) {
+    auto srcPtrTy = cir::cast<cir::PointerType>(src.getType(*this));
     cir::PointerType destTy = getVoidPtrTy(srcPtrTy.getAddrSpace());
     return cir::DynamicCastOp::create(*this, loc, destTy,
                                       cir::DynamicCastKind::Ptr, src,
@@ -478,51 +476,50 @@ public:
   //===--------------------------------------------------------------------===//
   // Address creation helpers
   //===--------------------------------------------------------------------===//
-  Address createBaseClassAddr(mlir::Location loc, Address addr,
-                              mlir::Type destType, unsigned offset,
+  Address createBaseClassAddr(cir::Location loc, Address addr,
+                              cir::Type destType, unsigned offset,
                               bool assumeNotNull) {
     if (destType == addr.getElementType())
       return addr;
 
-    auto ptrTy = getPointerTo(destType, addr.getAddressSpace());
-    auto baseAddr =
-        cir::BaseClassAddrOp::create(*this, loc, ptrTy, addr.getPointer(),
-                                     mlir::APInt(64, offset), assumeNotNull);
+    auto ptrTy = getPointerTo(destType, addr.getAddressSpace(*this));
+    auto baseAddr = cir::BaseClassAddrOp::create(
+        *this, loc, ptrTy, addr.getPointer(), offset, assumeNotNull);
     return Address(baseAddr, destType, addr.getAlignment());
   }
 
-  Address createDerivedClassAddr(mlir::Location loc, Address addr,
-                                 mlir::Type destType, unsigned offset,
+  Address createDerivedClassAddr(cir::Location loc, Address addr,
+                                 cir::Type destType, unsigned offset,
                                  bool assumeNotNull) {
     if (destType == addr.getElementType())
       return addr;
 
-    cir::PointerType ptrTy = getPointerTo(destType, addr.getAddressSpace());
-    auto derivedAddr =
-        cir::DerivedClassAddrOp::create(*this, loc, ptrTy, addr.getPointer(),
-                                        mlir::APInt(64, offset), assumeNotNull);
+    cir::PointerType ptrTy =
+        getPointerTo(destType, addr.getAddressSpace(*this));
+    auto derivedAddr = cir::DerivedClassAddrOp::create(
+        *this, loc, ptrTy, addr.getPointer(), offset, assumeNotNull);
     return Address(derivedAddr, destType, addr.getAlignment());
   }
 
   //===--------------------------------------------------------------------===//
   // Virtual Address creation helpers
   //===--------------------------------------------------------------------===//
-  mlir::Value createVTTAddrPoint(mlir::Location loc, mlir::Type retTy,
-                                 mlir::Value addr, uint64_t offset) {
-    return cir::VTTAddrPointOp::create(*this, loc, retTy,
-                                       mlir::FlatSymbolRefAttr{}, addr, offset);
+  cir::Value createVTTAddrPoint(cir::Location loc, cir::Type retTy,
+                                cir::Value addr, uint64_t offset) {
+    return cir::VTTAddrPointOp::create(*this, loc, retTy, cir::SymbolRefAttr{},
+                                       addr, offset);
   }
 
-  mlir::Value createVTTAddrPoint(mlir::Location loc, mlir::Type retTy,
-                                 mlir::FlatSymbolRefAttr sym, uint64_t offset) {
-    return cir::VTTAddrPointOp::create(*this, loc, retTy, sym, mlir::Value{},
+  cir::Value createVTTAddrPoint(cir::Location loc, cir::Type retTy,
+                                cir::SymbolRefAttr sym, uint64_t offset) {
+    return cir::VTTAddrPointOp::create(*this, loc, retTy, sym, cir::Value{},
                                        offset);
   }
 
   //===--------------------------------------------------------------------===//
   // Other creation helpers
   //===--------------------------------------------------------------------===//
-  cir::IsFPClassOp createIsFPClass(mlir::Location loc, mlir::Value src,
+  cir::IsFPClassOp createIsFPClass(cir::Location loc, cir::Value src,
                                    cir::FPClassTest flags) {
     // FPClassTest occupies bits 0-9 (fcAllFlags).  Sema rejects an
     // out-of-range __builtin_isfpclass mask, so any extra bit here is an
@@ -534,116 +531,106 @@ public:
     return cir::IsFPClassOp::create(*this, loc, src, flags);
   }
 
-  /// Cast the element type of the given address to a different type,
-  /// preserving information like the alignment.
-  Address createElementBitCast(mlir::Location loc, Address addr,
-                               mlir::Type destType) {
+  // Cast the element type of the given address to a different type,
+  // preserving information like the alignment.
+  Address createElementBitCast(cir::Location loc, Address addr,
+                               cir::Type destType) {
     if (destType == addr.getElementType())
       return addr;
 
-    auto srcPtrTy = mlir::cast<cir::PointerType>(addr.getPointer().getType());
+    auto srcPtrTy =
+        cir::cast<cir::PointerType>(addr.getPointer().getType(*this));
     auto ptrTy = getPointerTo(destType, srcPtrTy.getAddrSpace());
     return Address(createBitcast(loc, addr.getPointer(), ptrTy), destType,
                    addr.getAlignment());
   }
 
-  cir::LoadOp createLoad(mlir::Location loc, Address addr,
+  cir::LoadOp createLoad(cir::Location loc, Address addr,
                          bool isVolatile = false, bool isNontemporal = false) {
-    mlir::IntegerAttr align = getAlignmentAttr(addr.getAlignment());
-    return cir::LoadOp::create(*this, loc, addr.getPointer(), /*isDeref=*/false,
-                               isVolatile, isNontemporal,
-                               /*alignment=*/align,
-                               /*sync_scope=*/cir::SyncScopeKindAttr{},
-                               /*mem_order=*/cir::MemOrderAttr{},
-                               /*invariant=*/false, /*tbaa=*/{});
+    return CIRBaseBuilderTy::createLoad(loc, addr.getPointer(), isVolatile,
+                                        addr.getAlignment().getQuantity(),
+                                        isNontemporal);
   }
 
-  cir::LoadOp createAlignedLoad(mlir::Location loc, mlir::Type ty,
-                                mlir::Value ptr, llvm::MaybeAlign align) {
-    if (ty != mlir::cast<cir::PointerType>(ptr.getType()).getPointee())
+  cir::LoadOp createAlignedLoad(cir::Location loc, cir::Type ty, cir::Value ptr,
+                                llvm::MaybeAlign align) {
+    if (ty != cir::cast<cir::PointerType>(ptr.getType(*this)).getPointee())
       ptr = createPtrBitcast(ptr, ty);
-    uint64_t alignment = align ? align->value() : 0;
-    mlir::IntegerAttr alignAttr = getAlignmentAttr(alignment);
-    return cir::LoadOp::create(*this, loc, ptr, /*isDeref=*/false,
-                               /*isVolatile=*/false, /*isNontemporal=*/false,
-                               alignAttr,
-                               /*sync_scope=*/cir::SyncScopeKindAttr{},
-                               /*mem_order=*/cir::MemOrderAttr{},
-                               /*invariant=*/false, /*tbaa=*/{});
+    return CIRBaseBuilderTy::createLoad(loc, ptr, /*isVolatile=*/false,
+                                        align ? align->value() : 0);
   }
 
   cir::LoadOp
-  createAlignedLoad(mlir::Location loc, mlir::Type ty, mlir::Value ptr,
+  createAlignedLoad(cir::Location loc, cir::Type ty, cir::Value ptr,
                     clang::CharUnits align = clang::CharUnits::One()) {
     return createAlignedLoad(loc, ty, ptr, align.getAsAlign());
   }
 
-  cir::StoreOp createStore(mlir::Location loc, mlir::Value val, Address dst,
+  cir::StoreOp createStore(cir::Location loc, cir::Value val, Address dst,
                            bool isVolatile = false, bool isNontemporal = false,
-                           mlir::IntegerAttr align = {},
-                           cir::SyncScopeKindAttr scope = {},
-                           cir::MemOrderAttr order = {}) {
+                           std::optional<uint64_t> align = {},
+                           std::optional<cir::SyncScopeKind> scope = {},
+                           std::optional<cir::MemOrder> order = {}) {
     if (!align)
-      align = getAlignmentAttr(dst.getAlignment());
+      align = alignmentOrNone(dst.getAlignment());
     return CIRBaseBuilderTy::createStore(loc, val, dst.getPointer(), isVolatile,
                                          isNontemporal, align, scope, order);
   }
 
-  /// Create a cir.complex.real_ptr operation that derives a pointer to the real
-  /// part of the complex value pointed to by the specified pointer value.
-  mlir::Value createComplexRealPtr(mlir::Location loc, mlir::Value value) {
-    auto srcPtrTy = mlir::cast<cir::PointerType>(value.getType());
-    auto srcComplexTy = mlir::cast<cir::ComplexType>(srcPtrTy.getPointee());
+  // Create a cir.complex.real_ptr operation that derives a pointer to the real
+  // part of the complex value pointed to by the specified pointer value.
+  cir::Value createComplexRealPtr(cir::Location loc, cir::Value value) {
+    auto srcPtrTy = cir::cast<cir::PointerType>(value.getType(*this));
+    auto srcComplexTy = cir::cast<cir::ComplexType>(srcPtrTy.getPointee());
     return cir::ComplexRealPtrOp::create(
         *this, loc, getPointerTo(srcComplexTy.getElementType()), value);
   }
 
-  Address createComplexRealPtr(mlir::Location loc, Address addr) {
-    return Address{createComplexRealPtr(loc, addr.getPointer()),
+  Address createComplexRealPtr(cir::Location loc, Address addr) {
+    return Address{*this, createComplexRealPtr(loc, addr.getPointer()),
                    addr.getAlignment()};
   }
 
-  /// Create a cir.complex.imag_ptr operation that derives a pointer to the
-  /// imaginary part of the complex value pointed to by the specified pointer
-  /// value.
-  mlir::Value createComplexImagPtr(mlir::Location loc, mlir::Value value) {
-    auto srcPtrTy = mlir::cast<cir::PointerType>(value.getType());
-    auto srcComplexTy = mlir::cast<cir::ComplexType>(srcPtrTy.getPointee());
+  // Create a cir.complex.imag_ptr operation that derives a pointer to the
+  // imaginary part of the complex value pointed to by the specified pointer
+  // value.
+  cir::Value createComplexImagPtr(cir::Location loc, cir::Value value) {
+    auto srcPtrTy = cir::cast<cir::PointerType>(value.getType(*this));
+    auto srcComplexTy = cir::cast<cir::ComplexType>(srcPtrTy.getPointee());
     return cir::ComplexImagPtrOp::create(
         *this, loc, getPointerTo(srcComplexTy.getElementType()), value);
   }
 
-  Address createComplexImagPtr(mlir::Location loc, Address addr) {
-    return Address{createComplexImagPtr(loc, addr.getPointer()),
+  Address createComplexImagPtr(cir::Location loc, Address addr) {
+    return Address{*this, createComplexImagPtr(loc, addr.getPointer()),
                    addr.getAlignment()};
   }
 
   using CIRBaseBuilderTy::createGetMember;
-  Address createGetMember(mlir::Location loc, Address base,
-                          llvm::StringRef name, unsigned index,
-                          const cir::CIRDataLayout &layout) {
-    auto recordTy = mlir::cast<cir::RecordType>(base.getElementType());
+  Address createGetMember(cir::Location loc, Address base, llvm::StringRef name,
+                          unsigned index, const cir::DataLayout &layout) {
+    auto recordTy = cir::cast<cir::RecordType>(base.getElementType());
 
     assert(index < recordTy.getMembers().size() &&
            "member index out of bounds");
-    mlir::Type memberTy = recordTy.getMembers()[index];
-    mlir::Type memberPtrTy = getPointerTo(memberTy, base.getAddressSpace());
+    cir::Type memberTy = recordTy.getMembers()[index];
+    cir::Type memberPtrTy = getPointerTo(memberTy, base.getAddressSpace(*this));
 
-    auto memberOffset = CharUnits::fromQuantity(
-        recordTy.getElementOffset(layout.layout, index));
+    auto memberOffset =
+        CharUnits::fromQuantity(recordTy.getElementOffset(layout, index));
 
-    mlir::Value memberPtr =
+    cir::Value memberPtr =
         createGetMember(loc, memberPtrTy, base.getBasePointer(), name, index);
     return Address(memberPtr, memberTy,
                    base.getAlignment().alignmentAtOffset(memberOffset),
                    base.isKnownNonNull());
   }
 
-  cir::GetRuntimeMemberOp createGetIndirectMember(mlir::Location loc,
-                                                  mlir::Value objectPtr,
-                                                  mlir::Value memberPtr) {
-    auto memberPtrTy = mlir::cast<cir::DataMemberType>(memberPtr.getType());
-    auto objectPtrTy = mlir::cast<cir::PointerType>(objectPtr.getType());
+  cir::GetRuntimeMemberOp createGetIndirectMember(cir::Location loc,
+                                                  cir::Value objectPtr,
+                                                  cir::Value memberPtr) {
+    auto memberPtrTy = cir::cast<cir::DataMemberType>(memberPtr.getType(*this));
+    auto objectPtrTy = cir::cast<cir::PointerType>(objectPtr.getType(*this));
 
     // The member lives in the same address space as the object.
     cir::PointerType resultTy =
@@ -653,20 +640,20 @@ public:
                                            memberPtr);
   }
 
-  /// Create a cir.get_element or cir.ptr_stride operation to get access to an
-  /// array element.  \p idx is the index of the element to access,
-  /// \p shouldDecay is true if the result should decay to a pointer to the
-  /// element type.  \p flags are set on the emitted operation.
-  mlir::Value
-  getArrayElement(mlir::Location arrayLocBegin, mlir::Location arrayLocEnd,
-                  mlir::Value arrayPtr, mlir::Type eltTy, mlir::Value idx,
+  // Create a cir.get_element or cir.ptr_stride operation to get access to an
+  // array element.  \p idx is the index of the element to access,
+  // \p shouldDecay is true if the result should decay to a pointer to the
+  // element type.  \p flags are set on the emitted operation.
+  cir::Value
+  getArrayElement(cir::Location arrayLocBegin, cir::Location arrayLocEnd,
+                  cir::Value arrayPtr, cir::Type eltTy, cir::Value idx,
                   bool shouldDecay,
                   cir::PtrOffsetFlags flags = cir::PtrOffsetFlags::None);
 
-  /// Returns a decayed pointer to the first element of the array
-  /// pointed to by \p arrayPtr.
-  mlir::Value maybeBuildArrayDecay(mlir::Location loc, mlir::Value arrayPtr,
-                                   mlir::Type eltTy);
+  // Returns a decayed pointer to the first element of the array
+  // pointed to by \p arrayPtr.
+  cir::Value maybeBuildArrayDecay(cir::Location loc, cir::Value arrayPtr,
+                                  cir::Type eltTy);
 
   // Convert byte offset to sequence of high-level indices suitable for
   // GlobalViewAttr. Ideally we shouldn't deal with low-level offsets at all
@@ -679,22 +666,22 @@ public:
   // caller must describe the address with a byte offset, using a
   // GlobalOffsetAttr, instead.
   [[nodiscard]] bool computeGlobalViewIndicesFromFlatOffset(
-      int64_t offset, mlir::Type ty, const cir::CIRDataLayout &layout,
+      int64_t offset, cir::Type ty, const cir::DataLayout &layout,
       llvm::SmallVectorImpl<int64_t> &indices);
 
   // Convert high-level indices (e.g. from GlobalViewAttr) to byte offset.
-  uint64_t computeOffsetFromGlobalViewIndices(const cir::CIRDataLayout &layout,
-                                              mlir::Type ty,
+  uint64_t computeOffsetFromGlobalViewIndices(const cir::DataLayout &layout,
+                                              cir::Type ty,
                                               llvm::ArrayRef<int64_t> indices);
 
-  /// Creates a versioned global variable. If the symbol is already taken, an ID
-  /// will be appended to the symbol. The returned global must always be queried
-  /// for its name so it can be referenced correctly.
+  // Creates a versioned global variable. If the symbol is already taken, an ID
+  // will be appended to the symbol. The returned global must always be queried
+  // for its name so it can be referenced correctly.
   [[nodiscard]] cir::GlobalOp
-  createVersionedGlobal(mlir::ModuleOp module, mlir::Location loc,
-                        mlir::StringRef name, mlir::Type type, bool isConstant,
+  createVersionedGlobal(cir::Module module, cir::Location loc,
+                        cir::StringRef name, cir::Type type, bool isConstant,
                         cir::GlobalLinkageKind linkage,
-                        mlir::ptr::MemorySpaceAttrInterface addrSpace = {}) {
+                        cir::ptr::MemorySpaceAttrInterface addrSpace = {}) {
     // Create a unique name if the given name is already taken.
     std::string uniqueName;
     if (unsigned version = globalsVersioning[name.str()]++)
@@ -706,16 +693,16 @@ public:
                         addrSpace);
   }
 
-  cir::StackSaveOp createStackSave(mlir::Location loc, mlir::Type ty) {
+  cir::StackSaveOp createStackSave(cir::Location loc, cir::Type ty) {
     return cir::StackSaveOp::create(*this, loc, ty);
   }
 
-  cir::StackRestoreOp createStackRestore(mlir::Location loc, mlir::Value v) {
+  cir::StackRestoreOp createStackRestore(cir::Location loc, cir::Value v) {
     return cir::StackRestoreOp::create(*this, loc, v);
   }
 
   cir::CmpThreeWayOp createThreeWayCmpTotalOrdering(
-      mlir::Location loc, mlir::Value lhs, mlir::Value rhs,
+      cir::Location loc, cir::Value lhs, cir::Value rhs,
       const llvm::APSInt &ltRes, const llvm::APSInt &eqRes,
       const llvm::APSInt &gtRes, cir::CmpOrdering ordering) {
     assert(ltRes.getBitWidth() == eqRes.getBitWidth() &&
@@ -733,7 +720,7 @@ public:
   }
 
   cir::CmpThreeWayOp createThreeWayCmpPartialOrdering(
-      mlir::Location loc, mlir::Value lhs, mlir::Value rhs,
+      cir::Location loc, cir::Value lhs, cir::Value rhs,
       const llvm::APSInt &ltRes, const llvm::APSInt &eqRes,
       const llvm::APSInt &gtRes, const llvm::APSInt &unorderedRes) {
     assert(ltRes.getBitWidth() == eqRes.getBitWidth() &&
@@ -748,10 +735,10 @@ public:
                                       infoAttr);
   }
 
-  mlir::Value createSetBitfield(mlir::Location loc, mlir::Type resultType,
-                                Address dstAddr, mlir::Type storageType,
-                                mlir::Value src, const CIRGenBitFieldInfo &info,
-                                bool isLvalueVolatile, bool useVolatile) {
+  cir::Value createSetBitfield(cir::Location loc, cir::Type resultType,
+                               Address dstAddr, cir::Type storageType,
+                               cir::Value src, const CIRGenBitFieldInfo &info,
+                               bool isLvalueVolatile, bool useVolatile) {
     unsigned offset = useVolatile ? info.volatileOffset : info.offset;
 
     // If using AAPCS and the field is volatile, load with the size of the
@@ -766,10 +753,10 @@ public:
         dstAddr.getAlignment().getAsAlign().value());
   }
 
-  mlir::Value createGetBitfield(mlir::Location loc, mlir::Type resultType,
-                                Address addr, mlir::Type storageType,
-                                const CIRGenBitFieldInfo &info,
-                                bool isLvalueVolatile, bool useVolatile) {
+  cir::Value createGetBitfield(cir::Location loc, cir::Type resultType,
+                               Address addr, cir::Type storageType,
+                               const CIRGenBitFieldInfo &info,
+                               bool isLvalueVolatile, bool useVolatile) {
     unsigned offset = useVolatile ? info.volatileOffset : info.offset;
 
     // If using AAPCS and the field is volatile, load with the size of the
@@ -784,37 +771,35 @@ public:
                                       addr.getAlignment().getAsAlign().value());
   }
 
-  mlir::Value createMaskedLoad(mlir::Location loc, mlir::Type ty,
-                               mlir::Value ptr, llvm::Align alignment,
-                               mlir::Value mask, mlir::Value passThru) {
-    assert(mlir::isa<cir::VectorType>(ty) && "Type should be vector");
+  cir::Value createMaskedLoad(cir::Location loc, cir::Type ty, cir::Value ptr,
+                              llvm::Align alignment, cir::Value mask,
+                              cir::Value passThru) {
+    assert(cir::isa<cir::VectorType>(ty) && "Type should be vector");
     assert(mask && "Mask should not be all-ones (null)");
 
     if (!passThru)
       passThru = this->getConstant(loc, cir::PoisonAttr::get(ty));
 
-    auto alignAttr = getAlignmentAttr(alignment);
-
     return cir::VecMaskedLoadOp::create(*this, loc, ty, ptr, mask, passThru,
-                                        alignAttr);
+                                        alignment.value());
   }
 
-  cir::VecShuffleOp
-  createVecShuffle(mlir::Location loc, mlir::Value vec1, mlir::Value vec2,
-                   llvm::ArrayRef<mlir::Attribute> maskAttrs) {
-    auto vecType = mlir::cast<cir::VectorType>(vec1.getType());
+  cir::VecShuffleOp createVecShuffle(cir::Location loc, cir::Value vec1,
+                                     cir::Value vec2,
+                                     llvm::ArrayRef<cir::Attribute> maskAttrs) {
+    auto vecType = cir::cast<cir::VectorType>(vec1.getType(*this));
     auto resultTy =
         cir::VectorType::getFixed(vecType.getElementType(), maskAttrs.size());
     return cir::VecShuffleOp::create(*this, loc, resultTy, vec1, vec2,
                                      getArrayAttr(maskAttrs));
   }
 
-  cir::VecShuffleOp createVecShuffle(mlir::Location loc, mlir::Value vec1,
-                                     mlir::Type resultTy,
+  cir::VecShuffleOp createVecShuffle(cir::Location loc, cir::Value vec1,
+                                     cir::Type resultTy,
                                      llvm::ArrayRef<int64_t> mask) {
     cir::ConstantOp poison =
-        getConstant(loc, cir::PoisonAttr::get(vec1.getType()));
-    auto maskAttrs = llvm::to_vector_of<mlir::Attribute>(
+        getConstant(loc, cir::PoisonAttr::get(vec1.getType(*this)));
+    auto maskAttrs = llvm::to_vector_of<cir::Attribute>(
         llvm::map_range(mask, [&](int32_t idx) {
           return cir::IntAttr::get(getSInt32Ty(), idx);
         }));
@@ -822,99 +807,98 @@ public:
                                      getArrayAttr(maskAttrs));
   }
 
-  cir::VecShuffleOp createVecShuffle(mlir::Location loc, mlir::Value vec1,
-                                     mlir::Value vec2,
+  cir::VecShuffleOp createVecShuffle(cir::Location loc, cir::Value vec1,
+                                     cir::Value vec2,
                                      llvm::ArrayRef<int64_t> mask) {
-    auto maskAttrs = llvm::to_vector_of<mlir::Attribute>(
+    auto maskAttrs = llvm::to_vector_of<cir::Attribute>(
         llvm::map_range(mask, [&](int32_t idx) {
           return cir::IntAttr::get(getSInt32Ty(), idx);
         }));
     return createVecShuffle(loc, vec1, vec2, maskAttrs);
   }
 
-  cir::VecShuffleOp createVecShuffle(mlir::Location loc, mlir::Value vec1,
+  cir::VecShuffleOp createVecShuffle(cir::Location loc, cir::Value vec1,
                                      llvm::ArrayRef<int64_t> mask) {
-    /// Create a unary shuffle. The second vector operand of the IR instruction
-    /// is poison.
+    // Create a unary shuffle. The second vector operand of the IR instruction
+    // is poison.
     cir::ConstantOp poison =
-        getConstant(loc, cir::PoisonAttr::get(vec1.getType()));
+        getConstant(loc, cir::PoisonAttr::get(vec1.getType(*this)));
     return createVecShuffle(loc, vec1, poison, mask);
   }
 
-  cir::MatrixExtractOp createMatrixExtract(mlir::Location loc,
-                                           mlir::Value matrix,
-                                           mlir::Value rowIdx,
-                                           mlir::Value columnIdx) {
+  cir::MatrixExtractOp createMatrixExtract(cir::Location loc, cir::Value matrix,
+                                           cir::Value rowIdx,
+                                           cir::Value columnIdx) {
     return cir::MatrixExtractOp::create(*this, loc, matrix, rowIdx, columnIdx);
   }
 
-  cir::MatrixExtractRowOp createMatrixExtractRow(mlir::Location loc,
-                                                 mlir::Value matrix,
-                                                 mlir::Value rowIdx) {
+  cir::MatrixExtractRowOp createMatrixExtractRow(cir::Location loc,
+                                                 cir::Value matrix,
+                                                 cir::Value rowIdx) {
     return cir::MatrixExtractRowOp::create(*this, loc, matrix, rowIdx);
   }
 
-  cir::MatrixInsertOp createMatrixInsert(mlir::Location loc, mlir::Value value,
-                                         mlir::Value matrix, mlir::Value rowIdx,
-                                         mlir::Value columnIdx) {
+  cir::MatrixInsertOp createMatrixInsert(cir::Location loc, cir::Value value,
+                                         cir::Value matrix, cir::Value rowIdx,
+                                         cir::Value columnIdx) {
     return cir::MatrixInsertOp::create(*this, loc, value, matrix, rowIdx,
                                        columnIdx);
   }
 
-  cir::MatrixColumnMajorLoadOp createMatrixColumnMajorLoad(mlir::Location loc,
-                                                           mlir::Type resultTy,
-                                                           mlir::Value value,
-                                                           mlir::Value stride,
+  cir::MatrixColumnMajorLoadOp createMatrixColumnMajorLoad(cir::Location loc,
+                                                           cir::Type resultTy,
+                                                           cir::Value value,
+                                                           cir::Value stride,
                                                            bool isVolatile) {
     return cir::MatrixColumnMajorLoadOp::create(*this, loc, resultTy, value,
                                                 stride, isVolatile);
   }
 
-  /// Multiply an MxK matrix by a KxN matrix, producing an MxN matrix.
-  cir::MatrixMultiplyOp createMatrixMultiply(mlir::Location loc,
-                                             mlir::Value lhs, mlir::Value rhs) {
-    auto lhsTy = mlir::cast<cir::MatrixType>(lhs.getType());
-    auto rhsTy = mlir::cast<cir::MatrixType>(rhs.getType());
+  // Multiply an MxK matrix by a KxN matrix, producing an MxN matrix.
+  cir::MatrixMultiplyOp createMatrixMultiply(cir::Location loc, cir::Value lhs,
+                                             cir::Value rhs) {
+    auto lhsTy = cir::cast<cir::MatrixType>(lhs.getType(*this));
+    auto rhsTy = cir::cast<cir::MatrixType>(rhs.getType(*this));
     auto resultTy = cir::MatrixType::get(
         lhsTy.getElementType(), lhsTy.getNumRows(), rhsTy.getNumColumns());
     return cir::MatrixMultiplyOp::create(*this, loc, resultTy, lhs, rhs);
   }
 
-  cir::MatrixTransposeOp createMatrixTranspose(mlir::Location loc,
-                                               mlir::Value matrix) {
-    auto inputTy = mlir::cast<cir::MatrixType>(matrix.getType());
+  cir::MatrixTransposeOp createMatrixTranspose(cir::Location loc,
+                                               cir::Value matrix) {
+    auto inputTy = cir::cast<cir::MatrixType>(matrix.getType(*this));
     auto resultTy =
         cir::MatrixType::get(inputTy.getElementType(), inputTy.getNumColumns(),
                              inputTy.getNumRows());
     return cir::MatrixTransposeOp::create(*this, loc, resultTy, matrix);
   }
 
-  cir::MatrixColumnMajorStoreOp createMatrixColumnMajorStore(mlir::Location loc,
-                                                             mlir::Value matrix,
-                                                             mlir::Value data,
-                                                             mlir::Value stride,
+  cir::MatrixColumnMajorStoreOp createMatrixColumnMajorStore(cir::Location loc,
+                                                             cir::Value matrix,
+                                                             cir::Value data,
+                                                             cir::Value stride,
                                                              bool isVolatile) {
     return cir::MatrixColumnMajorStoreOp::create(*this, loc, matrix, data,
                                                  stride, isVolatile);
   }
 
-  std::pair<mlir::Value, mlir::Value>
-  splatMatrixOpOperandsIfNecessary(mlir::Location loc, mlir::Value lhs,
-                                   mlir::Value rhs) {
-    assert(mlir::isa<cir::MatrixType>(lhs.getType()) ||
-           mlir::isa<cir::MatrixType>(rhs.getType()));
+  std::pair<cir::Value, cir::Value>
+  splatMatrixOpOperandsIfNecessary(cir::Location loc, cir::Value lhs,
+                                   cir::Value rhs) {
+    assert(cir::isa<cir::MatrixType>(lhs.getType(*this)) ||
+           cir::isa<cir::MatrixType>(rhs.getType(*this)));
 
-    if (!mlir::isa<cir::MatrixType>(lhs.getType()))
-      lhs = cir::VecSplatOp::create(*this, loc, rhs.getType(), lhs);
-    else if (!mlir::isa<cir::MatrixType>(rhs.getType()))
-      rhs = cir::VecSplatOp::create(*this, loc, lhs.getType(), rhs);
+    if (!cir::isa<cir::MatrixType>(lhs.getType(*this)))
+      lhs = cir::VecSplatOp::create(*this, loc, rhs.getType(*this), lhs);
+    else if (!cir::isa<cir::MatrixType>(rhs.getType(*this)))
+      rhs = cir::VecSplatOp::create(*this, loc, lhs.getType(*this), rhs);
 
     return {lhs, rhs};
   }
 
   template <typename... Operands>
-  mlir::Value emitIntrinsicCallOp(mlir::Location loc, const llvm::StringRef str,
-                                  const mlir::Type &resTy, Operands &&...op) {
+  cir::Value emitIntrinsicCallOp(cir::Location loc, const llvm::StringRef str,
+                                 const cir::Type &resTy, Operands &&...op) {
     return cir::LLVMIntrinsicCallOp::create(*this, loc,
                                             this->getStringAttr(str), resTy,
                                             std::forward<Operands>(op)...)
@@ -922,20 +906,20 @@ public:
   }
 
   template <typename... Operands>
-  mlir::Value emitIntrinsicCallOp(mlir::Location loc, const llvm::StringRef str,
-                                  const mlir::Type &resTy,
-                                  cir::FastMathFlagsAttr fastmath,
-                                  Operands &&...op) {
+  cir::Value emitIntrinsicCallOp(cir::Location loc, const llvm::StringRef str,
+                                 const cir::Type &resTy,
+                                 std::optional<cir::FastMathFlags> fastmath,
+                                 Operands &&...op) {
     return cir::LLVMIntrinsicCallOp::create(
                *this, loc, this->getStringAttr(str), resTy,
                std::forward<Operands>(op)..., fastmath)
         .getResult();
   }
 
-  /// Converts \p src to \p dstTy, saturating at its bounds. The signedness of
-  /// \p dstTy selects between fptosi.sat and fptoui.sat.
-  mlir::Value createFPToIntSat(mlir::Location loc, mlir::Value src,
-                               cir::IntType dstTy) {
+  // Converts \p src to \p dstTy, saturating at its bounds. The signedness of
+  // \p dstTy selects between fptosi.sat and fptoui.sat.
+  cir::Value createFPToIntSat(cir::Location loc, cir::Value src,
+                              cir::IntType dstTy) {
     return emitIntrinsicCallOp(
         loc, dstTy.isSigned() ? "fptosi.sat" : "fptoui.sat", dstTy, src);
   }

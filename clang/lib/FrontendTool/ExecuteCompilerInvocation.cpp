@@ -37,12 +37,8 @@
 #include "llvm/Support/ErrorHandling.h"
 
 #if CLANG_ENABLE_CIR
-#include "mlir/IR/AsmState.h"
-#include "mlir/IR/MLIRContext.h"
-#include "mlir/Pass/PassManager.h"
 #include "clang/CIR/Dialect/Passes.h"
 #include "clang/CIR/FrontendAction/CIRGenAction.h"
-#include "clang/CIR/Passes.h"
 #endif
 
 using namespace clang;
@@ -301,11 +297,7 @@ bool ExecuteCompilerInvocation(CompilerInstance *Clang) {
 
 #if CLANG_ENABLE_CIR
   if (!Clang->getFrontendOpts().MLIRArgs.empty()) {
-    mlir::registerCIRPasses();
-    cir::direct::registerCIRToLLVMPasses();
-    mlir::registerMLIRContextCLOptions();
-    mlir::registerPassManagerCLOptions();
-    mlir::registerAsmPrinterCLOptions();
+    cir::registerPassPrintingOptions();
     unsigned NumArgs = Clang->getFrontendOpts().MLIRArgs.size();
     auto Args = std::make_unique<const char *[]>(NumArgs + 2);
     Args[0] = "clang (MLIR option parsing)";

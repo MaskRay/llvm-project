@@ -17,7 +17,7 @@ void call_in_cleanup() {
 
 // CIR-LABEL: cir.func {{.*}} @_Z15call_in_cleanupv
 // CIR:         cir.cleanup.scope {
-// CIR-NEXT:      cir.call @_Z4stopv()
+// CIR:           cir.call @_Z4stopv()
 // CIR-NEXT:      cir.unreachable
 
 // LLVM-LABEL: define {{.*}} void @_Z15call_in_cleanupv

@@ -1,3 +1,4 @@
+// REQUIRES: cir-generic-passes
 // RUN: cir-opt %s -mem2reg -o - | FileCheck %s
 
 !s32i = !cir.int<s, 32>
@@ -48,9 +49,7 @@ module {
   }
 
   // A store inside a region would have to leave through a result, which cir.if
-  // does not have, so the slot is left alone. After cir-hoist-allocas this is
-  // the `if (c) { int x = 42; use(x); }` shape: slot outside, init store
-  // inside.
+  // does not have, so the slot is left alone.
   // CHECK-LABEL: cir.func @store_in_if
   cir.func @store_in_if(%cond: !cir.bool) {
     // CHECK: cir.alloca

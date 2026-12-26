@@ -35,12 +35,8 @@ void test1() {
 // LLVMCIR:   %[[REF_TMP:.+]] = alloca %class.A, 
 // LLVMCIR:   %[[TMP:.+]] = alloca %class.A, 
 // LLVMCIR:   %[[A:.+]] = alloca %class.A, 
-// LLVMCIR:   br label %[[LBL4:.+]]
-// LLVMCIR: [[LBL4]]:
 // LLVMCIR:     call void @_ZN1AC2Ev(ptr {{.*}} %[[A]])
 // LLVMCIR:     call void @_ZN1AC2ERS_(ptr {{.*}} %[[REF_TMP]], ptr {{.*}} %[[A]])
-// LLVMCIR:     br label %[[LBL5:.+]]
-// LLVMCIR: [[LBL5]]:
 // LLVMCIR:     call void @_ZN1A3FooEv(ptr {{.*}} %[[REF_TMP]])
 // LLVMCIR:     ret void
 
@@ -65,9 +61,10 @@ void cleanup() {
 // CIR:   cir.scope {
 // CIR:     %[[WD:.+]] = cir.alloca "wd" {{.*}} : !cir.ptr<!rec_with_dtor>
 // CIR:     cir.cleanup.scope {
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN9with_dtorD1Ev(%[[WD]]) nothrow : (!cir.ptr<!rec_with_dtor> {{.*}}) -> ()
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN9with_dtorD1Ev(%[[WD]]) nothrow : (!cir.ptr<!rec_with_dtor> {{.*}}) -> ()
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
@@ -75,11 +72,7 @@ void cleanup() {
 
 // LLVMCIR: define dso_local void @_Z7cleanupv()
 // LLVMCIR:   %[[WD:.+]] = alloca %struct.with_dtor, 
-// LLVMCIR:   br label %[[LBL2:.+]]
-// LLVMCIR: [[LBL2]]:
 // LLVMCIR:     call void @_ZN9with_dtorD1Ev(ptr {{.*}} %[[WD]])
-// LLVMCIR:     br label %[[LBL3:.+]]
-// LLVMCIR: [[LBL3]]:
 // LLVMCIR:     ret void
 
 // OGCG: define dso_local void @_Z7cleanupv()
@@ -106,12 +99,8 @@ void gnu_statement_extension() {
 // LLVMCIR:   %[[B_ADDR:.*]] = alloca float, align 4
 // LLVMCIR:   %[[TMP_ADDR:.*]] = alloca { float, float }, align 4
 // LLVMCIR:   %[[A_ADDR:.*]] = alloca { float, float }, align 4
-// LLVMCIR:   br label %[[LABEL_1:.*]]
-// LLVMCIR: [[LABEL_1]]:
 // LLVMCIR:   %[[TMP_A:.*]] = load { float, float }, ptr %[[A_ADDR]], align 4
 // LLVMCIR:   store { float, float } %[[TMP_A]], ptr %[[TMP_ADDR]], align 4
-// LLVMCIR:   br label %[[LABEL_2:.*]]
-// LLVMCIR: [[LABEL_2]]:
 // LLVMCIR:   %[[TMP:.*]] = load { float, float }, ptr %[[TMP_ADDR]], align 4
 // LLVMCIR:   %[[REAL:.*]] = extractvalue { float, float } %[[TMP]], 0
 // LLVMCIR:   store float %[[REAL]], ptr %[[B_ADDR]], align 4
@@ -161,3 +150,22 @@ int test_stmt_expr_lvalue() {
 // LLVM:         call void @llvm.memcpy.p0.p0.i64(ptr align 4 %[[REF_TMP]], ptr align 4 %[[S]], i64 4, i1 false)
 // LLVM:         %[[MEM:.*]] = getelementptr inbounds nuw i8, ptr %[[REF_TMP]], i64 0
 // LLVM:         %{{.+}} = load i32, ptr %[[MEM]], align 4
+
+// The conditional in the nested statement does not open a cleanup scope for the
+// enclosing full-expression.
+int test_stmt_expr_conditional(int a, int b) {
+  return a ? ({ if (a && b) b = 1; b; }) : [=] { return b; }();
+}
+
+// CIR-LABEL: cir.func {{.*}} @_Z26test_stmt_expr_conditionalii(
+// CIR:         cir.ternary(%{{.*}}, true {
+// CIR-NOT:       cir.cleanup.scope
+// CIR:           cir.if
+// CIR:           cir.yield %{{.*}} : !s32i
+// CIR:         }, false {
+
+// LLVM-LABEL: @_Z26test_stmt_expr_conditionalii(
+// LLVM:         store i32 1,
+// LLVM-NEXT:    br label %[[THEN_END:.*]]
+// LLVM:       [[THEN_END]]:
+// LLVM-NEXT:    load i32,

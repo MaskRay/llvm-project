@@ -1,10 +1,9 @@
-// RUN: cir-opt %s --split-input-file --cir-to-llvm -verify-diagnostics | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering -split-input-file -verify-diagnostics | FileCheck %s
 
 !s32i = !cir.int<s, 32>
 
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-  // expected-error @below {{failed to legalize operation 'cir.func'}}
   cir.func @language_address_space(%arg0: !cir.ptr<!s32i, lang_address_space(offload_global)>) {
     cir.return
   }
@@ -16,7 +15,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-  // expected-error @below {{failed to legalize operation 'cir.func'}}
   cir.func private @language_address_space_return() -> !cir.ptr<!s32i, lang_address_space(offload_global)>
 }
 
@@ -26,7 +24,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   // expected-error @below {{cannot lower a global with a language address space}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external lang_address_space(offload_global) @global = #cir.int<1> : !s32i
 }
 
@@ -39,7 +36,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // The union's integer storage converts, but its active initializer does not.
   // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.void, lang_address_space(offload_global)>'}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @union_active_initializer_language_address_space = #cir.const_record<{#cir.ptr<null> : !langptr}> : !rec_U
 }
 
@@ -53,7 +49,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
   cir.global external @function_pointer = #cir.global_view<@global_view_callee> : !cir.ptr<!cir.void>
 
   // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-  // expected-error @below {{failed to legalize operation 'cir.func'}}
   cir.func private @global_view_callee() -> !cir.ptr<!s32i, lang_address_space(offload_global)>
 }
 
@@ -65,10 +60,9 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Keep the view before its target so the initializer is lowered first.
-  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @view = #cir.global_view<@target, [0 : i32]> : !cir.ptr<!cir.void>
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -81,10 +75,9 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
-  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @view = #cir.const_array<[#cir.global_view<@target, [0 : i32]> : !ptr]> : !ptrarray
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -97,10 +90,9 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
-  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @view = #cir.const_record<{#cir.global_view<@target, [0 : i32]> : !ptr}> : !record
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -113,10 +105,9 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
-  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @view = #cir.typeinfo<{#cir.global_view<@target, [0 : i32]> : !ptr}> : !record
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -129,8 +120,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Conversion failure rolls back the unresolved block address. Stop before
   // attempting to resolve it against a label that has not been lowered.
-  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-  // expected-error @below {{failed to legalize operation 'cir.global'}}
   cir.global external @view = #cir.const_array<[#cir.block_addr_info<@f, "L"> : !ptr, #cir.global_view<@target, [0 : i32]> : !ptr]> : !cir.array<!ptr x 2>
 
   cir.func @f() {
@@ -140,6 +129,7 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -150,13 +140,12 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   // Keep the function before the global so get_global is lowered first.
   cir.func @get_global_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.get_global'}}
     %0 = cir.get_global @global : !cir.ptr<!s32i, lang_address_space(offload_global)>
     %1 = cir.load %0 : !cir.ptr<!s32i, lang_address_space(offload_global)>, !s32i
     cir.return
   }
 
+  // expected-error @below {{cannot lower a global with a language address space}}
   cir.global external lang_address_space(offload_global) @global = #cir.int<1> : !s32i
 }
 
@@ -167,7 +156,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   cir.func @alloca_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_private)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.alloca'}}
     %0 = cir.alloca "x" align(4) : !cir.ptr<!s32i, lang_address_space(offload_private)>
     cir.return
   }
@@ -182,7 +170,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
   // The argument lowers to an opaque pointer, but the load needs the inner type.
   cir.func @load_language_address_space(%ptr: !cir.ptr<!langptr>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.load'}}
     %0 = cir.load %ptr : !cir.ptr<!langptr>, !langptr
     cir.return
   }
@@ -197,7 +184,6 @@ module attributes {cir.triple = "amdgpu-amd-amdhsa", llvm.data_layout = "e-p:64:
   // The default pointer layout would incorrectly copy 8 bytes with alignment 8.
   cir.func @copy_language_address_space(%src: !cir.ptr<!langptr>, %dst: !cir.ptr<!langptr>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_local)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.copy'}}
     cir.copy %src to %dst : !cir.ptr<!langptr>
     cir.return
   }
@@ -212,7 +198,6 @@ module attributes {cir.triple = "amdgpu-amd-amdhsa", llvm.data_layout = "e-p:64:
   // Validate the copied layout through aggregate members as well.
   cir.func @copy_record_language_address_space(%src: !cir.ptr<!record>, %dst: !cir.ptr<!record>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.struct<{data !cir.ptr<!cir.int<s, 32>, lang_address_space(offload_local)>}>'}}
-    // expected-error @below {{failed to legalize operation 'cir.copy'}}
     cir.copy %src to %dst : !cir.ptr<!record>
     cir.return
   }
@@ -225,7 +210,6 @@ module attributes {cir.triple = "amdgpu-amd-amdhsa", llvm.data_layout = "e-p:64:
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   cir.func @null_constant_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.ptr<null> : !cir.ptr<!s32i, lang_address_space(offload_global)>
     cir.return
   }
@@ -240,12 +224,11 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
   cir.func @constant_global_view_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.global_view<@target, [0 : i32]> : !ptr
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -258,12 +241,11 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
   cir.func @constant_array_global_view_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.const_array<[#cir.global_view<@target, [0 : i32]> : !ptr]> : !cir.array<!ptr x 1>
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -276,12 +258,11 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the view before its target, including through enclosing attributes.
   cir.func @constant_record_global_view_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for symbol @target}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.const_record<{#cir.global_view<@target, [0 : i32]> : !ptr}> : !cir.struct<{data !ptr}>
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global external @target = #cir.zero : !array
 }
 
@@ -294,7 +275,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @constant_union_active_initializer_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.void, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.const_record<{#cir.ptr<null> : !langptr}> : !rec_U
     cir.return
   }
@@ -312,7 +292,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Propagate adjustment failure through both the enclosing union and struct.
   cir.func @constant_nested_union_initializer_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.void, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.const_record<{#cir.const_record<{#cir.const_record<{#cir.ptr<null> : !langptr}> : !rec_U}> : !rec_Outer}> : !rec_S
     cir.return
   }
@@ -328,7 +307,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @constant_union_array_initializer_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.void, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.const'}}
     %0 = cir.const #cir.const_array<[#cir.const_record<{#cir.ptr<null> : !langptr}> : !rec_U]> : !array
     cir.return
   }
@@ -343,7 +321,7 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // An inactive member that cannot be converted does not prevent lowering the
   // union's integer storage.
-  // CHECK: llvm.mlir.global external @union_inactive_member_language_address_space
+  // CHECK: @union_inactive_member_language_address_space = global %union.U zeroinitializer
   cir.global external @union_inactive_member_language_address_space = #cir.const_record<{#cir.int<0> : !s64i}> : !rec_U
 }
 
@@ -354,7 +332,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   cir.func @int_to_ptr_language_address_space(%arg0: !s32i) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.cast'}}
     %0 = cir.cast int_to_ptr %arg0 : !s32i -> !cir.ptr<!s32i, lang_address_space(offload_global)>
     cir.return
   }
@@ -367,7 +344,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 module attributes {cir.triple = "spirv64-unknown-unknown"} {
   cir.func @address_space_cast_language_address_space(%arg0: !cir.ptr<!s32i>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.cast'}}
     %0 = cir.cast address_space %arg0 : !cir.ptr<!s32i> -> !cir.ptr<!s32i, lang_address_space(offload_global)>
     cir.return
   }
@@ -383,7 +359,6 @@ module attributes {cir.triple = "spirv64-unknown-unknown"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @array_decay_language_address_space(%ptr: !cir.ptr<!array>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.cast'}}
     %0 = cir.cast array_to_ptrdecay %ptr : !cir.ptr<!array> -> !cir.ptr<!langptr>
     cir.return
   }
@@ -397,7 +372,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @ptr_stride_language_address_space(%ptr: !cir.ptr<!langptr>, %idx: !s32i) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.ptr_stride'}}
     %0 = cir.ptr_stride %ptr, %idx : (!cir.ptr<!langptr>, !s32i) -> !cir.ptr<!langptr>
     cir.return
   }
@@ -412,7 +386,6 @@ module attributes {cir.triple = "amdgpu-amd-amdhsa", llvm.data_layout = "e-p:64:
   // Pointer differences must not divide by the default 8-byte pointer size.
   cir.func @ptr_diff_language_address_space(%lhs: !cir.ptr<!langptr>, %rhs: !cir.ptr<!langptr>) -> !s64i {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_local)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.ptr_diff'}}
     %diff = cir.ptr_diff %lhs, %rhs : !cir.ptr<!langptr> -> !s64i
     cir.return %diff : !s64i
   }
@@ -427,7 +400,6 @@ module attributes {cir.triple = "amdgpu-amd-amdhsa", llvm.data_layout = "e-p:64:
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @get_element_language_address_space(%ptr: !cir.ptr<!array>, %idx: !s32i) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 4>'}}
-    // expected-error @below {{failed to legalize operation 'cir.get_element'}}
     %0 = cir.get_element %ptr[%idx : !s32i] : !cir.ptr<!array> -> !cir.ptr<!langptr>
     cir.return
   }
@@ -442,7 +414,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @get_member_language_address_space(%ptr: !cir.ptr<!record>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.struct<{data !cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>}>'}}
-    // expected-error @below {{failed to legalize operation 'cir.get_member'}}
     %0 = cir.get_member %ptr[0] {name = "p"} : !cir.ptr<!record> -> !cir.ptr<!langptr>
     cir.return
   }
@@ -453,7 +424,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @complex_real_ptr_language_address_space(%ptr: !cir.ptr<!cir.complex<!cir.double>>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.double, lang_address_space(offload_private)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.complex.real_ptr'}}
     %real = cir.complex.real_ptr %ptr : !cir.ptr<!cir.complex<!cir.double>> -> !cir.ptr<!cir.double, lang_address_space(offload_private)>
     cir.return
   }
@@ -464,7 +434,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @complex_imag_ptr_language_address_space(%ptr: !cir.ptr<!cir.complex<!cir.double>>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.double, lang_address_space(offload_private)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.complex.imag_ptr'}}
     %imag = cir.complex.imag_ptr %ptr : !cir.ptr<!cir.complex<!cir.double>> -> !cir.ptr<!cir.double, lang_address_space(offload_private)>
     cir.return
   }
@@ -478,12 +447,11 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the address point before its referenced global.
   cir.func @vtable_symbol_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.struct<{data !cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>}>' for vtable symbol @target}}
-    // expected-error @below {{failed to legalize operation 'cir.vtable.address_point'}}
     %0 = cir.vtable.address_point(@target, address_point = <index = 0, offset = 0>) : !cir.vptr
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.struct<{data !cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>}>'}}
   cir.global "private" external @target : !cir.struct<{data !array}>
 }
 
@@ -493,7 +461,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @vtt_address_point_language_address_space(
       %vtt: !cir.ptr<!cir.ptr<!cir.void>>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.ptr<!cir.void>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.vtt.address_point'}}
     %0 = cir.vtt.address_point %vtt : !cir.ptr<!cir.ptr<!cir.void>>, offset = 1 -> !cir.ptr<!cir.ptr<!cir.void>, lang_address_space(offload_global)>
     cir.return
   }
@@ -508,12 +475,11 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Lower the address point before its referenced global.
   cir.func @vtt_symbol_language_address_space() {
-    // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>' for vtable symbol @target}}
-    // expected-error @below {{failed to legalize operation 'cir.vtt.address_point'}}
     %0 = cir.vtt.address_point @target, offset = 0 -> !cir.ptr<!ptr>
     cir.return
   }
 
+  // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.array<!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)> x 1>'}}
   cir.global "private" external @target : !array
 }
 
@@ -526,7 +492,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @frame_address_language_address_space() {
     %level = cir.const #cir.int<0> : !u32i
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<u, 8>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.frame_address'}}
     %0 = cir.frame_address(%level) : !cir.ptr<!u8i, lang_address_space(offload_global)>
     cir.return
   }
@@ -539,7 +504,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @address_of_return_address_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<u, 8>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.address_of_return_address'}}
     %0 = cir.address_of_return_address : !cir.ptr<!u8i, lang_address_space(offload_global)>
     cir.return
   }
@@ -552,7 +516,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @stacksave_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<u, 8>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.stacksave'}}
     %0 = cir.stacksave : !cir.ptr<!u8i, lang_address_space(offload_global)>
     cir.return
   }
@@ -565,7 +528,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.func @inline_asm_language_address_space() {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.asm'}}
     %0 = cir.asm(x86_att,
       out = [],
       in = [],
@@ -583,7 +545,6 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   // Memory operands require an LLVM elementtype attribute for the pointee.
   cir.func @inline_asm_memory_language_address_space(%ptr: !cir.ptr<!langptr>) {
     // expected-error @below {{ClangIR lowering NYI: cannot convert '!cir.ptr<!cir.int<s, 32>, lang_address_space(offload_global)>'}}
-    // expected-error @below {{failed to legalize operation 'cir.asm'}}
     cir.asm(x86_att, out = [], in = [%ptr : !cir.ptr<!langptr> (maybe_memory)],
       in_out = [], {"" "*m"}) side_effects
     cir.return

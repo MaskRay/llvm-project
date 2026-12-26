@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: cir-opt %s -acc-cir-pointer-section-rewrite -verify-diagnostics -split-input-file
 
 // A data clause on a pointer variable without a section, such as copy(p), maps

@@ -23,9 +23,10 @@ lbl: {
 // CIR-NEXT:    cir.scope {
 // CIR-NEXT:      %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR-NEXT:      cir.cleanup.scope {
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup normal {
-// CIR-NEXT:        cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR-NEXT:        cir.cleanup normal {
+// CIR-NEXT:          cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:    }
@@ -49,9 +50,10 @@ void test_attributed_block() {
 // CIR-NEXT:    cir.scope {
 // CIR-NEXT:      %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR-NEXT:      cir.cleanup.scope {
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup normal {
-// CIR-NEXT:        cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR-NEXT:        cir.cleanup normal {
+// CIR-NEXT:          cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:    }

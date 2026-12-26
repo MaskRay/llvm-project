@@ -42,15 +42,9 @@ int use_in_if(Foo x) {
 // CIR:         cir.if %[[B_IF]]
 
 // LLVM-LABEL: define {{.*}}i32 @_Z9use_in_if3Foo
-// LLVM:       br i1 true, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM:       [[TRUE]]:
 // LLVM:       %[[SIDE:.*]] = call noundef i32 @_Z4sidev()
 // LLVM:       %[[CMP:.*]] = icmp ne i32 %[[SIDE]], 0
-// LLVM:       br label %[[END:.*]]
-// LLVM:       [[FALSE:.*]]:
-// LLVM:       br label %[[END]]
-// LLVM:       %[[PHI:.*]] = phi i1 [ false, %[[FALSE]] ], [ %[[CMP]], %[[TRUE]] ]
-// LLVM:       br i1 %[[PHI]]
+// LLVM-NEXT:  br i1 %[[CMP]]
 
 // Classic codegen const-folds the 'true' branch away.
 // OGCG-LABEL: define {{.*}}i32 @_Z9use_in_if3Foo
@@ -67,15 +61,9 @@ int short_circuit(Foo x) {
 // CIR:         cir.ternary(%[[B_TERN]],
 
 // LLVM-LABEL: define {{.*}}i32 @_Z13short_circuit3Foo
-// LLVM:         br i1 true, label %[[TRUE:.*]], label %[[FALSE:.*]]
-// LLVM:       [[TRUE]]:
 // LLVM:       %[[SIDE:.*]] = call noundef i32 @_Z4sidev()
 // LLVM:       %[[CMP:.*]] = icmp ne i32 %[[SIDE]], 0
-// LLVM:       br label %[[END:.*]]
-// LLVM:       [[FALSE:.*]]:
-// LLVM:       br label %[[END]]
-// LLVM:       %[[PHI:.*]] = phi i1 [ false, %[[FALSE]] ], [ %[[CMP]], %[[TRUE]] ]
-// LLVM:       select i1 %[[PHI]]
+// LLVM-NEXT:  select i1 %[[CMP]]
 
 // Classic codegen const-folds the 'true' branch away.
 // OGCG-LABEL: define {{.*}}i32 @_Z13short_circuit3Foo

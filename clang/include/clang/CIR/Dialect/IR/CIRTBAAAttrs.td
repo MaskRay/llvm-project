@@ -33,7 +33,7 @@ def CIR_TBAAOmnipotentCharAttr
     lowering to LLVM.
 
     Example:
-    ```mlir
+    ```
     #tbaa_char = #cir.tbaa_omnipotent_char
     ```
   }];
@@ -54,7 +54,7 @@ def CIR_TBAAVTablePointerAttr
     memory.
 
     Example:
-    ```mlir
+    ```
     #tbaa_vptr = #cir.tbaa_vtable_pointer
     ```
   }];
@@ -78,7 +78,7 @@ def CIR_TBAAScalarAttr
     the CIR types of the memory operations carrying it.
 
     Example:
-    ```mlir
+    ```
     #tbaa_int = #cir.tbaa_scalar<id = "int">
     #tbaa_any_ptr = #cir.tbaa_scalar<id = "any pointer">
     #tbaa_p1_int = #cir.tbaa_scalar<id = "p1 int", parent = #tbaa_any_ptr>
@@ -122,7 +122,7 @@ def CIR_TBAAStructAttr
     are used as the base type of struct-path access tags.
 
     Example:
-    ```mlir
+    ```
     #tbaa_int = #cir.tbaa_scalar<id = "int">
     #tbaa_long = #cir.tbaa_scalar<id = "long">
     #tbaa_S = #cir.tbaa_struct<"_ZTS1S", [<#tbaa_int, 0>, <#tbaa_long, 8>]>
@@ -153,7 +153,7 @@ def CIR_TBAATagAttr : CIR_Attr<"TBAATag", "tbaa_tag"> {
     one is a miscompile.
 
     Example:
-    ```mlir
+    ```
     #tbaa_int = #cir.tbaa_scalar<id = "int">
     #tbaa_S = #cir.tbaa_struct<"_ZTS1S", [<#tbaa_int, 0>, <#tbaa_int, 4>]>
     // Access to `int`.
@@ -184,7 +184,7 @@ def CIR_TBAAStructFieldAttr : CIR_Attr<"TBAAStructField", "tbaa_struct_field"> {
     by any field are padding.
 
     Example:
-    ```mlir
+    ```
     #field = #cir.tbaa_struct_field<offset = 0, size = 4, tag = #tbaa_tag>
     ```
   }];

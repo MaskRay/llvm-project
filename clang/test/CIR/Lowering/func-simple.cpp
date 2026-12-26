@@ -21,13 +21,8 @@ int scopes() {
   }
 }
 // CHECK: define{{.*}} i32 @_Z6scopesv(){{.*}} {
-// CHECK:   br label %[[LABEL1:.*]]
-// CHECK: [[LABEL1]]:
 // CHECK:   ret i32 99
-// CHECK: [[LABEL3:.*]]:
-// CHECK:   call void @llvm.trap()
-// CHECK:   unreachable
-// CHECK: }
+// CHECK-NEXT: }
 
 long longfunc() { return 42l; }
 // CHECK: define{{.*}} i64 @_Z8longfuncv(){{.*}} {

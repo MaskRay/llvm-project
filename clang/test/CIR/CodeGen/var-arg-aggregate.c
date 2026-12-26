@@ -226,7 +226,7 @@ struct Big varargs_aggregate_memory(int count, ...) {
 // LLVM:   store ptr %[[OVERFLOW_NEXT]], ptr %[[OVERFLOW_P]], align 8
 // LLVM:   br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[OVERFLOW]], %[[MEM_BB]] ], [ %[[REG_TMP]], %[[REG_BB]] ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_TMP]], %[[REG_BB]] ], [ %[[OVERFLOW]], %[[MEM_BB]] ]
 // LLVMCIR: call void @llvm.memcpy.p0.p0.i64(ptr align 4 %{{.+}}, ptr align 4 %[[ADDR]], i64 12, i1 false)
 // OGCG:   %[[ADDR:.+]] = phi ptr [ %{{.*}}, %[[REG_BB]] ], [ %{{.*}}, %[[MEM_BB]] ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %[[RETVAL_ADDR:.+]], ptr align 4 %{{[^,]+}}, i64 12, i1 false)
@@ -256,7 +256,7 @@ struct Big varargs_aggregate_memory(int count, ...) {
 // LLVM:   store ptr %[[OVERFLOW_NEXT]], ptr %[[OVERFLOW_P]], align 8
 // LLVM:   br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[OVERFLOW]], %[[MEM_BB]] ], [ %[[REG_ADDR]], %[[REG_BB]] ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %[[REG_BB]] ], [ %[[OVERFLOW]], %[[MEM_BB]] ]
 // OGCG:   %[[ADDR:.+]] = phi ptr [ %{{.*}}, %[[REG_BB]] ], [ %{{.*}}, %[[MEM_BB]] ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.*}}, ptr align 8 %[[ADDR]], i64 16, i1 false)
 
@@ -283,7 +283,7 @@ struct Big varargs_aggregate_memory(int count, ...) {
 // LLVM: [[MEM_BB]]:
 // LLVM:   br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %{{.*}}, %[[MEM_BB]] ], [ %[[REG_TMP]], %[[REG_BB]] ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_TMP]], %[[REG_BB]] ], [ %{{.*}}, %[[MEM_BB]] ]
 // OGCG:   %[[ADDR:.+]] = phi ptr [ %{{.*}}, %[[REG_BB]] ], [ %{{.*}}, %[[MEM_BB]] ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.*}}, ptr align 8 %[[ADDR]], i64 16, i1 false)
 
@@ -420,7 +420,7 @@ struct OverAligned varargs_aggregate_overaligned(int count, ...) {
 // LLVM:   %[[UNALIGNED:.+]] = getelementptr inbounds i8, ptr %{{.+}}, i{{32|64}} 15
 // LLVM:   %[[ALIGNED:.+]] = call ptr @llvm.ptrmask.p0.i64(ptr %[[UNALIGNED]], i64 -16)
 // LLVM:   %[[MEM_NEXT:.+]] = getelementptr i8, ptr %[[ALIGNED]], i{{32|64}} 16
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[ALIGNED]], %{{.+}} ], [ %[[TEMP]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %[[ALIGNED]], %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[TEMP]], %{{.+}} ], [ %[[ALIGNED]], %{{.+}} ]
 // LLVM:    call void @llvm.memcpy.p0.p0.i64(ptr align 16 %{{.+}}, ptr align 16 %[[ADDR]], i64 16, i1 false)
 

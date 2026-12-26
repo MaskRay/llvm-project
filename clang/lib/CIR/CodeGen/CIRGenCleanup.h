@@ -17,20 +17,20 @@
 #include "Address.h"
 #include "CIRGenModule.h"
 #include "EHScopeStack.h"
-#include "mlir/IR/Value.h"
 #include "clang/AST/StmtCXX.h"
+#include "clang/CIR/IR/Operation.h"
 #include "clang/CodeGenUtils/EHPersonality.h"
 
 namespace clang::CIRGen {
 
-/// The MS C++ ABI needs a pointer to RTTI data plus some flags to describe the
-/// type of a catch handler, so we use this wrapper.
+// The MS C++ ABI needs a pointer to RTTI data plus some flags to describe the
+// type of a catch handler, so we use this wrapper.
 struct CatchTypeInfo {
-  mlir::TypedAttr rtti;
+  cir::TypedAttr rtti;
   unsigned flags;
 };
 
-/// A protected scope for zero-cost EH handling.
+// A protected scope for zero-cost EH handling.
 class EHScope {
   EHScopeStack::stable_iterator enclosingEHScope;
 
@@ -47,26 +47,26 @@ protected:
     friend class EHCleanupScope;
     unsigned : NumCommonBits;
 
-    /// Whether this cleanup needs to be run along normal edges.
+    // Whether this cleanup needs to be run along normal edges.
     unsigned isNormalCleanup : 1;
 
-    /// Whether this cleanup needs to be run along exception edges.
+    // Whether this cleanup needs to be run along exception edges.
     unsigned isEHCleanup : 1;
 
-    /// Whether this cleanup is currently active.
+    // Whether this cleanup is currently active.
     unsigned isActive : 1;
 
-    /// Whether this cleanup is a lifetime marker
+    // Whether this cleanup is a lifetime marker
     unsigned isLifetimeMarker : 1;
 
-    /// Whether the normal cleanup should test the activation flag.
+    // Whether the normal cleanup should test the activation flag.
     unsigned testFlagInNormalCleanup : 1;
 
-    /// Whether the EH cleanup should test the activation flag.
+    // Whether the EH cleanup should test the activation flag.
     unsigned testFlagInEHCleanup : 1;
 
-    /// The amount of extra storage needed by the Cleanup.
-    /// Always a multiple of the scope-stack alignment.
+    // The amount of extra storage needed by the Cleanup.
+    // Always a multiple of the scope-stack alignment.
     unsigned cleanupSize : 12;
   };
 
@@ -99,26 +99,30 @@ public:
   }
 };
 
-/// A cleanup scope which generates the cleanup blocks lazily.
+// A cleanup scope which generates the cleanup blocks lazily.
 class alignas(EHScopeStack::ScopeStackAlignment) EHCleanupScope
     : public EHScope {
-  /// The nearest normal cleanup scope enclosing this one.
+  // The nearest normal cleanup scope enclosing this one.
   EHScopeStack::stable_iterator enclosingNormal;
 
-  /// The dual entry/exit block along the normal edge.  This is lazily
-  /// created if needed before the cleanup is popped.
-  mlir::Block *normalBlock = nullptr;
+  // The dual entry/exit block along the normal edge.  This is lazily
+  // created if needed before the cleanup is popped.
+  cir::Block normalBlock = nullptr;
 
-  /// An optional boolean variable indicating whether this cleanup has been
-  /// activated yet.
+  // An optional boolean variable indicating whether this cleanup has been
+  // activated yet.
   Address activeFlag = Address::invalid();
 
-  /// Cleanup scope op that represent the current scope in CIR
-  cir::CleanupScopeOp cleanupScopeOp;
+  // The operation with the code of the cleanup.
+  cir::CleanupOp cleanupOp;
+
+  // Whether the cir.cleanup.scope around `cleanupOp` ends with this cleanup.
+  // The others that it has are inner ones.
+  bool opensScope;
 
 public:
-  /// Gets the size required for a lazy cleanup scope with the given
-  /// cleanup-data requirements.
+  // Gets the size required for a lazy cleanup scope with the given
+  // cleanup-data requirements.
   static size_t getSizeForCleanupSize(size_t size) {
     return sizeof(EHCleanupScope) + size;
   }
@@ -128,11 +132,12 @@ public:
   }
 
   EHCleanupScope(bool isNormal, bool isEH, unsigned cleanupSize,
-                 cir::CleanupScopeOp cleanupScopeOp,
+                 cir::CleanupOp cleanupOp, bool opensScope,
                  EHScopeStack::stable_iterator enclosingNormal,
                  EHScopeStack::stable_iterator enclosingEH)
       : EHScope(EHScope::Cleanup, enclosingEH),
-        enclosingNormal(enclosingNormal), cleanupScopeOp(cleanupScopeOp) {
+        enclosingNormal(enclosingNormal), cleanupOp(cleanupOp),
+        opensScope(opensScope) {
     cleanupBits.isNormalCleanup = isNormal;
     cleanupBits.isEHCleanup = isEH;
     cleanupBits.isActive = true;
@@ -148,8 +153,8 @@ public:
   // Objects of EHCleanupScope are not destructed. Use destroy().
   ~EHCleanupScope() = delete;
 
-  mlir::Block *getNormalBlock() const { return normalBlock; }
-  void setNormalBlock(mlir::Block *bb) { normalBlock = bb; }
+  cir::Block getNormalBlock() const { return normalBlock; }
+  void setNormalBlock(cir::Block bb) { normalBlock = bb; }
 
   bool isNormalCleanup() const { return cleanupBits.isNormalCleanup; }
   bool isEHCleanup() const { return cleanupBits.isEHCleanup; }
@@ -189,14 +194,19 @@ public:
     return reinterpret_cast<EHScopeStack::Cleanup *>(getCleanupBuffer());
   }
 
-  cir::CleanupScopeOp getCleanupScopeOp() { return cleanupScopeOp; }
+  cir::CleanupOp getCleanupOp() const { return cleanupOp; }
+  bool getOpensScope() const { return opensScope; }
+  cir::CleanupScopeOp getCleanupScopeOp() const {
+    return cleanupOp ? cir::cast<cir::CleanupScopeOp>(cleanupOp->getParentOp())
+                     : cir::CleanupScopeOp();
+  }
 
   static bool classof(const EHScope *scope) {
     return (scope->getKind() == Cleanup);
   }
 };
 
-/// A catch scope representing a C++ try block on the EH stack.
+// A catch scope representing a C++ try block on the EH stack.
 class alignas(EHScopeStack::ScopeStackAlignment) EHCatchScope : public EHScope {
 public:
   EHCatchScope(EHScopeStack::stable_iterator enclosingEHScope)
@@ -209,7 +219,7 @@ public:
   }
 };
 
-/// A terminate scope which calls std::terminate on any escaping exception.
+// A terminate scope which calls std::terminate on any escaping exception.
 class alignas(EHScopeStack::ScopeStackAlignment) EHTerminateScope
     : public EHScope {
 public:
@@ -223,7 +233,7 @@ public:
   }
 };
 
-/// A non-stable pointer into the scope stack.
+// A non-stable pointer into the scope stack.
 class EHScopeStack::iterator {
   char *ptr = nullptr;
 
@@ -283,13 +293,13 @@ EHScopeStack::find(stable_iterator savePoint) const {
 
 using CodeGenUtils::EHPersonality;
 
-/// Selects the personality function to use for \p fd, or for the translation
-/// unit as a whole when \p fd is null.
+// Selects the personality function to use for \p fd, or for the translation
+// unit as a whole when \p fd is null.
 const EHPersonality &getEHPersonality(CIRGenModule &cgm,
                                       const clang::FunctionDecl *fd);
 
-/// Selects the personality function to use for the function currently being
-/// emitted.
+// Selects the personality function to use for the function currently being
+// emitted.
 const EHPersonality &getEHPersonality(CIRGenFunction &cgf);
 
 } // namespace clang::CIRGen

@@ -16,9 +16,10 @@ void cleanup_scope_with_without_body() { StructWithDestructor a; }
 
 // CIR: %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR: cir.cleanup.scope {
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]]) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]]) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.yield
 // CIR: }
 
@@ -29,10 +30,11 @@ void cleanup_scope_with_body_and_cleanup() {
 
 // CIR: %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN20StructWithDestructorD1Ev(%0) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.call @_ZN20StructWithDestructor9procedureEv(%[[A_ADDR]]) : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   cir.call @_ZN20StructWithDestructorD1Ev(%0) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
 // CIR:   cir.yield
 // CIR: }
 
@@ -58,13 +60,14 @@ void asm_plain() {
 // ASM:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // ASM:         cir.call @_ZN1SC1Ei(%[[TMP]],
 // ASM-NEXT:    cir.cleanup.scope {
+// ASM-NEXT:      cir.cleanup {{(normal|all)}} {
+// ASM-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// ASM-NEXT:        cir.yield
+// ASM-NEXT:      }
 // ASM-NEXT:      %[[G:.*]] = cir.call @g(%[[TMP]])
 // ASM-NEXT:      cir.asm(
 // ASM:             in = [%[[G]] : !s32i],
 // ASM:           cir.yield
-// ASM-NEXT:    } cleanup {{(normal|all)}} {
-// ASM-NEXT:      cir.call @_ZN1SD1Ev(%[[TMP]])
-// ASM-NEXT:      cir.yield
 // ASM-NEXT:    }
 // ASM-NEXT:    %[[ZERO:.*]] = cir.const #cir.int<0> : !s32i
 // ASM-NEXT:    cir.call @use(%[[ZERO]])
@@ -91,6 +94,13 @@ void asm_in_statement_expression(bool b) {
 // ASM:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // ASM:         cir.scope {
 // ASM:           cir.cleanup.scope {
+// ASM-NEXT:             cir.cleanup {{(normal|all)}} {
+// ASM-NEXT:          %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// ASM-NEXT:          cir.if %[[IS_ACTIVE]] {
+// ASM-NEXT:            cir.call @_ZN1SD1Ev(%[[TMP4]]){{.*}}
+// ASM-NEXT:          }
+// ASM-NEXT:          cir.yield
+// ASM-NEXT:             }
 // ASM-NEXT:        %[[FALSE:.*]] = cir.const #false
 // ASM-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]]
 // ASM-NEXT:        %[[ARG:.*]] = cir.ternary(%{{.*}}, true {
@@ -102,17 +112,9 @@ void asm_in_statement_expression(bool b) {
 // ASM-NEXT:        cir.asm(
 // ASM:               in = [%[[ARG]] : !s32i],
 // ASM:             cir.yield
-// ASM-NEXT:      } cleanup {{(normal|all)}} {
-// ASM-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// ASM-NEXT:        cir.if %[[IS_ACTIVE]] {
-// ASM-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP4]]){{.*}}
-// ASM-NEXT:        }
-// ASM-NEXT:        cir.yield
-// ASM-NEXT:      }
+// ASM-NEXT:           }
 // ASM:         }
 // ASM:         cir.call @use(
-// ASM:       } cleanup {{(normal|all)}} {
-// ASM-NEXT:    cir.call @_ZN1SD1Ev(%[[TMP3]])
 
 // ASM-IR-LABEL: define {{.*}} void @asm_in_statement_expression(
 // ASM-IR:         call void @_ZN1SC1Ei(ptr {{.*}} %[[TMP3:.*]], i32 {{.*}} 3)

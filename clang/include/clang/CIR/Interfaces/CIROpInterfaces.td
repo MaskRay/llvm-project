@@ -13,9 +13,8 @@
 #ifndef CLANG_CIR_INTERFACES_CIROPINTERFACES_TD
 #define CLANG_CIR_INTERFACES_CIROPINTERFACES_TD
 
-include "mlir/IR/OpBase.td"
-include "mlir/IR/SymbolInterfaces.td"
-include "mlir/Interfaces/CallInterfaces.td"
+include "clang/CIR/IR/Base.td"
+include "clang/CIR/IR/Interfaces.td"
 
 let cppNamespace = "::cir" in {
   // The CIRCallOpInterface must be used instead of CallOpInterface when looking
@@ -27,7 +26,7 @@ let cppNamespace = "::cir" in {
       InterfaceMethod<
           "Return the operand at index 'i', accounts for indirect call or "
           "exception info",
-          "mlir::Value", "getArgOperand",
+          "cir::Value", "getArgOperand",
           (ins "unsigned":$i)>,
       InterfaceMethod<
           "Return the number of operands, accounts for indirect call or "
@@ -40,7 +39,7 @@ let cppNamespace = "::cir" in {
       InterfaceMethod<
           "Return the callee pointer of an indirect call.  Only valid when "
           "isIndirect() is true",
-          "mlir::Value", "getIndirectCall", (ins)>,
+          "cir::Value", "getIndirectCall", (ins)>,
       InterfaceMethod<"Return whether the callee is nothrow",
                       "bool", "getNothrow", (ins)>,
       InterfaceMethod<"Return whether the callee is known not to return",
@@ -68,12 +67,6 @@ let cppNamespace = "::cir" in {
                       (ins), [{}], 
                       /*defaultImplementation=*/[{
                         return $_op.getInlineKind();
-                      }]>,
-      InterfaceMethod<[{"Get the inline-kind attribute name"}], 
-                      "mlir::StringAttr", "getInlineKindAttrName",
-                      (ins), [{}],
-                      /*defaultImplementation=*/[{
-                        return $_op.getInlineKindAttrName();
                       }]>,
       InterfaceMethod<"Return the calling convention of the call site",
                       "cir::CallingConv", "getCallingConv", (ins), [{}],
@@ -230,19 +223,18 @@ let cppNamespace = "::cir" in {
       }]
       >,
       InterfaceMethod<"",
-      "void", "setSection", (ins "mlir::StringAttr":$val), [{}],
+      "void", "setSection", (ins "cir::StringAttr":$val), [{}],
       /*defaultImplementation=*/[{
         if (val)
-          $_op->setAttr("section", val);
+          $_op->setAttr(AttrName::Section, val);
         else
-          $_op->removeAttr("section");
+          $_op->removeAttr(AttrName::Section);
       }]
       >,
       InterfaceMethod<"",
-      "mlir::StringAttr", "getSectionAttr", (ins), [{}],
+      "cir::StringAttr", "getSectionAttr", (ins), [{}],
       /*defaultImplementation=*/[{
-        return mlir::dyn_cast_if_present<mlir::StringAttr>(
-            $_op->getAttr("section"));
+        return $_op->getAttr(AttrName::Section);
       }]
       >,
       // Added for readability.
@@ -256,13 +248,7 @@ let cppNamespace = "::cir" in {
       InterfaceMethod<"",
       "void", "setAliasee", (ins "::std::optional<::llvm::StringRef>":$val), [{}],
       /*defaultImplementation=*/[{
-        if (val) {
-          auto aliaseeRef =
-              ::mlir::FlatSymbolRefAttr::get($_op->getContext(), *val);
-          $_op->setAttr("aliasee", aliaseeRef);
-        } else {
-          $_op->removeAttr("aliasee");
-        }
+        $_op.setAliasee(val);
       }]
       >,
       InterfaceMethod<"",
@@ -287,17 +273,17 @@ let cppNamespace = "::cir" in {
 
     let methods = [
       InterfaceMethod<"Return the left-hand side operand.",
-        "mlir::Value", "getLhs", (ins), [{}],
+        "cir::Value", "getLhs", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getLhs();
         }]>,
       InterfaceMethod<"Return the right-hand side operand.",
-        "mlir::Value", "getRhs", (ins), [{}],
+        "cir::Value", "getRhs", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getRhs();
         }]>,
       InterfaceMethod<"Return the result value.",
-        "mlir::Value", "getResult", (ins), [{}],
+        "cir::Value", "getResult", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getResult();
         }]>,
@@ -313,12 +299,12 @@ let cppNamespace = "::cir" in {
 
     let methods = [
       InterfaceMethod<"Return the input operand.",
-        "mlir::Value", "getInput", (ins), [{}],
+        "cir::Value", "getInput", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getInput();
         }]>,
       InterfaceMethod<"Return the result value.",
-        "mlir::Value", "getResult", (ins), [{}],
+        "cir::Value", "getResult", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getResult();
         }]>,
@@ -333,14 +319,9 @@ let cppNamespace = "::cir" in {
 
     let methods = [
       InterfaceMethod<"Return the original callee symbol reference.",
-        "mlir::FlatSymbolRefAttr", "getOriginalFnAttr", (ins), [{}],
+        "cir::SymbolRefAttr", "getOriginalFnAttr", (ins), [{}],
         /*defaultImplementation=*/[{
           return $_op.getOriginalFnAttr();
-        }]>,
-      InterfaceMethod<"Return the name of the original_fn attribute.",
-        "mlir::StringAttr", "getOriginalFnAttrName", (ins), [{}],
-        /*defaultImplementation=*/[{
-          return $_op.getOriginalFnAttrName();
         }]>,
     ];
   }

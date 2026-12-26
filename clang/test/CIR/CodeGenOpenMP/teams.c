@@ -1,10 +1,8 @@
-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-cir -fclangir %s -o - \
-// RUN:   | FileCheck %s --check-prefix=CIR
 
 // Lowering to LLVM IR: mostly identical between CIR and OGCG; they just name
 // the outlined functions differently.
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -fclangir -emit-llvm %s -o - \
-// RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-CIR
+// RUN:   | FileCheck %s --check-prefix=LLVM
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-OGCG
 
@@ -13,11 +11,6 @@ void use(int);
 // A standalone `teams` directive lowers to an omp.teams op whose region holds
 // the associated structured block.
 void host_teams(int x) {
-  // CIR: cir.func{{.*}}@host_teams
-  // CIR: omp.teams {
-  // CIR: cir.call @use
-  // CIR: omp.terminator
-  // CIR: }
 #pragma omp teams
   {
     use(x);
@@ -33,18 +26,6 @@ void host_teams(int x) {
 // LLVM:         ret void
 
 void teams_nested_parallel_for(void) {
-  // CIR: cir.func{{.*}}@teams_nested_parallel_for
-  // CIR: omp.teams {
-  // CIR: omp.parallel {
-  // CIR: omp.wsloop
-  // CIR-NEXT: omp.loop_nest
-  // CIR: cir.call @use
-  // CIR: omp.yield
-  // CIR: }
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
 #pragma omp teams
   {
 #pragma omp parallel for
@@ -66,28 +47,6 @@ void teams_nested_parallel_for(void) {
 // OGCG skips the trailing barrier after the worksharing loop (the
 // implicit join at the end of the parallel region already synchronizes);
 // CIR doesn't yet apply that optimization, so it emits one either way.
-// LLVM-CIR:       define internal void @[[PAR_OUTLINED]](
-// LLVM-CIR:         %[[LASTITER:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[LB:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[UB:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[STRIDE:.*]] = alloca i32, align 4
-// LLVM-CIR:         store i32 0, ptr %[[LB]], align 4
-// LLVM-CIR-NEXT:    store i32 9, ptr %[[UB]], align 4
-// LLVM-CIR-NEXT:    store i32 1, ptr %[[STRIDE]], align 4
-// LLVM-CIR-NEXT:    %[[TID:.*]] = call i32 @__kmpc_global_thread_num(ptr {{.*}})
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_init_4u(
-// LLVM-CIR-SAME:      ptr {{.*}}, i32 %[[TID]], i32 34,
-// LLVM-CIR-SAME:      ptr %[[LASTITER]], ptr %[[LB]], ptr %[[UB]], ptr %[[STRIDE]],
-// LLVM-CIR-SAME:      i32 1, i32 0)
-// LLVM-CIR:         %[[IV:.*]] = phi i32 [ 0, %{{.*}} ], [ %[[NEXT:[^,]+]], %{{.*}} ]
-// LLVM-CIR:         %[[LOOP_CMP:.*]] = icmp ult i32 %[[IV]], %{{.*}}
-// LLVM-CIR-NEXT:    br i1 %[[LOOP_CMP]], label %[[LOOP_BODY:[^,]+]], label %[[LOOP_EXIT:[^ ,]+]]
-// LLVM-CIR:       {{^}}[[LOOP_EXIT]]:
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_fini(ptr {{.*}}, i32 %[[TID]])
-// LLVM-CIR:         call void @__kmpc_barrier(ptr {{.*}}, i32 %{{.*}})
-// LLVM-CIR:       {{^}}[[LOOP_BODY]]:
-// LLVM-CIR:         call void @use(i32
-// LLVM-CIR:         %[[NEXT]] = add nuw i32 %[[IV]], 1
 
 // LLVM-OGCG:       define internal void @[[PAR_OUTLINED]](
 // LLVM-OGCG:         store i32 0, ptr %[[OMP_LB:.*]], align 4

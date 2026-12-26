@@ -614,10 +614,12 @@ namespace gh61145 {
   // CIR: %[[V_ALLOCA:.*]] = cir.alloca "v" align(1) init : !cir.ptr<![[STRUCT_VEC]]>
   // CIR: %[[TMP_ALLOCA:.*]] = cir.alloca "agg.tmp.ensured" {{.*}} : !cir.ptr<![[STRUCT_S1]]>
   // CIR: cir.call @_ZN7gh611453VecC1Ev(%[[V_ALLOCA]])
+  // CIR: cir.cleanup normal {
+  // CIR-NEXT: cir.call @_ZN7gh611453VecD1Ev(%[[V_ALLOCA]])
   // CIR: %[[S1_TO_VEC:.*]] = cir.cast bitcast %[[TMP_ALLOCA]] : !cir.ptr<![[STRUCT_S1]]> -> !cir.ptr<![[STRUCT_VEC]]>
   // CIR: cir.call @_ZN7gh611453VecC1EOS0_(%[[S1_TO_VEC]], %[[V_ALLOCA]]) 
-  // CIR: cir.call @_ZN7gh611452S1D1Ev(
-  // CIR: cir.call @_ZN7gh611453VecD1Ev(
+  // CIR: cir.cleanup normal {
+  // CIR-NEXT: cir.call @_ZN7gh611452S1D1Ev(%[[TMP_ALLOCA]])
   template <int I>
   void make1() {
     Vec v;
@@ -813,7 +815,7 @@ namespace gh68198 {
   // LLVM: store i32 3, ptr {{.*}}, align 4
   // LLVM-NEXT: [[ARRAYINIT_ELEMENT2:%.*]] = getelementptr inbounds i8, ptr {{.*}}, i64 4
   // LLVM-NEXT: store i32 4, ptr [[ARRAYINIT_ELEMENT2]], align 4
-  // OGCG-NEXT: [[ARRAY_EXP_NEXT3:%.*]] = getelementptr inbounds i8, ptr [[ARRAY_EXP_NEXT]], i64 8
+  // LLVM-NEXT: [[ARRAY_EXP_NEXT3:%.*]] = getelementptr inbounds i8, ptr [[ARRAY_EXP_NEXT]], i64 8
   // LLVM-NEXT: store ptr [[CALL_PTR]], ptr [[ARR_10]], align 8
   // LLVM-NEXT: ret void
   // CIR-LABEL: cir.{{.*}}@_ZN7gh681985foo26Ev()
@@ -909,9 +911,10 @@ void base_cleanup() {
 }
 // CIR-LABEL: cir.func {{.*}}@_ZN12base_cleanup12base_cleanupEv()
 // CIR: cir.cleanup.scope {
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   cir.call @_ZN12base_cleanup7DerivedD1Ev(
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN12base_cleanup7DerivedD1Ev(
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.yield
 // CIR: }
 

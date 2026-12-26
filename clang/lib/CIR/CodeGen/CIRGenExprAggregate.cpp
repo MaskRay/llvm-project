@@ -14,8 +14,8 @@
 #include "CIRGenConstantEmitter.h"
 #include "CIRGenFunction.h"
 #include "CIRGenValue.h"
-#include "mlir/IR/Builders.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
+#include "clang/CIR/IR/Builder.h"
 
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
@@ -43,13 +43,13 @@ class AggExprEmitter : public StmtVisitor<AggExprEmitter> {
   void withReturnValueSlot(const Expr *e,
                            llvm::function_ref<RValue(ReturnValueSlot)> fn);
 
-  AggValueSlot ensureSlot(mlir::Location loc, QualType t) {
+  AggValueSlot ensureSlot(cir::Location loc, QualType t) {
     if (!dest.isIgnored())
       return dest;
     return cgf.createAggTemp(t, loc, "agg.tmp.ensured");
   }
 
-  void ensureDest(mlir::Location loc, QualType ty) {
+  void ensureDest(cir::Location loc, QualType ty) {
     if (!dest.isIgnored())
       return;
     dest = cgf.createAggTemp(ty, loc, "agg.tmp.ensured");
@@ -59,9 +59,9 @@ public:
   AggExprEmitter(CIRGenFunction &cgf, AggValueSlot dest)
       : cgf(cgf), dest(dest) {}
 
-  /// Given an expression with aggregate type that represents a value lvalue,
-  /// this method emits the address of the lvalue, then loads the result into
-  /// DestPtr.
+  // Given an expression with aggregate type that represents a value lvalue,
+  // this method emits the address of the lvalue, then loads the result into
+  // DestPtr.
   void emitAggLoadOfLValue(const Expr *e);
 
   void emitArrayInit(Address destPtr, cir::ArrayType arrayTy, QualType arrayQTy,
@@ -70,7 +70,7 @@ public:
 
   void emitFinalDestCopy(QualType type, RValue src);
 
-  /// Perform the final copy to DestPtr, if desired.
+  // Perform the final copy to DestPtr, if desired.
   void emitFinalDestCopy(QualType type, const LValue &src,
                          CIRGenFunction::ExprValueKind srcValueKind =
                              CIRGenFunction::EVK_NonRValue);
@@ -80,11 +80,11 @@ public:
 
   void emitInitializationToLValue(Expr *e, LValue lv);
 
-  void emitNullInitializationToLValue(mlir::Location loc, LValue lv);
+  void emitNullInitializationToLValue(cir::Location loc, LValue lv);
 
-  void emitComparisonResult(const Expr *e, mlir::Location loc,
+  void emitComparisonResult(const Expr *e, cir::Location loc,
                             const ComparisonCategoryInfo &cmpInfo,
-                            mlir::Value resultValue);
+                            cir::Value resultValue);
 
   void Visit(Expr *e) { StmtVisitor<AggExprEmitter>::Visit(e); }
 
@@ -177,8 +177,8 @@ public:
   void VisitLambdaExpr(LambdaExpr *e);
   void VisitExprWithCleanups(ExprWithCleanups *e);
 
-  /// Attempt to look through various unimportant expressions to find a
-  /// cast of the given kind.
+  // Attempt to look through various unimportant expressions to find a
+  // cast of the given kind.
   static Expr *findPeephole(Expr *op, CastKind kind, const ASTContext &ctx) {
     op = op->IgnoreParenNoopCasts(ctx);
     if (auto *castE = dyn_cast<CastExpr>(op)) {
@@ -204,9 +204,9 @@ public:
       Address destAddress =
           dest.getAddress().withElementType(cgf.getBuilder(), cgf.voidTy);
 
-      mlir::Location loc = cgf.getLoc(e->getExprLoc());
+      cir::Location loc = cgf.getLoc(e->getExprLoc());
 
-      mlir::Value sizeVal = cgf.getBuilder().getConstInt(
+      cir::Value sizeVal = cgf.getBuilder().getConstInt(
           loc, cgf.sizeTy,
           cgf.getContext().getTypeSizeInChars(e->getType()).getQuantity());
       cgf.getBuilder().createMemCpy(loc, destAddress, sourceAddress, sizeVal);
@@ -253,7 +253,7 @@ public:
         if (!valueDest.isIgnored() && cgf.cgm.isPaddedAtomicType(atomicType)) {
           // Zero-initialize.  (Strictly speaking, we only need to initialize
           // the padding at the end, but this is simpler.)
-          mlir::Location loc = cgf.getLoc(e->getExprLoc());
+          cir::Location loc = cgf.getLoc(e->getExprLoc());
           if (!dest.isZeroed())
             cgf.emitNullInitialization(loc, dest.getAddress(), atomicType);
 
@@ -273,7 +273,7 @@ public:
         return;
       }
 
-      mlir::Location loc = cgf.getLoc(e->getExprLoc());
+      cir::Location loc = cgf.getLoc(e->getExprLoc());
       AggValueSlot atomicSlot = cgf.createAggTemp(atomicType, loc);
       cgf.emitAggExpr(e->getSubExpr(), atomicSlot);
 
@@ -342,10 +342,10 @@ public:
     Visit(e->getSelectedExpr());
   }
   void VisitConstantExpr(ConstantExpr *e) {
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
     ensureDest(loc, e->getType());
 
-    if (mlir::Attribute result = ConstantEmitter(cgf).tryEmitConstantExpr(e)) {
+    if (cir::Attribute result = ConstantEmitter(cgf).tryEmitConstantExpr(e)) {
       QualType ty = e->getType();
 
       // If the destination's tail padding may overlap another object's
@@ -362,8 +362,8 @@ public:
 
         if (dataSize != cgf.getContext().getTypeSizeInChars(ty)) {
           Address temp = cgf.createMemTemp(ty, loc);
-          mlir::Value resultVal = cgf.getBuilder().getConstant(
-              loc, mlir::cast<mlir::TypedAttr>(result));
+          cir::Value resultVal = cgf.getBuilder().getConstant(
+              loc, cir::cast<cir::TypedAttr>(result));
           cgf.getBuilder().createStore(loc, resultVal, temp);
           cgf.getBuilder().createCopy(dest.getAddress(), temp,
                                       /*isVolatile=*/false,
@@ -372,8 +372,8 @@ public:
         }
       }
 
-      mlir::Value resultVal = cgf.getBuilder().getConstant(
-          loc, mlir::cast<mlir::TypedAttr>(result));
+      cir::Value resultVal =
+          cgf.getBuilder().getConstant(loc, cir::cast<cir::TypedAttr>(result));
       LValue destLVal = cgf.makeAddrLValue(dest.getAddress(), ty);
       cgf.emitStoreThroughLValue(RValue::get(resultVal), destLVal);
       return;
@@ -418,7 +418,7 @@ public:
         !argTy->isMemberPointerType() && !argTy->isAnyComplexType())
       cgf.cgm.errorNYI(e->getBeginLoc(), "aggregate three-way comparison");
 
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
     CIRGenBuilderTy &builder = cgf.getBuilder();
 
     if (e->getType()->isAnyComplexType())
@@ -427,10 +427,10 @@ public:
     if (e->getType()->isAggregateType())
       cgf.cgm.errorNYI(e->getBeginLoc(), "VisitBinCmp: aggregate type");
 
-    mlir::Value lhs = cgf.emitAnyExpr(e->getLHS()).getValue();
-    mlir::Value rhs = cgf.emitAnyExpr(e->getRHS()).getValue();
+    cir::Value lhs = cgf.emitAnyExpr(e->getLHS()).getValue();
+    cir::Value rhs = cgf.emitAnyExpr(e->getRHS()).getValue();
 
-    mlir::Value resultScalar;
+    cir::Value resultScalar;
     if (argTy->isNullPtrType()) {
       resultScalar =
           builder.getConstInt(loc, cmpInfo.getEqualOrEquiv()->getIntValue());
@@ -463,8 +463,8 @@ public:
         cgf.getContext().CompCategories.getInfoForType(e->getType());
     const auto result =
         ComparisonCategoryResult(e->getAPValue().getInt().getZExtValue());
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
-    mlir::Value resultValue = cgf.getBuilder().getConstInt(
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Value resultValue = cgf.getBuilder().getConstInt(
         loc, cmpInfo.getValueInfo(result)->getIntValue());
 
     emitComparisonResult(e, loc, cmpInfo, resultValue);
@@ -489,14 +489,14 @@ public:
     VisitInitListExpr(e->getUpdater());
   }
   void VisitAbstractConditionalOperator(const AbstractConditionalOperator *e) {
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
 
     CIRGenFunction::OpaqueValueMapping binding(cgf, e);
 
     // Emit the condition before opening the conditional evaluation, so that
     // the cleanup scope of any temporary the condition creates encloses the
     // one the evaluation opens.
-    mlir::Value condV = cgf.emitOpOnBoolExpr(loc, e->getCond());
+    cir::Value condV = cgf.emitOpOnBoolExpr(loc, e->getCond());
     CIRGenFunction::ConditionalEvaluation eval(cgf, loc);
 
     // Save whether the destination's lifetime is externally managed.
@@ -511,7 +511,7 @@ public:
     cgf.emitIfOnBoolValue(
         condV, loc,
         /*thenBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           eval.beginEvaluation();
           {
             CIRGenFunction::LexicalScope lexScope{cgf, loc,
@@ -525,7 +525,7 @@ public:
         },
         loc,
         /*elseBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           eval.beginEvaluation();
           {
             CIRGenFunction::LexicalScope lexScope{cgf, loc,
@@ -563,7 +563,7 @@ public:
     if (!numElements)
       return;
 
-    const mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    const cir::Location loc = cgf.getLoc(e->getSourceRange());
 
     if (!e->getType()->isConstantArrayType())
       cgf.cgm.errorNYI(e->getSourceRange(),
@@ -578,7 +578,7 @@ public:
 
   void VisitImplicitValueInitExpr(ImplicitValueInitExpr *e) {
     QualType ty = e->getType();
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
     AggValueSlot slot = ensureSlot(loc, ty);
     emitNullInitializationToLValue(loc,
                                    cgf.makeAddrLValue(slot.getAddress(), ty));
@@ -598,12 +598,12 @@ public:
                                         e->inheritedFromVBase(), e);
   }
 
-  /// Emit the initializer for a std::initializer_list initialized with a
-  /// real initializer list.
+  // Emit the initializer for a std::initializer_list initialized with a
+  // real initializer list.
   void VisitCXXStdInitializerListExpr(CXXStdInitializerListExpr *e) {
     ASTContext &ctx = cgf.getContext();
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    mlir::Location loc = cgf.getLoc(e->getExprLoc());
+    cir::Location loc = cgf.getLoc(e->getExprLoc());
 
     LValue array = cgf.emitLValue(e->getSubExpr());
     assert(array.isSimple() && "initializer_list array not a simple lvalue");
@@ -629,7 +629,7 @@ public:
     LValue start =
         cgf.emitLValueForFieldInitialization(destLV, *field, field->getName());
 
-    mlir::Value arrayStart = arrayPtr.emitRawPointer();
+    cir::Value arrayStart = arrayPtr.emitRawPointer();
     cgf.emitStoreThroughLValue(RValue::get(arrayStart), start);
     ++field;
     assert(field != record->field_end() &&
@@ -647,11 +647,11 @@ public:
              ctx.hasSameType(field->getType()->getPointeeType(),
                              arrayType->getElementType()) &&
              "Expected std::initializer_list second field to be const E *");
-      mlir::Type cirArrayTy = cgf.convertTypeForMem(QualType(arrayType, 0));
-      assert(mlir::cast<cir::PointerType>(arrayStart.getType()).getPointee() ==
-                 cirArrayTy &&
+      cir::Type cirArrayTy = cgf.convertTypeForMem(QualType(arrayType, 0));
+      assert(cir::cast<cir::PointerType>(arrayStart.getType(builder))
+                     .getPointee() == cirArrayTy &&
              "Expected std::initializer_list backing array of the array type");
-      mlir::Value arrayEnd = builder.getArrayElement(
+      cir::Value arrayEnd = builder.getArrayElement(
           loc, loc, arrayStart, cirArrayTy, size,
           /*shouldDecay=*/true, cir::PtrOffsetFlags::InBounds);
       cgf.emitStoreThroughLValue(RValue::get(arrayEnd), endOrLength);
@@ -660,7 +660,7 @@ public:
 
   void VisitCXXScalarValueInitExpr(CXXScalarValueInitExpr *e) {
     QualType ty = e->getType();
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
     AggValueSlot slot = ensureSlot(loc, ty);
     emitNullInitializationToLValue(loc,
                                    cgf.makeAddrLValue(slot.getAddress(), ty));
@@ -682,10 +682,10 @@ public:
   void VisitVAArgExpr(VAArgExpr *e) {
     // emitVAArg returns an aggregate value (not a pointer) at the CIR level.
     // ABI-specific pointer handling will be done later in LoweringPrepare.
-    mlir::Value vaArgValue = cgf.emitVAArg(e);
+    cir::Value vaArgValue = cgf.emitVAArg(e);
 
     // Create a temporary alloca to hold the aggregate value.
-    mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    cir::Location loc = cgf.getLoc(e->getSourceRange());
     Address tmpAddr = cgf.createMemTemp(e->getType(), loc, "vaarg.tmp");
 
     // Store the va_arg result into the temporary.
@@ -707,8 +707,8 @@ public:
 
 } // namespace
 
-/// Given an expression with aggregate type that represents a value lvalue, this
-/// method emits the address of the lvalue, then loads the result into DestPtr.
+// Given an expression with aggregate type that represents a value lvalue, this
+// method emits the address of the lvalue, then loads the result into DestPtr.
 void AggExprEmitter::emitAggLoadOfLValue(const Expr *e) {
   LValue lv = cgf.emitLValue(e);
 
@@ -750,7 +750,7 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
                                    QualType arrayQTy, Expr *e,
                                    ArrayRef<Expr *> args, Expr *arrayFiller) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  const mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  const cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   const uint64_t numInitElements = args.size();
 
@@ -761,9 +761,9 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
 
   const QualType elementPtrType = cgf.getContext().getPointerType(elementType);
 
-  const mlir::Type cirElementType = cgf.convertType(elementType);
+  const cir::Type cirElementType = cgf.convertType(elementType);
   const cir::PointerType cirElementPtrType =
-      builder.getPointerTo(cirElementType, destPtr.getAddressSpace());
+      builder.getPointerTo(cirElementType, destPtr.getAddressSpace(builder));
 
   auto begin = cir::CastOp::create(builder, loc, cirElementPtrType,
                                    cir::CastKind::array_to_ptrdecay,
@@ -795,11 +795,11 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
   // the loop, it points to the last initialized element, except
   // that it points to the beginning of the array before any
   // elements have been initialized.
-  mlir::Value element = begin;
+  cir::Value element = begin;
 
   // Don't build the 'one' before the cycle to avoid
   // emmiting the redundant `cir.const 1` instrs.
-  mlir::Value one;
+  cir::Value one;
 
   // Emit the explicit initializers.
   for (uint64_t i = 0; i != numInitElements; ++i) {
@@ -849,22 +849,22 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
 
     // Compute the end of array
     cir::ConstantOp numArrayElementsConst = builder.getConstInt(
-        loc, mlir::cast<cir::IntType>(cgf.ptrDiffTy), numArrayElements);
-    mlir::Value end =
+        loc, cir::cast<cir::IntType>(cgf.ptrDiffTy), numArrayElements);
+    cir::Value end =
         cir::PtrStrideOp::create(builder, loc, cirElementPtrType, begin,
                                  numArrayElementsConst, /*in_bounds=*/true);
 
     builder.createDoWhile(
         loc,
         /*condBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           cir::LoadOp currentElement = builder.createLoad(loc, tmpAddr);
           cir::CmpOp cmp = cir::CmpOp::create(builder, loc, cir::CmpOpKind::ne,
                                               currentElement, end);
           builder.createCondition(cmp);
         },
         /*bodyBuilder=*/
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           cir::LoadOp currentElement = builder.createLoad(loc, tmpAddr);
 
           // Emit the actual filler expression.
@@ -872,7 +872,7 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
               Address(currentElement, cirElementType, elementAlign),
               elementType);
 
-          mlir::Value idx;
+          cir::Value idx;
           if (setArrayInitLoopExprScope)
             idx = cir::PtrDiffOp::create(b, loc, cgf.ptrDiffTy, currentElement,
                                          begin);
@@ -895,7 +895,7 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
 
           // Advance pointer and store them to temporary variable
           cir::ConstantOp one = builder.getConstInt(
-              loc, mlir::cast<cir::IntType>(cgf.ptrDiffTy), 1);
+              loc, cir::cast<cir::IntType>(cgf.ptrDiffTy), 1);
           auto nextElement =
               cir::PtrStrideOp::create(builder, loc, cirElementPtrType,
                                        currentElement, one, /*in_bounds=*/true);
@@ -911,14 +911,14 @@ void AggExprEmitter::emitArrayInit(Address destPtr, cir::ArrayType arrayTy,
   }
 }
 
-/// EmitFinalDestCopy - Perform the final copy to DestPtr, if desired.
+// EmitFinalDestCopy - Perform the final copy to DestPtr, if desired.
 void AggExprEmitter::emitFinalDestCopy(QualType type, RValue src) {
   assert(src.isAggregate() && "value must be aggregate value!");
   LValue srcLV = cgf.makeAddrLValue(src.getAggregateAddress(), type);
   emitFinalDestCopy(type, srcLV, CIRGenFunction::EVK_RValue);
 }
 
-/// Perform the final copy to destPtr, if desired.
+// Perform the final copy to destPtr, if desired.
 void AggExprEmitter::emitFinalDestCopy(
     QualType type, const LValue &src,
     CIRGenFunction::ExprValueKind srcValueKind) {
@@ -949,10 +949,10 @@ void AggExprEmitter::emitFinalDestCopy(
   emitCopy(type, dest, srcAgg);
 }
 
-/// Perform a copy from the source into the destination.
-///
-/// \param type - the type of the aggregate being copied; qualifiers are
-///   ignored
+// Perform a copy from the source into the destination.
+//
+// \param type - the type of the aggregate being copied; qualifiers are
+//   ignored
 void AggExprEmitter::emitCopy(QualType type, const AggValueSlot &dest,
                               const AggValueSlot &src) {
   assert(!cir::MissingFeatures::aggValueSlotGC());
@@ -971,7 +971,7 @@ void AggExprEmitter::emitInitializationToLValue(Expr *e, LValue lv) {
   const QualType type = lv.getType();
 
   if (isa<ImplicitValueInitExpr, CXXScalarValueInitExpr>(e)) {
-    const mlir::Location loc = cgf.getLoc(e->getSourceRange());
+    const cir::Location loc = cgf.getLoc(e->getSourceRange());
     return emitNullInitializationToLValue(loc, lv);
   }
 
@@ -1008,7 +1008,7 @@ void AggExprEmitter::VisitCXXConstructExpr(const CXXConstructExpr *e) {
   cgf.emitCXXConstructExpr(e, slot);
 }
 
-void AggExprEmitter::emitNullInitializationToLValue(mlir::Location loc,
+void AggExprEmitter::emitNullInitializationToLValue(cir::Location loc,
                                                     LValue lv) {
   const QualType type = lv.getType();
 
@@ -1019,7 +1019,7 @@ void AggExprEmitter::emitNullInitializationToLValue(mlir::Location loc,
 
   if (cgf.hasScalarEvaluationKind(type)) {
     // For non-aggregates, we can store the appropriate null constant.
-    mlir::Value null = cgf.cgm.emitNullConstant(type, loc);
+    cir::Value null = cgf.cgm.emitNullConstant(type, loc);
     if (lv.isSimple()) {
       cgf.emitStoreOfScalar(null, lv, /* isInitialization */ true);
       return;
@@ -1035,9 +1035,9 @@ void AggExprEmitter::emitNullInitializationToLValue(mlir::Location loc,
   cgf.emitNullInitialization(loc, lv.getAddress(), lv.getType());
 }
 
-void AggExprEmitter::emitComparisonResult(const Expr *e, mlir::Location loc,
+void AggExprEmitter::emitComparisonResult(const Expr *e, cir::Location loc,
                                           const ComparisonCategoryInfo &cmpInfo,
-                                          mlir::Value resultValue) {
+                                          cir::Value resultValue) {
   // Create the return value in the destination slot.
   ensureDest(loc, e->getType());
   LValue destLVal = cgf.makeAddrLValue(dest.getAddress(), e->getType());
@@ -1161,7 +1161,7 @@ void AggExprEmitter::visitCXXParenListOrInitListExpr(
     Expr *e, ArrayRef<Expr *> args, FieldDecl *initializedFieldInUnion,
     Expr *arrayFiller) {
 
-  const mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  const cir::Location loc = cgf.getLoc(e->getSourceRange());
   const AggValueSlot dest = ensureSlot(loc, e->getType());
 
   if (e->getType()->isConstantArrayType()) {
@@ -1332,8 +1332,8 @@ AggValueSlot::Overlap_t CIRGenFunction::getOverlapForBaseInit(
   return AggValueSlot::MayOverlap;
 }
 
-/// CheckAggExprForMemSetUse - If the initializer is large and has a lot of
-/// zeros in it, emit a memset and avoid storing the individual zeros.
+// CheckAggExprForMemSetUse - If the initializer is large and has a lot of
+// zeros in it, emit a memset and avoid storing the individual zeros.
 static void checkAggExprForMemSetUse(AggValueSlot &slot, const Expr *e,
                                      CIRGenFunction &cgf) {
   // If the slot is already known to be zeroed, nothing to do.  Don't mess with
@@ -1365,10 +1365,10 @@ static void checkAggExprForMemSetUse(AggValueSlot &slot, const Expr *e,
 
   // Okay, it seems like a good idea to use an initial memset, emit the call.
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
   Address addr = slot.getAddress().withElementType(builder, cgf.cgm.voidTy);
-  mlir::Value zero = builder.getConstInt(loc, cgf.cgm.uInt8Ty, 0);
-  mlir::Value sizeVal =
+  cir::Value zero = builder.getConstInt(loc, cgf.cgm.uInt8Ty, 0);
+  cir::Value sizeVal =
       builder.getConstInt(loc, cgf.cgm.uInt64Ty, size.getQuantity());
   builder.createMemSet(loc, addr, zero, sizeVal);
 
@@ -1456,7 +1456,7 @@ void CIRGenFunction::emitAggregateCopy(LValue dest, LValue src, QualType ty,
   // Describe the members of the struct, in case the optimizer wishes to expand
   // the copy into scalar memory operations.
   if (emitTBAATags)
-    if (mlir::ArrayAttr tbaaStruct = cgm.getTBAAStructInfo(ty))
+    if (cir::ArrayAttr tbaaStruct = cgm.getTBAAStructInfo(ty))
       copy.setTbaaStructAttr(tbaaStruct);
 }
 

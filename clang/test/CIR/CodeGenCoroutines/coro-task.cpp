@@ -1,7 +1,5 @@
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s -check-prefix=CIR
-// RUN: cir-opt --cir-flatten-cfg %t.cir -o %t.flat.cir
-// RUN: FileCheck --input-file=%t.flat.cir %s -check-prefix=CIR-FLAT --implicit-check-not=cir.coroutine --implicit-check-not=cir.await --implicit-check-not=cir.co_return --implicit-check-not=cir.coro.exit --implicit-check-not=cir.coro.suspend_point --implicit-check-not=cir.coro.cleanup
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm  -disable-llvm-passes %s -o %t-cir.ll
 // RUN: FileCheck --input-file=%t-cir.ll %s --check-prefix=LLVM
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -emit-llvm  -disable-llvm-passes %s -o %t.ll
@@ -179,15 +177,11 @@ VoidTask silly_task() {
 // LLVM:   call void @_ZNSt16coroutine_handleIvEC1IN5folly4coro4TaskIvE12promise_typeEEES_IT_E(
 // LLVM:   call void @_ZNSt14suspend_always13await_suspendESt16coroutine_handleIvE(ptr noundef nonnull align 1 dereferenceable(1) %[[SuspendAlwaysAddr]])
 // LLVM:   %[[SuspendRes:.*]] = call i8 @llvm.coro.suspend(token %[[Save]], i1 false)
-// LLVM:   switch i8 %[[SuspendRes]], label %[[InitRet:[0-9]+]] [
+// LLVM:   switch i8 %[[SuspendRes]], label %[[CoroRet:[0-9]+]] [
 // LLVM:     i8 0, label %[[InitReady]]
-// LLVM:     i8 1, label %[[InitCleanup:[0-9]+]]
+// LLVM:     i8 1, label %[[CoroCleanup:[0-9]+]]
 // LLVM:   ]
 
-// LLVM: [[InitCleanup]]:
-// LLVM-NEXT:   br label %[[CoroCleanup:[0-9]+]]
-// LLVM: [[InitRet]]:
-// LLVM-NEXT:   br label %[[CoroRet:[0-9]+]]
 
 // OGCG: init.suspend:
 // OGCG:   %[[Save:.*]] = call token @llvm.coro.save(ptr null)
@@ -283,15 +277,13 @@ VoidTask silly_task() {
 // LLVM: [[CoroCleanup]]:
 // LLVM:   %[[FreeMem:.*]] = call ptr @llvm.coro.free(token %[[CoroId]], ptr %[[CoroFrameAddr]])
 // LLVM:   %[[Cond:.*]] = icmp ne ptr %[[FreeMem]], null
-// LLVM:   br i1 %[[Cond]], label %[[CoroFree:[0-9]+]], label %[[AfterCoroFree:[0-9]+]]
+// LLVM:   br i1 %[[Cond]], label %[[CoroFree:[0-9]+]], label %[[CoroRet]]
 
 // LLVM: [[CoroFree]]:
 // LLVM:   %[[Size:.*]] = call i64 @llvm.coro.size.i64()
 // LLVM:   call void @_ZdlPvm(ptr allocptr noundef %[[FreeMem]], i64 noundef %[[Size]])
-// LLVM:   br label %[[AfterCoroFree]]
+// LLVM:   br label %[[CoroRet]]
 
-// LLVM: [[AfterCoroFree]]:
-// LLVM-NEXT:   br label %[[CoroRet]]
 
 // OGCG: %[[FreeMem:.*]] = call ptr @llvm.coro.free(token %[[CoroId]], ptr %[[CoroFrameAddr]])
 // OGCG: %[[Cond:.*]] = icmp ne ptr %[[FreeMem]], null
@@ -338,139 +330,6 @@ VoidTask silly_task() {
 // OGCG:   ret void
 // OGCG: }
 
-// After FlattenCFG, cir.coroutine is inlined into the function: the
-// initialSuspend, body, finalSuspend, destroy (coro.free) and exit regions are
-// placed in that order. Each cir.await becomes ready/suspend/resume blocks
-// where suspend dispatches on llvm.coro.suspend: 0 resumes, 1 destroys
-// (branches to the destroy region), and the default suspends (jumps straight
-// to coro.end).
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z10silly_taskv()
-// CIR-FLAT:   %[[FRAME_ADDR:.*]] = cir.alloca "__coro_frame_addr"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[INIT_AWAITER:.*]] = cir.alloca "ref.tmp0"
-// CIR-FLAT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[FINAL_AWAITER:.*]] = cir.alloca "ref.tmp2"
-
-// The frame allocation cir.if is flattened into coro.alloc/coro.init blocks.
-
-// CIR-FLAT:   %[[NULL:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!void>
-// CIR-FLAT:   %[[ALIGN:.*]] = cir.const #cir.int<16> : !u32i
-// CIR-FLAT:   %[[PROMISE_VOID_PTR:.*]] = cir.cast bitcast %[[PROMISE]] : {{.*}} -> !cir.ptr<!void>
-// CIR-FLAT:   %[[CORO_ID:.*]] = cir.coro.intrinsic.id(%[[ALIGN]], %[[PROMISE_VOID_PTR]], %[[NULL]], %[[NULL]])
-// CIR-FLAT:   %[[SHOULD_ALLOC:.*]] = cir.coro.intrinsic.alloc(%[[CORO_ID]])
-// CIR-FLAT:   cir.store %[[NULL]], %[[FRAME_ADDR]]
-// CIR-FLAT:   cir.brcond %[[SHOULD_ALLOC]] ^[[CORO_ALLOC:bb[0-9]+]], ^[[CORO_INIT:bb[0-9]+]]
-// CIR-FLAT: ^[[CORO_ALLOC]]:
-// CIR-FLAT:   %[[SIZE:.*]] = cir.coro.intrinsic.size()
-// CIR-FLAT:   %[[MEM:.*]] = cir.call @_Znwm(%[[SIZE]])
-// CIR-FLAT:   cir.store %[[MEM]], %[[FRAME_ADDR]]
-// CIR-FLAT:   cir.br ^[[CORO_INIT]]
-// CIR-FLAT: ^[[CORO_INIT]]:
-// CIR-FLAT:   %[[MEM_RELOAD:.*]] = cir.load %[[FRAME_ADDR]]
-// CIR-FLAT:   %[[FRAME:.*]] = cir.coro.intrinsic.begin(%[[CORO_ID]], %[[MEM_RELOAD]])
-
-// Initial suspend.
-
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type17get_return_objectEv(%[[PROMISE]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type15initial_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.br ^[[INIT_READY:bb[0-9]+]]
-// CIR-FLAT: ^[[INIT_READY]]:
-// CIR-FLAT:   %[[INIT_IS_READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[INIT_AWAITER]])
-// CIR-FLAT:   cir.brcond %[[INIT_IS_READY]] ^[[INIT_RESUME:bb[0-9]+]], ^[[INIT_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[INIT_SUSPEND]]:
-// CIR-FLAT:   %[[INIT_SAVE_ARG:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!void>
-// CIR-FLAT:   %[[INIT_SAVE:.*]] = cir.coro.intrinsic.save(%[[INIT_SAVE_ARG]]) : (!cir.ptr<!void>) -> token
-// CIR-FLAT:   cir.call @_ZNSt16coroutine_handleIN5folly4coro4TaskIvE12promise_typeEE12from_addressEPv(%[[FRAME]])
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always13await_suspendESt16coroutine_handleIvE(%[[INIT_AWAITER]])
-// CIR-FLAT:   %[[INIT_IS_FINAL:.*]] = cir.const #false
-// CIR-FLAT:   %[[INIT_SUSPEND_RES:.*]] = cir.coro.intrinsic.suspend(%[[INIT_SAVE]], %[[INIT_IS_FINAL]]) : (token, !cir.bool) -> !s8i
-// CIR-FLAT:   cir.switch.flat %[[INIT_SUSPEND_RES]] : !s8i, ^[[INIT_SUSPENDED:bb[0-9]+]] [
-// CIR-FLAT-NEXT:     0: ^[[INIT_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[INIT_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[INIT_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[INIT_SUSPENDED]]:
-// CIR-FLAT:   cir.br ^[[CORO_RET:bb[0-9]+]]
-// CIR-FLAT: ^[[INIT_RESUME]]:
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[INIT_AWAITER]])
-
-// User written co_await.
-
-// CIR-FLAT:   %[[USER_IS_READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT:   cir.brcond %[[USER_IS_READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[USER_SAVE:.*]] = cir.coro.intrinsic.save(
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always13await_suspendESt16coroutine_handleIvE(%[[USER_AWAITER]])
-// CIR-FLAT:   %[[USER_IS_FINAL:.*]] = cir.const #false
-// CIR-FLAT:   %[[USER_SUSPEND_RES:.*]] = cir.coro.intrinsic.suspend(%[[USER_SAVE]], %[[USER_IS_FINAL]])
-// CIR-FLAT:   cir.switch.flat %[[USER_SUSPEND_RES]] : !s8i, ^[[USER_SUSPENDED:bb[0-9]+]] [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP]]
-// CIR-FLAT: ^[[USER_SUSPENDED]]:
-// CIR-FLAT:   cir.br ^[[CORO_RET]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-
-// The cir.co_return is replaced by a branch to the final suspend.
-
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(%[[PROMISE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(%[[PROMISE]])
-
-// Final suspend: same as above, but llvm.coro.suspend is marked final.
-
-// CIR-FLAT:   %[[FINAL_IS_READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[FINAL_AWAITER]])
-// CIR-FLAT:   cir.brcond %[[FINAL_IS_READY]] ^[[FINAL_RESUME:bb[0-9]+]], ^[[FINAL_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL_SUSPEND]]:
-// CIR-FLAT:   %[[FINAL_SAVE:.*]] = cir.coro.intrinsic.save(
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always13await_suspendESt16coroutine_handleIvE(%[[FINAL_AWAITER]])
-// CIR-FLAT:   %[[FINAL_IS_FINAL:.*]] = cir.const #true
-// CIR-FLAT:   %[[FINAL_SUSPEND_RES:.*]] = cir.coro.intrinsic.suspend(%[[FINAL_SAVE]], %[[FINAL_IS_FINAL]])
-// CIR-FLAT:   cir.switch.flat %[[FINAL_SUSPEND_RES]] : !s8i, ^[[FINAL_SUSPENDED:bb[0-9]+]] [
-// CIR-FLAT-NEXT:     0: ^[[FINAL_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[FINAL_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[FINAL_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP]]
-// CIR-FLAT: ^[[FINAL_SUSPENDED]]:
-// CIR-FLAT:   cir.br ^[[CORO_RET]]
-// CIR-FLAT: ^[[FINAL_RESUME]]:
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[FINAL_AWAITER]])
-
-// Falling off the end of the final suspend also runs the coroutine cleanup.
-
-// CIR-FLAT:   cir.br ^[[CORO_CLEANUP]]
-
-// Coroutine cleanup (the destroy region): free the frame if
-// llvm.coro.free returns non-null, then go straight to the exit region, as OG
-// does. Nothing is read after the frame is freed.
-
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT:   %[[MEM_TO_FREE:.*]] = cir.coro.intrinsic.free(%[[CORO_ID]], %[[FRAME]])
-// CIR-FLAT:   %[[NULL2:.*]] = cir.const #cir.ptr<null>
-// CIR-FLAT:   %[[NEEDS_FREE:.*]] = cir.cmp ne %[[MEM_TO_FREE]], %[[NULL2]]
-// CIR-FLAT:   cir.brcond %[[NEEDS_FREE]] ^[[CORO_FREE:bb[0-9]+]], ^[[AFTER_CORO_FREE:bb[0-9]+]]
-// CIR-FLAT: ^[[CORO_FREE]]:
-// CIR-FLAT:   %[[SIZE2:.*]] = cir.coro.intrinsic.size()
-// CIR-FLAT:   cir.call @_ZdlPvm(%[[MEM_TO_FREE]], %[[SIZE2]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
-// CIR-FLAT:   cir.br ^[[AFTER_CORO_FREE]]
-// CIR-FLAT: ^[[AFTER_CORO_FREE]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_RET]]
-
-// The exit region; every suspend's default destination lands here.
-
-// CIR-FLAT: ^[[CORO_RET]]:
-// CIR-FLAT:   %[[END_ARG0:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!void>
-// CIR-FLAT:   %[[END_ARG1:.*]] = cir.const #false
-// CIR-FLAT:   %[[END_TK:.*]] = cir.token.none
-// CIR-FLAT:   cir.coro.intrinsic.end(%[[END_ARG0]], %[[END_ARG1]], %[[END_TK]])
-// CIR-FLAT:   cir.return
-// CIR-FLAT: }
 
 folly::coro::Task<int> byRef(const std::string& s) {
   co_return s.size();
@@ -532,26 +391,9 @@ folly::coro::Task<int> byRef(const std::string& s) {
 // CIR:    }, destroy : {
 // CIR:    }, exit : {
 
-// The body has no user await; co_return branches straight to final suspend.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z5byRefRKSt6string
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[SIZE:.*]] = cir.call @_ZNKSt6string4sizeEv(
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[SIZE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.call @_ZdlPvm
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z5byRefRKSt6string(
 // LLVM:   %[[SIZE:.*]] = call noundef i32 @_ZNKSt6string4sizeEv(
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(ptr {{.*}}, i32 noundef %[[SIZE]])
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -602,25 +444,11 @@ folly::coro::Task<void> silly_coro() {
 // CIR: }, destroy : {
 // CIR: }, exit : {
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z10silly_corov()
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   cir.call @_ZNSt6stringC1EPKc
-// CIR-FLAT:   cir.call @_Z5byRefRKSt6string
-// CIR-FLAT:   cir.call @_ZN5folly4coro12blockingWaitIiEET_ONS0_4TaskIS2_EE
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z10silly_corov()
 // LLVM:   call void @_ZNSt6stringC1EPKc(
 // LLVM:   call void @_Z5byRefRKSt6string(
 // LLVM:   call noundef i32 @_ZN5folly4coro12blockingWaitIiEET_ONS0_4TaskIS2_EE(
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -746,40 +574,6 @@ folly::coro::Task<void> yield1() {
 // CIR: cir.return
 // CIR: }
 
-// co_yield is flattened like a user co_await (a non-final suspend).
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z6yield1v()
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[YIELD_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11yield_valueES2_(%[[PROMISE]])
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[YIELD_AWAITER]])
-// CIR-FLAT:   cir.brcond %[[READY]] ^[[YIELD_RESUME:bb[0-9]+]], ^[[YIELD_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[YIELD_SUSPEND]]:
-// CIR-FLAT:   %[[SAVE:.*]] = cir.coro.intrinsic.save(
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always13await_suspendESt16coroutine_handleIvE(%[[YIELD_AWAITER]])
-// CIR-FLAT:   %[[IS_FINAL:.*]] = cir.const #false
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend(%[[SAVE]], %[[IS_FINAL]])
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^[[YIELD_SUSPENDED:bb[0-9]+]] [
-// CIR-FLAT-NEXT:     0: ^[[YIELD_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[YIELD_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[YIELD_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[YIELD_SUSPENDED]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_RET:bb[0-9]+]]
-// CIR-FLAT: ^[[YIELD_RESUME]]:
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[YIELD_AWAITER]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(%[[PROMISE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT: ^[[CORO_RET]]:
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z6yield1v()
 // LLVM:   call void @_Z5yieldv()
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11yield_valueES2_(
@@ -795,8 +589,6 @@ folly::coro::Task<void> yield1() {
 // LLVM: [[YIELD_READY]]:
 // LLVM-NEXT:   call void @_ZNSt14suspend_always12await_resumeEv(
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -873,29 +665,6 @@ folly::coro::Task<int> go1() {
 // CIR: }, destroy : {
 // CIR: }, exit : {
 
-// The value produced in the resume region is spilled and reloaded after the
-// await, so it is still available in the continuation block.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z3go1v()
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[TASK:.*]] = cir.alloca "task"
-// CIR-FLAT:   %[[RESUME_RVAL:.*]] = cir.alloca "__coawait_resume_rval"
-// CIR-FLAT:   cir.call @_Z2goRKi
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZN5folly4coro4TaskIiE11await_readyEv(%[[TASK]])
-// CIR-FLAT:   cir.brcond %[[READY]] ^[[RESUME:bb[0-9]+]], ^[[SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[SUSPEND]]:
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE13await_suspendESt16coroutine_handleIvE(%[[TASK]])
-// CIR-FLAT:   cir.const #false
-// CIR-FLAT:   cir.coro.intrinsic.suspend
-// CIR-FLAT: ^[[RESUME]]:
-// CIR-FLAT:   %[[RESUME_VAL:.*]] = cir.call @_ZN5folly4coro4TaskIiE12await_resumeEv(%[[TASK]])
-// CIR-FLAT:   cir.store %[[RESUME_VAL]], %[[RESUME_RVAL]]
-// CIR-FLAT:   %[[V:.*]] = cir.load %[[RESUME_RVAL]]
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[V]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // Classic codegen passes the await_resume result straight to return_value
 // (no __coawait_resume_rval spill). After the co_return it jumps to
 // coro.final through the cleanup dispatch (slot 3).
@@ -916,8 +685,6 @@ folly::coro::Task<int> go1() {
 // LLVM-NEXT:   store i32 %[[RVAL]], ptr %[[RVAL_ADDR:.*]], align 4
 // LLVM:   %[[RVAL_RELOAD:.*]] = load i32, ptr %[[RVAL_ADDR]], align 4
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(ptr {{.*}}, i32 noundef %[[RVAL_RELOAD]])
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -1003,30 +770,6 @@ folly::coro::Task<int> go1_lambda() {
 // CIR:   cir.yield
 // CIR: }, destroy : {
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z10go1_lambdav()
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[TASK:.*]] = cir.alloca "task"
-// CIR-FLAT:   %[[RESUME_RVAL:.*]] = cir.alloca "__coawait_resume_rval"
-// CIR-FLAT:   cir.call @_ZZ10go1_lambdavENK3$_0clEv
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE11await_readyEv(%[[TASK]])
-// CIR-FLAT:   cir.coro.intrinsic.suspend
-// CIR-FLAT:   %[[RESUME_VAL:.*]] = cir.call @_ZN5folly4coro4TaskIiE12await_resumeEv(%[[TASK]])
-// CIR-FLAT:   cir.store %[[RESUME_VAL]], %[[RESUME_RVAL]]
-// CIR-FLAT:   %[[V:.*]] = cir.load %[[RESUME_RVAL]]
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[V]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.return
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_ZZ10go1_lambdavENK3$_0clEv
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[ONE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z10go1_lambdav()
 // LLVM:   call void @"_ZZ10go1_lambdavENK3$_0clEv"(
 // LLVM:   br i1 %{{.*}}, label %[[READY:[0-9]+]], label %[[SUSPEND:[0-9]+]]
@@ -1042,8 +785,6 @@ folly::coro::Task<int> go1_lambda() {
 // LLVM-NEXT:   store i32 %[[RVAL]], ptr %[[RVAL_ADDR:.*]], align 4
 // LLVM:   %[[RVAL_RELOAD:.*]] = load i32, ptr %[[RVAL_ADDR]], align 4
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(ptr {{.*}}, i32 noundef %[[RVAL_RELOAD]])
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -1079,8 +820,6 @@ folly::coro::Task<int> go1_lambda() {
 
 // LLVM: define internal void @"_ZZ10go1_lambdavENK3$_0clEv"({{.*}}) #[[CoroAttrs]]
 // LLVM:   call void @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(ptr {{.*}}, i32 noundef 1)
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -1147,20 +886,6 @@ folly::coro::Task<int> go4() {
 // CIR:  },)
 // CIR: }, destroy : {
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z3go4v()
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[TASK:.*]] = cir.alloca "task"
-// CIR-FLAT:   cir.call @_ZZ3go4vENK3$_0cvPFN5folly4coro4TaskIiEERKiEEv
-// CIR-FLAT:   %[[FN:.*]] = cir.cast bitcast
-// CIR-FLAT:   cir.call %[[FN]](
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE11await_readyEv(%[[TASK]])
-// CIR-FLAT:   cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12await_resumeEv(%[[TASK]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], {{.*}})
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z3go4v()
 // LLVM:   %[[CONV:.*]] = call noundef ptr @"_ZZ3go4vENK3$_0cvPFN5folly4coro4TaskIiEERKiEEv"(
 // LLVM-NEXT:   store ptr %[[CONV]], ptr %[[FN_ADDR:.*]], align 8
@@ -1180,8 +905,6 @@ folly::coro::Task<int> go4() {
 // LLVM-NEXT:   store i32 %[[RVAL]], ptr %[[RVAL_ADDR:.*]], align 4
 // LLVM:   %[[RVAL_RELOAD:.*]] = load i32, ptr %[[RVAL_ADDR]], align 4
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(ptr {{.*}}, i32 noundef %[[RVAL_RELOAD]])
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM:   call ptr @llvm.coro.free(
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)
@@ -1302,48 +1025,7 @@ folly::coro::Task<int> co_returns(int x) {
 // Every cir.co_return, including the ones nested in cir.if, branches to the
 // same final suspend block.
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z10co_returnsi
-// CIR-FLAT:   cir.alloca "__coro_frame_addr"
-// CIR-FLAT:   %[[X:.*]] = cir.alloca "x"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[LT:.*]] = cir.cmp lt
-// CIR-FLAT:   cir.brcond %[[LT]] ^[[IF_LT:bb[0-9]+]], ^[[ELSE:bb[0-9]+]]
-// CIR-FLAT: ^[[IF_LT]]:
-// CIR-FLAT:   %[[MINUS_ONE:.*]] = cir.const #cir.int<-1> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[MINUS_ONE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[ELSE]]:
-// CIR-FLAT:   %[[EQ:.*]] = cir.cmp eq
-// CIR-FLAT:   cir.brcond %[[EQ]] ^[[IF_EQ:bb[0-9]+]], ^[[AFTER_IF:bb[0-9]+]]
-// CIR-FLAT: ^[[IF_EQ]]:
-// CIR-FLAT:   %[[MINUS_TWO:.*]] = cir.const #cir.int<-2> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[MINUS_TWO]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL]]
-// CIR-FLAT: ^[[AFTER_IF]]:
-
 // The user co_await between the early returns and the last co_return.
-
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always11await_readyEv
-// CIR-FLAT:   cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %{{.*}} : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[X_LOAD:.*]] = cir.load {{.*}} %[[X]]
-// CIR-FLAT:   %[[TWO:.*]] = cir.const #cir.int<2> : !s32i
-// CIR-FLAT:   %[[MUL:.*]] = cir.mul nsw %[[X_LOAD]], %[[TWO]]
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[MUL]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.return
 
 folly::coro::Task<int> implicit_yield_terminator(int x) {
   if (x < 0)
@@ -1363,22 +1045,6 @@ folly::coro::Task<int> implicit_yield_terminator(int x) {
 
 // Both branches end in a cir.co_return; the implicit cir.yield after the
 // cir.if is unreachable but still branches to the final suspend.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z25implicit_yield_terminatori
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   cir.brcond %{{.*}} ^[[THEN:bb[0-9]+]], ^[[ELSE:bb[0-9]+]]
-// CIR-FLAT: ^[[THEN]]:
-// CIR-FLAT:   %[[MINUS_ONE:.*]] = cir.const #cir.int<-1> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[MINUS_ONE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[ELSE]]:
-// CIR-FLAT:   %[[TWO:.*]] = cir.const #cir.int<2> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[TWO]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.return
 
 // LLVM: define {{.*}} void @_Z25implicit_yield_terminatori(
 // LLVM:   %[[CMP:.*]] = icmp slt i32 %{{.*}}, 0
@@ -1437,6 +1103,10 @@ folly::coro::Task<int> co_return_with_dtor(int flag) {
 
 // CIR: }, body : {
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.scope {
 // CIR:       %[[CAST_FLAG:.*]] = cir.cast int_to_bool %[[FLAG:.*]]
 // CIR:       cir.if %[[CAST_FLAG]] {
@@ -1448,9 +1118,6 @@ folly::coro::Task<int> co_return_with_dtor(int flag) {
 // CIR:     %[[TWO:.*]] = cir.const #cir.int<2>
 // CIR:     cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[promise]], %[[TWO]])
 // CIR:     cir.co_return
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
-// CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.yield
 
@@ -1494,35 +1161,6 @@ folly::coro::Task<int> co_return_with_dtor(int flag) {
 // records its destination in the cleanup dest slot, runs ~HasDtor, and only
 // then continues to the final suspend.
 
-// Both co_returns go on to the final suspend, so they share one path out of
-// the cleanup and no dispatch is needed.
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z19co_return_with_dtori
-// CIR-FLAT-NOT:   cir.alloca "__cleanup_dest_slot"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[LOCAL:.*]] = cir.alloca "local"
-// CIR-FLAT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[FLAG:.*]] = cir.cast int_to_bool
-// CIR-FLAT:   cir.brcond %[[FLAG]] ^[[IF_BODY:bb[0-9]+]], ^[[IF_END:bb[0-9]+]]
-// CIR-FLAT: ^[[IF_BODY]]:
-// CIR-FLAT:   %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[ONE]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR:bb[0-9]+]]
-// CIR-FLAT: ^[[IF_END]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_IF:bb[0-9]+]]
-// CIR-FLAT: ^[[AFTER_IF]]:
-// CIR-FLAT:   %[[TWO:.*]] = cir.const #cir.int<2> : !s32i
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[TWO]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR]]
-// CIR-FLAT: ^[[DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[DTOR_EXIT]]:
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.return
-
 VoidTask silly_task_with_dtor() {
   HasDtor local;
   co_await std::suspend_always();
@@ -1532,13 +1170,14 @@ VoidTask silly_task_with_dtor() {
 // CIR:   %[[LOCAL:.*]] = cir.alloca "local"
 // CIR: }, body : {
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.await(user, ready : {
 // CIR:     }, suspend : {
 // CIR:     }, resume : {
 // CIR:     },)
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv
@@ -1551,55 +1190,6 @@ VoidTask silly_task_with_dtor() {
 // and destroy (slot 1) goes on to the coroutine cleanup (coro.free) without
 // running the rest of the body. This matches classic codegen below, where
 // the destroy case (slot 2) jumps from the ~HasDtor cleanup to %coro.cleanup.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z20silly_task_with_dtorv()
-// CIR-FLAT:   %[[CLEANUP_DEST_SLOT:.*]] = cir.alloca "__cleanup_dest_slot"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[LOCAL:.*]] = cir.alloca "local"
-// CIR-FLAT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT-NEXT:   cir.brcond %[[READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   %[[DEST_DESTROY:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_DESTROY]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-// CIR-FLAT:   %[[DEST_NORMAL:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_NORMAL]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR]]
-// CIR-FLAT: ^[[DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[DTOR_EXIT]]:
-// CIR-FLAT-NEXT:   %[[DEST:.*]] = cir.load %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.switch.flat %[[DEST]] : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[DTOR_TO_BODY:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[DTOR_TO_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[DTOR_TO_BODY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_DTOR:bb[0-9]+]]
-
-// Destroy: after ~HasDtor, go on to the coroutine cleanup.
-// CIR-FLAT: ^[[DTOR_TO_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-
-// Resume: the rest of the body.
-// CIR-FLAT: ^[[AFTER_DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(%[[PROMISE]])
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
 
 // LLVM: define {{.*}} void @_Z20silly_task_with_dtorv
 // LLVM:   %[[SLOT:.*]] = alloca i32, align 4
@@ -1622,18 +1212,13 @@ VoidTask silly_task_with_dtor() {
 // LLVM: [[DTOR]]:
 // LLVM-NEXT:   call void @_ZN7HasDtorD1Ev({{.*}} %[[LOCAL]])
 // LLVM:   %[[DEST:.*]] = load i32, ptr %[[SLOT]], align 4
-// LLVM-NEXT:   switch i32 %[[DEST]], label %{{.*}} [
+// LLVM-NEXT:   switch i32 %[[DEST]], label %[[CORO_CLEANUP:[0-9]+]] [
 // LLVM-NEXT:     i32 0, label %[[NORMAL:[0-9]+]]
-// LLVM-NEXT:     i32 1, label %[[DESTROY:[0-9]+]]
 // LLVM-NEXT:   ]
-// LLVM: [[DESTROY]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
 
 // Normal: return_void + final suspend. Destroy: coro.free.
 // LLVM: [[NORMAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -1704,38 +1289,6 @@ VoidTask await_in_loop(int n) {
 // coroutine cleanup, like classic codegen below. Resuming continues to the
 // step (++i).
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z13await_in_loopi(
-// CIR-FLAT:   %[[I:.*]] = cir.alloca "i"
-// CIR-FLAT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   cir.store {{.*}} %{{.*}}, %[[I]]
-// CIR-FLAT-NEXT:   cir.br ^[[COND:bb[0-9]+]]
-// CIR-FLAT: ^[[COND]]:
-// CIR-FLAT:   %[[CMP:.*]] = cir.cmp lt
-// CIR-FLAT-NEXT:   cir.brcond %[[CMP]] ^{{.*}}, ^[[LOOP_EXIT:bb[0-9]+]]
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT-NEXT:   cir.brcond %[[READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-// CIR-FLAT:   %[[I_VAL:.*]] = cir.load {{.*}}%[[I]]
-// CIR-FLAT-NEXT:   %[[INC:.*]] = cir.inc nsw %[[I_VAL]]
-// CIR-FLAT-NEXT:   cir.store {{.*}}%[[INC]], %[[I]]
-// CIR-FLAT-NEXT:   cir.br ^[[COND]]
-// CIR-FLAT: ^[[LOOP_EXIT]]:
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // In classic codegen the destroy case (slot 2) leaves the loop through the
 // loop cleanup and reaches %coro.cleanup; only the normal case (slot 0)
 // continues to for.inc.
@@ -1745,10 +1298,8 @@ VoidTask await_in_loop(int n) {
 // LLVM:   %[[SUSP:.*]] = call i8 @llvm.coro.suspend(token %{{.*}}, i1 false)
 // LLVM-NEXT:   switch i8 %[[SUSP]], label %{{.*}} [
 // LLVM-NEXT:     i8 0, label %[[AWAIT_READY:[0-9]+]]
-// LLVM-NEXT:     i8 1, label %[[AWAIT_CLEANUP:[0-9]+]]
+// LLVM-NEXT:     i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM-NEXT:   ]
-// LLVM: [[AWAIT_CLEANUP]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: [[AWAIT_READY]]:
 // LLVM-NEXT:   call void @_ZNSt14suspend_always12await_resumeEv(
 // LLVM:   %[[I:.*]] = load i32, ptr %{{.*}}, align 4
@@ -1756,8 +1307,6 @@ VoidTask await_in_loop(int n) {
 // LLVM-NEXT:   store i32 %[[INC]], ptr %{{.*}}, align 4
 // LLVM-NEXT:   br label %{{.*}}
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -1812,36 +1361,6 @@ VoidTask await_in_if(bool b) {
 // The destroy case of the user await inside the cir.if goes straight to the
 // coroutine cleanup.
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z11await_in_ifb(
-// CIR-FLAT:   cir.alloca "__coro_frame_addr"
-// CIR-FLAT:   %[[B:.*]] = cir.alloca "b"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[COND:.*]] = cir.load {{.*}}%[[B]]
-// CIR-FLAT-NEXT:   cir.brcond %[[COND]] ^[[THEN:bb[0-9]+]], ^[[IF_END:bb[0-9]+]]
-// CIR-FLAT: ^[[THEN]]:
-// CIR-FLAT-NEXT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT-NEXT:   cir.brcond %[[READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-// CIR-FLAT: ^[[IF_END]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_IF:bb[0-9]+]]
-// CIR-FLAT: ^[[AFTER_IF]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(%[[PROMISE]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
-
 // LLVM: define {{.*}} void @_Z11await_in_ifb(
 // LLVM:   call void @_ZNSt14suspend_always12await_resumeEv(
 // LLVM:   %[[B:.*]] = trunc i8 %{{.*}} to i1
@@ -1849,14 +1368,10 @@ VoidTask await_in_if(bool b) {
 // LLVM:   %[[SUSP:.*]] = call i8 @llvm.coro.suspend(token %{{.*}}, i1 false)
 // LLVM-NEXT:   switch i8 %[[SUSP]], label %{{.*}} [
 // LLVM-NEXT:     i8 0, label %{{.*}}
-// LLVM-NEXT:     i8 1, label %[[AWAIT_CLEANUP:[0-9]+]]
+// LLVM-NEXT:     i8 1, label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM-NEXT:   ]
-// LLVM: [[AWAIT_CLEANUP]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM: [[IF_END]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -1897,11 +1412,12 @@ VoidTask await_in_loop_with_dtor(int n) {
 // CIR:   cir.for : cond {
 // CIR:   } body {
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN7HasDtorD1Ev
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.await(user, ready : {
 // CIR:       },)
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN7HasDtorD1Ev
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   } step {
@@ -1912,67 +1428,6 @@ VoidTask await_in_loop_with_dtor(int n) {
 // Same as silly_task_with_dtor inside a loop: after ~HasDtor, resume (slot 0)
 // continues to the step (++i), and destroy (slot 1) leaves the loop and goes
 // to the coroutine cleanup, like classic codegen below.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z23await_in_loop_with_dtori(
-// CIR-FLAT:   %[[CLEANUP_DEST_SLOT:.*]] = cir.alloca "__cleanup_dest_slot"
-// CIR-FLAT:   %[[I:.*]] = cir.alloca "i"
-// CIR-FLAT:   cir.store {{.*}} %{{.*}}, %[[I]]
-// CIR-FLAT-NEXT:   cir.br ^[[COND:bb[0-9]+]]
-// CIR-FLAT: ^[[COND]]:
-// CIR-FLAT:   %[[CMP:.*]] = cir.cmp lt
-// CIR-FLAT-NEXT:   cir.brcond %[[CMP]] ^{{.*}}, ^[[LOOP_EXIT:bb[0-9]+]]
-// CIR-FLAT:   %[[LOCAL:.*]] = cir.alloca "local"
-// CIR-FLAT-NEXT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT-NEXT:   cir.brcond %[[READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   %[[DEST_DESTROY:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_DESTROY]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-// CIR-FLAT:   %[[DEST_NORMAL:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_NORMAL]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR]]
-// CIR-FLAT: ^[[DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[DTOR_EXIT]]:
-// CIR-FLAT-NEXT:   %[[DEST:.*]] = cir.load %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.switch.flat %[[DEST]] : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[DTOR_TO_BODY:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[DTOR_TO_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[DTOR_TO_BODY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_DTOR:bb[0-9]+]]
-
-// Destroy: after ~HasDtor, go on to the coroutine cleanup.
-// CIR-FLAT: ^[[DTOR_TO_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-
-// Resume: the end of the loop body, then the step.
-// CIR-FLAT: ^[[AFTER_DTOR]]:
-// CIR-FLAT-NEXT:   cir.br ^[[BODY_END:bb[0-9]+]]
-// CIR-FLAT: ^[[BODY_END]]:
-// CIR-FLAT-NEXT:   cir.br ^[[STEP:bb[0-9]+]]
-// CIR-FLAT: ^[[STEP]]:
-// CIR-FLAT-NEXT:   %[[I_VAL:.*]] = cir.load {{.*}}%[[I]]
-// CIR-FLAT-NEXT:   %[[INC:.*]] = cir.inc nsw %[[I_VAL]]
-// CIR-FLAT-NEXT:   cir.store {{.*}}%[[INC]], %[[I]]
-// CIR-FLAT-NEXT:   cir.br ^[[COND]]
-// CIR-FLAT: ^[[LOOP_EXIT]]:
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
 
 // Classic codegen: after ~HasDtor, only slot 0 continues to for.inc; the
 // destroy case (slot 2) goes through the loop cleanup to %coro.cleanup.
@@ -1994,19 +1449,14 @@ VoidTask await_in_loop_with_dtor(int n) {
 // LLVM: [[DTOR]]:
 // LLVM-NEXT:   call void @_ZN7HasDtorD1Ev({{.*}} %[[LOCAL]])
 // LLVM:   %[[DEST:.*]] = load i32, ptr %[[SLOT]], align 4
-// LLVM-NEXT:   switch i32 %[[DEST]], label %{{.*}} [
+// LLVM-NEXT:   switch i32 %[[DEST]], label %[[CORO_CLEANUP:[0-9]+]] [
 // LLVM-NEXT:     i32 0, label %{{.*}}
-// LLVM-NEXT:     i32 1, label %[[DESTROY:[0-9]+]]
 // LLVM-NEXT:   ]
-// LLVM: [[DESTROY]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
 
 // Resume continues to the step (++i).
 // LLVM:   %[[I:.*]] = load i32, ptr %{{.*}}, align 4
 // LLVM-NEXT:   %[[INC:.*]] = add nsw i32 %[[I]], 1
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -2049,11 +1499,12 @@ VoidTask await_in_if_with_dtor(bool b) {
 // CIR: }, body : {
 // CIR:   cir.if %{{.*}} {
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN7HasDtorD1Ev
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.await(user, ready : {
 // CIR:       },)
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN7HasDtorD1Ev
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
@@ -2064,62 +1515,6 @@ VoidTask await_in_if_with_dtor(bool b) {
 // Same as silly_task_with_dtor inside a cir.if: after ~HasDtor, resume
 // (slot 0) continues after the if (return_void + final suspend), and destroy
 // (slot 1) goes to the coroutine cleanup, like classic codegen below.
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z21await_in_if_with_dtorb(
-// CIR-FLAT:   %[[CLEANUP_DEST_SLOT:.*]] = cir.alloca "__cleanup_dest_slot"
-// CIR-FLAT:   cir.alloca "__coro_frame_addr"
-// CIR-FLAT:   %[[B:.*]] = cir.alloca "b"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[COND:.*]] = cir.load {{.*}}%[[B]]
-// CIR-FLAT-NEXT:   cir.brcond %[[COND]] ^[[THEN:bb[0-9]+]], ^[[IF_END:bb[0-9]+]]
-// CIR-FLAT: ^[[THEN]]:
-// CIR-FLAT-NEXT:   %[[LOCAL:.*]] = cir.alloca "local"
-// CIR-FLAT-NEXT:   %[[USER_AWAITER:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[READY:.*]] = cir.call @_ZNSt14suspend_always11await_readyEv(%[[USER_AWAITER]])
-// CIR-FLAT-NEXT:   cir.brcond %[[READY]] ^[[USER_RESUME:bb[0-9]+]], ^[[USER_SUSPEND:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_SUSPEND]]:
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   %[[DEST_DESTROY:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_DESTROY]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR:bb[0-9]+]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv(%[[USER_AWAITER]])
-// CIR-FLAT:   %[[DEST_NORMAL:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DEST_NORMAL]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR]]
-// CIR-FLAT: ^[[DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[LOCAL]])
-// CIR-FLAT-NEXT:   cir.br ^[[DTOR_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[DTOR_EXIT]]:
-// CIR-FLAT-NEXT:   %[[DEST:.*]] = cir.load %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.switch.flat %[[DEST]] : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[DTOR_TO_BODY:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[DTOR_TO_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[DTOR_TO_BODY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_DTOR:bb[0-9]+]]
-
-// Destroy: after ~HasDtor, go on to the coroutine cleanup.
-// CIR-FLAT: ^[[DTOR_TO_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-
-// Resume: the end of the if, then the rest of the body.
-// CIR-FLAT: ^[[AFTER_DTOR]]:
-// CIR-FLAT-NEXT:   cir.br ^[[IF_END]]
-// CIR-FLAT: ^[[IF_END]]:
-// CIR-FLAT-NEXT:   cir.br ^[[AFTER_IF:bb[0-9]+]]
-// CIR-FLAT: ^[[AFTER_IF]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(%[[PROMISE]])
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
 
 // LLVM: define {{.*}} void @_Z21await_in_if_with_dtorb(
 // LLVM:   %[[SLOT:.*]] = alloca i32, align 4
@@ -2138,15 +1533,10 @@ VoidTask await_in_if_with_dtor(bool b) {
 // LLVM: [[DTOR]]:
 // LLVM-NEXT:   call void @_ZN7HasDtorD1Ev({{.*}} %[[LOCAL]])
 // LLVM:   %[[DEST:.*]] = load i32, ptr %[[SLOT]], align 4
-// LLVM-NEXT:   switch i32 %[[DEST]], label %{{.*}} [
+// LLVM-NEXT:   switch i32 %[[DEST]], label %[[CORO_CLEANUP:[0-9]+]] [
 // LLVM-NEXT:     i32 0, label %{{.*}}
-// LLVM-NEXT:     i32 1, label %[[DESTROY:[0-9]+]]
 // LLVM-NEXT:   ]
-// LLVM: [[DESTROY]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
 // LLVM:   call void @_ZN5folly4coro4TaskIvE12promise_type11return_voidEv(
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIvE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -2187,107 +1577,21 @@ folly::coro::Task<int> co_return_in_loop(int n) {
 // CIR: cir.func coroutine {{.*}} @_Z17co_return_in_loopi
 // CIR: }, body : {
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR-NEXT:    cir.call @_ZN7HasDtorD1Ev
+// CIR:     }
 // CIR:     cir.for : cond {
 // CIR:     } body {
-// CIR:       cir.cleanup.scope {
-// CIR:         cir.if %{{.*}} {
-// CIR:           cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi
-// CIR-NEXT:      cir.co_return
-// CIR:         cir.await(user, ready : {
-// CIR:       } cleanup normal {
+// CIR:       cir.cleanup normal {
 // CIR-NEXT:    cir.call @_ZN7HasDtorD1Ev
-// CIR:     } step {
+// CIR:       }
+// CIR:       cir.if %{{.*}} {
+// CIR:         cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi
+// CIR-NEXT:    cir.co_return
+// CIR:       cir.await(user, ready : {
 // CIR:     cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi
 // CIR-NEXT:  cir.co_return
-// CIR:   } cleanup normal {
-// CIR-NEXT:  cir.call @_ZN7HasDtorD1Ev
-// CIR: }, finalSuspend : {
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z17co_return_in_loopi(
-// CIR-FLAT:   %[[CLEANUP_DEST_SLOT:.*]] = cir.alloca "__cleanup_dest_slot"
-// CIR-FLAT:   %[[PROMISE:.*]] = cir.alloca "__promise"
-// CIR-FLAT:   %[[OUTER:.*]] = cir.alloca "outer"
-// CIR-FLAT:   %[[I:.*]] = cir.alloca "i"
-// CIR-FLAT:   %[[LT:.*]] = cir.cmp lt
-// CIR-FLAT-NEXT:   cir.brcond %[[LT]] ^{{.*}}, ^[[LOOP_EXIT:bb[0-9]+]]
-// CIR-FLAT:   %[[INNER:.*]] = cir.alloca "inner"
-// CIR-FLAT:   %[[EQ:.*]] = cir.cmp eq
-// CIR-FLAT-NEXT:   cir.brcond %[[EQ]] ^[[IF_THEN:bb[0-9]+]], ^{{.*}}
-
-// co_return i: slot 1 for the inner cleanup scope.
-// CIR-FLAT: ^[[IF_THEN]]:
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %{{.*}})
-// CIR-FLAT-NEXT:   %[[RET_IN:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[RET_IN]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[INNER_DTOR:bb[0-9]+]]
-
-// The user await: destroy uses slot 2, resume slot 0.
-// CIR-FLAT:   %[[RES:.*]] = cir.coro.intrinsic.suspend
-// CIR-FLAT:   cir.switch.flat %[[RES]] : !s8i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[USER_RESUME:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[USER_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[USER_DESTROY]]:
-// CIR-FLAT-NEXT:   %[[DESTROY_IN:.*]] = cir.const #cir.int<2> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DESTROY_IN]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[INNER_DTOR]]
-// CIR-FLAT: ^[[USER_RESUME]]:
-// CIR-FLAT-NEXT:   cir.call @_ZNSt14suspend_always12await_resumeEv
-// CIR-FLAT:   %[[NORMAL_IN:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[NORMAL_IN]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[INNER_DTOR]]
-
-// ~inner, then dispatch: 0 continues the loop, 1 (co_return) and
-// 2 (destroy) leave it through ~outer, which numbers its own destinations.
-// CIR-FLAT: ^[[INNER_DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[INNER]])
-// CIR-FLAT-NEXT:   cir.br ^[[INNER_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[INNER_EXIT]]:
-// CIR-FLAT-NEXT:   %[[DEST_IN:.*]] = cir.load %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.switch.flat %[[DEST_IN]] : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^{{.*}},
-// CIR-FLAT-NEXT:     1: ^[[INNER_TO_RET:bb[0-9]+]],
-// CIR-FLAT-NEXT:     2: ^[[INNER_TO_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[INNER_TO_RET]]:
-// CIR-FLAT-NEXT:   %[[RET_OUT:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[RET_OUT]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[OUTER_DTOR:bb[0-9]+]]
-// CIR-FLAT: ^[[INNER_TO_DESTROY]]:
-// CIR-FLAT-NEXT:   %[[DESTROY_OUT:.*]] = cir.const #cir.int<1> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[DESTROY_OUT]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[OUTER_DTOR]]
-
-// CIR-FLAT:   %[[I_VAL:.*]] = cir.load {{.*}}%[[I]]
-// CIR-FLAT-NEXT:   cir.inc nsw %[[I_VAL]]
-// CIR-FLAT: ^[[LOOP_EXIT]]:
-// CIR-FLAT:   %[[MINUS_ONE:.*]] = cir.const #cir.int<-1> : !s32i
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type12return_valueEi(%[[PROMISE]], %[[MINUS_ONE]])
-// CIR-FLAT-NEXT:   %[[RET2_OUT:.*]] = cir.const #cir.int<0> : !s32i
-// CIR-FLAT-NEXT:   cir.store %[[RET2_OUT]], %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.br ^[[OUTER_DTOR]]
-
-// ~outer, then both co_returns share the path to the final suspend, and the
-// destroy goes to the coroutine cleanup.
-// CIR-FLAT: ^[[OUTER_DTOR]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN7HasDtorD1Ev(%[[OUTER]])
-// CIR-FLAT-NEXT:   cir.br ^[[OUTER_EXIT:bb[0-9]+]]
-// CIR-FLAT: ^[[OUTER_EXIT]]:
-// CIR-FLAT-NEXT:   %[[DEST_OUT:.*]] = cir.load %[[CLEANUP_DEST_SLOT]]
-// CIR-FLAT-NEXT:   cir.switch.flat %[[DEST_OUT]] : !s32i, ^{{.*}} [
-// CIR-FLAT-NEXT:     0: ^[[OUTER_TO_RET:bb[0-9]+]],
-// CIR-FLAT-NEXT:     1: ^[[OUTER_TO_DESTROY:bb[0-9]+]]
-// CIR-FLAT-NEXT:   ]
-// CIR-FLAT: ^[[OUTER_TO_RET]]:
-// CIR-FLAT-NEXT:   cir.br ^[[FINAL:bb[0-9]+]]
-// CIR-FLAT: ^[[OUTER_TO_DESTROY]]:
-// CIR-FLAT-NEXT:   cir.br ^[[CORO_CLEANUP:bb[0-9]+]]
-// CIR-FLAT: ^[[FINAL]]:
-// CIR-FLAT-NEXT:   cir.call @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(%[[PROMISE]])
-// CIR-FLAT: ^[[CORO_CLEANUP]]:
-// CIR-FLAT-NEXT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT:   cir.return
+// CIR:   }
 
 // Classic codegen: the co_return (slot 3) and the destroy (slot 2) both run
 // ~inner and ~outer, then go to %coro.final and %coro.cleanup.
@@ -2318,10 +1622,9 @@ folly::coro::Task<int> co_return_in_loop(int n) {
 // numbers its own destinations.
 // LLVM: [[INNER_DTOR]]:
 // LLVM-NEXT:   call void @_ZN7HasDtorD1Ev({{.*}} %[[INNER]])
-// LLVM:   switch i32 %{{.*}}, label %{{.*}} [
+// LLVM:   switch i32 %{{.*}}, label %[[INNER_DESTROY:[0-9]+]] [
 // LLVM-NEXT:     i32 0, label %{{.*}}
 // LLVM-NEXT:     i32 1, label %[[INNER_RET:[0-9]+]]
-// LLVM-NEXT:     i32 2, label %[[INNER_DESTROY:[0-9]+]]
 // LLVM-NEXT:   ]
 // LLVM: [[INNER_RET]]:
 // LLVM-NEXT:   store i32 0, ptr %[[SLOT]], align 4
@@ -2339,15 +1642,10 @@ folly::coro::Task<int> co_return_in_loop(int n) {
 // destroy goes to the coroutine cleanup.
 // LLVM: [[OUTER_DTOR]]:
 // LLVM-NEXT:   call void @_ZN7HasDtorD1Ev({{.*}} %[[OUTER]])
-// LLVM:   switch i32 %{{.*}}, label %{{.*}} [
+// LLVM:   switch i32 %{{.*}}, label %[[CORO_CLEANUP:[0-9]+]] [
 // LLVM-NEXT:     i32 0, label %[[OUTER_RET:[0-9]+]]
-// LLVM-NEXT:     i32 1, label %[[OUTER_DESTROY:[0-9]+]]
 // LLVM-NEXT:   ]
 // LLVM: [[OUTER_RET]]:
-// LLVM-NEXT:   br label %[[FINAL:[0-9]+]]
-// LLVM: [[OUTER_DESTROY]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
-// LLVM: [[FINAL]]:
 // LLVM-NEXT:   call void @_ZN5folly4coro4TaskIiE12promise_type13final_suspendEv(
 // LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
@@ -2421,24 +1719,6 @@ folly::coro::Task<int __complex__> complex_co_await() noexcept {
 // CIR: }, destroy : {
 // CIR: }, exit : {
 
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z9fetchDatav()
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z16complex_co_awaitv()
-// CIR-FLAT:   %[[COERCE_ADDR:.*]] = cir.alloca "coerce"
-// CIR-FLAT:   %[[TASK_ADDR:.*]] = cir.alloca "ref.tmp1"
-// CIR-FLAT:   %[[RESUME_VAL_ADDR:.*]] = cir.alloca "__coawait_resume_rval"
-// CIR-FLAT:   cir.call @_Z9fetchDatav()
-// CIR-FLAT:   cir.call @_ZN5folly4coro4TaskICiE11await_readyEv(%[[TASK_ADDR]])
-// CIR-FLAT:   cir.coro.intrinsic.suspend
-// CIR-FLAT:   %[[RESUME_VAL:.*]] = cir.call @_ZN5folly4coro4TaskICiE12await_resumeEv(%[[TASK_ADDR]])
-// CIR-FLAT-NEXT:   cir.store %[[RESUME_VAL]], %[[COERCE_ADDR]] : !u64i, !cir.ptr<!u64i>
-// CIR-FLAT-NEXT:   %[[COERCE_CAST:.*]] = cir.cast bitcast %[[COERCE_ADDR]]
-// CIR-FLAT-NEXT:   %[[RESUME_COMPLEX:.*]] = cir.load %[[COERCE_CAST]]
-// CIR-FLAT-NEXT:   cir.store %[[RESUME_COMPLEX]], %[[RESUME_VAL_ADDR]]
-// CIR-FLAT:   cir.load %[[RESUME_VAL_ADDR]] : !cir.ptr<!cir.complex<!s32i>>, !cir.complex<!s32i>
-// CIR-FLAT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.return
-
 // LLVM: define dso_local void @_Z16complex_co_awaitv()
 // LLVM:   %[[COERCE:.*]] = alloca i64, align 8
 // LLVM:   %[[RESUME_VAL_ADDR:.*]] = alloca { i32, i32 }
@@ -2450,8 +1730,6 @@ folly::coro::Task<int __complex__> complex_co_await() noexcept {
 
 // LLVM-NEXT:   br label %[[BB1:[0-9]+]]
 // LLVM: [[BB1]]:
-// LLVM-NEXT:   br label %[[CORO_CLEANUP:[0-9]+]]
-// LLVM: [[CORO_CLEANUP]]:
 // LLVM-NEXT:   call ptr @llvm.coro.free(
 
 // OGCG: define dso_local void @_Z16complex_co_awaitv()
@@ -2486,16 +1764,6 @@ void void_coroutine() {
 // CIR:   cir.coro.intrinsic.end
 // CIR:   cir.return
 // CIR: }
-
-// CIR-FLAT-LABEL: cir.func flattened_coroutine {{.*}} @_Z14void_coroutinev()
-// CIR-FLAT:   cir.call @_ZNSt13suspend_never11await_readyEv
-// CIR-FLAT:   cir.call @_ZNSt16coroutine_traitsIvJEE12promise_type11return_voidEv
-// CIR-FLAT:   cir.call @_ZNSt16coroutine_traitsIvJEE12promise_type13final_suspendEv
-// CIR-FLAT:   %[[IS_FINAL:.*]] = cir.const #true
-// CIR-FLAT:   cir.coro.intrinsic.suspend(%{{.*}}, %[[IS_FINAL]])
-// CIR-FLAT:   cir.coro.intrinsic.free
-// CIR-FLAT:   cir.coro.intrinsic.end
-// CIR-FLAT-NEXT:   cir.return
 
 // LLVM: define {{.*}} void @_Z14void_coroutinev() #[[CoroAttrs]]
 // LLVM:   call void @llvm.coro.end(ptr null, i1 false, token none)

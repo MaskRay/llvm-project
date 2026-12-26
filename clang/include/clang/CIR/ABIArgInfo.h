@@ -16,7 +16,7 @@
 #ifndef CLANG_CIR_ABIARGINFO_H
 #define CLANG_CIR_ABIARGINFO_H
 
-#include "mlir/IR/Types.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CIR/MissingFeatures.h"
 
 namespace cir {
@@ -24,23 +24,23 @@ namespace cir {
 class ABIArgInfo {
 public:
   enum Kind : uint8_t {
-    /// Pass the argument directly using the normal converted CIR type,
-    /// or by coercing to another specified type stored in 'CoerceToType'). If
-    /// an offset is specified (in UIntData), then the argument passed is offset
-    /// by some number of bytes in the memory representation. A dummy argument
-    /// is emitted before the real argument if the specified type stored in
-    /// "PaddingType" is not zero.
+    // Pass the argument directly using the normal converted CIR type,
+    // or by coercing to another specified type stored in 'CoerceToType'). If
+    // an offset is specified (in UIntData), then the argument passed is offset
+    // by some number of bytes in the memory representation. A dummy argument
+    // is emitted before the real argument if the specified type stored in
+    // "PaddingType" is not zero.
     Direct,
 
-    /// Ignore the argument (treat as void). Useful for void and empty
-    /// structs.
+    // Ignore the argument (treat as void). Useful for void and empty
+    // structs.
     Ignore,
 
     // TODO: more argument kinds will be added as the upstreaming proceeds.
   };
 
 private:
-  mlir::Type typeData;
+  cir::Type typeData;
   struct DirectAttrInfo {
     unsigned offset;
     unsigned align;
@@ -53,7 +53,7 @@ private:
 public:
   ABIArgInfo(Kind k = Direct) : directAttr{0, 0}, theKind(k) {}
 
-  static ABIArgInfo getDirect(mlir::Type ty = nullptr) {
+  static ABIArgInfo getDirect(cir::Type ty = nullptr) {
     ABIArgInfo info(Direct);
     info.setCoerceToType(ty);
     assert(!cir::MissingFeatures::abiArgInfo());
@@ -92,12 +92,12 @@ public:
     return directAttr.offset;
   }
 
-  mlir::Type getCoerceToType() const {
+  cir::Type getCoerceToType() const {
     assert(canHaveCoerceToType() && "invalid kind!");
     return typeData;
   }
 
-  void setCoerceToType(mlir::Type ty) {
+  void setCoerceToType(cir::Type ty) {
     assert(canHaveCoerceToType() && "invalid kind!");
     typeData = ty;
   }

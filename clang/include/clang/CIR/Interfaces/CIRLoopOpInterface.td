@@ -9,9 +9,8 @@
 #ifndef CLANG_CIR_INTERFACES_CIRLOOPOPINTERFACE
 #define CLANG_CIR_INTERFACES_CIRLOOPOPINTERFACE
 
-include "mlir/IR/OpBase.td"
-include "mlir/Interfaces/ControlFlowInterfaces.td"
-include "mlir/Interfaces/LoopLikeInterface.td"
+include "clang/CIR/IR/Base.td"
+include "clang/CIR/IR/Interfaces.td"
 
 def LoopOpInterface : OpInterface<"LoopOpInterface", [
   DeclareOpInterfaceMethods<RegionBranchOpInterface, ["getSuccessorInputs"]>,
@@ -27,19 +26,19 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
     InterfaceMethod<[{
         Returns the loop's conditional region.
       }],
-      /*retTy=*/"mlir::Region &",
+      /*retTy=*/"cir::Region",
       /*methodName=*/"getCond"
     >,
     InterfaceMethod<[{
         Returns the loop's body region.
       }],
-      /*retTy=*/"mlir::Region &",
+      /*retTy=*/"cir::Region",
       /*methodName=*/"getBody"
     >,
     InterfaceMethod<[{
         Returns a pointer to the loop's step region or nullptr.
       }],
-      /*retTy=*/"mlir::Region *",
+      /*retTy=*/"cir::Region",
       /*methodName=*/"maybeGetStep",
       /*args=*/(ins),
       /*methodBody=*/"",
@@ -52,7 +51,7 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
         exit, end-of-iteration, break/continue, and EH unwinding when the
         cleanup kind includes EH).
       }],
-      /*retTy=*/"mlir::Region *",
+      /*retTy=*/"cir::Region",
       /*methodName=*/"maybeGetCleanup",
       /*args=*/(ins),
       /*methodBody=*/"",
@@ -80,11 +79,10 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
       /*defaultImplementation=*/"return {};"
     >,
     InterfaceMethod<[{
-        Returns the loop's id, a `distinct` attribute that identifies the loop
-        (and, once the loop is flattened, the branches that belong to it), or a
-        null attribute if the loop has none.
+        Returns the loop's id, a `distinct` attribute that identifies the loop,
+        or a null attribute if the loop has none.
       }],
-      /*retTy=*/"::mlir::DistinctAttr",
+      /*retTy=*/"::cir::DistinctAttr",
       /*methodName=*/"getLoopIdAttr",
       /*args=*/(ins),
       /*methodBody=*/"",
@@ -102,12 +100,12 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
       }],
       /*retTy=*/"void",
       /*methodName=*/"setLoopIdAttr",
-      /*args=*/(ins "::mlir::DistinctAttr":$id)
+      /*args=*/(ins "::cir::DistinctAttr":$id)
     >,
     InterfaceMethod<[{
         Returns the first region to be executed in the loop.
       }],
-      /*retTy=*/"mlir::Region &",
+      /*retTy=*/"cir::Region",
       /*methodName=*/"getEntry",
       /*args=*/(ins),
       /*methodBody=*/"",
@@ -116,26 +114,26 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
     InterfaceMethod<[{
         Returns a list of regions in order of execution.
       }],
-      /*retTy=*/"llvm::SmallVector<mlir::Region *>",
+      /*retTy=*/"llvm::SmallVector<cir::Region>",
       /*methodName=*/"getRegionsInExecutionOrder",
       /*args=*/(ins),
       /*methodBody=*/"",
       /*defaultImplementation=*/[{
-        return llvm::SmallVector<mlir::Region *, 2>{&$_op.getRegion(0), &$_op.getRegion(1)};
+        return llvm::SmallVector<cir::Region, 2>{$_op.getRegion(0), $_op.getRegion(1)};
       }]
     >,
     InterfaceMethod<[{
         Recursively walks the body of the loop in pre-order while skipping
         nested loops and executing a callback on every other operation.
       }],
-      /*retTy=*/"mlir::WalkResult",
+      /*retTy=*/"cir::WalkResult",
       /*methodName=*/"walkBodySkippingNestedLoops",
-      /*args=*/(ins "::llvm::function_ref<mlir::WalkResult (mlir::Operation *)>":$callback),
+      /*args=*/(ins "::llvm::function_ref<cir::WalkResult (cir::Operation)>":$callback),
       /*methodBody=*/"",
       /*defaultImplementation=*/[{
-        return $_op.getBody().template walk<mlir::WalkOrder::PreOrder>([&](mlir::Operation *op) {
-          if (mlir::isa<LoopOpInterface>(op))
-            return mlir::WalkResult::skip();
+        return $_op.getBody().template walk<cir::WalkOrder::PreOrder>([&](cir::Operation op) {
+          if (cir::isa<LoopOpInterface>(op))
+            return cir::WalkResult::skip();
           return callback(op);
         });
       }]
@@ -145,17 +143,12 @@ def LoopOpInterface : OpInterface<"LoopOpInterface", [
   let extraClassDeclaration = [{
     /// Generic method to retrieve the successors of a LoopOpInterface operation.
     static void getLoopOpSuccessorRegions(
-        ::cir::LoopOpInterface op, ::mlir::RegionBranchPoint point,
-        ::mlir::SmallVectorImpl<::mlir::RegionSuccessor> &regions);
+        ::cir::LoopOpInterface op, ::cir::RegionBranchPoint point,
+        ::cir::SmallVectorImpl<::cir::RegionSuccessor> &regions);
     /// Generic method to retrieve the successor inputs of a LoopOpInterface
     /// operation.
-    static ::mlir::ValueRange getLoopOpSuccessorInputs(
-        ::cir::LoopOpInterface op, ::mlir::RegionSuccessor successor);
-  }];
-
-  let verify = [{
-    /// Verify invariants of the LoopOpInterface.
-    return detail::verifyLoopOpInterface($_op);
+    static ::cir::ValueRange getLoopOpSuccessorInputs(
+        ::cir::LoopOpInterface op, ::cir::RegionSuccessor successor);
   }];
 }
 

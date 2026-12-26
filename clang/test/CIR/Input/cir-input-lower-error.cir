@@ -11,8 +11,7 @@
 // RUN: rm -f %t.o && not %clang_cc1 -triple x86_64-unknown-linux-gnu -clangir-disable-passes -emit-obj %s -o %t.o 2>/dev/null
 // RUN: not ls %t.o
 
-// CHECK: cir-input-lower-error.cir:[[@LINE+6]]:3: error: GlobalOp ctor and dtor regions should be removed in LoweringPrepare
-// CHECK: cir-input-lower-error.cir:[[@LINE+5]]:3: error: failed to legalize operation 'cir.global'
+// CHECK: cir-input-lower-error.cir:[[@LINE+5]]:3: error: GlobalOp ctor and dtor regions should be removed in LoweringPrepare
 
 !rec_S = !cir.struct<"S" {data !cir.int<s, 32>}>
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {

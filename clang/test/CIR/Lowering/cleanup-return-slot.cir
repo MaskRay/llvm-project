@@ -1,0 +1,102 @@
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
+
+// A returned value is loaded after the cleanup if its slot cannot change until
+// then, and is kept in another slot otherwise.
+
+!s32i = !cir.int<s, 32>
+
+module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
+  cir.func private @f()
+  cir.func private @escape(!cir.ptr<!s32i>)
+
+  // CHECK-LABEL: define i32 @unchanged(
+  // CHECK-COUNT-1: alloca
+  // CHECK-NOT:     alloca
+  // CHECK:         call void @f()
+  // CHECK-NEXT:    load i32
+  cir.func @unchanged(%arg0: !s32i) -> !s32i {
+    %0 = cir.alloca "r" align(4) : !cir.ptr<!s32i>
+    cir.cleanup.scope {
+      cir.cleanup normal {
+        cir.call @f() : () -> ()
+        cir.yield
+      }
+      cir.scope {
+        cir.store %arg0, %0 : !s32i, !cir.ptr<!s32i>
+      }
+      %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+      cir.return %1 : !s32i
+    }
+    cir.unreachable
+  }
+
+  // CHECK-LABEL: define i32 @stored_after(
+  // CHECK-COUNT-2: alloca
+  cir.func @stored_after(%arg0: !s32i) -> !s32i {
+    %0 = cir.alloca "r" align(4) : !cir.ptr<!s32i>
+    cir.cleanup.scope {
+      cir.cleanup normal {
+        cir.call @f() : () -> ()
+        cir.yield
+      }
+      %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+      cir.store %arg0, %0 : !s32i, !cir.ptr<!s32i>
+      cir.return %1 : !s32i
+    }
+    cir.unreachable
+  }
+
+  // The first store is before the load in the same block, the second after it
+  // in a nested one.
+  // CHECK-LABEL: define i32 @stored_in_nested(
+  // CHECK-COUNT-2: alloca
+  cir.func @stored_in_nested(%arg0: !s32i) -> !s32i {
+    %0 = cir.alloca "r" align(4) : !cir.ptr<!s32i>
+    cir.cleanup.scope {
+      cir.cleanup normal {
+        cir.call @f() : () -> ()
+        cir.yield
+      }
+      cir.store %arg0, %0 : !s32i, !cir.ptr<!s32i>
+      %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+      cir.scope {
+        cir.store %arg0, %0 : !s32i, !cir.ptr<!s32i>
+      }
+      cir.return %1 : !s32i
+    }
+    cir.unreachable
+  }
+
+  // CHECK-LABEL: define i32 @stored_in_cleanup(
+  // CHECK-COUNT-2: alloca
+  cir.func @stored_in_cleanup(%arg0: !s32i) -> !s32i {
+    %0 = cir.alloca "r" align(4) : !cir.ptr<!s32i>
+    cir.cleanup.scope {
+      cir.cleanup normal {
+        cir.scope {
+          cir.store %arg0, %0 : !s32i, !cir.ptr<!s32i>
+        }
+        cir.yield
+      }
+      %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+      cir.return %1 : !s32i
+    }
+    cir.unreachable
+  }
+
+  // CHECK-LABEL: define i32 @escapes(
+  // CHECK-COUNT-2: alloca
+  cir.func @escapes() -> !s32i {
+    %0 = cir.alloca "r" align(4) : !cir.ptr<!s32i>
+    cir.call @escape(%0) : (!cir.ptr<!s32i>) -> ()
+    cir.cleanup.scope {
+      cir.cleanup normal {
+        cir.call @f() : () -> ()
+        cir.yield
+      }
+      %1 = cir.load %0 : !cir.ptr<!s32i>, !s32i
+      cir.return %1 : !s32i
+    }
+    cir.unreachable
+  }
+}

@@ -10,9 +10,10 @@ void cleanup_scope_with_without_body() { StructWithDestructor a; }
 
 // CIR: %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR: cir.cleanup.scope {
-// CIR:   cir.yield
-// CIR: } cleanup all {
-// CIR:   cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]]) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:   cir.cleanup all {
+// CIR:     cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]]) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.yield
 // CIR: }
 
@@ -23,9 +24,10 @@ void cleanup_scope_with_body_and_cleanup() {
 
 // CIR: %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup all {
+// CIR:     cir.call @_ZN20StructWithDestructorD1Ev(%0) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.call @_ZN20StructWithDestructor9procedureEv(%[[A_ADDR]]) : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
-// CIR:   cir.yield
-// CIR: } cleanup all {
-// CIR:   cir.call @_ZN20StructWithDestructorD1Ev(%0) nothrow : (!cir.ptr<!rec_StructWithDestructor> {{.*}}) -> ()
 // CIR:   cir.yield
 // CIR: }

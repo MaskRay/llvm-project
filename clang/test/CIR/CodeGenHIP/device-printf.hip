@@ -78,8 +78,9 @@ __device__ int r(int v) { return printf("%d\n", v); }
 struct D { __device__ ~D(); };
 // CIR-LABEL: cir.func {{.*}} @_Z2ehi(
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup all {
 // CIR: cir.offload.printf({{.*}})
-// CIR: } cleanup all {
+// CIR: }
 // LLVM-LABEL: @_Z2ehi(
 // LLVM-NOT: personality
 // LLVM: call{{.*}} i64 @__ockl_printf_begin(i64

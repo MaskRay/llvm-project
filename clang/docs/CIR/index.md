@@ -1,8 +1,8 @@
 # ClangIR
 
 ClangIR (CIR) is a high-level representation in Clang that reflects aspects
-of the C/C++ languages and their extensions. It is implemented using MLIR and
-occupies a position between Clang's AST and LLVM IR.
+of the C/C++ languages and their extensions.
+It occupies a position between Clang's AST and LLVM IR.
 
 Follow and contribute to upstream development through the
 [`ClangIR`-labeled issues and pull
@@ -11,9 +11,6 @@ llvm-project. See the [ClangIR Design
 Documents](#clangir-design-documents) for in-depth coverage of CIR's design.
 
 ## Using ClangIR
-
-ClangIR is an MLIR dialect tightly integrated with Clang: it lives in the
-Clang project rather than as a standalone in-tree dialect.
 
 Pass `-fclangir` to the Clang driver to compile through CIR (AST to CIR to
 CIR passes to LLVM IR and the backend). In order to inspect CIR output, use
@@ -36,11 +33,11 @@ pipeline viewer is convenient for following along.
 :maxdepth: 1
 :numbered:
 
-ABILowering
 AnalysisBasedWarnings
 CleanupAndEHDesign
 CodeDuplication
 EmitPoints
+IRCore
 PointsToAnalysis
 ```
 

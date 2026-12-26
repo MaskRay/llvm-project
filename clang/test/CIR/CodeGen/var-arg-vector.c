@@ -57,7 +57,7 @@ v4f take_16(int count, ...) {
 // LLVM:         %[[ALIGNED:.+]] = call ptr @llvm.ptrmask.p0.i64(ptr %{{.+}}, i64 -16)
 // LLVM:         %[[MEM_NEXT:.+]] = getelementptr i8, ptr %[[ALIGNED]], i{{32|64}} 16
 // LLVM:         store ptr %[[MEM_NEXT]], ptr %{{.+}}, align 8
-// LLVMCIR:      %[[ADDR:.+]] = phi ptr [ %[[ALIGNED]], %{{.+}} ], [ %[[REG_ADDR]], %{{.+}} ]
+// LLVMCIR:      %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[ALIGNED]], %{{.+}} ]
 // OGCG:         %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[ALIGNED]], %{{.+}} ]
 // LLVM:         load <4 x float>, ptr %[[ADDR]], align 16
 

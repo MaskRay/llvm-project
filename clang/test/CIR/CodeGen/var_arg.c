@@ -287,7 +287,7 @@ double varargs_double(int count, ...) {
 // LLVM:   %[[OVERFLOW:.+]] = load ptr, ptr %[[OVERFLOW_P]], align 8
 // LLVM:   %[[MEM_NEXT:.+]] = getelementptr i8, ptr %[[OVERFLOW]], i{{32|64}} 8
 // LLVM:   store ptr %[[MEM_NEXT]], ptr %[[OVERFLOW_P]], align 8
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[OVERFLOW]], %{{.+}} ], [ %[[REG_ADDR]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // LLVM:   load double, ptr %[[ADDR]], align 8
 
@@ -334,6 +334,6 @@ short varargs_short(int count, ...) {
 // LLVM:   %[[OVERFLOW:.+]] = load ptr, ptr %[[OVERFLOW_P:.+]], align 8
 // LLVM:   %[[MEM_NEXT:.+]] = getelementptr i8, ptr %[[OVERFLOW]], i{{32|64}} 8
 // LLVM:   store ptr %[[MEM_NEXT]], ptr %[[OVERFLOW_P]], align 8
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[OVERFLOW]], %{{.+}} ], [ %[[REG_ADDR]], %{{.+}} ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[REG_ADDR]], %{{.+}} ], [ %[[OVERFLOW]], %{{.+}} ]
 // LLVM:   load i16, ptr %[[ADDR]], align 2

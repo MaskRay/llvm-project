@@ -35,10 +35,11 @@ A *noex_new() { return new A(makeB()); }
 // CIR:   cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:   cir.call @_Z5makeBv
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1BD1Ev{{.*}} nothrow
+// CIR:     }
 // CIR:     cir.call @_ZN1BcviEv
 // CIR:     cir.call @_ZN1AC1Ei
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1BD1Ev{{.*}} nothrow
 // CIR:   }
 // CIR:   cir.return
 

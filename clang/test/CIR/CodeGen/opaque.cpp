@@ -65,9 +65,7 @@ void foo2() {
 // LLVM:  %[[TMP_B:.*]] = load { float, float }, ptr %[[B_ADDR]], align 4
 // LLVM:  br label %[[COND_RESULT]]
 // LLVM: [[COND_RESULT]]:
-// LLVM:  %[[RESULT:.*]] = phi { float, float } [ %[[TMP_B]], %[[COND_FALSE]] ], [ %[[TMP_A]], %[[COND_TRUE]] ]
-// LLVM:  br label %[[COND_END:.*]]
-// LLVM: [[COND_END]]:
+// LLVM:  %[[RESULT:.*]] = phi { float, float } [ %[[TMP_A]], %[[COND_TRUE]] ], [ %[[TMP_B]], %[[COND_FALSE]] ]
 // LLVM:  store { float, float } %[[RESULT]], ptr %[[C_ADDR]], align 4
 
 // OGCG: %[[A_ADDR:.*]] = alloca { float, float }, align 4
@@ -134,9 +132,7 @@ void foo3() {
 // LLVM:  %[[TMP_B:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:  br label %[[COND_RESULT]]
 // LLVM: [[COND_RESULT]]:
-// LLVM:  %[[RESULT:.*]] = phi i32 [ %[[TMP_B]], %[[COND_FALSE]] ], [ %[[TMP_A]], %[[COND_TRUE]] ]
-// LLVM:  br label %[[COND_END:.*]]
-// LLVM: [[COND_END]]:
+// LLVM:  %[[RESULT:.*]] = phi i32 [ %[[TMP_A]], %[[COND_TRUE]] ], [ %[[TMP_B]], %[[COND_FALSE]] ]
 // LLVM:  store i32 %[[RESULT]], ptr %[[C_ADDR]], align 4
 
 // OGCG: %[[A_ADDR:.*]] = alloca i32, align 4
@@ -184,9 +180,7 @@ void test_gnu_binary_lvalue_assign() {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PHI_PTR:.*]] = phi ptr [ %[[B]], %[[FALSE_BB]] ], [ %[[A]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT_BB:.*]]
-// LLVM: [[CONT_BB]]:
+// LLVM:   %[[PHI_PTR:.*]] = phi ptr [ %[[A]], %[[TRUE_BB]] ], [ %[[B]], %[[FALSE_BB]] ]
 // LLVM:   store i32 42, ptr %[[PHI_PTR]]
 
 // OGCG-LABEL: define{{.*}} void @_Z29test_gnu_binary_lvalue_assignv(
@@ -234,9 +228,7 @@ void test_gnu_binary_lvalue_compound() {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PTR:.*]] = phi ptr [ %[[B]], %[[FALSE_BB]] ], [ %[[A]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT:.*]]
-// LLVM: [[CONT]]:
+// LLVM:   %[[PTR:.*]] = phi ptr [ %[[A]], %[[TRUE_BB]] ], [ %[[B]], %[[FALSE_BB]] ]
 // LLVM:   %[[OLD:.*]] = load i32, ptr %[[PTR]]
 // LLVM:   %[[NEW:.*]] = add{{.*}} i32 %[[OLD]], 5
 // LLVM:   store i32 %[[NEW]], ptr %[[PTR]]
@@ -295,9 +287,7 @@ void test_gnu_binary_lvalue_ptr() {
 // LLVM:   %[[Q_LOAD:.*]] = load ptr, ptr %[[Q]]
 // LLVM:   br label %[[MERGE_BB]]
 // LLVM: [[MERGE_BB]]:
-// LLVM:   %[[PHI:.*]] = phi ptr [ %[[Q_LOAD]], %[[FALSE_BB]] ], [ %[[P_LOAD]], %[[TRUE_BB]] ]
-// LLVM:   br label %[[CONT:.*]]
-// LLVM: [[CONT]]:
+// LLVM:   %[[PHI:.*]] = phi ptr [ %[[P_LOAD]], %[[TRUE_BB]] ], [ %[[Q_LOAD]], %[[FALSE_BB]] ]
 // LLVM:   store i32 99, ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} void @_Z26test_gnu_binary_lvalue_ptrv(

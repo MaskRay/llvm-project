@@ -24,10 +24,11 @@ void f() { static S s; }
 // CIR:         %[[GUARD:.*]] = cir.get_global @_ZGVZ1fvE1s
 // CIR:         cir.call @__cxa_guard_acquire(%[[GUARD]])
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup eh {
+// CIR:             cir.call @__cxa_guard_abort(%[[GUARD]]) nothrow
+// CIR:           }
 // CIR:           cir.call @_ZN1SC1Ev
 // CIR:           cir.call @__cxa_atexit
-// CIR:         } cleanup eh {
-// CIR:           cir.call @__cxa_guard_abort(%[[GUARD]]) nothrow
 // CIR:         }
 // CIR:         cir.call @__cxa_guard_release(%[[GUARD]])
 
@@ -79,18 +80,17 @@ void g() { static Elem arr[] = {Temp(1), Temp(2), Temp(3)}; }
 // CIR:         %[[G:.*]] = cir.get_global @_ZGVZ1gvE3arr
 // CIR:         cir.call @__cxa_guard_acquire(%[[G]])
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup eh {
+// CIR:             cir.call @__cxa_guard_abort(%[[G]]) nothrow
 // CIR:           %[[END:.*]] = cir.alloca "arrayinit.endOfInit"
-// CIR:           cir.cleanup.scope {
-// CIR:             cir.call @_ZN4TempC1Ei
-// CIR:             cir.call @_ZN4ElemC1ERK4Temp
-// CIR:           } cleanup all {
-// CIR:             cir.call @_ZN4TempD1Ev({{.*}}) nothrow
-// CIR:           } cleanup eh {
+// CIR:           cir.cleanup eh {
 // CIR:             cir.load{{.*}} %[[END]]
 // CIR:             cir.call @_ZN4ElemD1Ev({{.*}}) nothrow
+// CIR:           cir.call @_ZN4TempC1Ei
+// CIR:           cir.cleanup all {
+// CIR:             cir.call @_ZN4TempD1Ev({{.*}}) nothrow
+// CIR:           cir.call @_ZN4ElemC1ERK4Temp
 // CIR:           cir.call @__cxa_atexit
-// CIR:         } cleanup eh {
-// CIR:           cir.call @__cxa_guard_abort(%[[G]]) nothrow
 // CIR:         cir.call @__cxa_guard_release(%[[G]])
 
 // LLVM-LABEL: define {{.*}}void @_Z1gv()

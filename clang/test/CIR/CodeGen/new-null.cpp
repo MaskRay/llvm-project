@@ -32,10 +32,11 @@ S *test_nothrow_new() {
 // CHECK:   %[[IS_NOT_NULL:.*]] = cir.cmp ne %[[ALLOC]], %[[NULL]] : !cir.ptr<!void>
 // CHECK:   cir.if %[[IS_NOT_NULL]] {
 // CHECK:     cir.cleanup.scope {
+// CHECK:       cir.cleanup eh {
+// CHECK:         cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
+// CHECK:       }
 // CHECK:       %[[CAST:.*]] = cir.cast bitcast %[[ALLOC]] : !cir.ptr<!void> -> !cir.ptr<!rec_S>
 // CHECK:       cir.call @_ZN1SC1Ev(%[[CAST]])
-// CHECK:     } cleanup eh {
-// CHECK:       cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
 // CHECK:     } loc(
 // CHECK:   } loc(
 // CHECK-NEXT: %[[LOADED:.*]] = cir.load
@@ -85,12 +86,13 @@ int *test_nothrow_new_init() {
 // CHECK:   %[[IS_NOT_NULL:.*]] = cir.cmp ne %[[ALLOC]], %[[NULL]] : !cir.ptr<!void>
 // CHECK:   cir.if %[[IS_NOT_NULL]] {
 // CHECK:     cir.cleanup.scope {
+// CHECK:       cir.cleanup eh {
+// CHECK:         cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
+// CHECK:       }
 // CHECK:       %[[CAST:.*]] = cir.cast bitcast %[[ALLOC]] : !cir.ptr<!void> -> !cir.ptr<!s32i>
 // CHECK:       %[[FORTY_TWO:.*]] = cir.const #cir.int<42> : !s32i
 // CHECK:       cir.store {{.*}} %[[FORTY_TWO]], %[[CAST]]
-// CHECK:     } cleanup eh {
-// CHECK:       cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
-// CHECK:     } loc(
+// CHECK:     }
 // CHECK:   } loc(
 // CHECK-NEXT: %[[LOADED_I:.*]] = cir.load
 // CHECK:   %[[NULL_I:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!s32i>
@@ -143,27 +145,28 @@ U *test_nothrow_new_temp() {
 // CHECK:   %[[NULL:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!void>
 // CHECK:   %[[IS_NOT_NULL:.*]] = cir.cmp ne %[[ALLOC]], %[[NULL]] : !cir.ptr<!void>
 // CHECK:   cir.cleanup.scope {
+// CHECK:     cir.cleanup all {
+// CHECK:       %[[TMP_IS_ACTIVE:.*]] = cir.load{{.*}} %[[TMP_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CHECK:       cir.if %[[TMP_IS_ACTIVE]] {
+// CHECK:         cir.call @_ZN1TD1Ev(%[[TMP]]) nothrow
+// CHECK:       }
+// CHECK:     }
 // CHECK:     %[[FALSE:.*]] = cir.const #false
 // CHECK:     cir.store %[[FALSE]], %[[TMP_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CHECK:     cir.if %[[IS_NOT_NULL]] {
-// CHECK:       cir.cleanup.scope {
-// CHECK:         cir.call @_Z5makeTv(%[[TMP]]) : (!cir.ptr<!rec_T> {{.*}}llvm.sret = !rec_T{{.*}}) -> ()
-// CHECK:         %[[TRUE:.*]] = cir.const #true
-// CHECK:         cir.store %[[TRUE]], %[[TMP_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CHECK:         %[[CONV:.*]] = cir.call @_ZN1TcviEv(%[[TMP]])
-// CHECK:         cir.call @_ZN1UC1Ei({{.*}}, %[[CONV]])
-// CHECK:       } cleanup eh {
+// CHECK:       cir.cleanup eh {
 // CHECK:         cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
-// CHECK:       } loc({{.*}})
-// CHECK:     } loc({{.*}})
+// CHECK:       }
+// CHECK:       cir.call @_Z5makeTv(%[[TMP]]) : (!cir.ptr<!rec_T> {{.*}}llvm.sret = !rec_T{{.*}}) -> ()
+// CHECK:       %[[TRUE:.*]] = cir.const #true
+// CHECK:       cir.store %[[TRUE]], %[[TMP_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
+// CHECK:       %[[CONV:.*]] = cir.call @_ZN1TcviEv(%[[TMP]])
+// CHECK:       cir.call @_ZN1UC1Ei({{.*}}, %[[CONV]])
+// CHECK:     } loc(
+// CHECK:     } loc(
 // CHECK:     %[[LOADED:.*]] = cir.load{{.*}} : !cir.ptr<!cir.ptr<!rec_U>>, !cir.ptr<!rec_U>
 // CHECK:     %[[NULL_U:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!rec_U>
 // CHECK:     cir.select if %[[IS_NOT_NULL]] then %[[LOADED]] else %[[NULL_U]]
-// CHECK:   } cleanup all {
-// CHECK:     %[[TMP_IS_ACTIVE:.*]] = cir.load{{.*}} %[[TMP_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CHECK:     cir.if %[[TMP_IS_ACTIVE]] {
-// CHECK:       cir.call @_ZN1TD1Ev(%[[TMP]]) nothrow
-// CHECK:     }
 // CHECK:   }
 
 // LLVM: define {{.*}} ptr @_Z21test_nothrow_new_tempv() {{.*}}personality ptr @__gxx_personality_v0
@@ -253,37 +256,38 @@ U *test_nothrow_new_nested_temps() {
 // CHECK:   %[[NULL:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!void>
 // CHECK:   %[[IS_NOT_NULL:.*]] = cir.cmp ne %[[ALLOC]], %[[NULL]] : !cir.ptr<!void>
 // CHECK:   cir.cleanup.scope {
+// CHECK:     cir.cleanup all {
+// CHECK:       %[[OUTER_IS_ACTIVE:.*]] = cir.load{{.*}} %[[OUTER_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CHECK:       cir.if %[[OUTER_IS_ACTIVE]] {
+// CHECK:         cir.call @_ZN6OuterTD1Ev(%[[OUTER_TMP]]) nothrow
+// CHECK:       }
+// CHECK:       %[[INNER_IS_ACTIVE:.*]] = cir.load{{.*}} %[[INNER_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CHECK:       cir.if %[[INNER_IS_ACTIVE]] {
+// CHECK:         cir.call @_ZN6InnerTD1Ev(%[[INNER_TMP]]) nothrow
+// CHECK:       }
+// CHECK:     }
 // CHECK:     %[[FALSE:.*]] = cir.const #false
 // CHECK:     cir.store %[[FALSE]], %[[INNER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CHECK:     %[[FALSE2:.*]] = cir.const #false
 // CHECK:     cir.store %[[FALSE2]], %[[OUTER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CHECK:     cir.if %[[IS_NOT_NULL]] {
-// CHECK:       cir.cleanup.scope {
-// CHECK:         cir.call @_Z10makeInnerTv(%[[INNER_TMP]]) : (!cir.ptr<!rec_InnerT> {{.*}}llvm.sret = !rec_InnerT{{.*}}) -> ()
-// CHECK:         %[[TRUE:.*]] = cir.const #true
-// CHECK:         cir.store %[[TRUE]], %[[INNER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CHECK:         %[[INNER_CONV:.*]] = cir.call @_ZN6InnerTcviEv(%[[INNER_TMP]])
-// CHECK:         cir.call @_Z10makeOuterTi(%[[OUTER_TMP]], %[[INNER_CONV]]) : (!cir.ptr<!rec_OuterT> {{.*}}llvm.sret = !rec_OuterT{{.*}}, !s32i {{.*}}) -> ()
-// CHECK:         %[[TRUE2:.*]] = cir.const #true
-// CHECK:         cir.store %[[TRUE2]], %[[OUTER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CHECK:         %[[OUTER_CONV:.*]] = cir.call @_ZN6OuterTcviEv(%[[OUTER_TMP]])
-// CHECK:         cir.call @_ZN1UC1Ei({{.*}}, %[[OUTER_CONV]])
-// CHECK:       } cleanup eh {
+// CHECK:       cir.cleanup eh {
 // CHECK:         cir.call @_ZdlPvRKSt9nothrow_t(%[[ALLOC]], {{.*}}) nothrow
-// CHECK:       } loc({{.*}})
-// CHECK:     } loc({{.*}})
+// CHECK:       }
+// CHECK:       cir.call @_Z10makeInnerTv(%[[INNER_TMP]]) : (!cir.ptr<!rec_InnerT> {{.*}}llvm.sret = !rec_InnerT{{.*}}) -> ()
+// CHECK:       %[[TRUE:.*]] = cir.const #true
+// CHECK:       cir.store %[[TRUE]], %[[INNER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
+// CHECK:       %[[INNER_CONV:.*]] = cir.call @_ZN6InnerTcviEv(%[[INNER_TMP]])
+// CHECK:       cir.call @_Z10makeOuterTi(%[[OUTER_TMP]], %[[INNER_CONV]]) : (!cir.ptr<!rec_OuterT> {{.*}}llvm.sret = !rec_OuterT{{.*}}, !s32i {{.*}}) -> ()
+// CHECK:       %[[TRUE2:.*]] = cir.const #true
+// CHECK:       cir.store %[[TRUE2]], %[[OUTER_ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
+// CHECK:       %[[OUTER_CONV:.*]] = cir.call @_ZN6OuterTcviEv(%[[OUTER_TMP]])
+// CHECK:       cir.call @_ZN1UC1Ei({{.*}}, %[[OUTER_CONV]])
+// CHECK:     } loc(
+// CHECK:     } loc(
 // CHECK:     %[[LOADED:.*]] = cir.load{{.*}} : !cir.ptr<!cir.ptr<!rec_U>>, !cir.ptr<!rec_U>
 // CHECK:     %[[NULL_U:.*]] = cir.const #cir.ptr<null> : !cir.ptr<!rec_U>
 // CHECK:     cir.select if %[[IS_NOT_NULL]] then %[[LOADED]] else %[[NULL_U]]
-// CHECK:   } cleanup all {
-// CHECK:     %[[OUTER_IS_ACTIVE:.*]] = cir.load{{.*}} %[[OUTER_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CHECK:     cir.if %[[OUTER_IS_ACTIVE]] {
-// CHECK:       cir.call @_ZN6OuterTD1Ev(%[[OUTER_TMP]]) nothrow
-// CHECK:     }
-// CHECK:     %[[INNER_IS_ACTIVE:.*]] = cir.load{{.*}} %[[INNER_ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CHECK:     cir.if %[[INNER_IS_ACTIVE]] {
-// CHECK:       cir.call @_ZN6InnerTD1Ev(%[[INNER_TMP]]) nothrow
-// CHECK:     }
 // CHECK:   }
 
 // LLVM: define {{.*}} ptr @_Z29test_nothrow_new_nested_tempsv() {{.*}}personality ptr @__gxx_personality_v0

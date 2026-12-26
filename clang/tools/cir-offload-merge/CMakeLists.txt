@@ -1,6 +1,3 @@
-include_directories(${LLVM_MAIN_SRC_DIR}/../mlir/include)
-include_directories(${LLVM_BINARY_DIR}/tools/mlir/include)
-
 set(LLVM_LINK_COMPONENTS
   Option
   Support
@@ -15,13 +12,9 @@ add_clang_tool(cir-offload-merge
 
   DEPENDS
   CIROffloadMergeOptsTableGen
-)
+  )
 
-target_link_libraries(cir-offload-merge
+clang_target_link_libraries(cir-offload-merge
   PRIVATE
-  CIRRegisterAllDialects
-  MLIRCIR
-  MLIRIR
-  MLIRParser
-  MLIRSupport
-)
+  clangCIRIR
+  )

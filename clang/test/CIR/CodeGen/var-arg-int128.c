@@ -67,7 +67,7 @@ __int128 varargs_int128(int count, ...) {
 // LLVM:   store ptr %[[MEM_NEXT]], ptr %{{.+}}, align 8
 // LLVM:   br label %[[END_BB]]
 // LLVM: [[END_BB]]:
-// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[ALIGNED]], %[[MEM_BB]] ], [ %[[REG_TMP]], %[[REG_BB]] ]
+// LLVMCIR: %[[ADDR:.+]] = phi ptr [ %[[REG_TMP]], %[[REG_BB]] ], [ %[[ALIGNED]], %[[MEM_BB]] ]
 // OGCG:    %[[ADDR:.+]] = phi ptr [ %[[REG_TMP]], %[[REG_BB]] ], [ %[[ALIGNED]], %[[MEM_BB]] ]
 // LLVM:   %[[VA_ARG:.+]] = load i128, ptr %[[ADDR]], align 16
 // LLVM:   store i128 %[[VA_ARG]], ptr %{{.*}}, align 16

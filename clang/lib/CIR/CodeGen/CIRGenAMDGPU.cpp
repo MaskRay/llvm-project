@@ -23,7 +23,7 @@ void CIRGenModule::emitAMDGPUMetadata() {
   if (target.getTargetOpts().CodeObjectVersion !=
       llvm::CodeObjectVersionKind::COV_None) {
     getModule()->setAttr(
-        cir::CIRDialect::getAMDGPUCodeObjectVersionAttrName(),
+        cir::AttrName::AMDGPUCodeObjectVersion,
         builder.getI32IntegerAttr(target.getTargetOpts().CodeObjectVersion));
   }
 
@@ -34,14 +34,14 @@ void CIRGenModule::emitAMDGPUMetadata() {
                 TargetOptions::AMDGPUPrintfKind::Hostcall
             ? "hostcall"
             : "buffered";
-    getModule()->setAttr(cir::CIRDialect::getAMDGPUPrintfKindAttrName(),
+    getModule()->setAttr(cir::AttrName::AMDGPUPrintfKind,
                          builder.getStringAttr(printfKind));
   }
 
   // Emit xnack module flag.
   if (target.getTargetOpts().AMDGPUXnackState !=
       TargetOptions::AMDGPUFeatureState::Any) {
-    getModule()->setAttr(cir::CIRDialect::getAMDGPUXnackAttrName(),
+    getModule()->setAttr(cir::AttrName::AMDGPUXnack,
                          builder.getI32IntegerAttr(
                              target.getTargetOpts().AMDGPUXnackState ==
                                      TargetOptions::AMDGPUFeatureState::Enabled
@@ -52,7 +52,7 @@ void CIRGenModule::emitAMDGPUMetadata() {
   // Emit sramecc module flag.
   if (target.getTargetOpts().AMDGPUSramEccState !=
       TargetOptions::AMDGPUFeatureState::Any) {
-    getModule()->setAttr(cir::CIRDialect::getAMDGPUSramEccAttrName(),
+    getModule()->setAttr(cir::AttrName::AMDGPUSramEcc,
                          builder.getI32IntegerAttr(
                              target.getTargetOpts().AMDGPUSramEccState ==
                                      TargetOptions::AMDGPUFeatureState::Enabled

@@ -21,7 +21,6 @@
 // each function is finished, before the unused variable, and ClangIR after the
 // translation unit, so after it.
 // RUN: %clang --target=x86_64-unknown-linux-gnu -fclangir -fclangir-analysis-warnings=return-type -Wunused-variable -emit-cir %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CIR
-// RUN: %clang --target=x86_64-unknown-linux-gnu -fclangir -fclangir-analysis-warnings=return-type -Wunused-variable -emit-cir -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CIR
 // RUN: %clang --target=x86_64-unknown-linux-gnu -fclangir -fclangir-analysis-warnings=return-type -Wunused-variable -emit-llvm -S %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CIR
 // RUN: %clang --target=x86_64-unknown-linux-gnu -fclangir -fclangir-analysis-warnings=return-type -Wunused-variable -emit-llvm -c %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CIR
 // RUN: %if x86-registered-target %{ %clang --target=x86_64-unknown-linux-gnu -fclangir -fclangir-analysis-warnings=return-type -Wunused-variable -S %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=CIR %}

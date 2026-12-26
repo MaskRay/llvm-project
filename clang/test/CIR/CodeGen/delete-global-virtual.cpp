@@ -26,15 +26,16 @@ void global_delete_virtual(X *xp) { ::delete xp; }
 // CIR:     %[[BYTES:.*]] = cir.cast bitcast %[[XP]] : !cir.ptr<!rec_X> -> !cir.ptr<!u8i>
 // CIR:     %[[COMPLETE:.*]] = cir.ptr_stride inbounds %[[BYTES]], %[[OFF]] : (!cir.ptr<!u8i>, !s64i) -> !cir.ptr<!u8i>
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[DEL_ARG:.*]] = cir.cast bitcast %[[COMPLETE]] : !cir.ptr<!u8i> -> !cir.ptr<!void>
+// CIR:         %[[SIZE:.*]] = cir.const #cir.int<16> : !u64i
+// CIR:         cir.call @_ZdlPvm(%[[DEL_ARG]], %[[SIZE]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
 // CIR:       %[[VPTR2_ADDR:.*]] = cir.vtable.get_vptr %[[XP]] : !cir.ptr<!rec_X> -> !cir.ptr<!cir.vptr>
 // CIR:       %[[VPTR2:.*]] = cir.load{{.*}} %[[VPTR2_ADDR]] : !cir.ptr<!cir.vptr>, !cir.vptr
 // CIR:       %[[DTOR:.*]] = cir.vtable.get_virtual_fn %[[VPTR2]][0] : !cir.vptr -> !cir.ptr<!cir.func<(!cir.ptr<!rec_X>)>>
 // CIR:       cir.call %[[DTOR]](%[[XP]]) nothrow : (!cir.ptr<!cir.func<(!cir.ptr<!rec_X>)>>, !cir.ptr<!rec_X> {llvm.align = 8 : i64, llvm.dead_on_return = 12 : i64, llvm.dereferenceable = 12 : i64, llvm.nonnull, llvm.noundef}) -> ()
 // CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[DEL_ARG:.*]] = cir.cast bitcast %[[COMPLETE]] : !cir.ptr<!u8i> -> !cir.ptr<!void>
-// CIR:       %[[SIZE:.*]] = cir.const #cir.int<16> : !u64i
-// CIR:       cir.call @_ZdlPvm(%[[DEL_ARG]], %[[SIZE]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR:     }
 
 // LLVM: define dso_local void @_Z21global_delete_virtualP1X(ptr noundef %{{.*}})
 // LLVM:   %[[XP:.*]] = load ptr, ptr %{{.*}}
@@ -60,12 +61,13 @@ void global_delete_virtual_aligned(Y *yp) { ::delete yp; }
 // CIR:     %[[YOFF:.*]] = cir.vtable.get_offset inbounds %{{.*}}[-2] : !cir.vptr -> !s64i
 // CIR:     %[[YCOMPLETE:.*]] = cir.ptr_stride inbounds %{{.*}}, %[[YOFF]] : (!cir.ptr<!u8i>, !s64i) -> !cir.ptr<!u8i>
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[YARG:.*]] = cir.cast bitcast %[[YCOMPLETE]] : !cir.ptr<!u8i> -> !cir.ptr<!void>
+// CIR:         %[[A_SIZE:.*]] = cir.const #cir.int<32> : !u64i
+// CIR:         %[[A_ALIGN:.*]] = cir.const #cir.int<32> : !u64i
+// CIR:         cir.call @_ZdlPvmSt11align_val_t(%[[YARG]], %[[A_SIZE]], %[[A_ALIGN]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}, !u64i {llvm.noundef}) -> ()
 // CIR:       cir.vtable.get_virtual_fn %{{.*}}[0] : !cir.vptr -> !cir.ptr<!cir.func<(!cir.ptr<!rec_Y>)>>
-// CIR:     } cleanup normal {
-// CIR:       %[[YARG:.*]] = cir.cast bitcast %[[YCOMPLETE]] : !cir.ptr<!u8i> -> !cir.ptr<!void>
-// CIR:       %[[A_SIZE:.*]] = cir.const #cir.int<32> : !u64i
-// CIR:       %[[A_ALIGN:.*]] = cir.const #cir.int<32> : !u64i
-// CIR:       cir.call @_ZdlPvmSt11align_val_t(%[[YARG]], %[[A_SIZE]], %[[A_ALIGN]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR:     }
 
 // LLVM: define dso_local void @_Z29global_delete_virtual_alignedP1Y(ptr noundef %{{.*}})
 // LLVM:   %[[YP:.*]] = load ptr, ptr %{{.*}}

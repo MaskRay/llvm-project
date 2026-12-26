@@ -359,7 +359,7 @@ __mmask8 test_mm256_mask_cmp_ps_mask_false(__mmask8 m, __m256 a, __m256 b) {
   // CIR: cir.and %{{.*}}, %[[CMP]]
 
   // CHECK-LABEL: @test_mm256_mask_cmp_ps_mask_false
-  // LLVM: and <8 x i1> %{{.*}}, zeroinitializer
+  // LLVM: and <8 x i1> zeroinitializer, %{{.*}}
   // OGCG: %[[CMP:.*]] = fcmp false <8 x float> %{{.*}}, %{{.*}}
   // OGCG: and <8 x i1> %[[CMP]], %{{.*}}
   return _mm256_mask_cmp_ps_mask(m, a, b, _CMP_FALSE_OQ);
@@ -371,7 +371,7 @@ __mmask8 test_mm256_mask_cmp_ps_mask_true(__mmask8 m, __m256 a, __m256 b) {
   // CIR: cir.and %{{.*}}, %[[CMP]]
 
   // CHECK-LABEL: @test_mm256_mask_cmp_ps_mask_true
-  // LLVM: and <8 x i1> %{{.*}}, splat (i1 true)
+  // LLVM: and <8 x i1> splat (i1 true), %{{.*}}
   // OGCG: %[[CMP:.*]] = fcmp true <8 x float> %{{.*}}, %{{.*}}
   // OGCG: and <8 x i1> %[[CMP]], %{{.*}}
 

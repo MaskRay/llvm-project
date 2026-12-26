@@ -50,6 +50,13 @@ Wrapper makeWrapper() {
 // CIR:   %[[AGG_TMP0:.*]] = cir.alloca "agg.tmp0" {{.*}} : !cir.ptr<!rec_std3A3Aunique_ptr3CBase3E>
 // CIR:   %[[FLAG:.*]] = cir.load{{.*}} %{{.*}}
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       %[[SHOULD_CLEANUP:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
+// CIR:       cir.if %[[SHOULD_CLEANUP]] {
+// CIR:         cir.call @_ZNSt10unique_ptrI4BaseED1Ev(%[[AGG_TMP0]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE]], %[[CLEANUP_COND]]
 // CIR:     cir.if %[[FLAG]] {
@@ -62,20 +69,12 @@ Wrapper makeWrapper() {
 // CIR:       cir.call @_ZN7Wrapper5emptyEv(%[[RETVAL]])
 // CIR:     }
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[SHOULD_CLEANUP:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
-// CIR:     cir.if %[[SHOULD_CLEANUP]] {
-// CIR:       cir.call @_ZNSt10unique_ptrI4BaseED1Ev(%[[AGG_TMP0]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return
 
 // LLVM: define {{.*}} void @_Z11makeWrapperv(ptr {{.*}} sret(%struct.Wrapper) {{.*}} %[[RETVAL:.*]])
 // LLVM:   %[[CLEANUP_COND:.*]] = alloca i8
 // LLVM:   %[[AGG_TMP0:.*]] = alloca %"struct.std::unique_ptr<Base>"
-// LLVM:   br label %[[INIT:.*]]
-// LLVM: [[INIT]]:
 // LLVM:   br i1 %{{.*}}, label %[[CONSTRUCT_TRUE:.*]], label %[[CONSTRUCT_FALSE:.*]]
 // LLVM: [[CONSTRUCT_TRUE]]:
 // LLVM:   %[[SOURCE:.*]] = call {{.*}} ptr @_Z9getSourcev()
@@ -147,6 +146,9 @@ void APFixedPoint::add(int x) const {
 // CIR:   %[[CLEANUP_COND_TRUE:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[CLEANUP_COND_FALSE:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN5APIntD1Ev(%[[THISVAL]])
+// CIR:     }
 // CIR:     cir.scope {
 // CIR:       %[[X:.*]] = cir.load{{.*}} %[[X_ADDR]]
 // CIR:       %[[X_BOOL:.*]] = cir.cast int_to_bool %[[X]]
@@ -155,6 +157,16 @@ void APFixedPoint::add(int x) const {
 // CIR:         %[[X2:.*]] = cir.load{{.*}} %[[X_ADDR]]
 // CIR:         %[[X2_BOOL:.*]] = cir.cast int_to_bool %[[X2]]
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR:             %[[F_FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND_FALSE]]
+// CIR:             cir.if %[[F_FLAG]] {
+// CIR:               cir.call @_ZN5APIntD1Ev(%[[AGG_TMP]])
+// CIR:             }
+// CIR:             %[[T_FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND_TRUE]]
+// CIR:             cir.if %[[T_FLAG]] {
+// CIR:               cir.call @_ZN5APIntD1Ev(%[[AGG_TMP]])
+// CIR:             }
+// CIR:           }
 // CIR:           %[[FALSE:.*]] = cir.const #false
 // CIR:           cir.store{{.*}} %[[FALSE]], %[[CLEANUP_COND_TRUE]]
 // CIR:           %[[FALSE:.*]] = cir.const #false
@@ -167,20 +179,9 @@ void APFixedPoint::add(int x) const {
 // CIR:             %[[TRUE:.*]] = cir.const #true
 // CIR:             cir.store %[[TRUE]], %[[CLEANUP_COND_FALSE]]
 // CIR:           }
-// CIR:         } cleanup normal {
-// CIR:           %[[F_FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND_FALSE]]
-// CIR:           cir.if %[[F_FLAG]] {
-// CIR:             cir.call @_ZN5APIntD1Ev(%[[AGG_TMP]])
-// CIR:           }
-// CIR:           %[[T_FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND_TRUE]]
-// CIR:           cir.if %[[T_FLAG]] {
-// CIR:             cir.call @_ZN5APIntD1Ev(%[[AGG_TMP]])
-// CIR:           }
 // CIR:         }
 // CIR:       }
 // CIR:     }
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN5APIntD1Ev(%[[THISVAL]])
 // CIR:   }
 // CIR:   cir.return
 
@@ -274,8 +275,19 @@ void makeEntry() {
 // CIR:   %[[CLEANUP_COND:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   cir.cleanup.scope {
 // CIR:     %[[AGG_TMP0:.*]] = cir.alloca "agg.tmp0" {{.*}} : !cir.ptr<!rec_Path>
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN4IterD1Ev(%[[REF_TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[CALL:.*]] = cir.call @_ZN4ItercvbEv(%[[REF_TMP]])
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           cir.call @_ZN4PathD1Ev(%[[AGG_TMP0]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[CLEANUP_COND]]
 // CIR:       cir.if %[[CALL]] {
@@ -289,16 +301,7 @@ void makeEntry() {
 // CIR:         cir.call @_ZN5EntryC1E4Path(%[[ENSURED_F]], %[[AGG_TMP0]]) : ({{.*}}, !cir.ptr<!rec_Path> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nofreeobj, llvm.noundef}) -> ()
 // CIR:       }
 // CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[FLAG:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         cir.call @_ZN4PathD1Ev(%[[AGG_TMP0]])
-// CIR:       }
-// CIR:       cir.yield
 // CIR:     }
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN4IterD1Ev(%[[REF_TMP]])
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return
@@ -386,7 +389,6 @@ extern "C" void use_array(Agg *, int);
 // DEACT-NOT: cir.call @_ZN3ObjD1Ev(%[[TMP]])
 // DEACT: cir.call @g()
 // DEACT-NEXT: cir.call @use_array(
-// DEACT: cir.call @_ZN3ObjD1Ev(%[[TMP]])
 
 // DEACT-IR-LABEL: define {{.*}} void @array_new_temporary(
 // DEACT-IR: {{(call|invoke)}} void @_ZN3ObjC1Ec(ptr {{.*}} %[[TMP:.*]], i8 {{.*}} 116)

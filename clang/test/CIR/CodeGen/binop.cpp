@@ -603,7 +603,7 @@ void b1(bool a, bool b) {
 // LLVM: [[AND_FALSE]]:
 // LLVM: br label %[[AND_MERGE]]
 // LLVM: [[AND_MERGE]]:
-// LLVM: %[[AND_PHI:.*]] = phi i1 [ false, %[[AND_FALSE]] ], [ %[[B_BOOL]], %[[AND_TRUE]] ]
+// LLVM: %[[AND_PHI:.*]] = phi i1 [ %[[B_BOOL]], %[[AND_TRUE]] ], [ false, %[[AND_FALSE]] ]
 // LLVM: %[[ZEXT_AND:.*]] = zext i1 %[[AND_PHI]] to i8
 // LLVM: store i8 %[[ZEXT_AND]], ptr %[[X]]
 // LLVM: %[[X_VAL:.*]] = load i8, ptr %[[X]]
@@ -616,7 +616,7 @@ void b1(bool a, bool b) {
 // LLVM: %[[B_BOOL2:.*]] = trunc i8 %[[B_VAL2]] to i1
 // LLVM: br label %[[OR_MERGE]]
 // LLVM: [[OR_MERGE]]:
-// LLVM: %[[OR_PHI:.*]] = phi i1 [ %[[B_BOOL2]], %[[OR_FALSE]] ], [ true, %[[OR_TRUE]] ]
+// LLVM: %[[OR_PHI:.*]] = phi i1 [ true, %[[OR_TRUE]] ], [ %[[B_BOOL2]], %[[OR_FALSE]] ]
 // LLVM: %[[ZEXT_OR:.*]] = zext i1 %[[OR_PHI]] to i8
 // LLVM: store i8 %[[ZEXT_OR]], ptr %[[X]]
 // LLVM: ret void
@@ -723,7 +723,7 @@ void b3(int a, int b, int c, int d) {
 // LLVM: [[AND_FALSE]]:
 // LLVM: br label %[[AND_MERGE]]
 // LLVM: [[AND_MERGE]]:
-// LLVM: %[[AND_PHI:.*]] = phi i1 [ false, %[[AND_FALSE]] ], [ %[[CMP2]], %[[AND_TRUE]] ]
+// LLVM: %[[AND_PHI:.*]] = phi i1 [ %[[CMP2]], %[[AND_TRUE]] ], [ false, %[[AND_FALSE]] ]
 // LLVM: %[[ZEXT_AND:.*]] = zext i1 %[[AND_PHI]] to i8
 // LLVM: store i8 %[[ZEXT_AND]], ptr %[[X]]
 // LLVM: %[[A_VAL2:.*]] = load i32, ptr %[[A_ADDR]]
@@ -738,7 +738,7 @@ void b3(int a, int b, int c, int d) {
 // LLVM: %[[CMP4:.*]] = icmp eq i32 %[[C_VAL2]], %[[D_VAL2]]
 // LLVM: br label %[[OR_MERGE]]
 // LLVM: [[OR_MERGE]]:
-// LLVM: %[[OR_PHI:.*]] = phi i1 [ %[[CMP4]], %[[OR_FALSE]] ], [ true, %[[OR_TRUE]] ]
+// LLVM: %[[OR_PHI:.*]] = phi i1 [ true, %[[OR_TRUE]] ], [ %[[CMP4]], %[[OR_FALSE]] ]
 // LLVM: %[[ZEXT_OR:.*]] = zext i1 %[[OR_PHI]] to i8
 // LLVM: store i8 %[[ZEXT_OR]], ptr %[[X]]
 // LLVM: ret void

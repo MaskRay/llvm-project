@@ -39,13 +39,14 @@ void test_virt_base_initializer() {
 // CIR:   %[[ZERO:.*]] = cir.const #cir.int<0> : !s32i
 // CIR:   cir.call @_ZN4BaseC2Ei(%[[BASE_ADDR]], %[[ZERO]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZN4BaseD2Ev(
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[VTABLE_ADDR:.*]] = cir.vtable.address_point(@_ZTV11VirtDerived, address_point = <index = 0, offset = 3>) : !cir.vptr
 // CIR:     %[[VTABLE_PTR:.*]] = cir.vtable.get_vptr %[[THIS]] : !cir.ptr<!rec_VirtDerived> -> !cir.ptr<!cir.vptr>
 // CIR:     cir.store{{.*}} %[[VTABLE_ADDR]], %[[VTABLE_PTR]] : !cir.vptr, !cir.ptr<!cir.vptr>
 // CIR:     cir.call @_Z8mayThrowv() : () -> ()
-// CIR:     cir.yield
-// CIR:   } cleanup eh {
-// CIR:     cir.call @_ZN4BaseD2Ev(%[[BASE_ADDR]])
 // CIR:     cir.yield
 // CIR:   }
 
@@ -55,10 +56,11 @@ void test_virt_base_initializer() {
 // CIR:   %[[ZERO:.*]] = cir.const #cir.int<0> : !s32i
 // CIR:   cir.call @_ZN4BaseC2Ei(%[[BASE_ADDR]], %[[ZERO]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZN4BaseD2Ev(
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.call @_Z8mayThrowv() : () -> ()
-// CIR:     cir.yield
-// CIR:   } cleanup eh {
-// CIR:     cir.call @_ZN4BaseD2Ev(%[[BASE_ADDR]])
 // CIR:     cir.yield
 // CIR:   }
 
@@ -67,14 +69,10 @@ void test_virt_base_initializer() {
 // LLVM:   call void @_ZN4BaseC2Ei(ptr {{.*}} %[[THIS]], i32 {{.*}} 0)
 // LLVM:   store ptr getelementptr inbounds nuw inrange(-24, 0) (i8, ptr @_ZTV11VirtDerived, i64 24), ptr %[[THIS]]
 // LLVM:   invoke void @_Z8mayThrowv()
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[LPAD:.*]]
-// LLVM:   [[INVOKE_CONT:.*]]:
-// LLVM:     br label %[[EXIT:.*]]
+// LLVM:           to label %[[EXIT:.*]] unwind label %[[LPAD:.*]]
 // LLVM:   [[LPAD:.*]]:
 // LLVM:     %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:       cleanup
-// LLVM:       br label %[[EH_CLEANUP:.*]]
-// LLVM:   [[EH_CLEANUP:.*]]:
 // LLVM:     call void @_ZN4BaseD2Ev(ptr {{.*}} %[[THIS]])
 // LLVM:     resume { ptr, i32 } %{{.*}}
 // LLVM:   [[EXIT:.*]]:
@@ -84,14 +82,10 @@ void test_virt_base_initializer() {
 // LLVM:   %[[THIS:.*]] = load ptr, ptr %{{.*}}
 // LLVM:   call void @_ZN4BaseC2Ei(ptr {{.*}} %[[THIS]], i32 {{.*}} 0)
 // LLVM:   invoke void @_Z8mayThrowv()
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[LPAD:.*]]
-// LLVM:   [[INVOKE_CONT:.*]]:
-// LLVM:     br label %[[EXIT:.*]]
+// LLVM:           to label %[[EXIT:.*]] unwind label %[[LPAD:.*]]
 // LLVM:   [[LPAD:.*]]:
 // LLVM:     %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:       cleanup
-// LLVM:       br label %[[EH_CLEANUP:.*]]
-// LLVM:   [[EH_CLEANUP:.*]]:
 // LLVM:     call void @_ZN4BaseD2Ev(ptr {{.*}} %[[THIS]])
 // LLVM:     resume { ptr, i32 } %{{.*}}        
 // LLVM:   [[EXIT:.*]]:

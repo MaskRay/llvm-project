@@ -15,37 +15,49 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
 
   // CHECK-LABEL: define void @vectorize_on(
   // CHECK: br label %{{.*}}, !llvm.loop ![[ON:[0-9]+]]
-  cir.func @vectorize_on() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[0]<> loop_hints < vectorize_enable = true>
+  cir.func @vectorize_on(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[0]<> loop_hints < vectorize_enable = true>
+    cir.return
   }
 
   // CHECK-LABEL: define void @vectorize_off(
   // CHECK: br label %{{.*}}, !llvm.loop ![[OFF:[0-9]+]]
-  cir.func @vectorize_off() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[1]<> loop_hints < vectorize_enable = false>
+  cir.func @vectorize_off(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[1]<> loop_hints < vectorize_enable = false>
+    cir.return
   }
 
   // The other hints of the loop are still applied, after vectorization is
   // disabled, and the properties of the loop are kept.
   // CHECK-LABEL: define void @vectorize_off_unroll(
   // CHECK: br label %{{.*}}, !llvm.loop ![[OFF_UNROLL:[0-9]+]]
-  cir.func @vectorize_off_unroll() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[2]<> loop_hints < must_progress vectorize_enable = false unroll_count = 4>
+  cir.func @vectorize_off_unroll(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[2]<> loop_hints < must_progress vectorize_enable = false unroll_count = 4>
+    cir.return
   }
 
   // A hint that is not there does not disable anything.
   // CHECK-LABEL: define void @no_vectorize(
   // CHECK: br label %{{.*}}, !llvm.loop ![[NO_VECTORIZE:[0-9]+]]
-  cir.func @no_vectorize() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[3]<> loop_hints < must_progress unroll_count = 4>
+  cir.func @no_vectorize(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[3]<> loop_hints < must_progress unroll_count = 4>
+    cir.return
   }
 
   // A vectorize width of 1 and an unroll count: the loop is already vectorized
@@ -53,57 +65,73 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu", cir.lowering_options
   // and the unroll count.
   // CHECK-LABEL: define void @width_1_unroll(
   // CHECK: br label %{{.*}}, !llvm.loop ![[WIDTH_1_UNROLL:[0-9]+]]
-  cir.func @width_1_unroll() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[4]<> loop_hints < must_progress vectorize_width = 1 unroll_count = 4>
+  cir.func @width_1_unroll(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[4]<> loop_hints < must_progress vectorize_width = 1 unroll_count = 4>
+    cir.return
   }
 
   // Vectorization happens on the loops that distribution creates, which is
   // why it goes into the follow-up of the distribution.
   // CHECK-LABEL: define void @distribute_vectorize(
   // CHECK: br label %{{.*}}, !llvm.loop ![[DISTRIBUTE_VECTORIZE:[0-9]+]]
-  cir.func @distribute_vectorize() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[5]<> loop_hints < must_progress vectorize_enable = true distribute = true>
+  cir.func @distribute_vectorize(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[5]<> loop_hints < must_progress vectorize_enable = true distribute = true>
+    cir.return
   }
 
   // The unroll count applies to the outer loop that is left after jamming.
   // CHECK-LABEL: define void @jam_unroll(
   // CHECK: br label %{{.*}}, !llvm.loop ![[JAM_UNROLL:[0-9]+]]
-  cir.func @jam_unroll() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[6]<> loop_hints < must_progress unroll_count = 4 unroll_and_jam_count = 2>
+  cir.func @jam_unroll(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[6]<> loop_hints < must_progress unroll_count = 4 unroll_and_jam_count = 2>
+    cir.return
   }
 
   // Pipelining happens after the unrolling, so it is in its follow-up.
   // CHECK-LABEL: define void @unroll_pipeline(
   // CHECK: br label %{{.*}}, !llvm.loop ![[UNROLL_PIPELINE:[0-9]+]]
-  cir.func @unroll_pipeline() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[7]<> loop_hints < must_progress unroll_count = 4 pipeline_initiation_interval = 3>
+  cir.func @unroll_pipeline(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[7]<> loop_hints < must_progress unroll_count = 4 pipeline_initiation_interval = 3>
+    cir.return
   }
 
   // The hints of the inner loop of a jam, with `isvectorized`.
   // CHECK-LABEL: define void @jam_inner_vectorized(
   // CHECK: br label %{{.*}}, !llvm.loop ![[JAM_INNER_VECTORIZED:[0-9]+]]
-  cir.func @jam_inner_vectorized() {
-    cir.br ^bb1
-  ^bb1:
-    cir.br ^bb1 loop_id distinct[8]<> loop_hints < must_progress unroll_and_jam_count = 2 unroll_and_jam_inner = #cir.loop_hint< unroll_count = 4 vectorized>>
+  cir.func @jam_inner_vectorized(%c: !cir.bool) {
+    cir.while {
+      cir.condition(%c)
+    } do {
+      cir.yield
+    } loop_id distinct[8]<> loop_hints < must_progress unroll_and_jam_count = 2 unroll_and_jam_inner = #cir.loop_hint< unroll_count = 4 vectorized>>
+    cir.return
   }
 
   // The back edge of a do-while loop is the conditional branch of its latch.
   // CHECK-LABEL: define void @do_while_latch(
   // CHECK: br i1 %{{.*}}, label %{{.*}}, label %{{.*}}, !llvm.loop ![[LATCH:[0-9]+]]
   cir.func @do_while_latch(%c: !cir.bool) {
-    cir.br ^bb1
-  ^bb1:
-    cir.brcond %c ^bb1, ^bb2 loop_id distinct[9]<> loop_hints < must_progress unroll_count = 4>
-  ^bb2:
+    cir.do {
+      cir.yield
+    } while {
+      cir.condition(%c)
+    } loop_id distinct[9]<> loop_hints < must_progress unroll_count = 4>
     cir.return
   }
 }

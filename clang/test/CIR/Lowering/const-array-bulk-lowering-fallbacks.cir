@@ -1,4 +1,4 @@
-// RUN: cir-opt %s --cir-to-llvm -o - | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 !s32i = !cir.int<s, 32>
 !s64i = !cir.int<s, 64>
@@ -112,70 +112,26 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   }
 }
 
-// CHECK-LABEL: llvm.mlir.global external @tz_arr(
-// CHECK-SAME:    dense<
+// CHECK: @tz_arr = global [8 x i8] c"ab\00\00\00\00\00\00"
+// CHECK: @as_mismatch = global [1 x ptr] [ptr addrspacecast (ptr addrspace(1) @as1 to ptr)]
+// CHECK: @int_arr_with_globalview = global [2 x i64] [i64 1, i64 ptrtoint (ptr addrspace(1) @as1 to i64)]
+// CHECK: @matrix = global [2 x [2 x i32]] {{\[\[}}2 x i32] [i32 1, i32 2], [2 x i32] [i32 3, i32 4]]
+// CHECK: @s0 = private constant [2 x i8] c"x\00"
+// CHECK: @s1 = private constant [2 x i8] c"y\00"
+// CHECK: @ptr2d = global [2 x [2 x ptr]] {{\[\[}}2 x ptr] [ptr @s0, ptr @s1], [2 x ptr] [ptr @s0, ptr @s1]]
+// CHECK: @entries = global [2 x { i16, i32 }] [{ i16, i32 } { i16 1, i32 10 }, { i16, i32 } { i16 2, i32 20 }]
+// CHECK: @iptr_entries = global [1 x { ptr }] [{ ptr } { ptr getelementptr inbounds nuw (i8, ptr @s0, i64 1) }]
+// CHECK: @bitint_entries = global [1 x { i64, i32 }] [{ i64, i32 } { i64 7, i32 3 }]
+// CHECK: @poison_entries = global [1 x { i32 }] poison
+// CHECK: @blob = dso_local constant { [4 x i8], [2 x i8] } { [4 x i8] c"BLEN", [2 x i8] zeroinitializer }
+// CHECK: @bool_matrix = global [2 x [2 x i8]] {{\[\[}}2 x i8] c"\01\00", [2 x i8] c"\00\01"]
+// CHECK: @bool_record_array = global [2 x { i8 }] [{ i8 } { i8 1 }, { i8 } zeroinitializer]
 
-// CHECK-LABEL: llvm.mlir.global external @as_mismatch
-// CHECK:       llvm.insertvalue
+// CHECK-LABEL: define void @bool_array(
+// CHECK: store [3 x i8] c"\01\00\01", ptr %{{.+}}
 
-// CHECK-LABEL: llvm.mlir.global external @int_arr_with_globalview
-// CHECK:       llvm.ptrtoint
-// CHECK:       llvm.insertvalue
+// CHECK-LABEL: define void @bool_array_trailing_zeros(
+// CHECK: store [3 x i8] c"\01\00\00", ptr %{{.+}}
 
-// CHECK-LABEL: llvm.mlir.global external @matrix(
-// CHECK-SAME:    dense<
-
-// CHECK-LABEL: llvm.mlir.global private constant @s0(
-// CHECK-SAME:    dense<
-
-// CHECK-LABEL: llvm.mlir.global private constant @s1(
-// CHECK-SAME:    dense<
-
-// CHECK-LABEL: llvm.mlir.global external @ptr2d
-// CHECK:       llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external @entries(
-// CHECK-SAME:    {{\[\[}}1 : i16, 10 : i32], [2 : i16, 20 : i32]]
-// CHECK-SAME:    : !llvm.array<2 x struct<(i16, i32)>>
-// CHECK-NOT:   llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external @iptr_entries
-// CHECK:       llvm.getelementptr
-// CHECK:       llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external @bitint_entries
-// CHECK:       llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external @poison_entries
-// CHECK:       llvm.mlir.poison
-// CHECK:       llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external constant @blob(
-// CHECK-SAME:    [dense<[66, 76, 69, 78]> : tensor<4xi8>, #llvm.zero]
-// CHECK-SAME:    : !llvm.struct<(array<4 x i8>, array<2 x i8>)>
-// CHECK-NOT:   llvm.insertvalue
-// CHECK-NOT:   llvm.return
-
-// CHECK-LABEL: llvm.mlir.global external @bool_matrix(
-// CHECK-SAME: dense<{{\[\[}}1, 0], [0, 1]]> : tensor<2x2xi8>)
-// CHECK-SAME: : !llvm.array<2 x array<2 x i8>>
-
-// CHECK-LABEL: llvm.mlir.global external @bool_record_array(
-// CHECK-SAME: {{\[\[}}1 : i8], [0 : i8]])
-// CHECK-SAME: : !llvm.array<2 x struct<(i8)>>
-
-// CHECK-LABEL: llvm.func @bool_array
-// CHECK: %[[INIT:.+]] = llvm.mlir.constant(
-// CHECK-SAME: dense<[1, 0, 1]> : tensor<3xi8>) : !llvm.array<3 x i8>
-// CHECK: llvm.store %[[INIT]], %{{.+}} : !llvm.array<3 x i8>, !llvm.ptr
-
-// CHECK-LABEL: llvm.func @bool_array_trailing_zeros
-// CHECK: %[[INIT:.+]] = llvm.mlir.constant(
-// CHECK-SAME: dense<[1, 0, 0]> : tensor<3xi8>) : !llvm.array<3 x i8>
-// CHECK: llvm.store %[[INIT]], %{{.+}} : !llvm.array<3 x i8>, !llvm.ptr
-
-// CHECK-LABEL: llvm.func @record_with_bool_array
-// CHECK: %[[INIT:.+]] = llvm.mlir.constant(
-// CHECK-SAME: dense<1> : tensor<3xi8>) : !llvm.array<3 x i8>
-// CHECK: llvm.insertvalue %[[INIT]], %{{.+}}[0]
-// CHECK-SAME: : !llvm.struct<(array<3 x i8>)>
+// CHECK-LABEL: define void @record_with_bool_array(
+// CHECK: store { [3 x i8] } { [3 x i8] c"\01\01\01" }, ptr %{{.+}}

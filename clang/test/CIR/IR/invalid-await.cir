@@ -50,3 +50,28 @@ cir.func coroutine @missing_suspend_point(%arg0 : !cir.bool) {
   }
   cir.trap
 }
+
+// -----
+
+cir.func coroutine @empty_suspend_block() {
+  cir.coroutine initialSuspend : {
+    cir.await(init, ready : {
+      %0 = cir.const #cir.bool<true> : !cir.bool
+      cir.condition(%0)
+    }, suspend : {
+      %1 = cir.const #cir.bool<true> : !cir.bool // expected-error {{block with no terminator}}
+    }, resume : {
+      cir.yield
+    },)
+    cir.yield
+  }, body : {
+    cir.yield
+  }, finalSuspend : {
+    cir.yield
+  }, destroy : {
+    cir.yield
+  }, exit : {
+    cir.return
+  }
+  cir.trap
+}

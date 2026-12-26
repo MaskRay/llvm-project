@@ -14,15 +14,12 @@
 #include "CIRGenBuilder.h"
 #include "CIRGenFunction.h"
 #include "CIRGenModule.h"
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/BuiltinAttributes.h"
-#include "mlir/IR/Location.h"
-#include "mlir/IR/Types.h"
-#include "mlir/IR/ValueRange.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Operation.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/TargetUtils.h"
 #include "llvm/ADT/Sequence.h"
@@ -33,14 +30,14 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-static mlir::Value emitVectorFCmp(CIRGenFunction &cgf, const CallExpr &expr,
-                                  llvm::SmallVector<mlir::Value> &ops,
-                                  cir::FCmpOpKind pred, bool signaling) {
+static cir::Value emitVectorFCmp(CIRGenFunction &cgf, const CallExpr &expr,
+                                 llvm::SmallVector<cir::Value> &ops,
+                                 cir::FCmpOpKind pred, bool signaling) {
   CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(cgf, &expr);
   clang::CIRGen::CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value cmp = builder.createVecFCompare(cgf.getLoc(expr.getExprLoc()),
-                                              pred, ops[0], ops[1], signaling);
-  return builder.createBitcast(cmp, ops[0].getType());
+  cir::Value cmp = builder.createVecFCompare(cgf.getLoc(expr.getExprLoc()),
+                                             pred, ops[0], ops[1], signaling);
+  return builder.createBitcast(cmp, ops[0].getType(builder));
 }
 
 struct X86FCmpInfo {
@@ -48,9 +45,9 @@ struct X86FCmpInfo {
   bool isSignaling;
 };
 
-/// Decodes comparison condition of x86 cmppps/cmppd* builtins which is an
-/// integer in the range [0, 31]. Predicates for 16-31 repeat the 0-15
-/// predicates and differ only in signaling behavior.
+// Decodes comparison condition of x86 cmppps/cmppd* builtins which is an
+// integer in the range [0, 31]. Predicates for 16-31 repeat the 0-15
+// predicates and differ only in signaling behavior.
 static X86FCmpInfo getX86FCmpInfo(unsigned cc) {
   bool inverseSig = cc & 0x10;
   const auto createVal = [inverseSig](cir::FCmpOpKind kind, bool isSignaling) {
@@ -94,8 +91,8 @@ static X86FCmpInfo getX86FCmpInfo(unsigned cc) {
   }
 }
 
-/// Returns the legacy x86 intrinsic that implements the given x86 cmppps/cmppd*
-/// builtin.
+// Returns the legacy x86 intrinsic that implements the given x86 cmppps/cmppd*
+// builtin.
 static llvm::StringRef getX86FCmpIntrinsicName(unsigned builtinID) {
   switch (builtinID) {
   default:
@@ -129,17 +126,18 @@ static llvm::StringRef getX86FCmpIntrinsicName(unsigned builtinID) {
   }
 }
 
-static mlir::Value getMaskVecValue(CIRGenBuilderTy &builder, mlir::Location loc,
-                                   mlir::Value mask, unsigned numElems) {
+static cir::Value getMaskVecValue(CIRGenBuilderTy &builder, cir::Location loc,
+                                  cir::Value mask, unsigned numElems) {
   auto maskTy = cir::VectorType::getFixed(
-      builder.getSIntNTy(1), cast<cir::IntType>(mask.getType()).getWidth());
-  mlir::Value maskVec = builder.createBitcast(mask, maskTy);
+      builder.getSIntNTy(1),
+      cast<cir::IntType>(mask.getType(builder)).getWidth());
+  cir::Value maskVec = builder.createBitcast(mask, maskTy);
 
   // If we have less than 8 elements, then the starting mask was an i8 and
   // we need to extract down to the right number of elements.
   if (numElems < 8) {
-    SmallVector<mlir::Attribute, 4> indices;
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    SmallVector<cir::Attribute, 4> indices;
+    cir::Type i32Ty = builder.getSInt32Ty();
     for (auto i : llvm::seq<unsigned>(0, numElems))
       indices.push_back(cir::IntAttr::get(i32Ty, i));
 
@@ -148,14 +146,14 @@ static mlir::Value getMaskVecValue(CIRGenBuilderTy &builder, mlir::Location loc,
   return maskVec;
 }
 
-static mlir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
-                                const CallExpr *expr,
-                                SmallVector<mlir::Value> &ops) {
+static cir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
+                               const CallExpr *expr,
+                               SmallVector<cir::Value> &ops) {
   bool isScalar = builtinID == X86::BI__builtin_ia32_roundss ||
                   builtinID == X86::BI__builtin_ia32_roundsd;
 
-  unsigned roundingControl =
-      cgf.getZExtIntValueFromConstOp(isScalar ? ops[2] : ops[1]);
+  unsigned roundingControl = cgf.getZExtIntValueFromConstOp(
+      cgf.getBuilder(), isScalar ? ops[2] : ops[1]);
 
   constexpr unsigned mxcsrMask = 0b100;
   constexpr unsigned fRoundNoExcMask = 0b1000;
@@ -163,7 +161,7 @@ static mlir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
   unsigned fRoundNoExc = fRoundNoExcMask & roundingControl;
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
 
   if (useMXCSR || !fRoundNoExc) {
     StringRef intrinsicName;
@@ -190,11 +188,11 @@ static mlir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
       break;
     }
 
-    mlir::Type resTy = ops[0].getType();
+    cir::Type resTy = ops[0].getType(builder);
     return builder.emitIntrinsicCallOp(loc, intrinsicName, resTy, ops);
   }
 
-  auto emitRoundOp = [&](mlir::Value x) -> mlir::Value {
+  auto emitRoundOp = [&](cir::Value x) -> cir::Value {
     constexpr unsigned roundingMask = 0b11;
     unsigned roundingMode = roundingControl & roundingMask;
 
@@ -233,9 +231,9 @@ static mlir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
   };
 
   if (isScalar) {
-    mlir::Value valAt0 =
+    cir::Value valAt0 =
         builder.createExtractElement(loc, ops[1], builder.getUInt64Ty(), 0);
-    mlir::Value roundedAt0 = emitRoundOp(valAt0);
+    cir::Value roundedAt0 = emitRoundOp(valAt0);
     return builder.createInsertElement(loc, ops[0], roundedAt0,
                                        builder.getUInt64Ty(), 0);
   }
@@ -243,16 +241,16 @@ static mlir::Value emitX86Round(CIRGenFunction &cgf, unsigned builtinID,
   return emitRoundOp(ops[0]);
 }
 
-static mlir::Value emitX86CompressStore(CIRGenBuilderTy &builder,
-                                        mlir::Location loc,
-                                        ArrayRef<mlir::Value> ops) {
-  auto resultTy = cast<cir::VectorType>(ops[1].getType());
-  mlir::Value maskValue =
+static cir::Value emitX86CompressStore(CIRGenBuilderTy &builder,
+                                       cir::Location loc,
+                                       ArrayRef<cir::Value> ops) {
+  auto resultTy = cast<cir::VectorType>(ops[1].getType(builder));
+  cir::Value maskValue =
       getMaskVecValue(builder, loc, ops[2], resultTy.getFixedSize());
 
   return builder.emitIntrinsicCallOp(
       loc, "masked.compressstore", cir::VoidType::get(builder.getContext()),
-      mlir::ValueRange{ops[1], ops[0], maskValue});
+      cir::ValueRange{ops[1], ops[0], maskValue});
 }
 
 // Builds the VecShuffleOp for pshuflw and pshufhw x86 builtins.
@@ -263,13 +261,13 @@ static mlir::Value emitX86CompressStore(CIRGenBuilderTy &builder,
 // i-th field's value represents the resulting index of the i-th element in the
 // half lane after shuffling. The other half of the lane remains unchanged.
 static cir::VecShuffleOp emitPshufWord(CIRGenBuilderTy &builder,
-                                       const mlir::Value vec,
-                                       const mlir::Value immediate,
-                                       const mlir::Location loc,
+                                       const cir::Value vec,
+                                       const cir::Value immediate,
+                                       const cir::Location loc,
                                        const bool isLow) {
-  uint32_t imm = CIRGenFunction::getZExtIntValueFromConstOp(immediate);
+  uint32_t imm = CIRGenFunction::getZExtIntValueFromConstOp(builder, immediate);
 
-  auto vecTy = cast<cir::VectorType>(vec.getType());
+  auto vecTy = cast<cir::VectorType>(vec.getType(builder));
   unsigned numElts = vecTy.getFixedSize();
 
   unsigned firstHalfStart = isLow ? 0 : 4;
@@ -294,10 +292,10 @@ static cir::VecShuffleOp emitPshufWord(CIRGenBuilderTy &builder,
 // Builds the shuffle mask for pshufd and shufpd/shufps x86 builtins.
 // The shuffle mask is written to outIndices.
 static void
-computeFullLaneShuffleMask(CIRGenFunction &cgf, const mlir::Value vec,
+computeFullLaneShuffleMask(CIRGenFunction &cgf, const cir::Value vec,
                            uint32_t imm, const bool isShufP,
                            llvm::SmallVectorImpl<int64_t> &outIndices) {
-  auto vecTy = cast<cir::VectorType>(vec.getType());
+  auto vecTy = cast<cir::VectorType>(vec.getType(cgf.getBuilder()));
   unsigned numElts = vecTy.getFixedSize();
   unsigned numLanes = cgf.cgm.getDataLayout().getTypeSizeInBits(vecTy) / 128;
   unsigned numLaneElts = numElts / numLanes;
@@ -318,13 +316,13 @@ computeFullLaneShuffleMask(CIRGenFunction &cgf, const mlir::Value vec,
   outIndices.resize(numElts);
 }
 
-static mlir::Value emitPrefetch(CIRGenFunction &cgf, unsigned builtinID,
-                                const CallExpr *e,
-                                const SmallVector<mlir::Value> &ops) {
+static cir::Value emitPrefetch(CIRGenFunction &cgf, unsigned builtinID,
+                               const CallExpr *e,
+                               const SmallVector<cir::Value> &ops) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location location = cgf.getLoc(e->getExprLoc());
-  mlir::Type voidTy = builder.getVoidTy();
-  mlir::Value address = builder.createPtrBitcast(ops[0], voidTy);
+  cir::Location location = cgf.getLoc(e->getExprLoc());
+  cir::Type voidTy = builder.getVoidTy();
+  cir::Value address = builder.createPtrBitcast(ops[0], voidTy);
   bool isWrite{};
   int locality{};
 
@@ -334,7 +332,7 @@ static mlir::Value emitPrefetch(CIRGenFunction &cgf, unsigned builtinID,
          "Expected prefetch builtin");
 
   if (builtinID == X86::BI_mm_prefetch) {
-    int hint = cgf.getSExtIntValueFromConstOp(ops[1]);
+    int hint = cgf.getSExtIntValueFromConstOp(builder, ops[1]);
     isWrite = (hint >> 2) & 0x1;
     locality = hint & 0x3;
   } else {
@@ -346,74 +344,76 @@ static mlir::Value emitPrefetch(CIRGenFunction &cgf, unsigned builtinID,
   return {};
 }
 
-static mlir::Value emitX86CompressExpand(CIRGenBuilderTy &builder,
-                                         mlir::Location loc, mlir::Value source,
-                                         mlir::Value mask,
-                                         mlir::Value inputVector,
-                                         const std::string &id) {
-  auto resultTy = cast<cir::VectorType>(mask.getType());
-  mlir::Value maskValue =
+static cir::Value emitX86CompressExpand(CIRGenBuilderTy &builder,
+                                        cir::Location loc, cir::Value source,
+                                        cir::Value mask, cir::Value inputVector,
+                                        const std::string &id) {
+  auto resultTy = cast<cir::VectorType>(mask.getType(builder));
+  cir::Value maskValue =
       getMaskVecValue(builder, loc, inputVector,
                       cast<cir::VectorType>(resultTy).getFixedSize());
   return builder.emitIntrinsicCallOp(loc, id, resultTy,
-                                     mlir::ValueRange{source, mask, maskValue});
+                                     cir::ValueRange{source, mask, maskValue});
 }
 
-static mlir::Value
-emitEncodeKey(mlir::MLIRContext *context, CIRGenBuilderTy &builder,
-              const mlir::Location &location, mlir::ValueRange inputOperands,
-              mlir::Value outputOperand, std::uint8_t vecOutputCount,
+static cir::Value
+emitEncodeKey(cir::Context *context, CIRGenBuilderTy &builder,
+              const cir::Location &location, cir::ValueRange inputOperands,
+              cir::Value outputOperand, std::uint8_t vecOutputCount,
               const std::string &intrinsicName, std::uint8_t numResults) {
   cir::VectorType resVector =
       cir::VectorType::getFixed(builder.getUInt64Ty(), 2);
-  llvm::SmallVector<mlir::Type> members{builder.getUInt32Ty()};
+  llvm::SmallVector<cir::Type> members{builder.getUInt32Ty()};
   llvm::append_range(members,
-                     llvm::SmallVector<mlir::Type>(vecOutputCount, resVector));
+                     llvm::SmallVector<cir::Type>(vecOutputCount, resVector));
   cir::StructType resRecord = cir::StructType::get(
       context, members, /*packed=*/false,
       /*is_class=*/false, cir::RecordType::getAllDataKinds(members));
 
-  mlir::Value outputPtr =
+  cir::Value outputPtr =
       builder.createBitcast(outputOperand, cir::PointerType::get(resVector));
-  mlir::Value call = builder.emitIntrinsicCallOp(location, intrinsicName,
-                                                 resRecord, inputOperands);
+  cir::Value call = builder.emitIntrinsicCallOp(location, intrinsicName,
+                                                resRecord, inputOperands);
   for (std::uint8_t i = 0; i < numResults; ++i) {
-    mlir::Value vecValue =
+    cir::Value vecValue =
         cir::ExtractMemberOp::create(builder, location, call, i + 1);
-    mlir::Value index = builder.getSInt32(i, location);
-    mlir::Value ptr = builder.createPtrStride(location, outputPtr, index);
-    builder.createStore(location, vecValue, Address{ptr, CharUnits::One()});
+    cir::Value index = builder.getSInt32(i, location);
+    cir::Value ptr = builder.createPtrStride(location, outputPtr, index);
+    builder.createStore(location, vecValue,
+                        Address{builder, ptr, CharUnits::One()});
   }
   return cir::ExtractMemberOp::create(builder, location, call, 0);
 }
 
-static mlir::Value emitX86Select(CIRGenBuilderTy &builder, mlir::Location loc,
-                                 mlir::Value mask, mlir::Value op0,
-                                 mlir::Value op1) {
-  auto constOp = mlir::dyn_cast_or_null<cir::ConstantOp>(mask.getDefiningOp());
+static cir::Value emitX86Select(CIRGenBuilderTy &builder, cir::Location loc,
+                                cir::Value mask, cir::Value op0,
+                                cir::Value op1) {
+  auto constOp =
+      cir::dyn_cast_or_null<cir::ConstantOp>(mask.getDefiningOp(builder));
   // If the mask is all ones just return first argument.
   if (constOp && constOp.isAllOnesValue())
     return op0;
 
-  mask = getMaskVecValue(builder, loc, mask,
-                         cast<cir::VectorType>(op0.getType()).getFixedSize());
+  mask = getMaskVecValue(
+      builder, loc, mask,
+      cast<cir::VectorType>(op0.getType(builder)).getFixedSize());
 
   return cir::VecTernaryOp::create(builder, loc, mask, op0, op1);
 }
 
 // Helper function to extract zero-bit from a mask as a boolean
-static mlir::Value getMaskZeroBitAsBool(CIRGenBuilderTy &builder,
-                                        mlir::Location loc, mlir::Value mask) {
+static cir::Value getMaskZeroBitAsBool(CIRGenBuilderTy &builder,
+                                       cir::Location loc, cir::Value mask) {
   // Get the mask as a vector of i1 and extract bit 0
-  auto intTy = mlir::dyn_cast<cir::IntType>(mask.getType());
+  auto intTy = cir::dyn_cast<cir::IntType>(mask.getType(builder));
   assert(intTy && "mask must be an integer type");
   unsigned width = intTy.getWidth();
 
   auto maskVecTy = cir::VectorType::getFixed(builder.getSIntNTy(1), width);
-  mlir::Value maskVec = builder.createBitcast(mask, maskVecTy);
+  cir::Value maskVec = builder.createBitcast(mask, maskVecTy);
 
   // Extract bit 0 from the mask vector
-  mlir::Value bit0 =
+  cir::Value bit0 =
       builder.createExtractElement(loc, maskVec, builder.getUInt64Ty(), 0);
 
   // Convert i1 to bool for select
@@ -422,55 +422,55 @@ static mlir::Value getMaskZeroBitAsBool(CIRGenBuilderTy &builder,
                              bit0);
 }
 
-static mlir::Value emitX86ScalarSelect(CIRGenBuilderTy &builder,
-                                       mlir::Location loc, mlir::Value mask,
-                                       mlir::Value op0, mlir::Value op1) {
+static cir::Value emitX86ScalarSelect(CIRGenBuilderTy &builder,
+                                      cir::Location loc, cir::Value mask,
+                                      cir::Value op0, cir::Value op1) {
 
   // If the mask is all ones just return first argument.
-  if (auto c = mlir::dyn_cast_or_null<cir::ConstantOp>(mask.getDefiningOp()))
+  if (auto c =
+          cir::dyn_cast_or_null<cir::ConstantOp>(mask.getDefiningOp(builder)))
     if (c.isAllOnesValue())
       return op0;
 
-  mlir::Value cond = getMaskZeroBitAsBool(builder, loc, mask);
+  cir::Value cond = getMaskZeroBitAsBool(builder, loc, mask);
   return builder.createSelect(loc, cond, op0, op1);
 }
 
-static mlir::Value emitX86MaskAddLogic(CIRGenBuilderTy &builder,
-                                       mlir::Location loc,
-                                       const std::string &intrinsicName,
-                                       SmallVectorImpl<mlir::Value> &ops) {
+static cir::Value emitX86MaskAddLogic(CIRGenBuilderTy &builder,
+                                      cir::Location loc,
+                                      const std::string &intrinsicName,
+                                      SmallVectorImpl<cir::Value> &ops) {
 
-  auto intTy = cast<cir::IntType>(ops[0].getType());
+  auto intTy = cast<cir::IntType>(ops[0].getType(builder));
   unsigned numElts = intTy.getWidth();
-  mlir::Value lhsVec = getMaskVecValue(builder, loc, ops[0], numElts);
-  mlir::Value rhsVec = getMaskVecValue(builder, loc, ops[1], numElts);
-  mlir::Type vecTy = lhsVec.getType();
-  mlir::Value resVec = builder.emitIntrinsicCallOp(
-      loc, intrinsicName, vecTy, mlir::ValueRange{lhsVec, rhsVec});
-  return builder.createBitcast(resVec, ops[0].getType());
+  cir::Value lhsVec = getMaskVecValue(builder, loc, ops[0], numElts);
+  cir::Value rhsVec = getMaskVecValue(builder, loc, ops[1], numElts);
+  cir::Type vecTy = lhsVec.getType(builder);
+  cir::Value resVec = builder.emitIntrinsicCallOp(
+      loc, intrinsicName, vecTy, cir::ValueRange{lhsVec, rhsVec});
+  return builder.createBitcast(resVec, ops[0].getType(builder));
 }
 
-static mlir::Value emitX86MaskUnpack(CIRGenBuilderTy &builder,
-                                     mlir::Location loc,
-                                     const std::string &intrinsicName,
-                                     SmallVectorImpl<mlir::Value> &ops) {
-  unsigned numElems = cast<cir::IntType>(ops[0].getType()).getWidth();
+static cir::Value emitX86MaskUnpack(CIRGenBuilderTy &builder, cir::Location loc,
+                                    const std::string &intrinsicName,
+                                    SmallVectorImpl<cir::Value> &ops) {
+  unsigned numElems = cast<cir::IntType>(ops[0].getType(builder)).getWidth();
 
   // Convert both operands to mask vectors.
-  mlir::Value lhs = getMaskVecValue(builder, loc, ops[0], numElems);
-  mlir::Value rhs = getMaskVecValue(builder, loc, ops[1], numElems);
+  cir::Value lhs = getMaskVecValue(builder, loc, ops[0], numElems);
+  cir::Value rhs = getMaskVecValue(builder, loc, ops[1], numElems);
 
-  mlir::Type i32Ty = builder.getSInt32Ty();
+  cir::Type i32Ty = builder.getSInt32Ty();
 
   // Create indices for extracting the first half of each vector.
-  SmallVector<mlir::Attribute, 32> halfIndices;
+  SmallVector<cir::Attribute, 32> halfIndices;
   for (auto i : llvm::seq<unsigned>(0, numElems / 2))
     halfIndices.push_back(cir::IntAttr::get(i32Ty, i));
 
   // Extract first half of each vector. This gives better codegen than
   // doing it in a single shuffle.
-  mlir::Value lhsHalf = builder.createVecShuffle(loc, lhs, lhs, halfIndices);
-  mlir::Value rhsHalf = builder.createVecShuffle(loc, rhs, rhs, halfIndices);
+  cir::Value lhsHalf = builder.createVecShuffle(loc, lhs, lhs, halfIndices);
+  cir::Value rhsHalf = builder.createVecShuffle(loc, rhs, rhs, halfIndices);
 
   // Create indices for concatenating the vectors.
   // NOTE: Operands are swapped to match the intrinsic definition.
@@ -478,55 +478,56 @@ static mlir::Value emitX86MaskUnpack(CIRGenBuilderTy &builder,
   // In createVecShuffle(rhsHalf, lhsHalf, indices), indices [0..numElems/2-1]
   // select from rhsHalf, and indices [numElems/2..numElems-1] select from
   // lhsHalf.
-  SmallVector<mlir::Attribute, 64> concatIndices;
+  SmallVector<cir::Attribute, 64> concatIndices;
   for (auto i : llvm::seq<unsigned>(0, numElems))
     concatIndices.push_back(cir::IntAttr::get(i32Ty, i));
 
   // Concat the vectors (RHS first, then LHS).
-  mlir::Value res =
+  cir::Value res =
       builder.createVecShuffle(loc, rhsHalf, lhsHalf, concatIndices);
-  return builder.createBitcast(res, ops[0].getType());
+  return builder.createBitcast(res, ops[0].getType(builder));
 }
 
 template <typename BinOp>
-static mlir::Value
-emitX86MaskLogic(CIRGenBuilderTy &builder, mlir::Location loc,
-                 SmallVectorImpl<mlir::Value> &ops, bool invertLHS = false) {
-  unsigned numElts = cast<cir::IntType>(ops[0].getType()).getWidth();
-  mlir::Value lhs = getMaskVecValue(builder, loc, ops[0], numElts);
-  mlir::Value rhs = getMaskVecValue(builder, loc, ops[1], numElts);
+static cir::Value emitX86MaskLogic(CIRGenBuilderTy &builder, cir::Location loc,
+                                   SmallVectorImpl<cir::Value> &ops,
+                                   bool invertLHS = false) {
+  unsigned numElts = cast<cir::IntType>(ops[0].getType(builder)).getWidth();
+  cir::Value lhs = getMaskVecValue(builder, loc, ops[0], numElts);
+  cir::Value rhs = getMaskVecValue(builder, loc, ops[1], numElts);
 
   if (invertLHS)
     lhs = builder.createNot(lhs);
   return builder.createBitcast(BinOp::create(builder, loc, lhs, rhs),
-                               ops[0].getType());
+                               ops[0].getType(builder));
 }
 
-static mlir::Value emitX86MaskTest(CIRGenBuilderTy &builder, mlir::Location loc,
-                                   const std::string &intrinsicName,
-                                   SmallVectorImpl<mlir::Value> &ops) {
-  auto intTy = cast<cir::IntType>(ops[0].getType());
+static cir::Value emitX86MaskTest(CIRGenBuilderTy &builder, cir::Location loc,
+                                  const std::string &intrinsicName,
+                                  SmallVectorImpl<cir::Value> &ops) {
+  auto intTy = cast<cir::IntType>(ops[0].getType(builder));
   unsigned numElts = intTy.getWidth();
-  mlir::Value lhsVec = getMaskVecValue(builder, loc, ops[0], numElts);
-  mlir::Value rhsVec = getMaskVecValue(builder, loc, ops[1], numElts);
-  mlir::Type resTy = builder.getSInt32Ty();
+  cir::Value lhsVec = getMaskVecValue(builder, loc, ops[0], numElts);
+  cir::Value rhsVec = getMaskVecValue(builder, loc, ops[1], numElts);
+  cir::Type resTy = builder.getSInt32Ty();
   return builder.emitIntrinsicCallOp(loc, intrinsicName, resTy,
-                                     mlir::ValueRange{lhsVec, rhsVec});
+                                     cir::ValueRange{lhsVec, rhsVec});
 }
 
-static mlir::Value emitX86MaskedCompareResult(CIRGenBuilderTy &builder,
-                                              mlir::Value cmp, unsigned numElts,
-                                              mlir::Value maskIn,
-                                              mlir::Location loc) {
+static cir::Value emitX86MaskedCompareResult(CIRGenBuilderTy &builder,
+                                             cir::Value cmp, unsigned numElts,
+                                             cir::Value maskIn,
+                                             cir::Location loc) {
   if (maskIn) {
-    auto c = mlir::dyn_cast_or_null<cir::ConstantOp>(maskIn.getDefiningOp());
+    auto c =
+        cir::dyn_cast_or_null<cir::ConstantOp>(maskIn.getDefiningOp(builder));
     if (!c || !c.isAllOnesValue())
       cmp = builder.createAnd(loc, cmp,
                               getMaskVecValue(builder, loc, maskIn, numElts));
   }
   if (numElts < 8) {
-    llvm::SmallVector<mlir::Attribute> indices;
-    mlir::Type i64Ty = builder.getSInt64Ty();
+    llvm::SmallVector<cir::Attribute> indices;
+    cir::Type i64Ty = builder.getSInt64Ty();
 
     for (unsigned i = 0; i != numElts; ++i)
       indices.push_back(cir::IntAttr::get(i64Ty, i));
@@ -534,7 +535,7 @@ static mlir::Value emitX86MaskedCompareResult(CIRGenBuilderTy &builder,
       indices.push_back(cir::IntAttr::get(i64Ty, i % numElts + numElts));
 
     // This should shuffle between cmp (first vector) and null (second vector)
-    mlir::Value nullVec = builder.getNullValue(cmp.getType(), loc);
+    cir::Value nullVec = builder.getNullValue(cmp.getType(builder), loc);
     cmp = builder.createVecShuffle(loc, cmp, nullVec, indices);
   }
   return builder.createBitcast(cmp, builder.getUIntNTy(std::max(numElts, 8U)));
@@ -542,13 +543,14 @@ static mlir::Value emitX86MaskedCompareResult(CIRGenBuilderTy &builder,
 
 // TODO: The cgf parameter should be removed when all the NYI cases are
 // implemented.
-static std::optional<mlir::Value>
+static std::optional<cir::Value>
 emitX86MaskedCompare(CIRGenBuilderTy &builder, unsigned cc, bool isSigned,
-                     ArrayRef<mlir::Value> ops, mlir::Location loc) {
+                     ArrayRef<cir::Value> ops, cir::Location loc) {
   assert((ops.size() == 2 || ops.size() == 4) &&
          "Unexpected number of arguments");
-  unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
-  mlir::Value cmp;
+  unsigned numElts =
+      cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
+  cir::Value cmp;
   if (cc == 3) {
     cmp = builder.getNullValue(
         cir::VectorType::getFixed(builder.getSIntNTy(1), numElts), loc);
@@ -588,7 +590,7 @@ emitX86MaskedCompare(CIRGenBuilderTy &builder, unsigned cc, bool isSigned,
     cmp = cir::VecCmpOp::create(builder, loc, resultTy, pred, ops[0], ops[1]);
   }
 
-  mlir::Value maskIn;
+  cir::Value maskIn;
   if (ops.size() == 4)
     maskIn = ops[3];
 
@@ -597,52 +599,52 @@ emitX86MaskedCompare(CIRGenBuilderTy &builder, unsigned cc, bool isSigned,
 
 // TODO: The cgf parameter should be removed when all the NYI cases are
 // implemented.
-static std::optional<mlir::Value> emitX86ConvertToMask(CIRGenFunction &cgf,
-                                                       CIRGenBuilderTy &builder,
-                                                       mlir::Value in,
-                                                       mlir::Location loc) {
-  cir::ConstantOp zero = builder.getNullValue(in.getType(), loc);
+static std::optional<cir::Value> emitX86ConvertToMask(CIRGenFunction &cgf,
+                                                      CIRGenBuilderTy &builder,
+                                                      cir::Value in,
+                                                      cir::Location loc) {
+  cir::ConstantOp zero = builder.getNullValue(in.getType(builder), loc);
   return emitX86MaskedCompare(builder, 1, true, {in, zero}, loc);
 }
 
-static std::optional<mlir::Value> emitX86SExtMask(CIRGenBuilderTy &builder,
-                                                  mlir::Value op,
-                                                  mlir::Type dstTy,
-                                                  mlir::Location loc) {
+static std::optional<cir::Value> emitX86SExtMask(CIRGenBuilderTy &builder,
+                                                 cir::Value op, cir::Type dstTy,
+                                                 cir::Location loc) {
   unsigned numberOfElements = cast<cir::VectorType>(dstTy).getFixedSize();
-  mlir::Value mask = getMaskVecValue(builder, loc, op, numberOfElements);
+  cir::Value mask = getMaskVecValue(builder, loc, op, numberOfElements);
 
   return builder.createCast(loc, cir::CastKind::integral, mask, dstTy);
 }
 
-static mlir::Value emitVecInsert(CIRGenBuilderTy &builder, mlir::Location loc,
-                                 mlir::Value vec, mlir::Value value,
-                                 mlir::Value indexOp) {
-  unsigned numElts = cast<cir::VectorType>(vec.getType()).getFixedSize();
+static cir::Value emitVecInsert(CIRGenBuilderTy &builder, cir::Location loc,
+                                cir::Value vec, cir::Value value,
+                                cir::Value indexOp) {
+  unsigned numElts = cast<cir::VectorType>(vec.getType(builder)).getFixedSize();
 
-  uint64_t index =
-      indexOp.getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue();
+  uint64_t index = indexOp.getDefiningOp<cir::ConstantOp>(builder)
+                       .getIntValue()
+                       .getZExtValue();
 
   index &= numElts - 1;
   return builder.createInsertElement(loc, vec, value, builder.getUInt64Ty(),
                                      index);
 }
 
-static mlir::Value emitX86FunnelShift(CIRGenBuilderTy &builder,
-                                      mlir::Location location, mlir::Value &op0,
-                                      mlir::Value &op1, mlir::Value &amt,
-                                      bool isRight) {
-  mlir::Type op0Ty = op0.getType();
+static cir::Value emitX86FunnelShift(CIRGenBuilderTy &builder,
+                                     cir::Location location, cir::Value &op0,
+                                     cir::Value &op1, cir::Value &amt,
+                                     bool isRight) {
+  cir::Type op0Ty = op0.getType(builder);
 
   // Amount may be scalar immediate, in which case create a splat vector.
   // Funnel shifts amounts are treated as modulo and types are all power-of-2
   // so we only care about the lowest log2 bits anyway.
-  if (amt.getType() != op0Ty) {
-    auto vecTy = mlir::cast<cir::VectorType>(op0Ty);
+  if (amt.getType(builder) != op0Ty) {
+    auto vecTy = cir::cast<cir::VectorType>(op0Ty);
     uint64_t numElems = vecTy.getFixedSize();
 
-    auto amtTy = mlir::cast<cir::IntType>(amt.getType());
-    auto vecElemTy = mlir::cast<cir::IntType>(vecTy.getElementType());
+    auto amtTy = cir::cast<cir::IntType>(amt.getType(builder));
+    auto vecElemTy = cir::cast<cir::IntType>(vecTy.getElementType());
 
     // If signed, cast to the same width but unsigned first to
     // ensure zero-extension when casting to a bigger unsigned `vecElemeTy`.
@@ -659,23 +661,22 @@ static mlir::Value emitX86FunnelShift(CIRGenBuilderTy &builder,
 
   const StringRef intrinsicName = isRight ? "fshr" : "fshl";
   return builder.emitIntrinsicCallOp(location, intrinsicName, op0Ty,
-                                     mlir::ValueRange{op0, op1, amt});
+                                     cir::ValueRange{op0, op1, amt});
 }
 
-static mlir::Value emitX86Muldq(CIRGenBuilderTy &builder, mlir::Location loc,
-                                bool isSigned,
-                                SmallVectorImpl<mlir::Value> &ops,
-                                unsigned opTypePrimitiveSizeInBits) {
-  mlir::Type ty = cir::VectorType::getFixed(builder.getSInt64Ty(),
-                                            opTypePrimitiveSizeInBits / 64);
-  mlir::Value lhs = builder.createBitcast(loc, ops[0], ty);
-  mlir::Value rhs = builder.createBitcast(loc, ops[1], ty);
+static cir::Value emitX86Muldq(CIRGenBuilderTy &builder, cir::Location loc,
+                               bool isSigned, SmallVectorImpl<cir::Value> &ops,
+                               unsigned opTypePrimitiveSizeInBits) {
+  cir::Type ty = cir::VectorType::getFixed(builder.getSInt64Ty(),
+                                           opTypePrimitiveSizeInBits / 64);
+  cir::Value lhs = builder.createBitcast(loc, ops[0], ty);
+  cir::Value rhs = builder.createBitcast(loc, ops[1], ty);
   if (isSigned) {
     cir::ConstantOp shiftAmt =
         builder.getConstant(loc, cir::IntAttr::get(builder.getSInt64Ty(), 32));
     cir::VecSplatOp shiftSplatVecOp =
         cir::VecSplatOp::create(builder, loc, ty, shiftAmt.getResult());
-    mlir::Value shiftSplatValue = shiftSplatVecOp.getResult();
+    cir::Value shiftSplatValue = shiftSplatVecOp.getResult();
     // In CIR, right-shift operations are automatically lowered to either an
     // arithmetic or logical shift depending on the operand type. The purpose
     // of the shifts here is to propagate the sign bit of the 32-bit input
@@ -697,16 +698,16 @@ static mlir::Value emitX86Muldq(CIRGenBuilderTy &builder, mlir::Location loc,
 }
 
 // Convert f16 half values to floats.
-static mlir::Value emitX86CvtF16ToFloatExpr(CIRGenBuilderTy &builder,
-                                            mlir::Location loc,
-                                            llvm::ArrayRef<mlir::Value> ops,
-                                            mlir::Type dstTy) {
+static cir::Value emitX86CvtF16ToFloatExpr(CIRGenBuilderTy &builder,
+                                           cir::Location loc,
+                                           llvm::ArrayRef<cir::Value> ops,
+                                           cir::Type dstTy) {
   assert((ops.size() == 1 || ops.size() == 3 || ops.size() == 4) &&
          "Unknown cvtph2ps intrinsic");
 
   // If the SAE intrinsic doesn't use default rounding then we can't upgrade.
   if (ops.size() == 4) {
-    auto constOp = ops[3].getDefiningOp<cir::ConstantOp>();
+    auto constOp = ops[3].getDefiningOp<cir::ConstantOp>(builder);
     assert(constOp && "Expected constant operand");
     if (constOp.getIntValue().getZExtValue() != 4) {
       return builder.emitIntrinsicCallOp(loc, "x86.avx512.mask.vcvtph2ps.512",
@@ -715,10 +716,10 @@ static mlir::Value emitX86CvtF16ToFloatExpr(CIRGenBuilderTy &builder,
   }
 
   unsigned numElts = cast<cir::VectorType>(dstTy).getFixedSize();
-  mlir::Value src = ops[0];
+  cir::Value src = ops[0];
 
   // Extract the subvector
-  if (numElts != cast<cir::VectorType>(src.getType()).getFixedSize()) {
+  if (numElts != cast<cir::VectorType>(src.getType(builder)).getFixedSize()) {
     assert(numElts == 4 && "Unexpected vector size");
     src = builder.createVecShuffle(loc, src, {0, 1, 2, 3});
   }
@@ -730,23 +731,24 @@ static mlir::Value emitX86CvtF16ToFloatExpr(CIRGenBuilderTy &builder,
   src = builder.createCast(cir::CastKind::bitcast, src, halfTy);
 
   // Perform the fp-extension
-  mlir::Value res = builder.createCast(cir::CastKind::floating, src, dstTy);
+  cir::Value res = builder.createCast(cir::CastKind::floating, src, dstTy);
 
   if (ops.size() >= 3)
     res = emitX86Select(builder, loc, ops[2], res, ops[1]);
   return res;
 }
 
-static mlir::Value emitX86vpcom(CIRGenBuilderTy &builder, mlir::Location loc,
-                                llvm::SmallVector<mlir::Value> ops,
-                                bool isSigned) {
-  mlir::Value op0 = ops[0];
-  mlir::Value op1 = ops[1];
+static cir::Value emitX86vpcom(CIRGenBuilderTy &builder, cir::Location loc,
+                               llvm::SmallVector<cir::Value> ops,
+                               bool isSigned) {
+  cir::Value op0 = ops[0];
+  cir::Value op1 = ops[1];
 
-  cir::VectorType ty = cast<cir::VectorType>(op0.getType());
+  cir::VectorType ty = cast<cir::VectorType>(op0.getType(builder));
   cir::IntType elementTy = cast<cir::IntType>(ty.getElementType());
 
-  uint64_t imm = CIRGenFunction::getZExtIntValueFromConstOp(ops[2]) & 0x7;
+  uint64_t imm =
+      CIRGenFunction::getZExtIntValueFromConstOp(builder, ops[2]) & 0x7;
 
   cir::CmpOpKind pred;
   switch (imm) {
@@ -792,11 +794,12 @@ static mlir::Value emitX86vpcom(CIRGenBuilderTy &builder, mlir::Location loc,
   return builder.createVecCompare(loc, pred, op0, op1);
 }
 
-static mlir::Value emitX86Fpclass(CIRGenBuilderTy &builder, mlir::Location loc,
-                                  unsigned builtinID,
-                                  SmallVectorImpl<mlir::Value> &ops) {
-  unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
-  mlir::Value maskIn = ops[2];
+static cir::Value emitX86Fpclass(CIRGenBuilderTy &builder, cir::Location loc,
+                                 unsigned builtinID,
+                                 SmallVectorImpl<cir::Value> &ops) {
+  unsigned numElts =
+      cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
+  cir::Value maskIn = ops[2];
   ops.erase(ops.begin() + 2);
 
   StringRef intrinsicName;
@@ -842,47 +845,47 @@ static mlir::Value emitX86Fpclass(CIRGenBuilderTy &builder, mlir::Location loc,
   }
 
   auto cmpResultTy = cir::VectorType::getFixed(builder.getSIntNTy(1), numElts);
-  mlir::Value fpclass =
+  cir::Value fpclass =
       builder.emitIntrinsicCallOp(loc, intrinsicName, cmpResultTy, ops);
   return emitX86MaskedCompareResult(builder, fpclass, numElts, maskIn, loc);
 }
 
-static mlir::Value emitX86Aes(CIRGenBuilderTy &builder, mlir::Location loc,
-                              llvm::StringRef intrinsicName, mlir::Type retType,
-                              llvm::ArrayRef<mlir::Value> ops) {
+static cir::Value emitX86Aes(CIRGenBuilderTy &builder, cir::Location loc,
+                             llvm::StringRef intrinsicName, cir::Type retType,
+                             llvm::ArrayRef<cir::Value> ops) {
   // Create return struct type and call intrinsic function.
-  mlir::Type vecType =
-      mlir::cast<cir::PointerType>(ops[0].getType()).getPointee();
-  mlir::Type rstMembers[] = {retType, vecType};
+  cir::Type vecType =
+      cir::cast<cir::PointerType>(ops[0].getType(builder)).getPointee();
+  cir::Type rstMembers[] = {retType, vecType};
   cir::RecordType rstRecTy =
       builder.getAnonRecordTy(rstMembers, /*packed=*/false,
                               cir::RecordType::getAllDataKinds(rstMembers));
-  mlir::Value rstValueRec = builder.emitIntrinsicCallOp(
-      loc, intrinsicName, rstRecTy, mlir::ValueRange{ops[1], ops[2]});
+  cir::Value rstValueRec = builder.emitIntrinsicCallOp(
+      loc, intrinsicName, rstRecTy, cir::ValueRange{ops[1], ops[2]});
 
   // Extract the first return value and truncate it to 1 bit, then cast result
   // to bool value.
-  mlir::Value flag =
+  cir::Value flag =
       cir::ExtractMemberOp::create(builder, loc, rstValueRec, /*index=*/0);
-  mlir::Value flagBit0 = builder.createCast(loc, cir::CastKind::integral, flag,
-                                            builder.getUIntNTy(1));
-  mlir::Value succ = builder.createCast(loc, cir::CastKind::int_to_bool,
-                                        flagBit0, builder.getBoolTy());
+  cir::Value flagBit0 = builder.createCast(loc, cir::CastKind::integral, flag,
+                                           builder.getUIntNTy(1));
+  cir::Value succ = builder.createCast(loc, cir::CastKind::int_to_bool,
+                                       flagBit0, builder.getBoolTy());
 
   // Extract the second return value, store it to output address if success.
-  mlir::Value out =
+  cir::Value out =
       cir::ExtractMemberOp::create(builder, loc, rstValueRec, /*index=*/1);
-  Address outAddr(ops[0], /*align=*/CharUnits::fromQuantity(16));
+  Address outAddr(builder, ops[0], /*align=*/CharUnits::fromQuantity(16));
   cir::IfOp::create(
       builder, loc, succ, /*withElseRegion=*/true,
       /*thenBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location) {
+      [&](cir::OpBuilder &b, cir::Location) {
         builder.createStore(loc, out, outAddr);
         builder.createYield(loc);
       },
       /*elseBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location) {
-        mlir::Value zero = builder.getNullValue(vecType, loc);
+      [&](cir::OpBuilder &b, cir::Location) {
+        cir::Value zero = builder.getNullValue(vecType, loc);
         builder.createStore(loc, zero, outAddr);
         builder.createYield(loc);
       });
@@ -890,23 +893,23 @@ static mlir::Value emitX86Aes(CIRGenBuilderTy &builder, mlir::Location loc,
   return cir::ExtractMemberOp::create(builder, loc, rstValueRec, /*index=*/0);
 }
 
-static mlir::Value emitX86Aeswide(CIRGenBuilderTy &builder, mlir::Location loc,
-                                  llvm::StringRef intrinsicName,
-                                  mlir::Type retType,
-                                  llvm::ArrayRef<mlir::Value> ops) {
-  mlir::Type vecType =
-      mlir::cast<cir::PointerType>(ops[1].getType()).getPointee();
+static cir::Value emitX86Aeswide(CIRGenBuilderTy &builder, cir::Location loc,
+                                 llvm::StringRef intrinsicName,
+                                 cir::Type retType,
+                                 llvm::ArrayRef<cir::Value> ops) {
+  cir::Type vecType =
+      cir::cast<cir::PointerType>(ops[1].getType(builder)).getPointee();
 
   // Create struct for return type and load input arguments, then call
   // intrinsic function.
-  mlir::Type recTypes[9] = {retType, vecType, vecType, vecType, vecType,
-                            vecType, vecType, vecType, vecType};
-  mlir::Value arguments[9];
+  cir::Type recTypes[9] = {retType, vecType, vecType, vecType, vecType,
+                           vecType, vecType, vecType, vecType};
+  cir::Value arguments[9];
   arguments[0] = ops[2];
   for (int i = 0; i < 8; i++) {
     // Loading each vector argument from input address.
     cir::ConstantOp idx = builder.getUInt32(i, loc);
-    mlir::Value nextInElePtr =
+    cir::Value nextInElePtr =
         builder.getArrayElement(loc, loc, ops[1], vecType, idx,
                                 /*shouldDecay=*/false);
     arguments[i + 1] =
@@ -915,46 +918,46 @@ static mlir::Value emitX86Aeswide(CIRGenBuilderTy &builder, mlir::Location loc,
   }
   cir::RecordType rstRecTy = builder.getAnonRecordTy(
       recTypes, /*packed=*/false, cir::RecordType::getAllDataKinds(recTypes));
-  mlir::Value rstValueRec =
+  cir::Value rstValueRec =
       builder.emitIntrinsicCallOp(loc, intrinsicName, rstRecTy, arguments);
 
   // Extract the first return value and truncate it to 1 bit, then cast result
   // to bool value.
-  mlir::Value flag =
+  cir::Value flag =
       cir::ExtractMemberOp::create(builder, loc, rstValueRec, /*index=*/0);
-  mlir::Value flagBit0 = builder.createCast(loc, cir::CastKind::integral, flag,
-                                            builder.getUIntNTy(1));
-  mlir::Value succ = builder.createCast(loc, cir::CastKind::int_to_bool,
-                                        flagBit0, builder.getBoolTy());
+  cir::Value flagBit0 = builder.createCast(loc, cir::CastKind::integral, flag,
+                                           builder.getUIntNTy(1));
+  cir::Value succ = builder.createCast(loc, cir::CastKind::int_to_bool,
+                                       flagBit0, builder.getBoolTy());
 
   // Extract other return values, store those to output address if success.
   cir::IfOp::create(
       builder, loc, succ, /*withElseRegion=*/true,
       /*thenBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location) {
+      [&](cir::OpBuilder &b, cir::Location) {
         for (int i = 0; i < 8; i++) {
-          mlir::Value out =
+          cir::Value out =
               cir::ExtractMemberOp::create(builder, loc, rstValueRec,
                                            /*index=*/i + 1);
           cir::ConstantOp idx = builder.getUInt32(i, loc);
-          mlir::Value nextOutEleAddr =
+          cir::Value nextOutEleAddr =
               builder.getArrayElement(loc, loc, ops[0], vecType, idx,
                                       /*shouldDecay=*/false);
-          Address outAddr(nextOutEleAddr,
+          Address outAddr(builder, nextOutEleAddr,
                           /*align=*/CharUnits::fromQuantity(16));
           builder.createStore(loc, out, outAddr);
         }
         builder.createYield(loc);
       },
       /*elseBuilder=*/
-      [&](mlir::OpBuilder &b, mlir::Location) {
-        mlir::Value zero = builder.getNullValue(vecType, loc);
+      [&](cir::OpBuilder &b, cir::Location) {
+        cir::Value zero = builder.getNullValue(vecType, loc);
         for (int i = 0; i < 8; i++) {
           cir::ConstantOp idx = builder.getUInt32(i, loc);
-          mlir::Value nextOutEleAddr =
+          cir::Value nextOutEleAddr =
               builder.getArrayElement(loc, loc, ops[0], vecType, idx,
                                       /*shouldDecay=*/false);
-          Address outAddr(nextOutEleAddr,
+          Address outAddr(builder, nextOutEleAddr,
                           /*align=*/CharUnits::fromQuantity(16));
           builder.createStore(loc, zero, outAddr);
         }
@@ -964,34 +967,33 @@ static mlir::Value emitX86Aeswide(CIRGenBuilderTy &builder, mlir::Location loc,
   return cir::ExtractMemberOp::create(builder, loc, rstValueRec, /*index=*/0);
 }
 
-static mlir::Value emitX86MaskedLoad(CIRGenBuilderTy &builder,
-                                     ArrayRef<mlir::Value> ops,
-                                     llvm::Align alignment,
-                                     mlir::Location loc) {
-  mlir::Type ty = ops[1].getType();
-  mlir::Value ptr = ops[0];
-  mlir::Value maskVec = getMaskVecValue(
+static cir::Value emitX86MaskedLoad(CIRGenBuilderTy &builder,
+                                    ArrayRef<cir::Value> ops,
+                                    llvm::Align alignment, cir::Location loc) {
+  cir::Type ty = ops[1].getType(builder);
+  cir::Value ptr = ops[0];
+  cir::Value maskVec = getMaskVecValue(
       builder, loc, ops[2], cast<cir::VectorType>(ty).getFixedSize());
 
   return builder.createMaskedLoad(loc, ty, ptr, alignment, maskVec, ops[1]);
 }
 
-static mlir::Value emitX86VPerm2f128(CIRGenBuilderTy &builder,
-                                     mlir::Location loc,
-                                     llvm::SmallVector<mlir::Value> ops) {
-  auto inputType = cast<cir::VectorType>(ops[0].getType());
+static cir::Value emitX86VPerm2f128(CIRGenBuilderTy &builder, cir::Location loc,
+                                    llvm::SmallVector<cir::Value> ops) {
+  auto inputType = cast<cir::VectorType>(ops[0].getType(builder));
   assert(!inputType.isScalable() &&
          "This is only intended for fixed-width vectors");
 
-  const uint8_t imm = CIRGenFunction::getZExtIntValueFromConstOp(ops[2]);
-  mlir::Value zeroVec = builder.getZero(loc, inputType);
+  const uint8_t imm =
+      CIRGenFunction::getZExtIntValueFromConstOp(builder, ops[2]);
+  cir::Value zeroVec = builder.getZero(loc, inputType);
 
   // If both lanes are zero, return a zero result.
   if ((imm & 0x80) && (imm & 0x08))
     return zeroVec;
 
-  mlir::Value lanes[2];
-  llvm::SmallVector<mlir::Attribute, 64> mask;
+  cir::Value lanes[2];
+  llvm::SmallVector<cir::Attribute, 64> mask;
 
   cir::IntType i32Ty = builder.getSInt32Ty();
   const unsigned numElts = inputType.getFixedSize();
@@ -1019,17 +1021,17 @@ static mlir::Value emitX86VPerm2f128(CIRGenBuilderTy &builder,
   return builder.createVecShuffle(loc, lanes[0], lanes[1], mask);
 }
 
-static mlir::Value emitX86PackedByteShift(CIRGenBuilderTy &builder,
-                                          unsigned builtinID,
-                                          mlir::Location loc,
-                                          llvm::ArrayRef<mlir::Value> ops,
-                                          llvm::Boolean isLeftShift) {
-  auto byteVecType = cast<cir::VectorType>(ops[0].getType());
+static cir::Value emitX86PackedByteShift(CIRGenBuilderTy &builder,
+                                         unsigned builtinID, cir::Location loc,
+                                         llvm::ArrayRef<cir::Value> ops,
+                                         llvm::Boolean isLeftShift) {
+  auto byteVecType = cast<cir::VectorType>(ops[0].getType(builder));
   assert(!byteVecType.isScalable() &&
          "This is only intended for fixed-width vectors");
 
-  unsigned shiftVal = CIRGenFunction::getZExtIntValueFromConstOp(ops[1]) & 0xFF;
-  mlir::Value zeroVector = builder.getZero(loc, byteVecType);
+  unsigned shiftVal =
+      CIRGenFunction::getZExtIntValueFromConstOp(builder, ops[1]) & 0xFF;
+  cir::Value zeroVector = builder.getZero(loc, byteVecType);
 
   // If pslldq is shifting the vector more than 15 bytes, emit zero.
   // This matches the hardware behavior where shifting by 16+ bytes
@@ -1067,22 +1069,22 @@ static mlir::Value emitX86PackedByteShift(CIRGenBuilderTy &builder,
                                            : std::make_pair(ops[0], zeroVector);
 
   // Mask the result using circular arithmetic on concatenated buffer
-  mlir::Value shuffleResult =
+  cir::Value shuffleResult =
       builder.createVecShuffle(loc, firstOperand, secondOperand, shuffleMask);
 
   return shuffleResult;
 }
 
-mlir::Value CIRGenFunction::emitX86CpuIs(const CallExpr *expr) {
+cir::Value CIRGenFunction::emitX86CpuIs(const CallExpr *expr) {
   const Expr *cpuExpr = expr->getArg(0)->IgnoreParenCasts();
   StringRef cpuStr = cast<clang::StringLiteral>(cpuExpr)->getString();
   return emitX86CpuIs(getLoc(expr->getExprLoc()), cpuStr);
 }
 
-cir::GetGlobalOp CIRGenFunction::createGetCpuModel(mlir::Location loc) {
-  mlir::Type u32 = builder.getUInt32Ty();
+cir::GetGlobalOp CIRGenFunction::createGetCpuModel(cir::Location loc) {
+  cir::Type u32 = builder.getUInt32Ty();
   auto cpuModel =
-      mlir::dyn_cast_or_null<cir::GlobalOp>(cgm.getGlobalValue("__cpu_model"));
+      cir::dyn_cast_or_null<cir::GlobalOp>(cgm.getGlobalValue("__cpu_model"));
 
   if (!cpuModel) {
     // Matching the struct layout from the compiler-rt/libgcc structure that is
@@ -1091,8 +1093,8 @@ cir::GetGlobalOp CIRGenFunction::createGetCpuModel(mlir::Location loc) {
     // unsigned int __cpu_type;
     // unsigned int __cpu_subtype;
     // unsigned int __cpu_features[1];
-    mlir::Type tys[] = {u32, u32, u32, cir::ArrayType::get(u32, 1)};
-    mlir::Type modelTy = builder.getAnonRecordTy(
+    cir::Type tys[] = {u32, u32, u32, cir::ArrayType::get(u32, 1)};
+    cir::Type modelTy = builder.getAnonRecordTy(
         tys, /*packed=*/false, cir::RecordType::getAllDataKinds(tys));
     cpuModel =
         cgm.createGlobalOp(loc, "__cpu_model", modelTy, /*isConstant=*/false);
@@ -1104,14 +1106,14 @@ cir::GetGlobalOp CIRGenFunction::createGetCpuModel(mlir::Location loc) {
                                   cpuModel.getSymName());
 }
 
-cir::GetGlobalOp CIRGenFunction::createGetCpuFeatures2(mlir::Location loc) {
-  mlir::Type u32 = builder.getUInt32Ty();
-  auto cpuFeatures2 = mlir::dyn_cast_or_null<cir::GlobalOp>(
+cir::GetGlobalOp CIRGenFunction::createGetCpuFeatures2(cir::Location loc) {
+  cir::Type u32 = builder.getUInt32Ty();
+  auto cpuFeatures2 = cir::dyn_cast_or_null<cir::GlobalOp>(
       cgm.getGlobalValue("__cpu_features2"));
 
   if (!cpuFeatures2) {
     // This is just an array of 3 uint32s.
-    mlir::Type arrTy = cir::ArrayType::get(u32, 3);
+    cir::Type arrTy = cir::ArrayType::get(u32, 3);
     cpuFeatures2 =
         cgm.createGlobalOp(loc, "__cpu_features2", arrTy, /*isConstant=*/false);
     cpuFeatures2.setDsoLocal(true);
@@ -1122,8 +1124,8 @@ cir::GetGlobalOp CIRGenFunction::createGetCpuFeatures2(mlir::Location loc) {
       cpuFeatures2.getSymName());
 }
 
-mlir::Value CIRGenFunction::emitX86CpuIs(mlir::Location loc, StringRef cpuStr) {
-  mlir::Type u32 = builder.getUInt32Ty();
+cir::Value CIRGenFunction::emitX86CpuIs(cir::Location loc, StringRef cpuStr) {
+  cir::Type u32 = builder.getUInt32Ty();
   // Calculate the index needed to access the correct field based on the
   // range. ABI_VALUE matches with compiler-rt/libgcc values.
   auto [fieldName, index, value] =
@@ -1153,7 +1155,7 @@ mlir::Value CIRGenFunction::emitX86CpuIs(mlir::Location loc, StringRef cpuStr) {
                             builder.getUInt32(value, loc));
 }
 
-mlir::Value CIRGenFunction::emitX86CpuSupports(const CallExpr *expr) {
+cir::Value CIRGenFunction::emitX86CpuSupports(const CallExpr *expr) {
   const Expr *featureExpr = expr->getArg(0)->IgnoreParenCasts();
   StringRef featureStr = cast<StringLiteral>(featureExpr)->getString();
   if (!getContext().getTargetInfo().validateCpuSupports(featureStr))
@@ -1161,22 +1163,21 @@ mlir::Value CIRGenFunction::emitX86CpuSupports(const CallExpr *expr) {
   return emitX86CpuSupports(getLoc(expr->getExprLoc()), featureStr);
 }
 
-mlir::Value
-CIRGenFunction::emitX86CpuSupports(mlir::Location loc,
-                                   ArrayRef<StringRef> featureStrs) {
+cir::Value CIRGenFunction::emitX86CpuSupports(cir::Location loc,
+                                              ArrayRef<StringRef> featureStrs) {
   return emitX86CpuSupports(loc, llvm::X86::getCpuSupportsMask(featureStrs));
 }
 
-mlir::Value
-CIRGenFunction::emitX86CpuSupports(mlir::Location loc,
+cir::Value
+CIRGenFunction::emitX86CpuSupports(cir::Location loc,
                                    std::array<uint32_t, 4> featureMask) {
-  mlir::Type u32 = builder.getUInt32Ty();
-  mlir::Value result;
+  cir::Type u32 = builder.getUInt32Ty();
+  cir::Value result;
 
-  auto addCondition = [&](unsigned maskVal, mlir::Value features) {
+  auto addCondition = [&](unsigned maskVal, cir::Value features) {
     cir::ConstantOp mask = builder.getUInt32(maskVal, loc);
-    mlir::Value bitset = builder.createAnd(loc, features, mask);
-    mlir::Value cmp =
+    cir::Value bitset = builder.createAnd(loc, features, mask);
+    cir::Value cmp =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq, bitset, mask);
 
     if (result)
@@ -1189,14 +1190,14 @@ CIRGenFunction::emitX86CpuSupports(mlir::Location loc,
   // here means to JUST check __cpu_features2.
   if (featureMask[0] != 0) {
     cir::GetGlobalOp getCpuModel = createGetCpuModel(loc);
-    mlir::Type u32 = builder.getUInt32Ty();
+    cir::Type u32 = builder.getUInt32Ty();
     auto arrTy = cir::ArrayType::get(u32, 1);
 
     // Pick out the __cpu_features field, the 4th field in the struct.
     cir::GetMemberOp cpuFeatArrPtr = builder.createGetMember(
         loc, builder.getPointerTo(arrTy), getCpuModel, "__cpu_features", 3);
 
-    mlir::Value cpuFeatVal = builder.getArrayElement(
+    cir::Value cpuFeatVal = builder.getArrayElement(
         loc, loc, cpuFeatArrPtr, arrTy,
         /*idx=*/builder.getUInt32(0, loc), /*shouldDecay=*/true,
         cir::PtrOffsetFlags::InBounds);
@@ -1215,7 +1216,7 @@ CIRGenFunction::emitX86CpuSupports(mlir::Location loc,
       continue;
     if (!getCpuFeatures2)
       getCpuFeatures2 = createGetCpuFeatures2(loc);
-    mlir::Value getArrayElt = builder.getArrayElement(
+    cir::Value getArrayElt = builder.getArrayElement(
         loc, loc, getCpuFeatures2,
         cast<cir::PointerType>(getCpuFeatures2.getType()).getPointee(),
         builder.getUInt32(/*index=*/i - 1, loc),
@@ -1229,7 +1230,7 @@ CIRGenFunction::emitX86CpuSupports(mlir::Location loc,
   return result;
 }
 
-mlir::Value CIRGenFunction::emitX86CpuInit(mlir::Location loc) {
+cir::Value CIRGenFunction::emitX86CpuInit(cir::Location loc) {
   cir::FuncOp initFunc =
       cgm.createRuntimeFunction(builder.getVoidFnTy(), "__cpu_indicator_init");
   initFunc.setDsoLocal(true);
@@ -1238,48 +1239,48 @@ mlir::Value CIRGenFunction::emitX86CpuInit(mlir::Location loc) {
   return builder.createCallOp(loc, initFunc, {}).getResult();
 }
 
-mlir::Value CIRGenFunction::emitX86MSVCIntrin(MSVCIntrin builtinID,
-                                              const CallExpr *E) {
+cir::Value CIRGenFunction::emitX86MSVCIntrin(MSVCIntrin builtinID,
+                                             const CallExpr *E) {
   switch (builtinID) {
   case MSVCIntrin::_BitScanForward:
   case MSVCIntrin::_BitScanReverse: {
     Address indexAddress(emitPointerWithAlignment(E->getArg(0)));
-    mlir::Value argValue = emitScalarExpr(E->getArg(1));
+    cir::Value argValue = emitScalarExpr(E->getArg(1));
 
-    mlir::Location loc = getLoc(E->getExprLoc());
-    mlir::Type argType = argValue.getType();
-    mlir::Type indexType = indexAddress.getElementType();
-    mlir::Type resultType = convertType(E->getType());
+    cir::Location loc = getLoc(E->getExprLoc());
+    cir::Type argType = argValue.getType(builder);
+    cir::Type indexType = indexAddress.getElementType();
+    cir::Type resultType = convertType(E->getType());
 
-    mlir::Value argZero = builder.getNullValue(argType, loc);
-    mlir::Value isZero =
+    cir::Value argZero = builder.getNullValue(argType, loc);
+    cir::Value isZero =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq, argValue, argZero);
     cir::IfOp::create(
         builder, loc, isZero, /*withElseRegion=*/true,
-        [&](mlir::OpBuilder &b, mlir::Location) { builder.createYield(loc); },
-        [&](mlir::OpBuilder &b, mlir::Location) {
+        [&](cir::OpBuilder &b, cir::Location) { builder.createYield(loc); },
+        [&](cir::OpBuilder &b, cir::Location) {
           if (builtinID == MSVCIntrin::_BitScanForward) {
-            mlir::Value zeroCount =
+            cir::Value zeroCount =
                 cir::BitCtzOp::create(builder, loc, argValue, true);
-            mlir::Value castCount = builder.createCast(
+            cir::Value castCount = builder.createCast(
                 loc, cir::CastKind::integral, zeroCount, indexType);
             builder.createStore(loc, castCount, indexAddress, false);
           } else {
-            unsigned argWidth = mlir::cast<cir::IntType>(argType).getWidth();
-            mlir::Value argTypeLastIndex =
+            unsigned argWidth = cir::cast<cir::IntType>(argType).getWidth();
+            cir::Value argTypeLastIndex =
                 builder.getConstantInt(loc, indexType, argWidth - 1);
 
-            mlir::Value zeroCount =
+            cir::Value zeroCount =
                 cir::BitClzOp::create(builder, loc, argValue, true);
-            mlir::Value castCount = builder.createCast(
+            cir::Value castCount = builder.createCast(
                 loc, cir::CastKind::integral, zeroCount, indexType);
-            mlir::Value index =
+            cir::Value index =
                 builder.createNSWSub(loc, argTypeLastIndex, castCount);
             builder.createStore(loc, index, indexAddress, false);
           }
           builder.createYield(loc);
         });
-    mlir::Value notZero = builder.createNot(loc, isZero);
+    cir::Value notZero = builder.createNot(loc, isZero);
     return builder.createCast(loc, cir::CastKind::bool_to_int, notZero,
                               resultType);
   }
@@ -1337,16 +1338,15 @@ mlir::Value CIRGenFunction::emitX86MSVCIntrin(MSVCIntrin builtinID,
     cgm.errorNYI(E->getExprLoc(), "MSVC intrinsic");
     return {};
   case MSVCIntrin::_ReadWriteBarrier:
-    cir::AtomicFenceOp::create(
-        builder, getLoc(E->getExprLoc()), cir::MemOrder::SequentiallyConsistent,
-        cir::SyncScopeKindAttr::get(&getMLIRContext(),
-                                    cir::SyncScopeKind::SingleThread));
-    return mlir::Value{};
+    cir::AtomicFenceOp::create(builder, getLoc(E->getExprLoc()),
+                               cir::MemOrder::SequentiallyConsistent,
+                               cir::SyncScopeKind::SingleThread);
+    return cir::Value{};
   }
   llvm_unreachable("Incorrect MSVC intrinsic!");
 }
 
-std::optional<mlir::Value>
+std::optional<cir::Value>
 CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   if (builtinID == Builtin::BI__builtin_cpu_is)
     return emitX86CpuIs(expr);
@@ -1366,7 +1366,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   assert(!cir::MissingFeatures::handleBuiltinICEArguments());
 
   // The operands of the builtin call
-  llvm::SmallVector<mlir::Value> ops;
+  llvm::SmallVector<cir::Value> ops;
   bool isMaskFCmp = false;
 
   // `ICEArguments` is a bitmap indicating whether the argument at the i-th bit
@@ -1380,7 +1380,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     ops.push_back(emitScalarOrConstFoldImmArg(iceArguments, idx, arg));
 
   CIRGenBuilderTy &builder = getBuilder();
-  mlir::Type voidTy = builder.getVoidTy();
+  cir::Type voidTy = builder.getVoidTy();
 
   switch (builtinID) {
   default:
@@ -1408,20 +1408,21 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     return builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()), "x86.rdtsc",
                                        builder.getUInt64Ty());
   case X86::BI__builtin_ia32_rdtscp: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Type i64Ty = builder.getUInt64Ty();
-    mlir::Type i32Ty = builder.getUInt32Ty();
-    mlir::Type members[] = {i64Ty, i32Ty};
-    mlir::Type structTy = builder.getAnonRecordTy(
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Type i64Ty = builder.getUInt64Ty();
+    cir::Type i32Ty = builder.getUInt32Ty();
+    cir::Type members[] = {i64Ty, i32Ty};
+    cir::Type structTy = builder.getAnonRecordTy(
         members, /*packed=*/false, cir::RecordType::getAllDataKinds(members));
-    mlir::Value result =
+    cir::Value result =
         builder.emitIntrinsicCallOp(loc, "x86.rdtscp", structTy);
 
     // Extract and store processor_id (element 1 of the returned struct)
-    mlir::Value processorId =
+    cir::Value processorId =
         cir::ExtractMemberOp::create(builder, loc, i32Ty, result, 1);
     // ops[0] is the address to store the processor ID
-    builder.createStore(loc, processorId, Address{ops[0], CharUnits::One()});
+    builder.createStore(loc, processorId,
+                        Address{builder, ops[0], CharUnits::One()});
 
     // Return timestamp (element 0 of the returned struct)
     return cir::ExtractMemberOp::create(builder, loc, i64Ty, result, 0);
@@ -1465,8 +1466,9 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_vec_ext_v16hi:
   case X86::BI__builtin_ia32_vec_ext_v8si:
   case X86::BI__builtin_ia32_vec_ext_v4di: {
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
-    uint64_t index = getZExtIntValueFromConstOp(ops[1]);
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
+    uint64_t index = getZExtIntValueFromConstOp(builder, ops[1]);
     index &= numElts - 1;
 
     // These builtins exist so we can ensure the index is an ICE and in range.
@@ -1497,7 +1499,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
                              "x86.avx512.kunpackd", ops);
   case X86::BI_mm_setcsr:
   case X86::BI__builtin_ia32_ldmxcsr: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     Address tmp = createMemTemp(expr->getArg(0)->getType(), loc);
     builder.createStore(loc, ops[0], tmp);
     return builder.emitIntrinsicCallOp(loc, "x86.sse.ldmxcsr",
@@ -1505,7 +1507,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   }
   case X86::BI_mm_getcsr:
   case X86::BI__builtin_ia32_stmxcsr: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     Address tmp = createMemTemp(expr->getType(), loc);
     builder.emitIntrinsicCallOp(loc, "x86.sse.stmxcsr", builder.getVoidTy(),
                                 tmp.getPointer());
@@ -1525,7 +1527,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_xsaves64:
   case X86::BI__builtin_ia32_xsetbv:
   case X86::BI_xsetbv: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     StringRef intrinsicName;
     switch (builtinID) {
     default:
@@ -1576,19 +1578,19 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     // which processor state components to save/restore. The hardware expects
     // this mask split into two 32-bit registers: EDX (high 32 bits) and
     // EAX (low 32 bits).
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    cir::Type i32Ty = builder.getSInt32Ty();
 
     // Mhi = (uint32_t)(ops[1] >> 32) - extract high 32 bits via right shift
     cir::ConstantOp shift32 = builder.getSInt64(32, loc);
-    mlir::Value mhi = builder.createShift(loc, ops[1], shift32.getResult(),
-                                          /*isShiftLeft=*/false);
+    cir::Value mhi = builder.createShift(loc, ops[1], shift32.getResult(),
+                                         /*isShiftLeft=*/false);
     mhi = builder.createIntCast(mhi, i32Ty);
 
     // Mlo = (uint32_t)ops[1] - extract low 32 bits by truncation
-    mlir::Value mlo = builder.createIntCast(ops[1], i32Ty);
+    cir::Value mlo = builder.createIntCast(ops[1], i32Ty);
 
     return builder.emitIntrinsicCallOp(loc, intrinsicName, voidTy,
-                                       mlir::ValueRange{ops[0], mhi, mlo});
+                                       cir::ValueRange{ops[0], mhi, mlo});
   }
   case X86::BI__builtin_ia32_xgetbv:
   case X86::BI_xgetbv:
@@ -1621,7 +1623,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented x86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   case X86::BI__builtin_ia32_cvtmask2b128:
   case X86::BI__builtin_ia32_cvtmask2b256:
   case X86::BI__builtin_ia32_cvtmask2b512:
@@ -1820,7 +1822,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_expandqi128_mask:
   case X86::BI__builtin_ia32_expandqi256_mask:
   case X86::BI__builtin_ia32_expandqi512_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     return emitX86CompressExpand(builder, loc, ops[0], ops[1], ops[2],
                                  "x86.avx512.mask.expand");
   }
@@ -1842,7 +1844,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_compressqi128_mask:
   case X86::BI__builtin_ia32_compressqi256_mask:
   case X86::BI__builtin_ia32_compressqi512_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     return emitX86CompressExpand(builder, loc, ops[0], ops[1], ops[2],
                                  "x86.avx512.mask.compress");
   }
@@ -1948,10 +1950,10 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       break;
     }
 
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     unsigned minElts =
-        std::min(cast<cir::VectorType>(ops[0].getType()).getFixedSize(),
-                 cast<cir::VectorType>(ops[2].getType()).getFixedSize());
+        std::min(cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize(),
+                 cast<cir::VectorType>(ops[2].getType(builder)).getFixedSize());
     ops[3] = getMaskVecValue(builder, loc, ops[3], minElts);
     return builder.emitIntrinsicCallOp(loc, intrinsicName,
                                        convertType(expr->getType()), ops);
@@ -2058,10 +2060,10 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       break;
     }
 
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     unsigned minElts =
-        std::min(cast<cir::VectorType>(ops[2].getType()).getFixedSize(),
-                 cast<cir::VectorType>(ops[3].getType()).getFixedSize());
+        std::min(cast<cir::VectorType>(ops[2].getType(builder)).getFixedSize(),
+                 cast<cir::VectorType>(ops[3].getType(builder)).getFixedSize());
     ops[1] = getMaskVecValue(builder, loc, ops[1], minElts);
 
     return builder.emitIntrinsicCallOp(loc, intrinsicName,
@@ -2083,15 +2085,17 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_extracti64x2_256_mask:
   case X86::BI__builtin_ia32_extractf64x2_512_mask:
   case X86::BI__builtin_ia32_extracti64x2_512_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     cir::VectorType dstTy = cast<cir::VectorType>(convertType(expr->getType()));
     unsigned numElts = dstTy.getFixedSize();
     unsigned srcNumElts =
-        cast<cir::VectorType>(ops[0].getType()).getFixedSize();
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
     unsigned subVectors = srcNumElts / numElts;
     assert(llvm::isPowerOf2_32(subVectors) && "Expected power of 2 subvectors");
-    unsigned index =
-        ops[1].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue();
+    unsigned index = ops[1]
+                         .getDefiningOp<cir::ConstantOp>(builder)
+                         .getIntValue()
+                         .getZExtValue();
 
     index &= subVectors - 1; // Remove any extra bits.
     index *= numElts;
@@ -2099,10 +2103,10 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     int64_t indices[16];
     std::iota(indices, indices + numElts, index);
 
-    mlir::Value poison =
-        builder.getConstant(loc, cir::PoisonAttr::get(ops[0].getType()));
-    mlir::Value res = builder.createVecShuffle(loc, ops[0], poison,
-                                               ArrayRef(indices, numElts));
+    cir::Value poison =
+        builder.getConstant(loc, cir::PoisonAttr::get(ops[0].getType(builder)));
+    cir::Value res = builder.createVecShuffle(loc, ops[0], poison,
+                                              ArrayRef(indices, numElts));
     if (ops.size() == 4)
       res = emitX86Select(builder, loc, ops[3], res, ops[2]);
 
@@ -2125,14 +2129,14 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_insertf64x2_512:
   case X86::BI__builtin_ia32_inserti64x2_512: {
     unsigned dstNumElts =
-        cast<cir::VectorType>(ops[0].getType()).getFixedSize();
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
     unsigned srcNumElts =
-        cast<cir::VectorType>(ops[1].getType()).getFixedSize();
+        cast<cir::VectorType>(ops[1].getType(builder)).getFixedSize();
     unsigned subVectors = dstNumElts / srcNumElts;
     assert(llvm::isPowerOf2_32(subVectors) && "Expected power of 2 subvectors");
     assert(dstNumElts <= 16);
 
-    uint64_t index = getZExtIntValueFromConstOp(ops[2]);
+    uint64_t index = getZExtIntValueFromConstOp(builder, ops[2]);
     index &= subVectors - 1; // Remove any extra bits.
     index *= srcNumElts;
 
@@ -2140,7 +2144,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     for (unsigned i = 0; i != dstNumElts; ++i)
       mask[i] = (i >= srcNumElts) ? srcNumElts + (i % srcNumElts) : i;
 
-    mlir::Value op1 =
+    cir::Value op1 =
         builder.createVecShuffle(getLoc(expr->getExprLoc()), ops[1], mask);
 
     for (unsigned i = 0; i != dstNumElts; ++i) {
@@ -2155,8 +2159,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   }
   case X86::BI__builtin_ia32_pmovqd512_mask:
   case X86::BI__builtin_ia32_pmovwb512_mask: {
-    mlir::Value Res =
-        builder.createIntCast(ops[0], cast<cir::VectorType>(ops[1].getType()));
+    cir::Value Res = builder.createIntCast(
+        ops[0], cast<cir::VectorType>(ops[1].getType(builder)));
     return emitX86Select(builder, getLoc(expr->getExprLoc()), ops[2], Res,
                          ops[1]);
   }
@@ -2165,11 +2169,12 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_pmovqw512_mask: {
     // These only require AVX512F, but a byte/word select would need AVX512BW,
     // so use the masked intrinsic unless the mask is all ones.
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    auto c = mlir::dyn_cast_or_null<cir::ConstantOp>(ops[2].getDefiningOp());
+    cir::Location loc = getLoc(expr->getExprLoc());
+    auto c =
+        cir::dyn_cast_or_null<cir::ConstantOp>(ops[2].getDefiningOp(builder));
     if (c && c.isAllOnesValue())
-      return builder.createIntCast(ops[0],
-                                   cast<cir::VectorType>(ops[1].getType()));
+      return builder.createIntCast(
+          ops[0], cast<cir::VectorType>(ops[1].getType(builder)));
 
     llvm::StringRef intrinsicName;
     switch (builtinID) {
@@ -2185,8 +2190,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       intrinsicName = "x86.avx512.mask.pmov.qw.512";
       break;
     }
-    return builder.emitIntrinsicCallOp(loc, intrinsicName, ops[1].getType(),
-                                       ops);
+    return builder.emitIntrinsicCallOp(loc, intrinsicName,
+                                       ops[1].getType(builder), ops);
   }
   case X86::BI__builtin_ia32_pblendw128:
   case X86::BI__builtin_ia32_blendpd:
@@ -2196,13 +2201,14 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_pblendw256:
   case X86::BI__builtin_ia32_pblendd128:
   case X86::BI__builtin_ia32_pblendd256: {
-    uint32_t imm = getZExtIntValueFromConstOp(ops[2]);
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
+    uint32_t imm = getZExtIntValueFromConstOp(builder, ops[2]);
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
 
-    llvm::SmallVector<mlir::Attribute, 16> indices;
+    llvm::SmallVector<cir::Attribute, 16> indices;
     // If there are more than 8 elements, the immediate is used twice so make
     // sure we handle that.
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    cir::Type i32Ty = builder.getSInt32Ty();
     for (unsigned i = 0; i != numElts; ++i)
       indices.push_back(
           cir::IntAttr::get(i32Ty, ((imm >> (i % 8)) & 0x1) ? numElts + i : i));
@@ -2229,7 +2235,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_vpermilps256:
   case X86::BI__builtin_ia32_vpermilpd512:
   case X86::BI__builtin_ia32_vpermilps512: {
-    const uint32_t imm = getSExtIntValueFromConstOp(ops[1]);
+    const uint32_t imm = getSExtIntValueFromConstOp(builder, ops[1]);
 
     llvm::SmallVector<int64_t, 16> mask(16);
     computeFullLaneShuffleMask(*this, ops[0], imm, false, mask);
@@ -2242,7 +2248,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_shufps:
   case X86::BI__builtin_ia32_shufps256:
   case X86::BI__builtin_ia32_shufps512: {
-    const uint32_t imm = getZExtIntValueFromConstOp(ops[2]);
+    const uint32_t imm = getZExtIntValueFromConstOp(builder, ops[2]);
 
     llvm::SmallVector<int64_t, 16> mask(16);
     computeFullLaneShuffleMask(*this, ops[0], imm, true, mask);
@@ -2254,9 +2260,12 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_permdf256:
   case X86::BI__builtin_ia32_permdi512:
   case X86::BI__builtin_ia32_permdf512: {
-    unsigned imm =
-        ops[1].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue();
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
+    unsigned imm = ops[1]
+                       .getDefiningOp<cir::ConstantOp>(builder)
+                       .getIntValue()
+                       .getZExtValue();
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
 
     // These intrinsics operate on 256-bit lanes of four 64-bit elements.
     int64_t Indices[8];
@@ -2271,9 +2280,10 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_palignr128:
   case X86::BI__builtin_ia32_palignr256:
   case X86::BI__builtin_ia32_palignr512: {
-    uint32_t shiftVal = getZExtIntValueFromConstOp(ops[2]) & 0xff;
+    uint32_t shiftVal = getZExtIntValueFromConstOp(builder, ops[2]) & 0xff;
 
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
     assert(numElts % 16 == 0);
 
     // If palignr is shifting the pair of vectors more than the size of two
@@ -2287,8 +2297,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     if (shiftVal > 16) {
       shiftVal -= 16;
       ops[1] = ops[0];
-      ops[0] =
-          builder.getNullValue(ops[0].getType(), getLoc(expr->getExprLoc()));
+      ops[0] = builder.getNullValue(ops[0].getType(builder),
+                                    getLoc(expr->getExprLoc()));
     }
 
     int64_t indices[64];
@@ -2311,16 +2321,19 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_alignq128:
   case X86::BI__builtin_ia32_alignq256:
   case X86::BI__builtin_ia32_alignq512: {
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
-    unsigned shiftVal =
-        ops[2].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue() &
-        0xff;
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
+    unsigned shiftVal = ops[2]
+                            .getDefiningOp<cir::ConstantOp>(builder)
+                            .getIntValue()
+                            .getZExtValue() &
+                        0xff;
 
     // Mask the shift amount to width of a vector.
     shiftVal &= numElts - 1;
 
-    SmallVector<mlir::Attribute, 16> indices;
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    SmallVector<cir::Attribute, 16> indices;
+    cir::Type i32Ty = builder.getSInt32Ty();
     for (unsigned i = 0; i != numElts; ++i)
       indices.push_back(cir::IntAttr::get(i32Ty, i + shiftVal));
 
@@ -2335,19 +2348,22 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_shuf_f64x2:
   case X86::BI__builtin_ia32_shuf_i32x4:
   case X86::BI__builtin_ia32_shuf_i64x2: {
-    mlir::Value src1 = ops[0];
-    mlir::Value src2 = ops[1];
+    cir::Value src1 = ops[0];
+    cir::Value src2 = ops[1];
 
-    unsigned imm =
-        ops[2].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue();
+    unsigned imm = ops[2]
+                       .getDefiningOp<cir::ConstantOp>(builder)
+                       .getIntValue()
+                       .getZExtValue();
 
-    unsigned numElems = cast<cir::VectorType>(src1.getType()).getFixedSize();
+    unsigned numElems =
+        cast<cir::VectorType>(src1.getType(builder)).getFixedSize();
     unsigned totalBits = getContext().getTypeSize(expr->getArg(0)->getType());
     unsigned numLanes = totalBits == 512 ? 4 : 2;
     unsigned numElemsPerLane = numElems / numLanes;
 
-    SmallVector<mlir::Attribute, 16> indices;
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    SmallVector<cir::Attribute, 16> indices;
+    cir::Type i32Ty = builder.getSInt32Ty();
 
     for (unsigned l = 0; l != numElems; l += numElemsPerLane) {
       unsigned index = (imm % numLanes) * numElemsPerLane;
@@ -2383,58 +2399,62 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_kshiftlihi:
   case X86::BI__builtin_ia32_kshiftlisi:
   case X86::BI__builtin_ia32_kshiftlidi: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    unsigned shiftVal =
-        ops[1].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue() &
-        0xff;
-    unsigned numElems = cast<cir::IntType>(ops[0].getType()).getWidth();
+    cir::Location loc = getLoc(expr->getExprLoc());
+    unsigned shiftVal = ops[1]
+                            .getDefiningOp<cir::ConstantOp>(builder)
+                            .getIntValue()
+                            .getZExtValue() &
+                        0xff;
+    unsigned numElems = cast<cir::IntType>(ops[0].getType(builder)).getWidth();
 
     if (shiftVal >= numElems)
-      return builder.getNullValue(ops[0].getType(), loc);
+      return builder.getNullValue(ops[0].getType(builder), loc);
 
-    mlir::Value in = getMaskVecValue(builder, loc, ops[0], numElems);
+    cir::Value in = getMaskVecValue(builder, loc, ops[0], numElems);
 
-    SmallVector<mlir::Attribute, 64> indices;
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    SmallVector<cir::Attribute, 64> indices;
+    cir::Type i32Ty = builder.getSInt32Ty();
     for (auto i : llvm::seq<unsigned>(0, numElems))
       indices.push_back(cir::IntAttr::get(i32Ty, numElems + i - shiftVal));
 
-    mlir::Value zero = builder.getNullValue(in.getType(), loc);
-    mlir::Value sv = builder.createVecShuffle(loc, zero, in, indices);
-    return builder.createBitcast(sv, ops[0].getType());
+    cir::Value zero = builder.getNullValue(in.getType(builder), loc);
+    cir::Value sv = builder.createVecShuffle(loc, zero, in, indices);
+    return builder.createBitcast(sv, ops[0].getType(builder));
   }
   case X86::BI__builtin_ia32_kshiftriqi:
   case X86::BI__builtin_ia32_kshiftrihi:
   case X86::BI__builtin_ia32_kshiftrisi:
   case X86::BI__builtin_ia32_kshiftridi: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    unsigned shiftVal =
-        ops[1].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue() &
-        0xff;
-    unsigned numElems = cast<cir::IntType>(ops[0].getType()).getWidth();
+    cir::Location loc = getLoc(expr->getExprLoc());
+    unsigned shiftVal = ops[1]
+                            .getDefiningOp<cir::ConstantOp>(builder)
+                            .getIntValue()
+                            .getZExtValue() &
+                        0xff;
+    unsigned numElems = cast<cir::IntType>(ops[0].getType(builder)).getWidth();
 
     if (shiftVal >= numElems)
-      return builder.getNullValue(ops[0].getType(), loc);
+      return builder.getNullValue(ops[0].getType(builder), loc);
 
-    mlir::Value in = getMaskVecValue(builder, loc, ops[0], numElems);
+    cir::Value in = getMaskVecValue(builder, loc, ops[0], numElems);
 
-    SmallVector<mlir::Attribute, 64> indices;
-    mlir::Type i32Ty = builder.getSInt32Ty();
+    SmallVector<cir::Attribute, 64> indices;
+    cir::Type i32Ty = builder.getSInt32Ty();
     for (auto i : llvm::seq<unsigned>(0, numElems))
       indices.push_back(cir::IntAttr::get(i32Ty, i + shiftVal));
 
-    mlir::Value zero = builder.getNullValue(in.getType(), loc);
-    mlir::Value sv = builder.createVecShuffle(loc, in, zero, indices);
-    return builder.createBitcast(sv, ops[0].getType());
+    cir::Value zero = builder.getNullValue(in.getType(builder), loc);
+    cir::Value sv = builder.createVecShuffle(loc, in, zero, indices);
+    return builder.createBitcast(sv, ops[0].getType(builder));
   }
   case X86::BI__builtin_ia32_movnti:
   case X86::BI__builtin_ia32_movnti64:
   case X86::BI__builtin_ia32_movntsd:
   case X86::BI__builtin_ia32_movntss: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
 
-    Address dest = Address{ops[0], CharUnits::One()};
-    mlir::Value src = ops[1];
+    Address dest = Address{builder, ops[0], CharUnits::One()};
+    cir::Value src = ops[1];
 
     if (builtinID == X86::BI__builtin_ia32_movntsd ||
         builtinID == X86::BI__builtin_ia32_movntss)
@@ -2495,12 +2515,12 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_selectsbf_128:
   case X86::BI__builtin_ia32_selectss_128:
   case X86::BI__builtin_ia32_selectsd_128: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Value scalar1 =
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Value scalar1 =
         builder.createExtractElement(loc, ops[1], builder.getUInt64Ty(), 0);
-    mlir::Value scalar2 =
+    cir::Value scalar2 =
         builder.createExtractElement(loc, ops[2], builder.getUInt64Ty(), 0);
-    mlir::Value result =
+    cir::Value result =
         emitX86ScalarSelect(builder, loc, ops[0], scalar1, scalar2);
     return builder.createInsertElement(loc, ops[1], result,
                                        builder.getUInt64Ty(), 0);
@@ -2529,7 +2549,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_ucmpq128_mask:
   case X86::BI__builtin_ia32_ucmpq256_mask:
   case X86::BI__builtin_ia32_ucmpq512_mask: {
-    int64_t cc = CIRGenFunction::getZExtIntValueFromConstOp(ops[2]) & 0x7;
+    int64_t cc =
+        CIRGenFunction::getZExtIntValueFromConstOp(builder, ops[2]) & 0x7;
     return emitX86MaskedCompare(builder, cc, 1, ops,
                                 getLoc(expr->getExprLoc()));
   }
@@ -2547,12 +2568,12 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_kortestchi:
   case X86::BI__builtin_ia32_kortestcsi:
   case X86::BI__builtin_ia32_kortestcdi: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    cir::IntType ty = cast<cir::IntType>(ops[0].getType());
-    mlir::Value allOnesOp =
-        builder.getConstAPInt(loc, ty, APInt::getAllOnes(ty.getWidth()));
-    mlir::Value orOp = emitX86MaskLogic<cir::OrOp>(builder, loc, ops);
-    mlir::Value cmp =
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::IntType ty = cast<cir::IntType>(ops[0].getType(builder));
+    cir::Value allOnesOp =
+        builder.getConstAPInt(loc, ty, llvm::APInt::getAllOnes(ty.getWidth()));
+    cir::Value orOp = emitX86MaskLogic<cir::OrOp>(builder, loc, ops);
+    cir::Value cmp =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq, orOp, allOnesOp);
     return builder.createCast(cir::CastKind::bool_to_int, cmp,
                               cgm.convertType(expr->getType()));
@@ -2561,11 +2582,11 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_kortestzhi:
   case X86::BI__builtin_ia32_kortestzsi:
   case X86::BI__builtin_ia32_kortestzdi: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    cir::IntType ty = cast<cir::IntType>(ops[0].getType());
-    mlir::Value allZerosOp = builder.getNullValue(ty, loc).getResult();
-    mlir::Value orOp = emitX86MaskLogic<cir::OrOp>(builder, loc, ops);
-    mlir::Value cmp =
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::IntType ty = cast<cir::IntType>(ops[0].getType(builder));
+    cir::Value allZerosOp = builder.getNullValue(ty, loc).getResult();
+    cir::Value orOp = emitX86MaskLogic<cir::OrOp>(builder, loc, ops);
+    cir::Value cmp =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq, orOp, allZerosOp);
     return builder.createCast(cir::CastKind::bool_to_int, cmp,
                               cgm.convertType(expr->getType()));
@@ -2640,11 +2661,12 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_knothi:
   case X86::BI__builtin_ia32_knotsi:
   case X86::BI__builtin_ia32_knotdi: {
-    cir::IntType intTy = cast<cir::IntType>(ops[0].getType());
+    cir::IntType intTy = cast<cir::IntType>(ops[0].getType(builder));
     unsigned numElts = intTy.getWidth();
-    mlir::Value resVec =
+    cir::Value resVec =
         getMaskVecValue(builder, getLoc(expr->getExprLoc()), ops[0], numElts);
-    return builder.createBitcast(builder.createNot(resVec), ops[0].getType());
+    return builder.createBitcast(builder.createNot(resVec),
+                                 ops[0].getType(builder));
   }
   case X86::BI__builtin_ia32_kmovb:
   case X86::BI__builtin_ia32_kmovw:
@@ -2653,11 +2675,11 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     // Bitcast to vXi1 type and then back to integer. This gets the mask
     // register type into the IR, but might be optimized out depending on
     // what's around it.
-    cir::IntType intTy = cast<cir::IntType>(ops[0].getType());
+    cir::IntType intTy = cast<cir::IntType>(ops[0].getType(builder));
     unsigned numElts = intTy.getWidth();
-    mlir::Value resVec =
+    cir::Value resVec =
         getMaskVecValue(builder, getLoc(expr->getExprLoc()), ops[0], numElts);
-    return builder.createBitcast(resVec, ops[0].getType());
+    return builder.createBitcast(resVec, ops[0].getType(builder));
   }
   case X86::BI__builtin_ia32_sqrtsh_round_mask:
   case X86::BI__builtin_ia32_sqrtsd_round_mask:
@@ -2665,29 +2687,29 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented X86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   case X86::BI__builtin_ia32_sqrtph512:
   case X86::BI__builtin_ia32_sqrtps512:
   case X86::BI__builtin_ia32_sqrtpd512: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Value arg = ops[0];
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Value arg = ops[0];
     return cir::SqrtOp::create(builder, loc, arg).getResult();
   }
   case X86::BI__builtin_ia32_pmulhw128:
   case X86::BI__builtin_ia32_pmulhw256:
   case X86::BI__builtin_ia32_pmulhw512:
     return builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()), "smulh",
-                                       ops[0].getType(), ops);
+                                       ops[0].getType(builder), ops);
   case X86::BI__builtin_ia32_pmulhuw128:
   case X86::BI__builtin_ia32_pmulhuw256:
   case X86::BI__builtin_ia32_pmulhuw512:
     return builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()), "umulh",
-                                       ops[0].getType(), ops);
+                                       ops[0].getType(builder), ops);
   case X86::BI__builtin_ia32_pmuludq128:
   case X86::BI__builtin_ia32_pmuludq256:
   case X86::BI__builtin_ia32_pmuludq512: {
     unsigned opTypePrimitiveSizeInBits =
-        cgm.getDataLayout().getTypeSizeInBits(ops[0].getType());
+        cgm.getDataLayout().getTypeSizeInBits(ops[0].getType(builder));
     return emitX86Muldq(builder, getLoc(expr->getExprLoc()), /*isSigned*/ false,
                         ops, opTypePrimitiveSizeInBits);
   }
@@ -2695,7 +2717,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_pmuldq256:
   case X86::BI__builtin_ia32_pmuldq512: {
     unsigned opTypePrimitiveSizeInBits =
-        cgm.getDataLayout().getTypeSizeInBits(ops[0].getType());
+        cgm.getDataLayout().getTypeSizeInBits(ops[0].getType(builder));
     return emitX86Muldq(builder, getLoc(expr->getExprLoc()), /*isSigned*/ true,
                         ops, opTypePrimitiveSizeInBits);
   }
@@ -2714,7 +2736,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented X86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   case X86::BI__builtin_ia32_vpshldd128:
   case X86::BI__builtin_ia32_vpshldd256:
   case X86::BI__builtin_ia32_vpshldd512:
@@ -2746,9 +2768,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     CIRGenFPOptionsRAII FPOptsRAII(*this, expr);
     cir::FastMathFlags fastMathFlags = getCurrentFastMathFlags();
     fastMathFlags |= cir::FastMathFlags::reassoc;
-    cir::FastMathFlagsAttr fastMath = getFastMathFlagsAttr(fastMathFlags);
     return cir::VecReduceFAddOp::create(builder, getLoc(expr->getExprLoc()),
-                                        ops[0], ops[1], fastMath)
+                                        ops[0], ops[1], fastMathFlags)
         .getResult();
   }
   case X86::BI__builtin_ia32_reduce_fmul_pd512:
@@ -2759,9 +2780,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     CIRGenFPOptionsRAII FPOptsRAII(*this, expr);
     cir::FastMathFlags fastMathFlags = getCurrentFastMathFlags();
     fastMathFlags |= cir::FastMathFlags::reassoc;
-    cir::FastMathFlagsAttr fastMath = getFastMathFlagsAttr(fastMathFlags);
     return cir::VecReduceFMulOp::create(builder, getLoc(expr->getExprLoc()),
-                                        ops[0], ops[1], fastMath)
+                                        ops[0], ops[1], fastMathFlags)
         .getResult();
   }
   case X86::BI__builtin_ia32_reduce_fmax_pd512:
@@ -2772,9 +2792,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     CIRGenFPOptionsRAII FPOptsRAII(*this, expr);
     cir::FastMathFlags fastMathFlags = getCurrentFastMathFlags();
     fastMathFlags |= cir::FastMathFlags::nnan;
-    cir::FastMathFlagsAttr fastMath = getFastMathFlagsAttr(fastMathFlags);
     return cir::VecReduceFMaxOp::create(builder, getLoc(expr->getExprLoc()),
-                                        ops[0], fastMath)
+                                        ops[0], fastMathFlags)
         .getResult();
   }
   case X86::BI__builtin_ia32_reduce_fmin_pd512:
@@ -2785,9 +2804,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     CIRGenFPOptionsRAII FPOptsRAII(*this, expr);
     cir::FastMathFlags fastMathFlags = getCurrentFastMathFlags();
     fastMathFlags |= cir::FastMathFlags::nnan;
-    cir::FastMathFlagsAttr fastMath = getFastMathFlagsAttr(fastMathFlags);
     return cir::VecReduceFMinOp::create(builder, getLoc(expr->getExprLoc()),
-                                        ops[0], fastMath)
+                                        ops[0], fastMathFlags)
         .getResult();
   }
   case X86::BI__builtin_ia32_rdrand16_step:
@@ -2820,17 +2838,18 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       break;
     }
 
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Type randTy = cast<cir::PointerType>(ops[0].getType()).getPointee();
-    llvm::SmallVector<mlir::Type, 2> resultTypes = {randTy,
-                                                    builder.getUInt32Ty()};
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Type randTy =
+        cast<cir::PointerType>(ops[0].getType(builder)).getPointee();
+    llvm::SmallVector<cir::Type, 2> resultTypes = {randTy,
+                                                   builder.getUInt32Ty()};
     cir::StructType resRecord = cir::StructType::get(
-        &getMLIRContext(), resultTypes, /*packed=*/false,
+        &getCIRContext(), resultTypes, /*packed=*/false,
         /*is_class=*/false, cir::RecordType::getAllDataKinds(resultTypes));
 
-    mlir::Value call =
+    cir::Value call =
         builder.emitIntrinsicCallOp(loc, intrinsicName, resRecord);
-    mlir::Value rand =
+    cir::Value rand =
         cir::ExtractMemberOp::create(builder, loc, randTy, call, 0);
     builder.CIRBaseBuilderTy::createStore(loc, rand, ops[0]);
 
@@ -2859,18 +2878,17 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       break;
     }
 
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Type carryTy = ops[0].getType();
-    mlir::Type valueTy = ops[1].getType();
-    llvm::SmallVector<mlir::Type, 2> resultTypes = {carryTy, valueTy};
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Type carryTy = ops[0].getType(builder);
+    cir::Type valueTy = ops[1].getType(builder);
+    llvm::SmallVector<cir::Type, 2> resultTypes = {carryTy, valueTy};
     cir::StructType resRecord =
         builder.getAnonRecordTy(resultTypes, /*packed=*/false,
                                 cir::RecordType::getAllDataKinds(resultTypes));
 
-    mlir::Value call =
-        builder.emitIntrinsicCallOp(loc, intrinsicName, resRecord,
-                                    mlir::ValueRange{ops[0], ops[1], ops[2]});
-    mlir::Value result =
+    cir::Value call = builder.emitIntrinsicCallOp(
+        loc, intrinsicName, resRecord, cir::ValueRange{ops[0], ops[1], ops[2]});
+    cir::Value result =
         cir::ExtractMemberOp::create(builder, loc, valueTy, call, 1);
     builder.CIRBaseBuilderTy::createStore(loc, result, ops[3]);
 
@@ -2895,8 +2913,9 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_vp2intersect_d_512:
   case X86::BI__builtin_ia32_vp2intersect_d_256:
   case X86::BI__builtin_ia32_vp2intersect_d_128: {
-    unsigned numElts = cast<cir::VectorType>(ops[0].getType()).getFixedSize();
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    unsigned numElts =
+        cast<cir::VectorType>(ops[0].getType(builder)).getFixedSize();
+    cir::Location loc = getLoc(expr->getExprLoc());
     StringRef intrinsicName;
 
     switch (builtinID) {
@@ -2924,27 +2943,28 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
 
     auto resVector = cir::VectorType::getFixed(builder.getSIntNTy(1), numElts);
 
-    mlir::Type resMembers[] = {resVector, resVector};
+    cir::Type resMembers[] = {resVector, resVector};
     cir::StructType resRecord = cir::StructType::get(
-        &getMLIRContext(), resMembers, /*packed=*/false, /*is_class=*/false,
+        &getCIRContext(), resMembers, /*packed=*/false, /*is_class=*/false,
         cir::RecordType::getAllDataKinds(resMembers));
 
-    mlir::Value call = builder.emitIntrinsicCallOp(
-        getLoc(expr->getExprLoc()), intrinsicName, resRecord,
-        mlir::ValueRange{ops[0], ops[1]});
-    mlir::Value result =
+    cir::Value call =
+        builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()), intrinsicName,
+                                    resRecord, cir::ValueRange{ops[0], ops[1]});
+    cir::Value result =
         cir::ExtractMemberOp::create(builder, loc, resVector, call, 0);
     result = emitX86MaskedCompareResult(builder, result, numElts, nullptr, loc);
-    Address addr = Address(
-        ops[2], clang::CharUnits::fromQuantity(std::max(1U, numElts / 8)));
+    Address addr =
+        Address(builder, ops[2],
+                clang::CharUnits::fromQuantity(std::max(1U, numElts / 8)));
     builder.createStore(loc, result, addr);
 
     result = cir::ExtractMemberOp::create(builder, loc, resVector, call, 1);
     result = emitX86MaskedCompareResult(builder, result, numElts, nullptr, loc);
-    addr = Address(ops[3],
+    addr = Address(builder, ops[3],
                    clang::CharUnits::fromQuantity(std::max(1U, numElts / 8)));
     builder.createStore(loc, result, addr);
-    return mlir::Value{};
+    return cir::Value{};
   }
   case X86::BI__builtin_ia32_vpmultishiftqb128:
   case X86::BI__builtin_ia32_vpmultishiftqb256:
@@ -3006,16 +3026,18 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_cmpps256:
   case X86::BI__builtin_ia32_cmppd:
   case X86::BI__builtin_ia32_cmppd256: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
 
     // The third argument is the comparison condition.
-    unsigned cc =
-        ops[2].getDefiningOp<cir::ConstantOp>().getIntValue().getZExtValue() &
-        0x1f;
+    unsigned cc = ops[2]
+                      .getDefiningOp<cir::ConstantOp>(builder)
+                      .getIntValue()
+                      .getZExtValue() &
+                  0x1f;
 
     X86FCmpInfo cmpInfo = getX86FCmpInfo(cc);
 
-    auto opsTy = cast<cir::VectorType>(ops[0].getType());
+    auto opsTy = cast<cir::VectorType>(ops[0].getType(builder));
     unsigned numElts = opsTy.getFixedSize();
 
     // If the predicate is true or false, or the builtin is mask enabled, and
@@ -3028,14 +3050,14 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
 
       if (isMaskFCmp) {
         ops[3] = getMaskVecValue(builder, loc, ops[3], numElts);
-        mlir::Value cmp = builder.emitIntrinsicCallOp(
+        cir::Value cmp = builder.emitIntrinsicCallOp(
             loc, intrinsicName,
             cir::VectorType::getFixed(builder.getSIntNTy(1), numElts), ops);
         return emitX86MaskedCompareResult(builder, cmp, numElts, nullptr, loc);
       }
 
-      return builder.emitIntrinsicCallOp(loc, intrinsicName, ops[0].getType(),
-                                         ops);
+      return builder.emitIntrinsicCallOp(loc, intrinsicName,
+                                         ops[0].getType(builder), ops);
     }
 
     unsigned width = builder.getCIRIntOrFloatBitWidth(opsTy.getElementType());
@@ -3043,8 +3065,8 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     auto cmpTy = cir::VectorType::getFixed(cmpEltTy, numElts);
 
     CIRGenFunction::CIRGenFPOptionsRAII FPOptsRAII(*this, expr);
-    mlir::Value cmp = builder.createVecFCompare(
-        loc, cmpTy, cmpInfo.pred, ops[0], ops[1], cmpInfo.isSignaling);
+    cir::Value cmp = builder.createVecFCompare(loc, cmpTy, cmpInfo.pred, ops[0],
+                                               ops[1], cmpInfo.isSignaling);
 
     if (isMaskFCmp)
       return emitX86MaskedCompareResult(builder, cmp, numElts, ops[3], loc);
@@ -3074,20 +3096,20 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   case X86::BI__builtin_ia32_vcvtph2ps_mask:
   case X86::BI__builtin_ia32_vcvtph2ps256_mask:
   case X86::BI__builtin_ia32_vcvtph2ps512_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     return emitX86CvtF16ToFloatExpr(builder, loc, ops,
                                     convertType(expr->getType()));
   }
   case X86::BI__builtin_ia32_cvtneps2bf16_128_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     cir::VectorType resTy = cast<cir::VectorType>(convertType(expr->getType()));
 
-    cir::VectorType inputTy = cast<cir::VectorType>(ops[0].getType());
+    cir::VectorType inputTy = cast<cir::VectorType>(ops[0].getType(builder));
     unsigned numElts = inputTy.getFixedSize();
 
-    mlir::Value mask = getMaskVecValue(builder, loc, ops[2], numElts);
+    cir::Value mask = getMaskVecValue(builder, loc, ops[2], numElts);
 
-    SmallVector<mlir::Value, 3> args;
+    SmallVector<cir::Value, 3> args;
     args.push_back(ops[0]);
     args.push_back(ops[1]);
     args.push_back(mask);
@@ -3097,7 +3119,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
   }
   case X86::BI__builtin_ia32_cvtneps2bf16_256_mask:
   case X86::BI__builtin_ia32_cvtneps2bf16_512_mask: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
+    cir::Location loc = getLoc(expr->getExprLoc());
     cir::VectorType resTy = cast<cir::VectorType>(convertType(expr->getType()));
     StringRef intrinsicName;
     if (builtinID == X86::BI__builtin_ia32_cvtneps2bf16_256_mask) {
@@ -3107,20 +3129,20 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
       intrinsicName = "x86.avx512bf16.cvtneps2bf16.512";
     }
 
-    mlir::Value res = builder.emitIntrinsicCallOp(loc, intrinsicName, resTy,
-                                                  mlir::ValueRange{ops[0]});
+    cir::Value res = builder.emitIntrinsicCallOp(loc, intrinsicName, resTy,
+                                                 cir::ValueRange{ops[0]});
 
     return emitX86Select(builder, loc, ops[2], res, ops[1]);
   }
   case X86::BI__cpuid:
   case X86::BI__cpuidex: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Value subFuncId = builtinID == X86::BI__cpuidex
-                                ? ops[2]
-                                : builder.getConstInt(loc, sInt32Ty, 0);
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Value subFuncId = builtinID == X86::BI__cpuidex
+                               ? ops[2]
+                               : builder.getConstInt(loc, sInt32Ty, 0);
     cir::CpuIdOp::create(builder, loc, /*cpuInfo=*/ops[0],
                          /*functionId=*/ops[1], /*subFunctionId=*/subFuncId);
-    return mlir::Value{};
+    return cir::Value{};
   }
   case X86::BI__emul:
   case X86::BI__emulu:
@@ -3131,15 +3153,13 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented X86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
   case X86::BI__faststorefence: {
-    cir::AtomicFenceOp::create(
-        builder, getLoc(expr->getExprLoc()),
-        cir::MemOrder::SequentiallyConsistent,
-        cir::SyncScopeKindAttr::get(&getMLIRContext(),
-                                    cir::SyncScopeKind::System));
-    return mlir::Value{};
+    cir::AtomicFenceOp::create(builder, getLoc(expr->getExprLoc()),
+                               cir::MemOrder::SequentiallyConsistent,
+                               cir::SyncScopeKind::System);
+    return cir::Value{};
   }
   case X86::BI__shiftleft128:
   case X86::BI__shiftright128: {
@@ -3149,7 +3169,7 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     std::swap(ops[0], ops[1]);
 
     // Zero-extend shift amount to i64 if needed
-    auto amtTy = mlir::cast<cir::IntType>(ops[2].getType());
+    auto amtTy = cir::cast<cir::IntType>(ops[2].getType(builder));
     cir::IntType i64Ty = builder.getUInt64Ty();
 
     if (amtTy != i64Ty)
@@ -3157,13 +3177,13 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
 
     const StringRef intrinsicName =
         (builtinID == X86::BI__shiftleft128) ? "fshl" : "fshr";
-    return builder.emitIntrinsicCallOp(
-        getLoc(expr->getExprLoc()), intrinsicName, i64Ty,
-        mlir::ValueRange{ops[0], ops[1], ops[2]});
+    return builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()),
+                                       intrinsicName, i64Ty,
+                                       cir::ValueRange{ops[0], ops[1], ops[2]});
   }
   case X86::BI_AddressOfReturnAddress: {
-    mlir::Location loc = getLoc(expr->getExprLoc());
-    mlir::Value addr =
+    cir::Location loc = getLoc(expr->getExprLoc());
+    cir::Value addr =
         cir::AddrOfReturnAddrOp::create(builder, loc, allocaInt8PtrTy);
     return builder.createCast(loc, cir::CastKind::bitcast, addr, voidPtrTy);
   }
@@ -3181,15 +3201,15 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented X86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
   case X86::BI__builtin_ia32_encodekey128_u32: {
-    return emitEncodeKey(&getMLIRContext(), builder, getLoc(expr->getExprLoc()),
+    return emitEncodeKey(&getCIRContext(), builder, getLoc(expr->getExprLoc()),
                          {ops[0], ops[1]}, ops[2], 6, "x86.encodekey128", 3);
   }
   case X86::BI__builtin_ia32_encodekey256_u32: {
 
-    return emitEncodeKey(&getMLIRContext(), builder, getLoc(expr->getExprLoc()),
+    return emitEncodeKey(&getCIRContext(), builder, getLoc(expr->getExprLoc()),
                          {ops[0], ops[1], ops[2]}, ops[3], 7,
                          "x86.encodekey256", 4);
   }
@@ -3254,6 +3274,6 @@ CIRGenFunction::emitX86BuiltinExpr(unsigned builtinID, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented X86 builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinID));
-    return mlir::Value{};
+    return cir::Value{};
   }
 }

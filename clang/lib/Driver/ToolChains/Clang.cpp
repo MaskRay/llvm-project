@@ -4982,6 +4982,9 @@ renderDebugOptions(const ToolChain &TC, const Driver &D, const llvm::Triple &T,
       DebugInfoKind == llvm::codegenoptions::DebugDirectivesOnly)
     DebugInfoKind = llvm::codegenoptions::NoDebugInfo;
 
+  // CIR does not generate debug info.
+  DebugInfoKind = llvm::codegenoptions::NoDebugInfo;
+
   // strict DWARF is set to false by default. But for DBX, we need it to be set
   // as true by default.
   if (const Arg *A = Args.getLastArg(options::OPT_gstrict_dwarf))

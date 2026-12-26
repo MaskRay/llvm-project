@@ -45,7 +45,7 @@ DoubleAPFloat::DoubleAPFloat()
 // LLVM:         br label %{{.*}}
 // LLVM:       [[FALSE_BR]]:
 // LLVM:         br label %{{.*}}
-// LLVMCIR:      %[[PHI:.*]] = phi ptr [ null, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ null, %{{.*}} ]
 // OGCG:         %[[PHI:.*]] = phi ptr [ %[[COOKIE_END]], %[[TRUE_BR]] ], [ null, %[[FALSE_BR]] ]
 // LLVM:         store ptr %[[PHI]], ptr %{{.*}}
 // LLVM:         ret void
@@ -58,15 +58,16 @@ DoubleAPFloat::DoubleAPFloat()
 // CIR-EH:           %[[NEW_RESULT:.*]] = cir.alloca "__new_result" {{.*}} : !cir.ptr<!cir.ptr<!rec_APFloat>>
 // CIR-EH:           cir.call @_Znam
 // CIR-EH:           cir.cleanup.scope {
+// CIR-EH:             cir.cleanup eh {
+// CIR-EH:               %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-EH:               cir.if %[[IS_ACTIVE]] {
+// CIR-EH:                 cir.call @_ZdaPvm
+// CIR-EH:               }
+// CIR-EH:             }
 // CIR-EH:             %[[TRUE:.*]] = cir.const #true
 // CIR-EH:             cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-EH:             cir.store {{.*}} %{{.*}}, %[[NEW_RESULT]] : !cir.ptr<!rec_APFloat>, !cir.ptr<!cir.ptr<!rec_APFloat>>
 // CIR-EH-NOT:         cir.call @_ZN7APFloatD1Ev
-// CIR-EH:           } cleanup eh {
-// CIR-EH:             %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-EH:             cir.if %[[IS_ACTIVE]] {
-// CIR-EH:               cir.call @_ZdaPvm
-// CIR-EH:             }
 // CIR-EH:           }
 // CIR-EH:           %[[RELOAD:.*]] = cir.load {{.*}} %[[NEW_RESULT]] : !cir.ptr<!cir.ptr<!rec_APFloat>>, !cir.ptr<!rec_APFloat>
 // CIR-EH:           cir.yield %[[RELOAD]] : !cir.ptr<!rec_APFloat>
@@ -123,7 +124,7 @@ T &pickRef(bool b) {
 // LLVM:         br label %{{.*}}
 // LLVM:       [[FALSE_BR]]:
 // LLVM:         br label %{{.*}}
-// LLVMCIR:      %[[PHI:.*]] = phi ptr [ @globalT, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ @globalT, %{{.*}} ]
 // OGCG:         %[[PHI:.*]] = phi ptr [ %[[COOKIE_END]], %[[TRUE_BR]] ], [ @globalT, %[[FALSE_BR]] ]
 // LLVM:         ret ptr %{{.*}}
 
@@ -132,15 +133,14 @@ T &pickRef(bool b) {
 // CIR-EH:           %[[NEW_RESULT:.*]] = cir.alloca "__new_result" {{.*}} : !cir.ptr<!cir.ptr<!rec_T>>
 // CIR-EH:           cir.call @_Znam
 // CIR-EH:           cir.cleanup.scope {
-// CIR-EH:             cir.cleanup.scope {
-// CIR-EH:               cir.store {{.*}} %{{.*}}, %{{.*}} : !cir.ptr<!rec_T>, !cir.ptr<!cir.ptr<!rec_T>>
-// CIR-EH:               cir.yield
-// CIR-EH:             } cleanup eh {
+// CIR-EH:             cir.cleanup eh {
+// CIR-EH:               cir.call @_ZdaPvm
+// CIR-EH:             }
+// CIR-EH:             cir.cleanup eh {
 // CIR-EH:               cir.call @_ZN1TD1Ev
 // CIR-EH:             }
+// CIR-EH:             cir.store {{.*}} %{{.*}}, %{{.*}} : !cir.ptr<!rec_T>, !cir.ptr<!cir.ptr<!rec_T>>
 // CIR-EH:             cir.yield
-// CIR-EH:           } cleanup eh {
-// CIR-EH:             cir.call @_ZdaPvm
 // CIR-EH:           }
 // CIR-EH:           %[[RELOAD:.*]] = cir.load {{.*}} %[[NEW_RESULT]] : !cir.ptr<!cir.ptr<!rec_T>>, !cir.ptr<!rec_T>
 // CIR-EH:           cir.yield %[[RELOAD]] : !cir.ptr<!rec_T>
@@ -165,6 +165,6 @@ T &pickRef(bool b) {
 // LLVM-EH:         br label %{{.*}}
 // LLVM-EH:       [[FALSE_BR]]:
 // LLVM-EH:         br label %{{.*}}
-// LLVMCIR-EH:      %[[PHI:.*]] = phi ptr [ @globalT, %{{.*}} ], [ %{{.*}}, %{{.*}} ]
+// LLVMCIR-EH:      %[[PHI:.*]] = phi ptr [ %{{.*}}, %{{.*}} ], [ @globalT, %{{.*}} ]
 // OGCG-EH:         %[[PHI:.*]] = phi ptr [ %{{.*}}, %[[TRUE_BR]] ], [ @globalT, %[[FALSE_BR]] ]
 // LLVM-EH:         ret ptr %{{.*}}

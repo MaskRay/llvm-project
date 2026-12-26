@@ -19,7 +19,7 @@ double va_double(__builtin_va_list args) {
 // LLVM: %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %[[GR_TOP]], i{{32|64}} %{{.*}}
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK]], i64 8
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   %{{.*}} = load double, ptr %[[ADDR]], align 8
 
@@ -42,6 +42,6 @@ struct TwoDoubles va_two_doubles(__builtin_va_list args) {
 // LLVM: %[[REG_ADDR:.*]] = getelementptr inbounds i8, ptr %[[GR_TOP]], i{{32|64}} %{{.*}}
 // LLVM:   %[[STACK:.*]] = load ptr, ptr %{{.*}}, align 8
 // LLVM:   getelementptr inbounds i8, ptr %[[STACK]], i64 16
-// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[STACK]], %{{.*}} ], [ %[[REG_ADDR]], %{{.*}} ]
+// LLVMCIR: %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // OGCG:  %[[ADDR:.*]] = phi ptr [ %[[REG_ADDR]], %{{.*}} ], [ %[[STACK]], %{{.*}} ]
 // LLVM:   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %{{.*}}, ptr align 8 %[[ADDR]], i64 16, i1 false)

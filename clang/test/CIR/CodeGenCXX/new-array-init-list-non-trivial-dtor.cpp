@@ -28,8 +28,23 @@ void cleanup_const_exact() { new Throws[3]{1, 2, 3}; }
 // elements that were actually constructed before the throw.
 // CIR-LABEL: cir.func{{.*}} @_Z19cleanup_const_exactv(
 // CIR:   %[[INIT_END:.*]] = cir.alloca "arrayinit.endOfInit" {{.*}} : !cir.ptr<!cir.ptr<!rec_Throws>>
+// CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZdaPv({{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 // CIR:   %[[ELT0:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!void> -> !cir.ptr<!rec_Throws>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       %[[END:.*]] = cir.load align(8) %[[INIT_END]]
+// CIR:       %[[NE:.*]] = cir.cmp ne %[[END]], %[[ELT0]]
+// CIR:       cir.if %[[NE]] {
+// CIR:         cir.do {
+// CIR:           %{{.*}} = cir.ptr_stride inbounds %{{.*}}, %{{.*}} : (!cir.ptr<!rec_Throws>, !s64i) -> !cir.ptr<!rec_Throws>
+// CIR:           cir.call @_ZN6ThrowsD1Ev(%{{.*}}) nothrow
+// CIR:         } while {
+// CIR:           cir.cmp ne %{{.*}}, %[[ELT0]]
+// CIR:         }
+// CIR:       }
+// CIR:     }
 // CIR:     cir.store align(8) %[[ELT0]], %[[INIT_END]]
 // CIR:     cir.call @_ZN6ThrowsC1Ei(%[[ELT0]], %{{.*}})
 // CIR:     %[[ELT1:.*]] = cir.ptr_stride inbounds %[[ELT0]], %{{.*}}
@@ -38,19 +53,7 @@ void cleanup_const_exact() { new Throws[3]{1, 2, 3}; }
 // CIR:     %[[ELT2:.*]] = cir.ptr_stride inbounds %[[ELT1]], %{{.*}}
 // CIR:     cir.store align(8) %[[ELT2]], %[[INIT_END]]
 // CIR:     cir.call @_ZN6ThrowsC1Ei(%[[ELT2]], %{{.*}})
-// CIR:   } cleanup eh {
-// CIR:     %[[END:.*]] = cir.load align(8) %[[INIT_END]]
-// CIR:     %[[NE:.*]] = cir.cmp ne %[[END]], %[[ELT0]]
-// CIR:     cir.if %[[NE]] {
-// CIR:       cir.do {
-// CIR:         %{{.*}} = cir.ptr_stride inbounds %{{.*}}, %{{.*}} : (!cir.ptr<!rec_Throws>, !s64i) -> !cir.ptr<!rec_Throws>
-// CIR:         cir.call @_ZN6ThrowsD1Ev(%{{.*}}) nothrow
-// CIR:       } while {
-// CIR:         cir.cmp ne %{{.*}}, %[[ELT0]]
-// CIR:       }
-// CIR:     }
 // CIR:   }
-// CIR:   cir.call @_ZdaPv({{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 
 // CIR-emitted LLVM lowers the same logic to a single landing pad shared by
 // all three init-list invokes; that landing pad runs the reverse-destruction
@@ -121,8 +124,18 @@ void cleanup_rows() { new Throws[3][2]{{1, 2}, {3, 4}}; }
 // CIR-LABEL: cir.func{{.*}} @_Z12cleanup_rowsv(
 // CIR: %[[LIMIT:.*]] = cir.alloca "arrayinit.endOfInit" {{.*}} : !cir.ptr<!cir.ptr<!rec_Throws>>
 // CIR: %[[ALLOC:.*]] = cir.call @_Znam(
+// CIR: cir.cleanup.scope {
+// CIR-NEXT: cir.cleanup eh {
+// CIR-NEXT:   cir.call @_ZdaPv(%[[ALLOC]])
 // CIR: %[[ROWS:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!void> -> !cir.ptr<!cir.array<!rec_Throws x 2>>
 // CIR: %[[BASE:.*]] = cir.cast bitcast %[[ROWS]] : {{.*}} -> !cir.ptr<!rec_Throws>
+// CIR: cir.cleanup eh {
+// CIR:   %[[END:.*]] = cir.load align(8) %[[LIMIT]]
+// CIR:   cir.cmp ne %[[END]], %[[BASE]] : !cir.ptr<!rec_Throws>
+// CIR:   %[[STEP:.*]] = cir.const #cir.int<-1>
+// CIR:   %[[PREV:.*]] = cir.ptr_stride inbounds %{{.*}}, %[[STEP]] : (!cir.ptr<!rec_Throws>, !s64i)
+// CIR:   cir.call @_ZN6ThrowsD1Ev(%[[PREV]])
+// CIR:   cir.cmp ne %{{.*}}, %[[BASE]]
 // CIR: %[[FIRST0:.*]] = cir.cast bitcast %[[ROWS]] : {{.*}} -> !cir.ptr<!rec_Throws>
 // CIR: cir.store align(8) %[[FIRST0]], %[[LIMIT]]
 // CIR: %[[ROW1:.*]] = cir.ptr_stride inbounds %[[ROWS]],
@@ -134,14 +147,6 @@ void cleanup_rows() { new Throws[3][2]{{1, 2}, {3, 4}}; }
 // CIR: cir.do {
 // CIR:   cir.store align(8) %[[CUR:.*]], %[[LIMIT]]
 // CIR:   cir.call @_ZN6ThrowsC1Ev(%[[CUR]])
-// CIR: } cleanup eh {
-// CIR:   %[[END:.*]] = cir.load align(8) %[[LIMIT]]
-// CIR:   cir.cmp ne %[[END]], %[[BASE]] : !cir.ptr<!rec_Throws>
-// CIR:   %[[STEP:.*]] = cir.const #cir.int<-1>
-// CIR:   %[[PREV:.*]] = cir.ptr_stride inbounds %{{.*}}, %[[STEP]] : (!cir.ptr<!rec_Throws>, !s64i)
-// CIR:   cir.call @_ZN6ThrowsD1Ev(%[[PREV]])
-// CIR:   cir.cmp ne %{{.*}}, %[[BASE]]
-// CIR: cir.call @_ZdaPv(%[[ALLOC]])
 
 // The outer cleanup advances by two bytes per explicit row, then by one
 // byte per default-constructed element. Destruction always steps back by one.
@@ -204,8 +209,14 @@ void cleanup_const_partial() { new Throws[5]{1, 2, 3}; }
 
 // CIR-LABEL: cir.func{{.*}} @_Z21cleanup_const_partialv(
 // CIR:   %[[INIT_END:.*]] = cir.alloca "arrayinit.endOfInit" {{.*}} : !cir.ptr<!cir.ptr<!rec_Throws>>
+// CIR:   cir.call @_ZdaPv({{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 // CIR:   %[[ELT0:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!void> -> !cir.ptr<!rec_Throws>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       %[[END:.*]] = cir.load align(8) %[[INIT_END]]
+// CIR:       cir.cmp ne %[[END]], %[[ELT0]]
+// CIR:       cir.call @_ZN6ThrowsD1Ev(%{{.*}}) nothrow
+// CIR:     }
 // CIR:     cir.store align(8) %[[ELT0]], %[[INIT_END]]
 // CIR:     cir.call @_ZN6ThrowsC1Ei(%[[ELT0]], %{{.*}})
 // CIR:     %[[ELT1:.*]] = cir.ptr_stride inbounds %[[ELT0]], %{{.*}}
@@ -215,17 +226,7 @@ void cleanup_const_partial() { new Throws[5]{1, 2, 3}; }
 // CIR:     cir.store align(8) %[[ELT2]], %[[INIT_END]]
 // CIR:     cir.call @_ZN6ThrowsC1Ei(%[[ELT2]], %{{.*}})
 // CIR:     %[[REST_BEGIN:.*]] = cir.ptr_stride inbounds %[[ELT2]], %{{.*}}
-//
-// Store the start of the constructor-loop range to endOfInit too, so the
-// irregular cleanup that's still active during the loop knows where the
-// init-list ended.
 // CIR:     cir.store align(8) %[[REST_BEGIN]], %[[INIT_END]]
-//
-// The constructor loop is emitted directly inside the irregular cleanup
-// scope -- there is no nested cir.cleanup.scope here. The loop body stores
-// the current element pointer to arrayinit.endOfInit before each ctor call
-// so the existing irregular cleanup destroys [BeginPtr, *endOfInit) on
-// throw and covers loop-constructed elements as well.
 // CIR-NOT:       cir.cleanup.scope
 // CIR:     cir.do {
 // CIR:       %[[CUR:.*]] = cir.load %{{.*}} : !cir.ptr<!cir.ptr<!rec_Throws>>, !cir.ptr<!rec_Throws>
@@ -234,12 +235,17 @@ void cleanup_const_partial() { new Throws[5]{1, 2, 3}; }
 // CIR:     } while {
 // CIR:       cir.cmp ne %{{.*}}, %{{.*}}
 // CIR:     }
-// CIR:   } cleanup eh {
-// CIR:     %[[END:.*]] = cir.load align(8) %[[INIT_END]]
-// CIR:     cir.cmp ne %[[END]], %[[ELT0]]
-// CIR:     cir.call @_ZN6ThrowsD1Ev(%{{.*}}) nothrow
 // CIR:   }
-// CIR:   cir.call @_ZdaPv({{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
+//
+// Store the start of the constructor-loop range to endOfInit too, so the
+// irregular cleanup that's still active during the loop knows where the
+// init-list ended.
+//
+// The constructor loop is emitted directly inside the irregular cleanup
+// scope -- there is no nested cir.cleanup.scope here. The loop body stores
+// the current element pointer to arrayinit.endOfInit before each ctor call
+// so the existing irregular cleanup destroys [BeginPtr, *endOfInit) on
+// throw and covers loop-constructed elements as well.
 
 // In the lowered LLVM, all four ctor invokes (three init-list elements plus
 // the loop body's default ctor) share a single landing pad. The cleanup
@@ -346,7 +352,13 @@ void cleanup_dynamic(unsigned n) { new Throws[n]{1, 2}; }
 // CIR-LABEL: cir.func{{.*}} @_Z15cleanup_dynamicj(
 // CIR:   %[[N:.*]] = cir.cast integral %{{.*}} : !u32i -> !u64i
 // CIR:   %[[ALLOC:.*]] = cir.call @_Znam(
-// CIR:   cir.call @_ZN6ThrowsC1Ei(%[[FIRST:[0-9]+]],
+// CIR:   cir.cleanup eh {
+// CIR:     cir.call @_ZdaPv(%[[ALLOC]])
+// CIR:   cir.cleanup eh {
+// CIR:     %[[PAST:.*]] = cir.load align(8) %[[LIMIT:.*]] :
+// CIR:     cir.cmp ne %[[PAST]], %[[FIRST:[0-9]+]]
+// CIR:     cir.call @_ZN6ThrowsD1Ev(
+// CIR:   cir.call @_ZN6ThrowsC1Ei(%[[FIRST]],
 // CIR:   cir.call @_ZN6ThrowsC1Ei(%[[SECOND:[0-9]+]],
 // CIR:   %[[TAIL:.*]] = cir.ptr_stride inbounds %[[SECOND]],
 // CIR:   %[[TWO:.*]] = cir.const #cir.int<2> : !u64i
@@ -358,16 +370,10 @@ void cleanup_dynamic(unsigned n) { new Throws[n]{1, 2}; }
 // CIR:     cir.store %[[TAIL]], %[[INDEX:.*]] :
 // CIR:     cir.do {
 // CIR:       %[[CUR:.*]] = cir.load %[[INDEX]]
-// CIR:       cir.store align(8) %[[CUR]], %[[LIMIT:.*]] :
+// CIR:       cir.store align(8) %[[CUR]], %[[LIMIT]] :
 // CIR:       cir.call @_ZN6ThrowsC1Ev(%[[CUR]])
 // CIR:     } while {
 // CIR:       cir.cmp ne %{{.*}}, %[[END]]
-// CIR:   } cleanup eh {
-// CIR:     %[[PAST:.*]] = cir.load align(8) %[[LIMIT]]
-// CIR:     cir.cmp ne %[[PAST]], %[[FIRST]]
-// CIR:     cir.call @_ZN6ThrowsD1Ev(
-// CIR:   } cleanup eh {
-// CIR:     cir.call @_ZdaPv(%[[ALLOC]])
 
 // ClangIR shares the partial-array cleanup with the explicit initializers.
 // LLVM-LABEL: define{{.*}} void @_Z15cleanup_dynamicj(

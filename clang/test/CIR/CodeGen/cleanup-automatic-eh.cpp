@@ -22,11 +22,12 @@ void test_cleanup_with_automatic_storage_duration() {
 // CIR:   %[[REF:.*]] = cir.alloca "ref" {{.*}} init const : !cir.ptr<!cir.ptr<!rec_Struk>>
 // CIR:   cir.call @_ZN5StrukC1Ev(%[[REF_TMP]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN5StrukD1Ev(%[[REF_TMP]]) nothrow
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.store{{.*}} %[[REF_TMP]], %[[REF]]
 // CIR:     cir.call @_Z8mayThrowv()
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN5StrukD1Ev(%[[REF_TMP]]) nothrow
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return
@@ -37,14 +38,12 @@ void test_cleanup_with_automatic_storage_duration() {
 // LLVM:     to label %[[CONT:.*]] unwind label %[[LPAD:.*]]
 // LLVM: [[CONT]]:
 // LLVM:   call void @_ZN5StrukD1Ev(
-// LLVM:   br label %[[EXIT:.*]]
+// LLVM:   ret void
 // LLVM: [[LPAD]]:
 // LLVM:   landingpad { ptr, i32 }
 // LLVM:     cleanup
 // LLVM:   call void @_ZN5StrukD1Ev(
 // LLVM:   resume
-// LLVM: [[EXIT]]:
-// LLVM:   ret void
 
 // OGCG: define {{.*}} void @_Z44test_cleanup_with_automatic_storage_durationv()
 // OGCG:   call void @_ZN5StrukC1Ev(

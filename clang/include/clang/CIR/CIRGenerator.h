@@ -16,6 +16,7 @@
 
 #include "clang/AST/ASTConsumer.h"
 #include "clang/Basic/CodeGenOptions.h"
+#include "clang/CIR/IR/Module.h"
 
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
 #include "llvm/Support/VirtualFileSystem.h"
@@ -31,10 +32,6 @@ class CIRGenModule;
 } // namespace CIRGen
 } // namespace clang
 
-namespace mlir {
-class MLIRContext;
-class ModuleOp;
-} // namespace mlir
 namespace cir {
 class CIRGenerator : public clang::ASTConsumer {
   virtual void anchor();
@@ -47,9 +44,9 @@ class CIRGenerator : public clang::ASTConsumer {
 
   unsigned handlingTopLevelDecls;
 
-  /// Use this when emitting decls to block re-entrant decl emission. It will
-  /// emit all deferred decls on scope exit. Set EmitDeferred to false if decl
-  /// emission must be deferred longer, like at the end of a tag definition.
+  // Use this when emitting decls to block re-entrant decl emission. It will
+  // emit all deferred decls on scope exit. Set EmitDeferred to false if decl
+  // emission must be deferred longer, like at the end of a tag definition.
   struct HandlingTopLevelDeclRAII {
     CIRGenerator &self;
     bool emitDeferred;
@@ -65,7 +62,7 @@ class CIRGenerator : public clang::ASTConsumer {
   };
 
 protected:
-  std::unique_ptr<mlir::MLIRContext> mlirContext;
+  std::unique_ptr<cir::Context> cirContext;
   std::unique_ptr<clang::CIRGen::CIRGenModule> cgm;
 
 private:
@@ -89,15 +86,18 @@ public:
   void CompleteTentativeDefinition(clang::VarDecl *d) override;
   void HandleVTable(clang::CXXRecordDecl *rd) override;
 
-  mlir::ModuleOp getModule() const;
-  mlir::MLIRContext &getMLIRContext() { return *mlirContext; };
-  const mlir::MLIRContext &getMLIRContext() const { return *mlirContext; };
+  cir::Module getModule() const;
+  cir::Context &getCIRContext() { return *cirContext; };
+  const cir::Context &getCIRContext() const { return *cirContext; };
 
   bool verifyModule() const;
 
-  /// Return the Decl that generated the given mangled name, if known. Used
-  /// to recover a source location for backend diagnostics (e.g. frame-size
-  /// or resource-limit warnings) that lack debug info.
+  // Free the state of CIRGen, which refers to the AST. The module stays valid.
+  void finishCodeGen();
+
+  // Return the Decl that generated the given mangled name, if known. Used
+  // to recover a source location for backend diagnostics (e.g. frame-size
+  // or resource-limit warnings) that lack debug info.
   const clang::Decl *getDeclForMangledName(llvm::StringRef mangledName);
 
   void emitDeferredDecls();

@@ -188,11 +188,12 @@ void TempInArray() {
 // CIR-BEFORE-LPP:   cir.array.ctor %[[ARRAY]] : !cir.ptr<!cir.array<!rec_CausesTemp x 42>> {
 // CIR-BEFORE-LPP:    ^bb0(%[[ARG:.*]]: !cir.ptr<!rec_CausesTemp>):
 // CIR-BEFORE-LPP:      cir.cleanup.scope {
+// CIR-BEFORE-LPP:        cir.cleanup normal {
+// CIR-BEFORE-LPP:          cir.call @_ZN4TempD1Ev(%[[TMP]]) nothrow
+// CIR-BEFORE-LPP:          cir.yield
+// CIR-BEFORE-LPP:        }
 // CIR-BEFORE-LPP:        %[[LOAD:.*]] = cir.load {{.*}} %[[TMP]] : !cir.ptr<!rec_Temp>, !rec_Temp
 // CIR-BEFORE-LPP:        cir.call @_ZN10CausesTempC1E4Temp(%[[ARG]], %[[LOAD]])
-// CIR-BEFORE-LPP:        cir.yield
-// CIR-BEFORE-LPP:      } cleanup normal {
-// CIR-BEFORE-LPP:        cir.call @_ZN4TempD1Ev(%[[TMP]]) nothrow
 // CIR-BEFORE-LPP:        cir.yield
 // CIR-BEFORE-LPP:      }
 // CIR-BEFORE-LPP:    }
@@ -204,10 +205,11 @@ void TempInArray() {
 // CIR:        cir.do {
 // CIR-NEXT:     %[[CURRENT:.*]] = cir.load %[[ITER:.*]] : !cir.ptr<!cir.ptr<!rec_CausesTemp>>, !cir.ptr<!rec_CausesTemp>
 // CIR-NEXT:     cir.cleanup.scope {
+// CIR-NEXT:       cir.cleanup normal {
+// CIR-NEXT:         cir.call @_ZN4TempD1Ev(%[[TMP]]) nothrow
+// CIR-NEXT:         cir.yield
+// CIR-NEXT:       }
 // CIR-NEXT:       cir.call @_ZN10CausesTempC1E4Temp(%[[CURRENT]], %[[TMP]]) : ({{.*}}, !cir.ptr<!rec_Temp> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nofreeobj, llvm.noundef}) -> ()
-// CIR-NEXT:       cir.yield
-// CIR-NEXT:     } cleanup normal {
-// CIR-NEXT:       cir.call @_ZN4TempD1Ev(%[[TMP]]) nothrow
 // CIR-NEXT:       cir.yield
 // CIR-NEXT:     }
 // CIR-NEXT:     %[[CONST1:.*]] = cir.const #cir.int<1> : !u64i
@@ -223,11 +225,7 @@ void TempInArray() {
 // LLVM:       br label %[[DO_BR:.*]]
 // LLVM:       [[DO_BR]]:
 // LLVM:       %[[CURRENT:.*]] = load ptr, ptr %[[ITER]]
-// LLVM:       br label %[[CONSTRUCT_BR:.*]]
-// LLVM:       [[CONSTRUCT_BR]]:
 // LLVM:       call void @_ZN10CausesTempC1E4Temp(ptr {{.*}}%[[CURRENT]], ptr nofreeobj noundef align 1 dereferenceable(1) %[[TMP]])
-// LLVM:       br label %[[CLEANUP_BR:.*]]
-// LLVM:       [[CLEANUP_BR]]:
 // LLVM:       call void @_ZN4TempD1Ev({{.*}}[[TMP]])
 
 // OGCG-LABEL: define {{.*}}void @_Z11TempInArrayv()
@@ -259,20 +257,22 @@ void Temp2InArray() {
 // CIR-BEFORE-LPP-NEXT:    ^bb0(%[[ARG:.*]]: !cir.ptr<!rec_CausesTemp2>):
 // CIR-BEFORE-LPP-NEXT:      cir.call @_ZN5Temp2C1Ev(%[[TMP]])
 // CIR-BEFORE-LPP-NEXT:      cir.cleanup.scope {
+// CIR-BEFORE-LPP-NEXT:        cir.cleanup normal {
+// CIR-BEFORE-LPP-NEXT:          cir.call @_ZN5Temp2D1Ev(%[[TMP]]) nothrow
+// CIR-BEFORE-LPP-NEXT:          cir.yield
+// CIR-BEFORE-LPP-NEXT:        }
 // CIR-BEFORE-LPP-NEXT:        %[[LOAD:.*]] = cir.load {{.*}} %[[TMP]] : !cir.ptr<!rec_Temp2>, !rec_Temp2
 // CIR-BEFORE-LPP-NEXT:        cir.call @_ZN11CausesTemp2C1E5Temp2(%[[ARG]], %[[LOAD]])
-// CIR-BEFORE-LPP-NEXT:        cir.yield
-// CIR-BEFORE-LPP-NEXT:      } cleanup normal {
-// CIR-BEFORE-LPP-NEXT:        cir.call @_ZN5Temp2D1Ev(%[[TMP]]) nothrow
 // CIR-BEFORE-LPP-NEXT:        cir.yield
 // CIR-BEFORE-LPP-NEXT:      }
 // CIR-BEFORE-LPP-NEXT:    }
 // CIR-BEFORE-LPP-NEXT:    cir.cleanup.scope {
-// CIR-BEFORE-LPP-NEXT:      cir.yield
-// CIR-BEFORE-LPP-NEXT:    } cleanup normal {
-// CIR-BEFORE-LPP-NEXT:      cir.array.dtor %[[ARRAY]] : !cir.ptr<!cir.array<!rec_CausesTemp2 x 42>> {
-// CIR-BEFORE-LPP-NEXT:      ^bb0(%[[ARG:.*]]: !cir.ptr<!rec_CausesTemp2>):
-// CIR-BEFORE-LPP-NEXT:        cir.call @_ZN11CausesTemp2D1Ev(%[[ARG]]) nothrow : ({{.*}})
+// CIR-BEFORE-LPP-NEXT:      cir.cleanup normal {
+// CIR-BEFORE-LPP-NEXT:        cir.array.dtor %[[ARRAY]] : !cir.ptr<!cir.array<!rec_CausesTemp2 x 42>> {
+// CIR-BEFORE-LPP-NEXT:        ^bb0(%[[ARG:.*]]: !cir.ptr<!rec_CausesTemp2>):
+// CIR-BEFORE-LPP-NEXT:          cir.call @_ZN11CausesTemp2D1Ev(%[[ARG]]) nothrow : ({{.*}})
+// CIR-BEFORE-LPP-NEXT:        }
+// CIR-BEFORE-LPP-NEXT:        cir.yield
 // CIR-BEFORE-LPP-NEXT:      }
 // CIR-BEFORE-LPP-NEXT:      cir.yield
 // CIR-BEFORE-LPP-NEXT:    }
@@ -289,10 +289,11 @@ void Temp2InArray() {
 // CIR-NEXT:     %[[CURRENT:.*]] = cir.load %[[ITER:.*]] : !cir.ptr<!cir.ptr<!rec_CausesTemp2>>, !cir.ptr<!rec_CausesTemp2>
 // CIR-NEXT:     cir.call @_ZN5Temp2C1Ev(%[[TMP]])
 // CIR-NEXT:     cir.cleanup.scope {
+// CIR-NEXT:       cir.cleanup normal {
+// CIR-NEXT:           cir.call @_ZN5Temp2D1Ev(%[[TMP]]) nothrow
+// CIR-NEXT:           cir.yield
+// CIR-NEXT:       }
 // CIR-NEXT:         cir.call @_ZN11CausesTemp2C1E5Temp2(%[[CURRENT]], %[[TMP]]) : ({{.*}}, !cir.ptr<!rec_Temp2> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nofreeobj, llvm.noundef}) -> ()
-// CIR-NEXT:         cir.yield
-// CIR-NEXT:       } cleanup normal {
-// CIR-NEXT:         cir.call @_ZN5Temp2D1Ev(%[[TMP]]) nothrow
 // CIR-NEXT:         cir.yield
 // CIR-NEXT:     }
 // CIR-NEXT:     %[[CONST1:.*]] = cir.const #cir.int<1> : !u64i
@@ -303,17 +304,20 @@ void Temp2InArray() {
 // CIR:        }
 // Array dtor:
 // CIR-NEXT:   cir.cleanup.scope {
+// CIR-NEXT:     cir.cleanup normal {
+// CIR:           %[[IDX:.*]] = cir.alloca "__array_idx" {{.*}} : !cir.ptr<!cir.ptr<!rec_CausesTemp2>>
+// CIR:           cir.do {
+// CIR-NEXT:         %[[LOAD_IDX:.*]] = cir.load %[[IDX]] : !cir.ptr<!cir.ptr<!rec_CausesTemp2>>, !cir.ptr<!rec_CausesTemp2>
+// CIR-NEXT:         %[[NEG_1:.*]] = cir.const #cir.int<-1> : !s64i
+// CIR-NEXT:         %[[STRIDE:.*]] = cir.ptr_stride inbounds %[[LOAD_IDX]], %[[NEG_1]]
+// CIR:              cir.call @_ZN11CausesTemp2D1Ev(%[[STRIDE]]) nothrow 
+// CIR-NEXT:         cir.yield
+// CIR-NEXT:       } while {
+// CIR:            }
+// CIR:       cir.yield
+// CIR-NEXT:     }
 // CIR-NEXT:     cir.yield
-// CIR-NEXT:   } cleanup normal {
-// CIR:         %[[IDX:.*]] = cir.alloca "__array_idx" {{.*}} : !cir.ptr<!cir.ptr<!rec_CausesTemp2>>
-// CIR:         cir.do {
-// CIR-NEXT:       %[[LOAD_IDX:.*]] = cir.load %[[IDX]] : !cir.ptr<!cir.ptr<!rec_CausesTemp2>>, !cir.ptr<!rec_CausesTemp2>
-// CIR-NEXT:       %[[NEG_1:.*]] = cir.const #cir.int<-1> : !s64i
-// CIR-NEXT:       %[[STRIDE:.*]] = cir.ptr_stride inbounds %[[LOAD_IDX]], %[[NEG_1]]
-// CIR:            cir.call @_ZN11CausesTemp2D1Ev(%[[STRIDE]]) nothrow 
-// CIR-NEXT:       cir.yield
-// CIR-NEXT:     } while {
-// CIR:          }
+// CIR-NEXT:   }
 
 
 // LLVM-LABEL: define {{.*}}void @_Z12Temp2InArrayv()
@@ -324,11 +328,7 @@ void Temp2InArray() {
 // LLVM:       [[DO_BR]]:
 // LLVM:       %[[CURRENT:.*]] = load ptr, ptr %[[ITER]]
 // LLVM:       call void @_ZN5Temp2C1Ev({{.*}}%[[TMP]])
-// LLVM:       br label %[[CONSTRUCT_BR:.*]]
-// LLVM:       [[CONSTRUCT_BR]]:
 // LLVM:       call void @_ZN11CausesTemp2C1E5Temp2(ptr {{.*}}%[[CURRENT]], ptr nofreeobj noundef align 1 dereferenceable(1) %[[TMP]])
-// LLVM:       br label %[[CLEANUP_BR:.*]]
-// LLVM:       [[CLEANUP_BR]]:
 // LLVM:       call void @_ZN5Temp2D1Ev({{.*}}[[TMP]])
 // LLVM:       %[[DTOR_ELT:.*]] = getelementptr inbounds i8, ptr %{{.*}}, i64 -1
 // LLVM:       call void @_ZN11CausesTemp2D1Ev(ptr {{.*}}%[[DTOR_ELT]])
@@ -375,6 +375,11 @@ extern "C" int take(F *);
 // TEMP: cir.ternary(
 // TEMP: cir.do {
 // TEMP: cir.call @flag()
+// TEMP-NOEH: cir.cleanup normal {
+// TEMP-EH: cir.cleanup all {
+// TEMP: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
+// TEMP-NEXT: cir.if %[[LIVE]] {
+// TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
 // TEMP: %[[FALSE:.*]] = cir.const #false
 // TEMP-NEXT: cir.store %[[FALSE]], %[[FLAG]]
 // TEMP: cir.ternary(
@@ -382,11 +387,6 @@ extern "C" int take(F *);
 // TEMP-NEXT: %[[TRUE:.*]] = cir.const #true
 // TEMP-NEXT: cir.store %[[TRUE]], %[[FLAG]]
 // TEMP: cir.call @_ZN1FC1Ei(
-// TEMP-NOEH: } cleanup normal {
-// TEMP-EH: } cleanup all {
-// TEMP: %[[LIVE:.*]] = cir.load {{.*}} %[[FLAG]]
-// TEMP-NEXT: cir.if %[[LIVE]] {
-// TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
 // TEMP: } while {
 // TEMP: cir.call @take(
 // TEMP: cir.call @use(
@@ -412,16 +412,14 @@ extern "C" int take3(const E3 &);
 // TEMP: cir.call @_ZN7ArgTempC1Ei(%[[EXPLICIT]],
 // TEMP: cir.do {
 // TEMP: cir.call @_ZN7ArgTempC1Ei(%[[TMP:[^,]+]],
-// TEMP: cir.cleanup.scope {
-// TEMP: cir.call @_ZN1EC1ERK7ArgTemp(
-// TEMP-NOEH: } cleanup normal {
-// TEMP-EH: } cleanup all {
+// TEMP-NEXT: cir.cleanup.scope {
+// TEMP-NOEH-NEXT: cir.cleanup normal {
+// TEMP-EH-NEXT: cir.cleanup all {
 // TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
+// TEMP: cir.call @_ZN1EC1ERK7ArgTemp(
 // TEMP: } while {
 // TEMP: cir.call @take3(
 // TEMP: cir.call @use(
-// TEMP: cir.call @_ZN2E3D1Ev(
-// TEMP: cir.call @_ZN7ArgTempD1Ev(%[[EXPLICIT]])
 
 // TEMP-IR-LABEL: define {{.*}} void @filler_in_conditional(
 // TEMP-IR: call void @_ZN7ArgTempC1Ei(ptr {{.*}} %[[EXPLICIT:[^,]+]], i32 {{.*}} 5)
@@ -445,11 +443,11 @@ struct C {
 // TEMP: %[[TMP:.*]] = cir.alloca "ref.tmp0"
 // TEMP: cir.do {
 // TEMP: cir.call @_ZN7ArgTempC1Ei(%[[TMP]],
-// TEMP: cir.cleanup.scope {
-// TEMP: cir.call @_ZN1CC1ERKS_RK7ArgTemp(
-// TEMP-NOEH: } cleanup normal {
-// TEMP-EH: } cleanup all {
+// TEMP-NEXT: cir.cleanup.scope {
+// TEMP-NOEH-NEXT: cir.cleanup normal {
+// TEMP-EH-NEXT: cir.cleanup all {
 // TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
+// TEMP: cir.call @_ZN1CC1ERKS_RK7ArgTemp(
 // TEMP: } while {
 
 // TEMP-IR-LABEL: define {{.*}} void @capture(
@@ -474,10 +472,10 @@ extern "C" void use_r(R *);
 // TEMP: cir.do {
 // TEMP: cir.call @_ZN7ArgTempC1Ei(%[[TMP]],
 // TEMP: } while {
-// TEMP: cir.call @use_r(
-// TEMP-NOEH: } cleanup normal {
-// TEMP-EH: } cleanup all {
+// TEMP-NOEH: cir.cleanup normal {
+// TEMP-EH: cir.cleanup all {
 // TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
+// TEMP: cir.call @use_r(
 
 // TEMP-LLVM-LABEL: define {{.*}} void @extended_member_filler(
 // TEMP-LLVM: call void @_ZN7ArgTempC1Ei(ptr {{.*}} %[[TMP:.*]], i32 {{.*}} 4)
@@ -504,12 +502,12 @@ extern "C" Range take_range(E *);
 // TEMP: cir.call @_ZN1EC1ERK7ArgTemp(
 // TEMP: } while {
 // TEMP: cir.call @take_range(
+// TEMP-NOEH: cir.cleanup normal {
+// TEMP-EH: cir.cleanup all {
+// TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
 // TEMP: cir.for : cond {
 // TEMP: cir.call @use(
 // TEMP: } step {
-// TEMP-NOEH: } cleanup normal {
-// TEMP-EH: } cleanup all {
-// TEMP-NEXT: cir.call @_ZN7ArgTempD1Ev(%[[TMP]])
 
 // TEMP-LLVM-LABEL: define {{.*}} void @extended_default_arg(
 // TEMP-LLVM: call void @_ZN7ArgTempC1Ei(ptr {{.*}} %[[TMP:.*]], i32 {{.*}} 1)

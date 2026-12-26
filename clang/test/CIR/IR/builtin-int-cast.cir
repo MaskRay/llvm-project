@@ -17,8 +17,8 @@ module {
   }
 
   // Builtin integer -> CIR integer.
-  cir.func @from_builtin() {
-    %0 = llvm.mlir.constant(42 : i64) : i64
+  cir.func @from_builtin(%arg0: !u64i) {
+    %0 = cir.builtin_int_cast %arg0 : !u64i -> i64
     %1 = cir.builtin_int_cast %0 : i64 -> !u64i
     cir.return
   }
@@ -42,8 +42,8 @@ module {
 // CHECK: cir.func{{.*}} @to_builtin_signed(%arg0: !s32i)
 // CHECK: %0 = cir.builtin_int_cast %arg0 : !s32i -> si32
 
-// CHECK: cir.func{{.*}} @from_builtin()
-// CHECK: %0 = llvm.mlir.constant(42 : i64) : i64
+// CHECK: cir.func{{.*}} @from_builtin(%arg0: !u64i)
+// CHECK: %0 = cir.builtin_int_cast %arg0 : !u64i -> i64
 // CHECK: %1 = cir.builtin_int_cast %0 : i64 -> !u64i
 
 // CHECK: cir.func{{.*}} @to_index(%arg0: !u64i)

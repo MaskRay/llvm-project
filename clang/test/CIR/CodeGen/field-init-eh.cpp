@@ -37,10 +37,11 @@ void test_field_initializer() {
 // CIR:   %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR:   cir.call @_ZN9ContainedC1Ei(%[[CONTAINED_ADDR]], %[[ONE]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZN9ContainedD1Ev(%[[CONTAINED_ADDR]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.call @_Z8mayThrowv() : () -> ()
-// CIR:     cir.yield
-// CIR:   } cleanup eh {
-// CIR:     cir.call @_ZN9ContainedD1Ev(%[[CONTAINED_ADDR]])
 // CIR:     cir.yield
 // CIR:   }
 
@@ -51,14 +52,10 @@ void test_field_initializer() {
 // LLVM:   %[[CONTAINED_ADDR:.*]] = getelementptr inbounds i8, ptr %[[THIS]], i64 4
 // LLVM:   call void @_ZN9ContainedC1Ei(ptr {{.*}} %[[CONTAINED_ADDR]], i32 {{.*}} 1)
 // LLVM:   invoke void @_Z8mayThrowv()
-// LLVM:           to label %[[INVOKE_CONT:.*]] unwind label %[[LPAD:.*]]
-// LLVM:   [[INVOKE_CONT:.*]]:
-// LLVM:     br label %[[EXIT:.*]]
+// LLVM:           to label %[[EXIT:.*]] unwind label %[[LPAD:.*]]
 // LLVM:   [[LPAD:.*]]:
 // LLVM:     %[[EXN:.*]] = landingpad { ptr, i32 }
 // LLVM:       cleanup
-// LLVM:       br label %[[EH_CLEANUP:.*]]
-// LLVM:   [[EH_CLEANUP:.*]]:
 // LLVM:     call void @_ZN9ContainedD1Ev(ptr {{.*}} %[[CONTAINED_ADDR]])
 // LLVM:     resume { ptr, i32 } %{{.*}}        
 // LLVM:   [[EXIT:.*]]:

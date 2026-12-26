@@ -24,7 +24,7 @@
 
 namespace clang::CIRGen {
 
-/// Return the number of parameters with the pass_object_size attribute.
+// Return the number of parameters with the pass_object_size attribute.
 inline unsigned
 getNumPassObjectSizeParams(const clang::FunctionProtoType *proto) {
   if (!proto->hasExtParameterInfos())
@@ -36,11 +36,11 @@ getNumPassObjectSizeParams(const clang::FunctionProtoType *proto) {
       });
 }
 
-/// A class for recording the number of arguments that a function signature
-/// requires.
+// A class for recording the number of arguments that a function signature
+// requires.
 class RequiredArgs {
-  /// The number of required arguments, or ~0 if the signature does not permit
-  /// optional arguments.
+  // The number of required arguments, or ~0 if the signature does not permit
+  // optional arguments.
   unsigned numRequired;
 
 public:
@@ -53,10 +53,10 @@ public:
 
   bool allowsOptionalArgs() const { return numRequired != ~0U; }
 
-  /// Compute the arguments required by the given formal prototype, given that
-  /// there may be some additional, non-formal arguments in play.
-  ///
-  /// If FD is not null, this will consider pass_object_size params in FD.
+  // Compute the arguments required by the given formal prototype, given that
+  // there may be some additional, non-formal arguments in play.
+  //
+  // If FD is not null, this will consider pass_object_size params in FD.
   static RequiredArgs
   getFromProtoWithExtraSlots(const clang::FunctionProtoType *prototype,
                              unsigned additional) {
@@ -85,10 +85,10 @@ public:
 class CIRGenFunctionInfo final
     : public llvm::FoldingSetNode,
       private llvm::TrailingObjects<CIRGenFunctionInfo, CanQualType> {
-  /// The CIR-level calling convention to use for this function.
+  // The CIR-level calling convention to use for this function.
   unsigned callingConvention : 8;
 
-  /// The AST-level calling convention this function was declared with.
+  // The AST-level calling convention this function was declared with.
   unsigned astCallingConvention : 8;
 
   // Whether this function has noreturn.

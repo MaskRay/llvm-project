@@ -1,0 +1,122 @@
+// RUN: cir-translate %s -cir-to-llvmir --target x86_64-unknown-linux-gnu --disable-cc-lowering -split-input-file -verify-diagnostics
+
+!s32i = !cir.int<s, 32>
+
+module {
+  cir.func @cmpxchg_ordering(%p: !cir.ptr<!s32i>, %v: !s32i) {
+    // expected-error @below {{invalid failure ordering}}
+    %0, %1 = cir.atomic.cmpxchg success(seq_cst) failure(release) syncscope(system) %p, %v, %v : (!cir.ptr<!s32i>, !s32i, !s32i) -> (!s32i, !cir.bool)
+    cir.return
+  }
+}
+
+// -----
+
+!i24 = !cir.int<u, 24, bitint>
+
+module {
+  cir.func @atomic_size(%p: !cir.ptr<!i24>, %v: !i24) {
+    // expected-error @below {{cannot access '!cir.int<u, 24, bitint>' atomically}}
+    %0 = cir.atomic.xchg relaxed syncscope(system) %p, %v : (!cir.ptr<!i24>, !i24) -> !i24
+    cir.return
+  }
+}
+
+// -----
+
+
+module {
+  cir.func @intrinsic_operand(%p: !cir.ptr<!cir.void, target_address_space(3)>) {
+    // expected-error @below {{intrinsic call operand #0 has type ptr addrspace(3) but "llvm.eh.sjlj.longjmp" expects ptr}}
+    cir.eh.longjmp %p : !cir.ptr<!cir.void, target_address_space(3)>
+    cir.unreachable
+  }
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  cir.func @bitcast(%a: !cir.complex<!s32i>) {
+    // expected-error @below {{cannot bitcast '!cir.complex<!cir.int<s, 32>>' to '!cir.complex<!cir.float>'}}
+    %0 = cir.cast bitcast %a : !cir.complex<!s32i> -> !cir.complex<!cir.float>
+    cir.return
+  }
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  // expected-error @below {{"llvm.noundef" should be a unit attribute}}
+  cir.func private @unit_attr(!s32i {llvm.noundef = 1 : i64})
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  // expected-error @below {{"llvm.dereferenceable" should be an integer attribute}}
+  cir.func private @int_attr(!cir.ptr<!s32i> {llvm.dereferenceable})
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  // expected-error @below {{"llvm.byval" should be a type attribute}}
+  cir.func private @type_attr(!cir.ptr<!s32i> {llvm.byval})
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  // expected-error @below {{undefined symbol @missing}}
+  cir.global external @alias alias(@missing) : !s32i
+}
+
+// -----
+
+
+module {
+  // expected-error @below {{cannot lower a nested module}}
+  module @nested {
+  }
+}
+
+// -----
+
+!s32i = !cir.int<s, 32>
+
+module {
+  cir.func @vec_cmp(%a: !cir.vector<4 x !s32i>) {
+    // expected-error @below {{cannot convert '!cir.vector<4 x !cir.float>'}}
+    %0 = cir.vec.cmp(eq, %a, %a) : !cir.vector<4 x !s32i>, !cir.vector<4 x !cir.float>
+    cir.return
+  }
+}
+
+// -----
+
+module {
+  // expected-error @below {{unsupported constant type '!cir.bool'}}
+  cir.global external @bool_address = #cir.global_view<@bool_address> : !cir.bool
+}
+
+// -----
+
+// expected-error @below {{undefined symbol @missing_ctor}}
+module attributes {cir.global_ctors = [#cir.global_ctor<"missing_ctor", 1>]} {
+}
+
+// -----
+
+// expected-error @below {{unexpected value of the module attribute "cir.module_asm"}}
+module attributes {cir.module_asm = [1 : i32]} {
+}

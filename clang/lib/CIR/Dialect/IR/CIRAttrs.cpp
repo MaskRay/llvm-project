@@ -1,4 +1,4 @@
-//===- CIRAttrs.cpp - MLIR CIR Attributes ---------------------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -10,146 +10,170 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
-#include "clang/CIR/Dialect/IR/CIRDialect.h"
-
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/DialectImplementation.h"
+#include "clang/CIR/Dialect/IR/CIRAttrs.h"
+#include "clang/CIR/Dialect/IR/CIRTypes.h"
+#include "clang/CIR/Dialect/IR/CIRTypesDetails.h"
+#include "clang/CIR/IR/Asm.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Hooks.h"
+#include "clang/CIR/IR/Module.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MathExtras.h"
 
 //===-----------------------------------------------------------------===//
 // RecordMembers
 //===-----------------------------------------------------------------===//
 
-static void printRecordMembers(mlir::AsmPrinter &p, mlir::ArrayAttr members);
-static mlir::ParseResult parseRecordMembers(mlir::AsmParser &parser,
-                                            mlir::ArrayAttr &members);
+static void printRecordMembers(cir::AsmPrinter &p, cir::ArrayAttr members);
+static cir::ParseResult parseRecordMembers(cir::AsmParser &parser,
+                                           cir::ArrayAttr &members);
 
 //===-----------------------------------------------------------------===//
 // IntLiteral
 //===-----------------------------------------------------------------===//
 
-static void printIntLiteral(mlir::AsmPrinter &p, llvm::APInt value,
+static void printIntLiteral(cir::AsmPrinter &p, llvm::APInt value,
                             cir::IntTypeInterface ty);
-static mlir::ParseResult parseIntLiteral(mlir::AsmParser &parser,
-                                         llvm::APInt &value,
-                                         cir::IntTypeInterface ty);
+static cir::ParseResult parseIntLiteral(cir::AsmParser &parser,
+                                        llvm::APInt &value,
+                                        cir::IntTypeInterface ty);
 //===-----------------------------------------------------------------===//
 // FloatLiteral
 //===-----------------------------------------------------------------===//
 
-static void printFloatLiteral(mlir::AsmPrinter &p, llvm::APFloat value,
-                              mlir::Type ty);
-static mlir::ParseResult
-parseFloatLiteral(mlir::AsmParser &parser,
-                  mlir::FailureOr<llvm::APFloat> &value,
-                  cir::FPTypeInterface fpType);
+static void printFloatLiteral(cir::AsmPrinter &p, llvm::APFloat value,
+                              cir::Type ty);
+static cir::ParseResult parseFloatLiteral(cir::AsmParser &parser,
+                                          cir::FailureOr<llvm::APFloat> &value,
+                                          cir::FPTypeInterface fpType);
 
-static mlir::ParseResult parseConstPtr(mlir::AsmParser &parser,
-                                       mlir::IntegerAttr &value);
+static cir::ParseResult parseConstPtr(cir::AsmParser &parser,
+                                      cir::IntegerAttr &value);
 
-static void printConstPtr(mlir::AsmPrinter &p, mlir::IntegerAttr value);
+static void printConstPtr(cir::AsmPrinter &p, cir::IntegerAttr value);
 
-static mlir::ParseResult
-parseDataMemberPath(mlir::AsmParser &parser,
-                    mlir::DenseI32ArrayAttr &memberPath);
+static cir::ParseResult parseDataMemberPath(cir::AsmParser &parser,
+                                            cir::DenseI32ArrayAttr &memberPath);
 
-static void printDataMemberPath(mlir::AsmPrinter &p,
-                                mlir::DenseI32ArrayAttr memberPath);
+static void printDataMemberPath(cir::AsmPrinter &p,
+                                cir::DenseI32ArrayAttr memberPath);
 
-#define GET_ATTRDEF_CLASSES
-#include "clang/CIR/Dialect/IR/CIROpsAttributes.cpp.inc"
-
-using namespace mlir;
 using namespace cir;
 
+#define GET_ENUM_DEFS
+#include "clang/CIR/Dialect/IR/CIREnums.inc"
+
+#define GET_ATTR_DEFS
+#include "clang/CIR/Dialect/IR/CIRAttrs.inc"
+
 //===----------------------------------------------------------------------===//
-// MemorySpaceAttrInterface implementations for Lang and Target address space
-// attributes
+// Aliases
 //===----------------------------------------------------------------------===//
 
-bool LangAddressSpaceAttr::isValidLoad(
-    mlir::Type type, mlir::ptr::AtomicOrdering ordering,
-    std::optional<int64_t> alignment, const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidLoad for LangAddressSpaceAttr NYI");
+AliasKind cir::getAlias(Attribute attr, raw_ostream &os) {
+  if (auto boolAttr = dyn_cast<BoolAttr>(attr)) {
+    os << (boolAttr.getValue() ? "true" : "false");
+    return AliasKind::Final;
+  }
+  if (auto bitfield = dyn_cast<BitfieldInfoAttr>(attr)) {
+    os << "bfi_" << bitfield.getName().getValue();
+    return AliasKind::Final;
+  }
+  if (auto info = dyn_cast<DynamicCastInfoAttr>(attr)) {
+    os << info.getAlias();
+    return AliasKind::Final;
+  }
+  if (auto info = dyn_cast<CmpThreeWayInfoAttr>(attr)) {
+    os << info.getAlias();
+    return AliasKind::Final;
+  }
+
+  if (isa<TBAAOmnipotentCharAttr>(attr))
+    os << "tbaa_char";
+  else if (isa<TBAAVTablePointerAttr>(attr))
+    os << "tbaa_vptr";
+  else if (auto scalar = dyn_cast<TBAAScalarAttr>(attr))
+    os << "tbaa_scalar_" << scalar.getId();
+  else if (auto record = dyn_cast<TBAAStructAttr>(attr))
+    os << "tbaa_struct_" << record.getId();
+  else if (isa<TBAATagAttr>(attr))
+    os << "tbaa_tag";
+  else if (isa<TBAAStructFieldAttr>(attr))
+    os << "tbaa_field";
+  else
+    return AliasKind::None;
+  return AliasKind::Overridable;
 }
 
-bool LangAddressSpaceAttr::isValidStore(
-    mlir::Type type, mlir::ptr::AtomicOrdering ordering,
-    std::optional<int64_t> alignment, const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidStore for LangAddressSpaceAttr NYI");
+//===----------------------------------------------------------------------===//
+// Enum parameters
+//===----------------------------------------------------------------------===//
+
+static InFlightDiagnostic emitUnknownEnumerator(AsmParser &parser, SMLoc loc,
+                                                const EnumInfo &info,
+                                                StringRef summary,
+                                                StringRef keyword) {
+  InFlightDiagnostic diag = parser.emitError(loc, "expected one of [");
+  llvm::interleaveComma(info.cases, diag, [&](StringRef name) {
+    if (name.contains(':'))
+      diag << '"' << name << '"';
+    else
+      diag << name;
+  });
+  diag << "] for " << summary << ", got: " << keyword;
+  return diag;
 }
 
-bool LangAddressSpaceAttr::isValidAtomicOp(
-    mlir::ptr::AtomicBinOp op, mlir::Type type,
-    mlir::ptr::AtomicOrdering ordering, std::optional<int64_t> alignment,
-    const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAtomicOp for LangAddressSpaceAttr NYI");
+FailureOr<uint64_t> cir::detail::parseEnumValue(AsmParser &parser,
+                                                const EnumInfo &info,
+                                                StringRef summary,
+                                                SeparatorParser separator) {
+  uint64_t result = 0;
+  do {
+    SMLoc loc = parser.getCurrentLocation();
+    std::string keyword;
+    if (separator) {
+      StringRef flag;
+      if (failed(parser.parseOptionalKeyword(&flag)))
+        return parser.emitError(loc, "expected keyword for ") << summary;
+      keyword = flag.str();
+    } else if (failed(parser.parseOptionalKeywordOrString(&keyword))) {
+      return parser.emitError(loc, "expected keyword for ") << summary;
+    }
+
+    std::optional<uint64_t> value = info.symbolize(keyword);
+    if (!value)
+      return emitUnknownEnumerator(parser, loc, info, summary, keyword);
+    result |= *value;
+  } while (separator && succeeded((parser.*separator)()));
+  return result;
 }
 
-bool LangAddressSpaceAttr::isValidAtomicXchg(
-    mlir::Type type, mlir::ptr::AtomicOrdering successOrdering,
-    mlir::ptr::AtomicOrdering failureOrdering, std::optional<int64_t> alignment,
-    const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAtomicXchg for LangAddressSpaceAttr NYI");
+FailureOr<std::optional<uint64_t>>
+cir::detail::parseOptionalEnumValue(AsmParser &parser, const EnumInfo &info,
+                                    StringRef summary) {
+  SMLoc loc = parser.getCurrentLocation();
+  std::string keyword;
+  StringRef name;
+  if (succeeded(parser.parseOptionalKeyword(
+          &name, llvm::to_vector_of<StringRef>(info.cases))))
+    keyword = name.str();
+  else if (failed(parser.parseOptionalString(&keyword)))
+    return std::optional<uint64_t>();
+
+  if (std::optional<uint64_t> value = info.symbolize(keyword))
+    return value;
+  return emitUnknownEnumerator(parser, loc, info, summary, keyword);
 }
 
-bool LangAddressSpaceAttr::isValidAddrSpaceCast(
-    mlir::Type tgt, mlir::Type src,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAddrSpaceCast for LangAddressSpaceAttr NYI");
-}
-
-bool LangAddressSpaceAttr::isValidPtrIntCast(
-    mlir::Type intLikeTy, mlir::Type ptrLikeTy,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidPtrIntCast for LangAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidLoad(
-    mlir::Type type, mlir::ptr::AtomicOrdering ordering,
-    std::optional<int64_t> alignment, const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidLoad for TargetAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidStore(
-    mlir::Type type, mlir::ptr::AtomicOrdering ordering,
-    std::optional<int64_t> alignment, const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidStore for TargetAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidAtomicOp(
-    mlir::ptr::AtomicBinOp op, mlir::Type type,
-    mlir::ptr::AtomicOrdering ordering, std::optional<int64_t> alignment,
-    const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAtomicOp for TargetAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidAtomicXchg(
-    mlir::Type type, mlir::ptr::AtomicOrdering successOrdering,
-    mlir::ptr::AtomicOrdering failureOrdering, std::optional<int64_t> alignment,
-    const mlir::DataLayout *dataLayout,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAtomicXchg for TargetAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidAddrSpaceCast(
-    mlir::Type tgt, mlir::Type src,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidAddrSpaceCast for TargetAddressSpaceAttr NYI");
-}
-
-bool TargetAddressSpaceAttr::isValidPtrIntCast(
-    mlir::Type intLikeTy, mlir::Type ptrLikeTy,
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError) const {
-  llvm_unreachable("isValidPtrIntCast for TargetAddressSpaceAttr NYI");
+FailureOr<bool> cir::detail::parseBool(AsmParser &parser) {
+  SMLoc loc = parser.getCurrentLocation();
+  IntegerAttr value;
+  if (parser.parseAttribute(value))
+    return failure();
+  if (value.getType() != IntegerType::get(parser.getContext(), 1))
+    return parser.emitError(loc, "invalid kind of attribute specified");
+  return !value.getValue().isZero();
 }
 
 //===----------------------------------------------------------------------===//
@@ -208,7 +232,7 @@ VectorSpecAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 
 LogicalResult
 BitFieldDeclAttr::verify(function_ref<InFlightDiagnostic()> emitError,
-                         mlir::Type declaredType, uint64_t width,
+                         cir::Type declaredType, uint64_t width,
                          bool isUnnamed) {
   if (width == 0 && !isUnnamed)
     return emitError() << "zero-width bit-field cannot be named";
@@ -219,49 +243,48 @@ BitFieldDeclAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 // General CIR parsing / printing
 //===----------------------------------------------------------------------===//
 
-static void printRecordMembers(mlir::AsmPrinter &printer,
-                               mlir::ArrayAttr members) {
+static void printRecordMembers(cir::AsmPrinter &printer,
+                               cir::ArrayAttr members) {
   printer << '{';
   llvm::interleaveComma(members, printer);
   printer << '}';
 }
 
-static ParseResult parseRecordMembers(mlir::AsmParser &parser,
-                                      mlir::ArrayAttr &members) {
-  llvm::SmallVector<mlir::Attribute, 4> elts;
+static ParseResult parseRecordMembers(cir::AsmParser &parser,
+                                      cir::ArrayAttr &members) {
+  llvm::SmallVector<cir::Attribute, 4> elts;
 
   auto delimiter = AsmParser::Delimiter::Braces;
   auto result = parser.parseCommaSeparatedList(delimiter, [&]() {
-    mlir::TypedAttr attr;
+    cir::TypedAttr attr;
     if (parser.parseAttribute(attr).failed())
-      return mlir::failure();
+      return cir::failure();
     elts.push_back(attr);
-    return mlir::success();
+    return cir::success();
   });
 
   if (result.failed())
-    return mlir::failure();
+    return cir::failure();
 
-  members = mlir::ArrayAttr::get(parser.getContext(), elts);
-  return mlir::success();
+  members = cir::ArrayAttr::get(parser.getContext(), elts);
+  return cir::success();
 }
 
 //===----------------------------------------------------------------------===//
 // ConstRecordAttr definitions
 //===----------------------------------------------------------------------===//
 
-static bool isValidFlexibleArrayInit(mlir::Type memberType,
-                                     mlir::Type initType) {
-  auto memberArrayType = mlir::dyn_cast<cir::ArrayType>(memberType);
-  auto initArrayType = mlir::dyn_cast<cir::ArrayType>(initType);
+static bool isValidFlexibleArrayInit(cir::Type memberType, cir::Type initType) {
+  auto memberArrayType = cir::dyn_cast<cir::ArrayType>(memberType);
+  auto initArrayType = cir::dyn_cast_if_present<cir::ArrayType>(initType);
   return memberArrayType && memberArrayType.getSize() == 0 && initArrayType &&
          memberArrayType.getElementType() == initArrayType.getElementType();
 }
 
 LogicalResult
 ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
-                        mlir::Type type, ArrayAttr members) {
-  auto sTy = mlir::dyn_cast_if_present<cir::RecordType>(type);
+                        cir::Type type, ArrayAttr members) {
+  auto sTy = cir::dyn_cast_if_present<cir::RecordType>(type);
   if (!sTy)
     return emitError() << "expected !cir.struct or !cir.union type";
 
@@ -271,10 +294,10 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
     if (members.size() != 1)
       return emitError() << "union constant must have exactly one element, got "
                          << members.size();
-    auto m = mlir::cast<mlir::TypedAttr>(members[0]);
+    auto m = cir::cast<cir::TypedAttr>(members[0]);
     // A bit-field variant is initialized as the access unit it owns.
-    if (!llvm::any_of(sTy.getMembers(), [&](mlir::Type memberTy) {
-          mlir::Type storageType = cir::memberStorageType(memberTy);
+    if (!llvm::any_of(sTy.getMembers(), [&](cir::Type memberTy) {
+          cir::Type storageType = cir::memberStorageType(memberTy);
           return storageType == m.getType() ||
                  isValidFlexibleArrayInit(storageType, m.getType());
         }))
@@ -286,8 +309,8 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
   // A member that owns no bytes is not stored, so it takes no element. A
   // bit-field's bits are packed into the element of the member that owns its
   // access unit, and a zero-width bit-field has no bits to store at all.
-  llvm::SmallVector<mlir::Type> storedMembers;
-  for (mlir::Type memberTy : sTy.getMembers())
+  llvm::SmallVector<cir::Type> storedMembers;
+  for (cir::Type memberTy : sTy.getMembers())
     if (cir::memberOwnsBytes(memberTy))
       storedMembers.push_back(cir::memberStorageType(memberTy));
 
@@ -295,7 +318,7 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
     return emitError() << "number of elements must match";
 
   for (const auto &[attrIdx, member] : llvm::enumerate(storedMembers)) {
-    auto m = mlir::cast<mlir::TypedAttr>(members[attrIdx]);
+    auto m = cir::cast<cir::TypedAttr>(members[attrIdx]);
 
     // As a special case, we allow a flexible array member. This can only be the
     // last element, the rest of the array type has to match (that is, the
@@ -305,7 +328,7 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
       if (memArrayTy && memArrayTy.getSize() == 0) {
 
         // The FAM must only match another array type initializer.
-        if (!isa<cir::ArrayType>(m.getType()))
+        if (!isa_and_present<cir::ArrayType>(m.getType()))
           return emitError()
                  << "element at index " << attrIdx << " has type "
                  << m.getType() << " but the expected type for this element is "
@@ -338,19 +361,19 @@ ConstRecordAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 //===----------------------------------------------------------------------===//
 
 LogicalResult LoopHintAttr::verify(
-    function_ref<InFlightDiagnostic()> emitError, mlir::UnitAttr mustProgress,
-    mlir::BoolAttr vectorizeEnable, uint32_t vectorizeWidth,
-    mlir::BoolAttr vectorizeScalable, mlir::BoolAttr vectorizePredicate,
-    uint32_t interleaveCount, std::optional<cir::LoopUnrollMode> unroll,
-    uint32_t unrollCount, std::optional<cir::LoopUnrollMode> unrollAndJam,
-    uint32_t unrollAndJamCount, mlir::BoolAttr distribute,
-    mlir::UnitAttr pipelineDisabled, uint32_t pipelineInitiationInterval,
-    mlir::UnitAttr licmDisabled, mlir::UnitAttr parallel, uint32_t codeAlign,
-    mlir::UnitAttr vectorized, mlir::Attribute unrollAndJamInner) {
+    function_ref<InFlightDiagnostic()> emitError, bool mustProgress,
+    std::optional<bool> vectorizeEnable, uint32_t vectorizeWidth,
+    std::optional<bool> vectorizeScalable,
+    std::optional<bool> vectorizePredicate, uint32_t interleaveCount,
+    std::optional<cir::LoopUnrollMode> unroll, uint32_t unrollCount,
+    std::optional<cir::LoopUnrollMode> unrollAndJam, uint32_t unrollAndJamCount,
+    std::optional<bool> distribute, bool pipelineDisabled,
+    uint32_t pipelineInitiationInterval, bool licmDisabled, bool parallel,
+    uint32_t codeAlign, bool vectorized, cir::Attribute unrollAndJamInner) {
   if (!unrollAndJamInner)
     return success();
 
-  auto inner = mlir::dyn_cast<LoopHintAttr>(unrollAndJamInner);
+  auto inner = cir::dyn_cast<LoopHintAttr>(unrollAndJamInner);
   if (!inner)
     return emitError() << "'unroll_and_jam_inner' must be a '#cir.loop_hint'";
 
@@ -405,17 +428,17 @@ VScaleRangeAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 
 // TODO(CIR): Consider encoding the null value differently and use conditional
 // assembly format instead of custom parsing/printing.
-static ParseResult parseConstPtr(AsmParser &parser, mlir::IntegerAttr &value) {
+static ParseResult parseConstPtr(AsmParser &parser, cir::IntegerAttr &value) {
 
   if (parser.parseOptionalKeyword("null").succeeded()) {
-    value = parser.getBuilder().getI64IntegerAttr(0);
+    value = IntegerAttr::get(IntegerType::get(parser.getContext(), 64), 0);
     return success();
   }
 
   return parser.parseAttribute(value);
 }
 
-static void printConstPtr(AsmPrinter &p, mlir::IntegerAttr value) {
+static void printConstPtr(AsmPrinter &p, cir::IntegerAttr value) {
   if (!value.getInt())
     p << "null";
   else
@@ -423,19 +446,38 @@ static void printConstPtr(AsmPrinter &p, mlir::IntegerAttr value) {
 }
 
 static ParseResult parseDataMemberPath(AsmParser &parser,
-                                       mlir::DenseI32ArrayAttr &memberPath) {
+                                       cir::DenseI32ArrayAttr &memberPath) {
   if (parser.parseOptionalKeyword("null").succeeded())
     return success();
 
-  auto parsed = mlir::FieldParser<mlir::DenseI32ArrayAttr>::parse(parser);
-  if (mlir::failed(parsed))
+  // `[0, 1]`
+  SMLoc loc = parser.getCurrentLocation();
+  Attribute parsed = parser.parseStrippedAttr(
+      [&]() -> Attribute {
+        SmallVector<int32_t> path;
+        if (parser.parseLSquare())
+          return {};
+        if (failed(parser.parseOptionalRSquare())) {
+          ParseResult elements =
+              parser.parseCommaSeparatedList([&]() -> ParseResult {
+                return parser.parseInteger(path.emplace_back());
+              });
+          if (parser.parseRSquare() || elements)
+            return {};
+        }
+        return DenseI32ArrayAttr::get(parser.getContext(), path);
+      },
+      {});
+  if (!parsed)
     return failure();
-  memberPath = *parsed;
+  memberPath = dyn_cast<DenseI32ArrayAttr>(parsed);
+  if (!memberPath)
+    return parser.emitError(loc, "invalid kind of attribute specified");
   return success();
 }
 
 static void printDataMemberPath(AsmPrinter &p,
-                                mlir::DenseI32ArrayAttr memberPath) {
+                                cir::DenseI32ArrayAttr memberPath) {
   if (!memberPath)
     p << "null";
   else
@@ -446,11 +488,11 @@ static void printDataMemberPath(AsmPrinter &p,
 // IntAttr definitions
 //===----------------------------------------------------------------------===//
 
-mlir::ParseResult parseIntLiteral(mlir::AsmParser &parser, llvm::APInt &value,
-                                  cir::IntTypeInterface ty) {
+cir::ParseResult parseIntLiteral(cir::AsmParser &parser, llvm::APInt &value,
+                                 cir::IntTypeInterface ty) {
   llvm::SMLoc loc = parser.getCurrentLocation();
   llvm::APInt parsed;
-  mlir::OptionalParseResult result = parser.parseOptionalInteger(parsed);
+  cir::OptionalParseResult result = parser.parseOptionalInteger(parsed);
   if (!result.has_value() || failed(*result))
     return parser.emitError(loc, "expected integer value");
 
@@ -465,7 +507,7 @@ mlir::ParseResult parseIntLiteral(mlir::AsmParser &parser, llvm::APInt &value,
   return success();
 }
 
-void printIntLiteral(mlir::AsmPrinter &p, llvm::APInt value,
+void printIntLiteral(cir::AsmPrinter &p, llvm::APInt value,
                      cir::IntTypeInterface ty) {
   llvm::SmallString<40> str;
   value.toString(str, /*radix=*/10, /*isSigned=*/ty.isSigned());
@@ -504,20 +546,19 @@ static ParseResult parseFloatLiteral(AsmParser &parser,
 // MemoryEffectsAttr definitions
 //===----------------------------------------------------------------------===//
 
-MemoryEffectsAttr MemoryEffectsAttr::none(MLIRContext *ctx) {
+MemoryEffectsAttr MemoryEffectsAttr::none(Context *ctx) {
   return get(ctx, ModRefInfo::NoModRef);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::readOnly(MLIRContext *ctx) {
+MemoryEffectsAttr MemoryEffectsAttr::readOnly(Context *ctx) {
   return get(ctx, ModRefInfo::Ref);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::writeOnly(MLIRContext *ctx) {
+MemoryEffectsAttr MemoryEffectsAttr::writeOnly(Context *ctx) {
   return get(ctx, ModRefInfo::Mod);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::argMemOnly(MLIRContext *ctx,
-                                                ModRefInfo mr) {
+MemoryEffectsAttr MemoryEffectsAttr::argMemOnly(Context *ctx, ModRefInfo mr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef, /*arg_mem=*/mr,
              /*inaccessible_mem=*/ModRefInfo::NoModRef,
              /*errno_mem=*/ModRefInfo::NoModRef,
@@ -525,7 +566,7 @@ MemoryEffectsAttr MemoryEffectsAttr::argMemOnly(MLIRContext *ctx,
              /*target_mem1=*/ModRefInfo::NoModRef);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::inaccessibleMemOnly(MLIRContext *ctx,
+MemoryEffectsAttr MemoryEffectsAttr::inaccessibleMemOnly(Context *ctx,
                                                          ModRefInfo mr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef,
              /*arg_mem=*/ModRefInfo::NoModRef, /*inaccessible_mem=*/mr,
@@ -534,8 +575,7 @@ MemoryEffectsAttr MemoryEffectsAttr::inaccessibleMemOnly(MLIRContext *ctx,
              /*target_mem1=*/ModRefInfo::NoModRef);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::errnoMemOnly(MLIRContext *ctx,
-                                                  ModRefInfo mr) {
+MemoryEffectsAttr MemoryEffectsAttr::errnoMemOnly(Context *ctx, ModRefInfo mr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef,
              /*arg_mem=*/ModRefInfo::NoModRef,
              /*inaccessible_mem=*/ModRefInfo::NoModRef, /*errno_mem=*/mr,
@@ -543,8 +583,7 @@ MemoryEffectsAttr MemoryEffectsAttr::errnoMemOnly(MLIRContext *ctx,
              /*target_mem1=*/ModRefInfo::NoModRef);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::otherMemOnly(MLIRContext *ctx,
-                                                  ModRefInfo mr) {
+MemoryEffectsAttr MemoryEffectsAttr::otherMemOnly(Context *ctx, ModRefInfo mr) {
   return get(ctx, /*other=*/mr, /*arg_mem=*/ModRefInfo::NoModRef,
              /*inaccessible_mem=*/ModRefInfo::NoModRef,
              /*errno_mem=*/ModRefInfo::NoModRef,
@@ -552,7 +591,7 @@ MemoryEffectsAttr MemoryEffectsAttr::otherMemOnly(MLIRContext *ctx,
              /*target_mem1=*/ModRefInfo::NoModRef);
 }
 
-MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrArgMemOnly(MLIRContext *ctx,
+MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrArgMemOnly(Context *ctx,
                                                               ModRefInfo mr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef, /*arg_mem=*/mr,
              /*inaccessible_mem=*/mr, /*errno_mem=*/ModRefInfo::NoModRef,
@@ -561,7 +600,7 @@ MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrArgMemOnly(MLIRContext *ctx,
 }
 
 MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrErrnoMemOnly(
-    MLIRContext *ctx, ModRefInfo inaccessibleMr, ModRefInfo errnoMr) {
+    Context *ctx, ModRefInfo inaccessibleMr, ModRefInfo errnoMr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef,
              /*arg_mem=*/ModRefInfo::NoModRef,
              /*inaccessible_mem=*/inaccessibleMr, /*errno_mem=*/errnoMr,
@@ -570,7 +609,7 @@ MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrErrnoMemOnly(
 }
 
 MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrArgOrErrnoMemOnly(
-    MLIRContext *ctx, ModRefInfo inaccessibleOrArgMr, ModRefInfo errnoMr) {
+    Context *ctx, ModRefInfo inaccessibleOrArgMr, ModRefInfo errnoMr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef,
              /*arg_mem=*/inaccessibleOrArgMr,
              /*inaccessible_mem=*/inaccessibleOrArgMr, /*errno_mem=*/errnoMr,
@@ -579,7 +618,7 @@ MemoryEffectsAttr MemoryEffectsAttr::inaccessibleOrArgOrErrnoMemOnly(
 }
 
 MemoryEffectsAttr
-MemoryEffectsAttr::argumentOrErrnoMemOnly(MLIRContext *ctx, ModRefInfo argMr,
+MemoryEffectsAttr::argumentOrErrnoMemOnly(Context *ctx, ModRefInfo argMr,
                                           ModRefInfo errnoMr) {
   return get(ctx, /*other=*/ModRefInfo::NoModRef, /*arg_mem=*/argMr,
              /*inaccessible_mem=*/ModRefInfo::NoModRef, /*errno_mem=*/errnoMr,
@@ -590,7 +629,7 @@ MemoryEffectsAttr::argumentOrErrnoMemOnly(MLIRContext *ctx, ModRefInfo argMr,
 FPAttr FPAttr::getZero(Type type) {
   return get(type,
              APFloat::getZero(
-                 mlir::cast<cir::FPTypeInterface>(type).getFloatSemantics()));
+                 cir::cast<cir::FPTypeInterface>(type).getFloatSemantics()));
 }
 
 LogicalResult FPAttr::verify(function_ref<InFlightDiagnostic()> emitError,
@@ -668,9 +707,9 @@ CmpThreeWayInfoAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 
 LogicalResult
 ConstComplexAttr::verify(function_ref<InFlightDiagnostic()> emitError,
-                         cir::ComplexType type, mlir::TypedAttr real,
-                         mlir::TypedAttr imag) {
-  mlir::Type elemType = type.getElementType();
+                         cir::ComplexType type, cir::TypedAttr real,
+                         cir::TypedAttr imag) {
+  cir::Type elemType = type.getElementType();
   if (real.getType() != elemType)
     return emitError()
            << "type of the real part does not match the complex type";
@@ -793,16 +832,16 @@ Attribute CUDAVarRegistrationInfoAttr::parse(AsmParser &parser, Type odsType) {
 LogicalResult
 DataMemberAttr::verify(function_ref<InFlightDiagnostic()> emitError,
                        cir::DataMemberType ty,
-                       mlir::DenseI32ArrayAttr memberPath) {
+                       cir::DenseI32ArrayAttr memberPath) {
   if (!memberPath)
     return success(); // null pointer — always valid
 
   if (memberPath.empty())
     return emitError() << "#cir.data_member path must not be empty";
 
-  mlir::Type currentTy = ty.getClassTy();
+  cir::Type currentTy = ty.getClassTy();
   for (auto [step, idx] : llvm::enumerate(memberPath.asArrayRef())) {
-    auto recTy = mlir::dyn_cast<cir::RecordType>(currentTy);
+    auto recTy = cir::dyn_cast<cir::RecordType>(currentTy);
     if (!recTy)
       return emitError() << "#cir.data_member path step " << step
                          << " reaches a non-record type";
@@ -831,7 +870,7 @@ DataMemberAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 
 LogicalResult MethodAttr::verify(function_ref<InFlightDiagnostic()> emitError,
                                  cir::MethodType type,
-                                 std::optional<FlatSymbolRefAttr> symbol,
+                                 std::optional<SymbolRefAttr> symbol,
                                  std::optional<uint64_t> vtable_index) {
   if (symbol.has_value() && vtable_index.has_value())
     return emitError()
@@ -842,7 +881,11 @@ LogicalResult MethodAttr::verify(function_ref<InFlightDiagnostic()> emitError,
 }
 
 Attribute MethodAttr::parse(AsmParser &parser, Type odsType) {
-  auto ty = mlir::cast<cir::MethodType>(odsType);
+  auto ty = cir::dyn_cast_if_present<cir::MethodType>(odsType);
+  if (!ty) {
+    parser.emitError(parser.getCurrentLocation(), "expected !cir.method type");
+    return {};
+  }
 
   if (parser.parseLess().failed())
     return {};
@@ -856,8 +899,8 @@ Attribute MethodAttr::parse(AsmParser &parser, Type odsType) {
 
   // Try to parse a flat symbol ref for a pointer to non-virtual member
   // function.
-  FlatSymbolRefAttr symbol;
-  mlir::OptionalParseResult parseSymbolRefResult =
+  SymbolRefAttr symbol;
+  cir::OptionalParseResult parseSymbolRefResult =
       parser.parseOptionalAttribute(symbol);
   if (parseSymbolRefResult.has_value()) {
     if (parseSymbolRefResult.value().failed())
@@ -905,12 +948,14 @@ LogicalResult
 ConstArrayAttr::verify(function_ref<InFlightDiagnostic()> emitError, Type type,
                        Attribute elts, int trailingZerosNum) {
 
-  if (!(mlir::isa<ArrayAttr, StringAttr>(elts)))
+  const auto arrayTy = cir::dyn_cast_if_present<ArrayType>(type);
+  if (!arrayTy)
+    return emitError() << "expected !cir.array type";
+  if (!(cir::isa<ArrayAttr, StringAttr>(elts)))
     return emitError() << "constant array expects ArrayAttr or StringAttr";
 
-  if (auto strAttr = mlir::dyn_cast<StringAttr>(elts)) {
-    const auto arrayTy = mlir::cast<ArrayType>(type);
-    const auto intTy = mlir::dyn_cast<IntType>(arrayTy.getElementType());
+  if (cir::isa<StringAttr>(elts)) {
+    const auto intTy = cir::dyn_cast<IntType>(arrayTy.getElementType());
 
     // TODO: add CIR type for char.
     if (!intTy || intTy.getWidth() != 8)
@@ -920,9 +965,8 @@ ConstArrayAttr::verify(function_ref<InFlightDiagnostic()> emitError, Type type,
     return success();
   }
 
-  assert(mlir::isa<ArrayAttr>(elts));
-  const auto arrayAttr = mlir::cast<mlir::ArrayAttr>(elts);
-  const auto arrayTy = mlir::cast<ArrayType>(type);
+  assert(cir::isa<ArrayAttr>(elts));
+  const auto arrayAttr = cir::cast<cir::ArrayAttr>(elts);
 
   // Make sure both number of elements and subelement types match type.
   if (arrayAttr.size() > arrayTy.getSize())
@@ -935,15 +979,13 @@ ConstArrayAttr::verify(function_ref<InFlightDiagnostic()> emitError, Type type,
 }
 
 Attribute ConstArrayAttr::parse(AsmParser &parser, Type type) {
-  mlir::FailureOr<Type> resultTy;
-  mlir::FailureOr<Attribute> resultVal;
-
+  SMLoc loc = parser.getCurrentLocation();
   // Parse literal '<'
   if (parser.parseLess())
     return {};
 
   // Parse variable 'value'
-  resultVal = FieldParser<Attribute>::parse(parser);
+  FailureOr<Attribute> resultVal = FieldParser<Attribute>::parse(parser);
   if (failed(resultVal)) {
     parser.emitError(
         parser.getCurrentLocation(),
@@ -952,43 +994,37 @@ Attribute ConstArrayAttr::parse(AsmParser &parser, Type type) {
     return {};
   }
 
-  // ArrayAttrrs have per-element type, not the type of the array...
-  if (mlir::isa<ArrayAttr>(*resultVal)) {
-    // Array has implicit type: infer from const array type.
-    if (parser.parseOptionalColon().failed()) {
-      resultTy = type;
-    } else { // Array has explicit type: parse it.
-      resultTy = FieldParser<Type>::parse(parser);
-      if (failed(resultTy)) {
-        parser.emitError(
-            parser.getCurrentLocation(),
-            "failed to parse ConstArrayAttr parameter 'type' which is "
-            "to be a `::mlir::Type`");
-        return {};
-      }
-    }
-  } else {
-    auto ta = mlir::cast<TypedAttr>(*resultVal);
-    resultTy = ta.getType();
-    if (mlir::isa<mlir::NoneType>(*resultTy)) {
-      parser.emitError(parser.getCurrentLocation(),
-                       "expected type declaration for string literal");
+  if (cir::isa<ArrayAttr>(*resultVal)) {
+    // An array may repeat the type.
+    if (succeeded(parser.parseOptionalColon()) &&
+        failed(FieldParser<Type>::parse(parser))) {
+      parser.emitError(
+          parser.getCurrentLocation(),
+          "failed to parse ConstArrayAttr parameter 'type' which is "
+          "to be a `::cir::Type`");
       return {};
     }
+  } else if (auto str = cir::dyn_cast<StringAttr>(*resultVal);
+             str && !str.getType()) {
+    parser.emitError(parser.getCurrentLocation(),
+                     "expected type declaration for string literal");
+    return {};
   }
 
   unsigned zeros = 0;
   if (parser.parseOptionalComma().succeeded()) {
-    if (parser.parseOptionalKeyword("trailing_zeros").succeeded()) {
-      unsigned totalSize = mlir::cast<cir::ArrayType>(type).getSize();
-      mlir::Attribute elts = resultVal.value();
-      if (auto str = mlir::dyn_cast<mlir::StringAttr>(elts))
-        zeros = totalSize - str.size();
-      else
-        zeros = totalSize - mlir::cast<mlir::ArrayAttr>(elts).size();
-    } else {
+    if (parser.parseKeyword("trailing_zeros"))
+      return {};
+    auto arrayTy = cir::dyn_cast_if_present<cir::ArrayType>(type);
+    if (!arrayTy) {
+      parser.emitError(loc, "expected !cir.array type");
       return {};
     }
+    zeros = arrayTy.getSize();
+    if (auto str = cir::dyn_cast<cir::StringAttr>(*resultVal))
+      zeros -= str.size();
+    else if (auto elts = cir::dyn_cast<cir::ArrayAttr>(*resultVal))
+      zeros -= elts.size();
   }
 
   // Parse literal '>'
@@ -1016,12 +1052,14 @@ LogicalResult
 cir::ConstVectorAttr::verify(function_ref<InFlightDiagnostic()> emitError,
                              Type type, ArrayAttr elts) {
 
-  if (!mlir::isa<cir::VectorType>(type))
-    return emitError() << "type of cir::ConstVectorAttr is not a "
-                          "cir::VectorType: "
-                       << type;
-
-  const auto vecType = mlir::cast<cir::VectorType>(type);
+  const auto vecType = cir::dyn_cast_if_present<cir::VectorType>(type);
+  if (!vecType) {
+    InFlightDiagnostic diag = emitError();
+    diag << "type of cir::ConstVectorAttr is not a cir::VectorType: ";
+    if (type)
+      return diag << type;
+    return diag << "'none'";
+  }
 
   if (vecType.isScalable())
     return emitError() << "scalable vector constants are not supported";
@@ -1031,33 +1069,23 @@ cir::ConstVectorAttr::verify(function_ref<InFlightDiagnostic()> emitError,
            << "number of constant elements should match vector size";
 
   // Check if the types of the elements match
-  LogicalResult elementTypeCheck = success();
-  elts.walkImmediateSubElements(
-      [&](Attribute element) {
-        if (elementTypeCheck.failed()) {
-          // An earlier element didn't match
-          return;
-        }
-        auto typedElement = mlir::dyn_cast<TypedAttr>(element);
-        if (!typedElement ||
-            typedElement.getType() != vecType.getElementType()) {
-          elementTypeCheck = failure();
-          emitError() << "constant type should match vector element type";
-        }
-      },
-      [&](Type) {});
-
-  return elementTypeCheck;
+  for (Attribute element : elts) {
+    auto typedElement = cir::dyn_cast<TypedAttr>(element);
+    if (!typedElement || typedElement.getType() != vecType.getElementType())
+      return emitError() << "constant type should match vector element type";
+  }
+  return success();
 }
 
 //===----------------------------------------------------------------------===//
 // CIR VTableAttr
 //===----------------------------------------------------------------------===//
 
-LogicalResult cir::VTableAttr::verify(
-    llvm::function_ref<mlir::InFlightDiagnostic()> emitError, mlir::Type type,
-    mlir::ArrayAttr data, mlir::ArrayAttr addressPoints) {
-  auto sTy = mlir::dyn_cast_if_present<cir::RecordType>(type);
+LogicalResult
+cir::VTableAttr::verify(llvm::function_ref<cir::InFlightDiagnostic()> emitError,
+                        cir::Type type, cir::ArrayAttr data,
+                        cir::ArrayAttr addressPoints) {
+  auto sTy = cir::dyn_cast_if_present<cir::RecordType>(type);
   if (!sTy)
     return emitError() << "expected !cir.struct or !cir.union type result";
   if (sTy.getMembers().empty() || data.empty())
@@ -1072,14 +1100,14 @@ LogicalResult cir::VTableAttr::verify(
                        << " vtables";
 
   for (const auto &[idx, element] :
-       llvm::enumerate(data.getAsRange<mlir::Attribute>())) {
-    const auto &constArrayAttr = mlir::dyn_cast<cir::ConstArrayAttr>(element);
+       llvm::enumerate(data.getAsRange<cir::Attribute>())) {
+    const auto &constArrayAttr = cir::dyn_cast<cir::ConstArrayAttr>(element);
     if (!constArrayAttr)
       return emitError() << "expected constant array subtype";
 
-    auto arrayTy = mlir::cast<cir::ArrayType>(constArrayAttr.getType());
+    auto arrayTy = cir::cast<cir::ArrayType>(constArrayAttr.getType());
     auto addressPoint =
-        mlir::dyn_cast<cir::AddressPointAttr>(addressPoints[idx]);
+        cir::dyn_cast<cir::AddressPointAttr>(addressPoints[idx]);
     if (!addressPoint)
       return emitError() << "expected an address point for vtable " << idx;
     if (addressPoint.getIndex() != static_cast<int32_t>(idx))
@@ -1090,31 +1118,23 @@ LogicalResult cir::VTableAttr::verify(
       return emitError() << "address point offset " << addressPoint.getOffset()
                          << " is out of range of vtable " << idx;
 
-    LogicalResult eltTypeCheck = success();
-    auto arrayElts = mlir::cast<ArrayAttr>(constArrayAttr.getElts());
-    arrayElts.walkImmediateSubElements(
-        [&](mlir::Attribute attr) {
-          // An offset is of the type of an entry by construction.
-          if (mlir::isa<VTableOffsetAttr>(attr))
-            return;
-          if (auto view = mlir::dyn_cast<GlobalViewAttr>(attr)) {
-            if (!mlir::isa<VTableEntryType>(view.getType())) {
-              eltTypeCheck = emitError() << "expected !cir.vtable_entry, got "
-                                         << view.getType();
-              return;
-            }
-            if (view.getIndices())
-              eltTypeCheck = emitError()
-                             << "a vtable entry cannot refer into a symbol";
-            return;
-          }
-
-          eltTypeCheck = emitError()
-                         << "expected GlobalViewAttr or VTableOffsetAttr";
-        },
-        [&](mlir::Type type) {});
-    if (eltTypeCheck.failed())
-      return eltTypeCheck;
+    auto arrayElts = cir::cast<ArrayAttr>(constArrayAttr.getElts());
+    LogicalResult result = success();
+    for (cir::Attribute attr : arrayElts) {
+      // An offset is of the type of an entry by construction.
+      if (cir::isa<VTableOffsetAttr>(attr))
+        continue;
+      auto view = cir::dyn_cast<GlobalViewAttr>(attr);
+      if (!view)
+        result = emitError() << "expected GlobalViewAttr or VTableOffsetAttr";
+      else if (!cir::isa_and_present<VTableEntryType>(view.getType()))
+        result = emitError()
+                 << "expected !cir.vtable_entry, got " << view.getType();
+      else if (view.getIndices())
+        result = emitError() << "a vtable entry cannot refer into a symbol";
+    }
+    if (failed(result))
+      return result;
   }
   return success();
 }
@@ -1136,13 +1156,13 @@ std::string DynamicCastInfoAttr::getAlias() const {
 }
 
 // TODO: Give type_info a distinct CIR type so we can verify that a
-// FlatSymbolRefAttr actually names a type_info global.
-static bool isRttiPtr(mlir::Type ty) {
-  auto ptrTy = mlir::dyn_cast<cir::PointerType>(ty);
+// SymbolRefAttr actually names a type_info global.
+static bool isRttiPtr(cir::Type ty) {
+  auto ptrTy = cir::dyn_cast_if_present<cir::PointerType>(ty);
   if (!ptrTy)
     return false;
 
-  auto pointeeIntTy = mlir::dyn_cast<cir::IntType>(ptrTy.getPointee());
+  auto pointeeIntTy = cir::dyn_cast<cir::IntType>(ptrTy.getPointee());
   if (!pointeeIntTy)
     return false;
 
@@ -1151,8 +1171,8 @@ static bool isRttiPtr(mlir::Type ty) {
 
 LogicalResult DynamicCastInfoAttr::verify(
     function_ref<InFlightDiagnostic()> emitError, cir::GlobalViewAttr srcRtti,
-    cir::GlobalViewAttr destRtti, mlir::FlatSymbolRefAttr runtimeFunc,
-    mlir::FlatSymbolRefAttr badCastFunc, cir::IntAttr offsetHint) {
+    cir::GlobalViewAttr destRtti, cir::SymbolRefAttr runtimeFunc,
+    cir::SymbolRefAttr badCastFunc, cir::IntAttr offsetHint) {
   if (!isRttiPtr(srcRtti.getType()))
     return emitError() << "srcRtti must be an RTTI pointer";
 
@@ -1167,9 +1187,9 @@ LogicalResult DynamicCastInfoAttr::verify(
 //===----------------------------------------------------------------------===//
 
 LogicalResult EhFilterAttr::verify(function_ref<InFlightDiagnostic()> emitError,
-                                   mlir::ArrayAttr permittedTypes) {
-  for (mlir::Attribute typeAttr : permittedTypes) {
-    auto rtti = mlir::dyn_cast<cir::GlobalViewAttr>(typeAttr);
+                                   cir::ArrayAttr permittedTypes) {
+  for (cir::Attribute typeAttr : permittedTypes) {
+    auto rtti = cir::dyn_cast<cir::GlobalViewAttr>(typeAttr);
     if (!rtti || !isRttiPtr(rtti.getType()))
       return emitError() << "permitted type list must contain only type info "
                             "symbols";
@@ -1189,7 +1209,8 @@ Attribute RecordLayoutAttr::parse(AsmParser &parser, Type odsType) {
       parser.parseEqual())
     return {};
 
-  FailureOr<ArgPassingKind> kind = FieldParser<ArgPassingKind>::parse(parser);
+  FailureOr<ArgPassingKind> kind = detail::parseEnum<ArgPassingKind>(
+      parser, ArgPassingKindInfo, "record argument passing eligibility");
   if (failed(kind))
     return {};
 
@@ -1280,19 +1301,17 @@ void RecordLayoutAttr::print(AsmPrinter &printer) const {
 // RecordLayout lookup
 //===----------------------------------------------------------------------===//
 
-RecordLayoutAttr cir::tryGetRecordLayout(mlir::ModuleOp mod,
-                                         mlir::StringAttr name) {
+RecordLayoutAttr cir::tryGetRecordLayout(cir::Module mod,
+                                         cir::StringAttr name) {
   if (!name)
     return {};
-  auto dict = mod->getAttrOfType<mlir::DictionaryAttr>(
-      CIRDialect::getRecordLayoutsAttrName());
+  auto dict = mod->getAttr(AttrName::RecordLayouts);
   if (!dict)
     return {};
   return dict.getAs<RecordLayoutAttr>(name);
 }
 
-RecordLayoutAttr cir::getRecordLayout(mlir::ModuleOp mod,
-                                      mlir::StringAttr name) {
+RecordLayoutAttr cir::getRecordLayout(cir::Module mod, cir::StringAttr name) {
   RecordLayoutAttr attr = tryGetRecordLayout(mod, name);
   assert(attr && "record layout entry missing for named record");
   return attr;
@@ -1302,9 +1321,9 @@ RecordLayoutAttr cir::getRecordLayout(mlir::ModuleOp mod,
 // TBAA attributes
 //===----------------------------------------------------------------------===//
 
-bool TBAATypeDescriptorAttr::classof(mlir::Attribute attr) {
-  return mlir::isa<TBAAOmnipotentCharAttr, TBAAVTablePointerAttr,
-                   TBAAScalarAttr, TBAAStructAttr>(attr);
+bool TBAATypeDescriptorAttr::classof(cir::Attribute attr) {
+  return cir::isa<TBAAOmnipotentCharAttr, TBAAVTablePointerAttr, TBAAScalarAttr,
+                  TBAAStructAttr>(attr);
 }
 
 LogicalResult
@@ -1322,10 +1341,10 @@ LogicalResult TBAATagAttr::verify(function_ref<InFlightDiagnostic()> emitError,
                                   TBAATypeDescriptorAttr base,
                                   TBAATypeDescriptorAttr access,
                                   uint64_t offset) {
-  if (mlir::isa<TBAAStructAttr>(access))
+  if (cir::isa<TBAAStructAttr>(access))
     return emitError() << "expected the access type to be a scalar TBAA type "
                           "descriptor";
-  if (!mlir::isa<TBAAStructAttr>(base) && (base != access || offset != 0))
+  if (!cir::isa<TBAAStructAttr>(base) && (base != access || offset != 0))
     return emitError() << "expected a non-struct base to match the access "
                           "type at offset zero";
 
@@ -1333,7 +1352,7 @@ LogicalResult TBAATagAttr::verify(function_ref<InFlightDiagnostic()> emitError,
   // on it.
   TBAATypeDescriptorAttr node = base;
   uint64_t remaining = offset;
-  while (auto record = mlir::dyn_cast<TBAAStructAttr>(node)) {
+  while (auto record = cir::dyn_cast<TBAAStructAttr>(node)) {
     ArrayRef<TBAAMemberAttr> members = record.getMembers();
     auto it = llvm::upper_bound(members, remaining,
                                 [](uint64_t off, TBAAMemberAttr member) {
@@ -1350,7 +1369,7 @@ LogicalResult TBAATagAttr::verify(function_ref<InFlightDiagnostic()> emitError,
     return emitError() << "TBAA access offset " << offset
                        << " does not point at the start of a scalar member";
   while (node != access) {
-    auto scalar = mlir::dyn_cast<TBAAScalarAttr>(node);
+    auto scalar = cir::dyn_cast<TBAAScalarAttr>(node);
     if (!scalar)
       return emitError() << "TBAA access type is not on the access path of "
                             "the base type at offset "

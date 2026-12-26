@@ -1,9 +1,9 @@
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fexceptions -fcxx-exceptions -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s --check-prefix=CIR
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fexceptions -fcxx-exceptions -fclangir -emit-llvm %s -o %t-cir.ll
-// RUN: FileCheck --input-file=%t-cir.ll %s --check-prefix=LLVM
+// RUN: FileCheck --input-file=%t-cir.ll %s --check-prefixes=LLVM,LLVMCIR
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fexceptions -fcxx-exceptions -emit-llvm %s -o %t.ll
-// RUN: FileCheck --input-file=%t.ll %s --check-prefix=LLVM
+// RUN: FileCheck --input-file=%t.ll %s --check-prefixes=LLVM,OGCG
 
 void cl(int *p);
 void may_throw();
@@ -16,9 +16,10 @@ void f() {
 // CIR: cir.func {{.*}}@_Z1fv()
 // CIR:   %[[X:.*]] = cir.alloca "x"
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_Z2clPi(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
+// CIR:     }
 // CIR:     cir.call @_Z9may_throwv()
-// CIR:   } cleanup all {
-// CIR:     cir.call @_Z2clPi(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
 // CIR:   }
 
 // LLVM: define dso_local void @_Z1fv(){{.*}} personality ptr @__gxx_personality_v0
@@ -62,12 +63,12 @@ void nscl(int *p) {}
 // CIR:   %[[A:.*]] = cir.alloca "a"
 // CIR:   %[[D:.*]] = cir.alloca "d"
 // CIR:   cir.cleanup.scope {
-// CIR:     cir.cleanup.scope {
-// CIR:     } cleanup all {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN2ns4nsclEPi(%[[A]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
+// CIR:     }
+// CIR:     cir.cleanup all {
 // CIR:       cir.call @_Z3tclIiEvPT_(%[[D]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
 // CIR:     }
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN2ns4nsclEPi(%[[A]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
 // CIR:   }
 
 // LLVM: define dso_local void @_Z22qualified_and_templatev(){{.*}} personality ptr @__gxx_personality_v0
@@ -84,10 +85,11 @@ void nscl(int *p) {}
 // LLVM: [[LPAD]]:
 // LLVM: landingpad { ptr, i32 }
 // LLVM:   cleanup
-// LLVM: invoke void @_ZN2ns4nsclEPi(ptr noundef %[[A]])
-// LLVM:   to label %[[RESUME:.*]] unwind label %[[TERMINATE:.*]]
+// LLVMCIR: call void @_ZN2ns4nsclEPi(ptr noundef %[[A]])
+// OGCG: invoke void @_ZN2ns4nsclEPi(ptr noundef %[[A]])
+// OGCG:   to label %[[RESUME:.*]] unwind label %[[TERMINATE:.*]]
 // LLVM: resume { ptr, i32 }
-// LLVM: [[TERMINATE]]:
-// LLVM: landingpad { ptr, i32 }
-// LLVM:   catch ptr null
-// LLVM: call void @__clang_call_terminate(ptr %{{.*}})
+// OGCG: [[TERMINATE]]:
+// OGCG: landingpad { ptr, i32 }
+// OGCG:   catch ptr null
+// OGCG: call void @__clang_call_terminate(ptr %{{.*}})

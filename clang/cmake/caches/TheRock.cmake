@@ -24,8 +24,7 @@
 #       Optional. COMPILER_RT_DEBUG on Windows. BUILTINS_<triple>_COMPILER_RT_DEBUG
 #       and RUNTIMES_<triple>_COMPILER_RT_DEBUG elsewhere.
 #   THEROCK_ENABLE_CLANG_CIR
-#       Optional. Sets CLANG_ENABLE_CIR. ROCm.cmake reads it to choose where the
-#       MLIR distribution goes, so it is set before ROCm.cmake is included.
+#       Optional. Sets CLANG_ENABLE_CIR, before ROCm.cmake sets its default.
 
 if(NOT LLVM_EXTERNAL_SPIRV_LLVM_TRANSLATOR_SOURCE_DIR)
   message(FATAL_ERROR "LLVM_EXTERNAL_SPIRV_LLVM_TRANSLATOR_SOURCE_DIR must point to the SPIR-V translator source")
@@ -62,13 +61,6 @@ set_property(CACHE LLVM_tools_DISTRIBUTION_COMPONENTS APPEND PROPERTY VALUE
   amd-llvm-spirv)
 
 if(NOT CMAKE_HOST_WIN32)
-  # CIR installs MLIR aggregate objects and exports them from the Clang
-  # package. artifact-amd-llvm.toml excludes those objects, so consumers
-  # fail if the export remains. CACHE+FORCE so MLIR's default of 1 does
-  # not replace OFF under CMP0126 OLD, including on reconfigure.
-  set(MLIR_INSTALL_AGGREGATE_OBJECTS OFF CACHE BOOL
-    "Disable installation of MLIR aggregate object libraries" FORCE)
-
   set_property(CACHE LLVM_tools_DISTRIBUTION_COMPONENTS APPEND PROPERTY VALUE
     sqtt-marker)
 

@@ -30,11 +30,11 @@ def err_cir_verification_failed_pre_passes : Error<
 def err_cir_to_llvm_lowering_failed : Error<
     "lowering ClangIR to LLVM IR failed">, DefaultFatal;
 
-// Diagnostics relayed from MLIR-side passes/verifier through the
-// clang::DiagnosticsEngine. The full message text comes from MLIR.
-def err_cir_mlir_diagnostic    : Error<"%0">;
-def warn_cir_mlir_diagnostic   : Warning<"%0">, InGroup<ClangIR>;
-def remark_cir_mlir_diagnostic : Remark<"%0">, InGroup<RemarkClangIR>;
-def note_cir_mlir_diagnostic   : Note<"%0">;
+// Diagnostics of the CIR passes and verifier, relayed through the
+// clang::DiagnosticsEngine.
+def err_cir_diagnostic    : Error<"%0">;
+def warn_cir_diagnostic   : Warning<"%0">, InGroup<ClangIR>;
+def remark_cir_diagnostic : Remark<"%0">, InGroup<RemarkClangIR>;
+def note_cir_diagnostic   : Note<"%0">;
 
 }

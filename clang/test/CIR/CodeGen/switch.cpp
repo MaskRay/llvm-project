@@ -33,19 +33,15 @@ void sw1(int a) {
 // LLVM: define{{.*}} void @_Z3sw1i
 // LLVM:   store i32 1, ptr %[[B_ADDR:.*]], align 4
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR:.*]], align 4
-// LLVM:   br label %[[BB7:.*]]
-// LLVM: [[BB7]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
 // LLVM-DAG:   i32 0, label %[[CASE0:.*]]
-// LLVM-DAG:   i32 1, label %[[CASE1:.*]]
+// LLVM-DAG:   i32 1, label %[[EXIT]]
 // LLVM-DAG:   i32 2, label %[[CASE2:.*]]
 // LLVM:   ]
 // LLVM: [[CASE0]]:
 // LLVM:   %[[B:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[INC0:.*]] = add nsw i32 %[[B]], 1
 // LLVM:   store i32 %[[INC0]], ptr %[[B_ADDR]], align 4
-// LLVM:   br label %[[EXIT]]
-// LLVM: [[CASE1]]:
 // LLVM:   br label %[[EXIT]]
 // LLVM: [[CASE2]]:
 // LLVM:   %[[B2:.*]] = load i32, ptr %[[B_ADDR]], align 4
@@ -105,8 +101,6 @@ void sw2(int a) {
 // LLVM: define{{.*}} void @_Z3sw2i
 // LLVM:   store i32 2, ptr %[[YOLO_ADDR:.*]], align 4
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR:.*]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
 // LLVM:     i32 3, label %[[CASE3:.*]]
 // LLVM:   ]
@@ -157,8 +151,6 @@ void sw3(int a) {
 
 // LLVM-LABEL: define{{.*}} void @_Z3sw3i
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR:.*]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[DEFAULT:.*]] [
 // LLVM:   ]
 // LLVM: [[DEFAULT]]:
@@ -208,26 +200,20 @@ int sw4(int a) {
 // LLVM: define{{.*}} i32 @_Z3sw4i
 // LLVM:   %[[RET_ADDR:.*]] = alloca i32, align 4
 // LLVM:   %[[A_ADDR:.*]] = alloca i32, align 4
-// LLVM:   br label %[[ENTRY:.*]]
-// LLVM: [[ENTRY]]:
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[DEFAULT:.*]] [
 // LLVM-DAG:     i32 42, label %[[CASE42:.*]]
 // LLVM:   ]
 // LLVM: [[CASE42]]:
 // LLVM:   store i32 3, ptr %[[RET_ADDR]], align 4
-// LLVM:   %[[RET3:.*]] = load i32, ptr %[[RET_ADDR]], align 4
-// LLVM:   ret i32 %[[RET3]]
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[DEFAULT]]:
 // LLVM:   store i32 2, ptr %[[RET_ADDR]], align 4
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   %[[RET2:.*]] = load i32, ptr %[[RET_ADDR]], align 4
 // LLVM:   ret i32 %[[RET2]]
-// LLVM: [[EXIT_UNRE:.*]]:
-// LLVM:   store i32 0, ptr %[[RET_ADDR]], align 4
-// LLVM:   %[[RET0:.*]] = load i32, ptr %[[RET_ADDR]], align 4
-// LLVM:   ret i32 %[[RET0]]
+// LLVM-NEXT: }
 
 // OGCG: define{{.*}} i32 @_Z3sw4i
 // OGCG: entry:
@@ -261,16 +247,10 @@ void sw5(int a) {
 
 // LLVM-LABEL: define{{.*}} void @_Z3sw5i
 // LLVM:   %[[A_ADDR:.*]] = alloca i32, align 4
-// LLVM:   br label %[[ENTRY:.*]]
-// LLVM: [[ENTRY]]:
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
-// LLVM-DAG:     i32 1, label %[[CASE1:.*]]
+// LLVM-DAG:     i32 1, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[EXIT:.*]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -322,28 +302,14 @@ void sw6(int a) {
 
 // LLVM: define{{.*}} void @_Z3sw6i
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR:.*]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
 // LLVM-DAG:     i32 0, label %[[CASE0:.*]]
 // LLVM-DAG:     i32 1, label %[[CASE1:.*]]
-// LLVM-DAG:     i32 2, label %[[CASE2:.*]]
+// LLVM-DAG:     i32 2, label %[[EXIT]]
 // LLVM-DAG:     i32 3, label %[[CASE3:.*]]
 // LLVM-DAG:     i32 4, label %[[CASE4:.*]]
-// LLVM-DAG:     i32 5, label %[[CASE5:.*]]
+// LLVM-DAG:     i32 5, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE0]]:
-// LLVM:   br label %[[CASE1]]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[CASE2]]
-// LLVM: [[CASE2]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[CASE3]]:
-// LLVM:   br label %[[CASE4]]
-// LLVM: [[CASE4]]:
-// LLVM:   br label %[[CASE5]]
-// LLVM: [[CASE5]]:
-// LLVM:   br label %[[EXIT]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -406,28 +372,14 @@ void sw7(int a) {
 
 // LLVM: define{{.*}} void @_Z3sw7i
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR:.*]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
-// LLVM-DAG:     i32 0, label %[[CASE0:.*]]
-// LLVM-DAG:     i32 1, label %[[CASE1:.*]]
-// LLVM-DAG:     i32 2, label %[[CASE2:.*]]
-// LLVM-DAG:     i32 3, label %[[CASE3:.*]]
-// LLVM-DAG:     i32 4, label %[[CASE4:.*]]
-// LLVM-DAG:     i32 5, label %[[CASE5:.*]]
+// LLVM-DAG:     i32 0, label %[[EXIT]]
+// LLVM-DAG:     i32 1, label %[[EXIT]]
+// LLVM-DAG:     i32 2, label %[[EXIT]]
+// LLVM-DAG:     i32 3, label %[[EXIT]]
+// LLVM-DAG:     i32 4, label %[[EXIT]]
+// LLVM-DAG:     i32 5, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE0]]:
-// LLVM:   br label %[[CASE1]]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[CASE2]]
-// LLVM: [[CASE2]]:
-// LLVM:   br label %[[CASE3]]
-// LLVM: [[CASE3]]:
-// LLVM:   br label %[[CASE4]]
-// LLVM: [[CASE4]]:
-// LLVM:   br label %[[CASE5]]
-// LLVM: [[CASE5]]:
-// LLVM:   br label %[[EXIT]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -475,16 +427,10 @@ void sw8(int a) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z3sw8i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:  i32 3, label %[[CASE3:.*]]
-// LLVM-DAG:  i32 4, label %[[CASE4:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
+// LLVM-DAG:  i32 3, label %[[EXIT]]
+// LLVM-DAG:  i32 4, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE3]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[CASE4]]:
-// LLVM:   br label %[[DEFAULT]]
-// LLVM: [[DEFAULT]]:
-// LLVM:   br label %[[EXIT:.*]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -529,16 +475,10 @@ void sw9(int a) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z3sw9i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:     i32 3, label %[[CASE3:.*]]
-// LLVM-DAG:     i32 4, label %[[CASE4:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
+// LLVM-DAG:     i32 3, label %[[EXIT]]
+// LLVM-DAG:     i32 4, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE3]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[DEFAULT]]:
-// LLVM:   br label %[[CASE4]]
-// LLVM: [[CASE4]]:
-// LLVM:   br label %[[EXIT:.*]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -587,19 +527,11 @@ void sw10(int a) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z4sw10i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:     i32 3, label %[[CASE_3:.*]]
-// LLVM-DAG:     i32 4, label %[[CASE_4:.*]]
-// LLVM-DAG:     i32 5, label %[[CASE_5:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
+// LLVM-DAG:     i32 3, label %[[EXIT]]
+// LLVM-DAG:     i32 4, label %[[EXIT]]
+// LLVM-DAG:     i32 5, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE_3]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[CASE_4]]:
-// LLVM:   br label %[[DEFAULT]]
-// LLVM: [[DEFAULT]]:
-// LLVM:   br label %[[CASE_5]]
-// LLVM: [[CASE_5]]:
-// LLVM:   br label %[[EXIT]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -659,25 +591,13 @@ void sw11(int a) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z4sw11i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:     i32 3, label %[[CASE_3:.*]]
-// LLVM-DAG:     i32 4, label %[[CASE_4:.*]]
-// LLVM-DAG:     i32 5, label %[[CASE_5:.*]]
-// LLVM-DAG:     i32 6, label %[[CASE_6:.*]]
-// LLVM-DAG:     i32 7, label %[[CASE_7:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
+// LLVM-DAG:     i32 3, label %[[EXIT]]
+// LLVM-DAG:     i32 4, label %[[EXIT]]
+// LLVM-DAG:     i32 5, label %[[EXIT]]
+// LLVM-DAG:     i32 6, label %[[EXIT]]
+// LLVM-DAG:     i32 7, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE_3]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[CASE_4]]:
-// LLVM:   br label %[[CASE_5]]
-// LLVM: [[CASE_5]]:
-// LLVM:   br label %[[DEFAULT]]
-// LLVM: [[DEFAULT]]:
-// LLVM:   br label %[[CASE_6]]
-// LLVM: [[CASE_6]]:
-// LLVM:   br label %[[CASE_7]]
-// LLVM: [[CASE_7]]:
-// LLVM:   br label %[[EXIT]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -723,12 +643,8 @@ void sw12(int a) {
 
 // LLVM: define{{.*}} void @_Z4sw12i
 // LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
-// LLVM-DAG:     i32 3, label %[[CASE_3:.*]]
+// LLVM-DAG:     i32 3, label %[[EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE_3]]:
-// LLVM:   ret void
-// LLVM: [[UNREACHABLE:.*]]:
-// LLVM:   br label %[[EXIT:.*]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
 
@@ -776,15 +692,9 @@ void sw13(int a, int b) {
 // LLVM:   ]
 // LLVM: [[CASE_A_1]]:
 // LLVM:   %[[B_VAL:.*]] = load i32, ptr %[[B_ADDR:.*]], align 4
-// LLVM:   br label %[[INNER_SWITCH:.*]]
-// LLVM: [[INNER_SWITCH]]:
-// LLVM:   switch i32 %[[B_VAL]], label %[[INNER_EXIT:.*]] [
-// LLVM-DAG:     i32 2, label %[[CASE_B_2:.*]]
+// LLVM:   switch i32 %[[B_VAL]], label %[[OUTER_EXIT]] [
+// LLVM-DAG:     i32 2, label %[[OUTER_EXIT]]
 // LLVM:   ]
-// LLVM: [[CASE_B_2]]:
-// LLVM:   br label %[[INNER_EXIT]]
-// LLVM: [[INNER_EXIT]]:
-// LLVM:   br label %[[OUTER_EXIT]]
 // LLVM: [[OUTER_EXIT]]:
 // LLVM:   ret void
 
@@ -839,25 +749,15 @@ void sw14(int x) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z4sw14i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:     i32 1, label %[[CASE1:.*]]
-// LLVM-DAG:     i32 2, label %[[CASE2:.*]]
-// LLVM-DAG:     i32 3, label %[[CASE3_TO_6:.*]]
-// LLVM-DAG:     i32 4, label %[[CASE3_TO_6]]
-// LLVM-DAG:     i32 5, label %[[CASE3_TO_6]]
-// LLVM-DAG:     i32 6, label %[[CASE3_TO_6]]
-// LLVM-DAG:     i32 7, label %[[CASE7:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT1:.*]] [
+// LLVM-DAG:     i32 1, label %[[EXIT1]]
+// LLVM-DAG:     i32 2, label %[[EXIT1]]
+// LLVM-DAG:     i32 3, label %[[EXIT1]]
+// LLVM-DAG:     i32 4, label %[[EXIT1]]
+// LLVM-DAG:     i32 5, label %[[EXIT1]]
+// LLVM-DAG:     i32 6, label %[[EXIT1]]
+// LLVM-DAG:     i32 7, label %[[EXIT1]]
 // LLVM:   ]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[CASE2]]
-// LLVM: [[CASE2]]:
-// LLVM:   br label %[[CASE3_TO_6]]
-// LLVM: [[CASE3_TO_6]]:
-// LLVM:   br label %[[CASE7]]
-// LLVM: [[CASE7]]:
-// LLVM:   br label %[[EXIT1:.*]]
-// LLVM: [[DEFAULT]]:
-// LLVM:   br label %[[EXIT1]]
 // LLVM: [[EXIT1]]:
 // LLVM:   ret void
 
@@ -918,21 +818,13 @@ void sw15(int x) {
 // CIR-NEXT: }
 
 // LLVM: define{{.*}} void @_Z4sw15i
-// LLVM:   switch i32 %[[COND:.*]], label %[[DEFAULT:.*]] [
-// LLVM-DAG:     i32 1, label %[[CASE1:.*]]
-// LLVM-DAG:     i32 2, label %[[CASE2:.*]]
+// LLVM:   switch i32 %[[COND:.*]], label %[[EXIT:.*]] [
+// LLVM-DAG:     i32 1, label %[[CASE2:.*]]
+// LLVM-DAG:     i32 2, label %[[CASE2]]
 // LLVM-DAG:     i32 3, label %[[CASE3:.*]]
 // LLVM:   ]
-// LLVM: [[CASE1]]:
-// LLVM:   br label %[[CASE2]]
 // LLVM: [[CASE2]]:
 // LLVM:   store i32 0, ptr %[[Y_ADDR:.*]], align 4
-// LLVM:   br label %[[CASE2_CONT:.*]]
-// LLVM: [[CASE2_CONT]]:
-// LLVM:   br label %[[CASE3]]
-// LLVM: [[CASE3]]:
-// LLVM:   br label %[[EXIT:.*]]
-// LLVM: [[DEFAULT]]:
 // LLVM:   br label %[[EXIT]]
 // LLVM: [[EXIT]]:
 // LLVM:   ret void
@@ -1004,12 +896,8 @@ int nested_switch(int a) {
 // LLVM:   %[[A_ADDR:.*]] = alloca i32, align 4
 // LLVM:   %[[B_ADDR:.*]] = alloca i32, align 4
 // LLVM:   store i32 %[[ARG:.*]], ptr %[[A_ADDR]], align 4
-// LLVM:   br label %[[ENTRY:.*]]
-// LLVM: [[ENTRY]]:
 // LLVM:   store i32 1, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[A_VAL:.*]] = load i32, ptr %[[A_ADDR]], align 4
-// LLVM:   br label %[[SWITCH:.*]]
-// LLVM: [[SWITCH]]:
 // LLVM:   switch i32 %[[A_VAL]], label %[[EXIT:.*]] [
 // LLVM-DAG:     i32 0, label %[[CASE0:.*]]
 // LLVM-DAG:     i32 1, label %[[CASE1:.*]]
@@ -1021,34 +909,34 @@ int nested_switch(int a) {
 // LLVM:   %[[B0:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[B1:.*]] = add nsw i32 %[[B0]], 1
 // LLVM:   store i32 %[[B1]], ptr %[[B_ADDR]], align 4
-// LLVM:   br label %[[CASE0_CONT:.*]]
-// LLVM: [[CASE0_CONT]]:
 // LLVM:   br label %[[CASE1]]
 // LLVM: [[CASE1]]:
 // LLVM:   %[[B1a:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   store i32 %[[B1a]], ptr %[[RES_ADDR]], align 4
-// LLVM:   %[[RET1:.*]] = load i32, ptr %[[RES_ADDR]], align 4
-// LLVM:   ret i32 %[[RET1]]
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[CASE2]]:
 // LLVM:   %[[B2:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[B3:.*]] = add nsw i32 %[[B2]], 1
 // LLVM:   store i32 %[[B3]], ptr %[[B_ADDR]], align 4
-// LLVM:   br label %[[CASE2_CONT:.*]]
+// LLVM:   br i1 %{{.*}}, label %[[CASE9]], label %[[AFTER9:.*]]
 // LLVM: [[CASE9]]:
 // LLVM:   %[[A9:.*]] = load i32, ptr %[[A_ADDR]], align 4
 // LLVM:   %[[B4:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[SUM9:.*]] = add nsw i32 %[[A9]], %[[B4]]
 // LLVM:   store i32 %[[SUM9]], ptr %[[B_ADDR]], align 4
-// LLVM:   br label %[[CASE2_CONT1:.*]]
+// LLVM:   br label %[[AFTER9]]
+// LLVM: [[AFTER9]]:
+// LLVM:   br i1 %{{.*}}, label %[[CASE7]], label %[[EXIT]]
 // LLVM: [[CASE7]]:
 // LLVM:   %[[A7:.*]] = load i32, ptr %[[A_ADDR]], align 4
 // LLVM:   %[[B5:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:   %[[SUM7:.*]] = add nsw i32 %[[A7]], %[[B5]]
 // LLVM:   store i32 %[[SUM7]], ptr %[[RES_ADDR]], align 4
-// LLVM:   %[[RET7:.*]] = load i32, ptr %[[RES_ADDR]], align 4
-// LLVM:   ret i32 %[[RET7]]
+// LLVM:   br label %[[RETURN]]
 // LLVM: [[EXIT]]:
 // LLVM:   store i32 0, ptr %[[RES_ADDR]], align 4
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   %[[RET0:.*]] = load i32, ptr %[[RES_ADDR]], align 4
 // LLVM:   ret i32 %[[RET0]]
 
@@ -1149,18 +1037,17 @@ int sw_return_multi_cases(int x) {
 // LLVM:   ]
 // LLVM: [[CASE0]]:
 // LLVM:   store i32 0, ptr %{{.*}}, align 4
-// LLVM:   %{{.*}} = load i32, ptr %{{.*}}, align 4
-// LLVM:   ret i32 %{{.*}}
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[CASE1]]:
 // LLVM:   store i32 1, ptr %{{.*}}, align 4
-// LLVM:   %{{.*}} = load i32, ptr %{{.*}}, align 4
-// LLVM:   ret i32 %{{.*}}
+// LLVM:   br label %[[RETURN]]
 // LLVM: [[CASE2]]:
 // LLVM:   store i32 2, ptr %{{.*}}, align 4
-// LLVM:   %{{.*}} = load i32, ptr %{{.*}}, align 4
-// LLVM:   ret i32 %{{.*}}
+// LLVM:   br label %[[RETURN]]
 // LLVM: [[DEFAULT]]:
 // LLVM:   store i32 -1, ptr %{{.*}}, align 4
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   %{{.*}} = load i32, ptr %{{.*}}, align 4
 // LLVM:   ret i32 %{{.*}}
 

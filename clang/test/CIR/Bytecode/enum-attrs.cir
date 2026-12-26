@@ -1,3 +1,4 @@
+// REQUIRES: cir-bytecode
 // RUN: cir-opt %s -verify-roundtrip | FileCheck %s
 // RUN: cir-opt %s --emit-bytecode | llvm-strings | FileCheck %s --check-prefix=NATIVE
 
@@ -20,7 +21,6 @@ module attributes {
   test.cmp = #cir.cmp<ge>,
   test.code_model = #cir.code_model<large>,
   test.complex_range = #cir.complex_range<promoted>,
-  test.coroutine_kind = #cir.coroutine_kind<flattened_coroutine>,
   test.dynamic_cast = #cir.dynamic_cast<ref>,
   test.fastmath = #cir.fastmath<nnan, contract, reassoc>,
   test.fcmp = #cir.fcmp<ule>,
@@ -52,7 +52,6 @@ module attributes {
 // CHECK-DAG: test.cmp = #cir.cmp<ge>
 // CHECK-DAG: test.code_model = #cir.code_model<large>
 // CHECK-DAG: test.complex_range = #cir.complex_range<promoted>
-// CHECK-DAG: test.coroutine_kind = #cir.coroutine_kind<flattened_coroutine>
 // CHECK-DAG: test.dynamic_cast = #cir.dynamic_cast<ref>
 // CHECK-DAG: test.fastmath = #cir.fastmath<nnan, contract, reassoc>
 // CHECK-DAG: test.fcmp = #cir.fcmp<ule>

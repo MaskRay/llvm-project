@@ -72,12 +72,13 @@ void vla_expr_element_type_of_size_1() {
 // CIR: %[[STACK_SAVE:.*]] = cir.stacksave : !cir.ptr<!u8i>
 // CIR: cir.store {{.*}} %[[STACK_SAVE]], %[[SAVED_STACK_ADDR]] : !cir.ptr<!u8i>, !cir.ptr<!cir.ptr<!u8i>>
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR:     %[[TMP_SAVED_STACK:.*]] = cir.load {{.*}} %[[SAVED_STACK_ADDR]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
+// CIR:     cir.stackrestore %[[TMP_SAVED_STACK]] : !cir.ptr<!u8i>
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   %[[ARR_ADDR:.*]] = cir.alloca "arr" {{.*}} size(%[[TMP_N]]) : !cir.ptr<!cir.bool>
 // CIR:   cir.store {{.*}} %[[TMP_N]], %[[SIZE_ADDR]] : !u64i, !cir.ptr<!u64i>
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   %[[TMP_SAVED_STACK:.*]] = cir.load {{.*}} %[[SAVED_STACK_ADDR]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
-// CIR:   cir.stackrestore %[[TMP_SAVED_STACK]] : !cir.ptr<!u8i>
 // CIR:   cir.yield
 // CIR: }
 
@@ -124,14 +125,15 @@ void vla_expr_element_type_int() {
 // CIR: %[[STACK_SAVE:.*]] = cir.stacksave : !cir.ptr<!u8i>
 // CIR: cir.store {{.*}} %[[STACK_SAVE]], %[[SAVED_STACK_ADDR]] : !cir.ptr<!u8i>, !cir.ptr<!cir.ptr<!u8i>>
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR:     %[[TMP_SAVED_STACK:.*]] = cir.load {{.*}} %[[SAVED_STACK_ADDR]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
+// CIR:     cir.stackrestore %[[TMP_SAVED_STACK]] : !cir.ptr<!u8i>
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   %[[ARR_ADDR:.*]] = cir.alloca "arr" {{.*}} size(%[[TMP_N]]) : !cir.ptr<!s32i>
 // CIR:   %[[CONST_4:.*]] = cir.const #cir.int<4> : !u64i
 // CIR:   %[[SIZE:.*]] = cir.mul nuw %[[CONST_4]], %[[TMP_N]] : !u64i
 // CIR:   cir.store {{.*}} %[[SIZE]], %[[SIZE_ADDR]] : !u64i, !cir.ptr<!u64i>
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   %[[TMP_SAVED_STACK:.*]] = cir.load {{.*}} %[[SAVED_STACK_ADDR]] : !cir.ptr<!cir.ptr<!u8i>>, !cir.ptr<!u8i>
-// CIR:   cir.stackrestore %[[TMP_SAVED_STACK]] : !cir.ptr<!u8i>
 // CIR:   cir.yield
 // CIR: }
 

@@ -30,14 +30,14 @@ void test_delete_array(OverAligned *a) {
 // CIR-AFTER:   %[[AFTER_COUNT:.*]] = cir.ptr_stride inbounds %[[BEFORE_COOKIE]], %[[COUNT_OFFSET]] : (!cir.ptr<!u8i>, !s64i) -> !cir.ptr<!u8i>
 // CIR-AFTER:   %[[TO_SIZE:.*]] = cir.cast bitcast %[[AFTER_COUNT]] : !cir.ptr<!u8i> -> !cir.ptr<!u64i>
 // CIR-AFTER:   %[[LOAD_VAL:.*]] = cir.load align(8) %[[TO_SIZE]] : !cir.ptr<!u64i>, !u64i
-// CIR-AFTER:   cir.alloca "__array_idx" align(8) : !cir.ptr<!cir.ptr<!rec_OverAligned>>
-// CIR-AFTER:   } cleanup normal {
+// CIR-AFTER:   cir.cleanup normal {
 // CIR-AFTER:     %[[ELT_SIZE:.*]] = cir.const #cir.int<64> : !u64i
 // CIR-AFTER:     %[[ELT_OFFSET:.*]] = cir.mul %[[ELT_SIZE]], %[[LOAD_VAL]] : !u64i
 // CIR-AFTER:     %[[COOKIE_SIZE:.*]] = cir.const #cir.int<64> : !u64i
 // CIR-AFTER:     %[[TOTAL_SIZE:.*]] = cir.add %[[ELT_OFFSET]], %[[COOKIE_SIZE]] : !u64i
 // CIR-AFTER:     %[[ALIGN:.*]] = cir.const #cir.int<64> : !u64i
 // CIR-AFTER:  cir.call @_ZdaPvmSt11align_val_t(%{{.*}}, %[[TOTAL_SIZE]], %[[ALIGN]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR-AFTER:   cir.alloca "__array_idx" align(8) : !cir.ptr<!cir.ptr<!rec_OverAligned>>
 
 // LLVM-LABEL: define {{.*}}@_Z17test_delete_arrayP11OverAligned(
 // LLVM: %[[A:.*]] = alloca ptr, align 8
@@ -72,13 +72,13 @@ void test_not_aligned_new_but_need_cookie(NotAlignedNewButNeedCookie *a) {
 // CIR-AFTER: %[[AFTER_COUNT:.*]] = cir.ptr_stride inbounds %[[BEFORE_COOKIE]], %[[COUNT_OFFSET]] : (!cir.ptr<!u8i>, !s64i) -> !cir.ptr<!u8i>
 // CIR-AFTER: %[[TO_SIZE:.*]] = cir.cast bitcast %[[AFTER_COUNT]] : !cir.ptr<!u8i> -> !cir.ptr<!u64i>
 // CIR-AFTER: %[[LOAD_VAL:.*]] = cir.load align(8) %[[TO_SIZE]] : !cir.ptr<!u64i>, !u64i
-// CIR-AFTER:   cir.alloca "__array_idx" align(8) : !cir.ptr<!cir.ptr<!rec_NotAlignedNewButNeedCookie>>
-// CIR-AFTER: } cleanup normal {
+// CIR-AFTER: cir.cleanup normal {
 // CIR-AFTER:   %[[ELT_SIZE:.*]] = cir.const #cir.int<16> : !u64i
 // CIR-AFTER:   %[[ELT_OFFSET:.*]] = cir.mul %[[ELT_SIZE]], %[[LOAD_VAL]] : !u64i
 // CIR-AFTER:   %[[COOKIE_SIZE:.*]] = cir.const #cir.int<16> : !u64i
 // CIR-AFTER:   %[[TOTAL_SIZE:.*]] = cir.add %[[ELT_OFFSET]], %[[COOKIE_SIZE]] : !u64i
 // CIR-AFTER:   cir.call @_ZdaPvm(%{{.*}}, %[[TOTAL_SIZE]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR-AFTER:   cir.alloca "__array_idx" align(8) : !cir.ptr<!cir.ptr<!rec_NotAlignedNewButNeedCookie>>
 
 // LLVM-LABEL: define {{.*}}@_Z36test_not_aligned_new_but_need_cookieP26NotAlignedNewButNeedCookie(
 // LLVM: %[[A:.*]] = alloca ptr, align 8
