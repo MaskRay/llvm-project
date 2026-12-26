@@ -1374,15 +1374,26 @@ void elf::postScanRelocations(Ctx &ctx) {
                         got->getTlsIndexOff(), 1, ctx.dummySym});
   }
 
+  // Find the few symbols that fn has work for in parallel. fn may clear, but
+  // does not set, the flags of other symbols.
+  using Symbols = SmallVector<Symbol *, 0>;
+  auto select = [](Symbol *sym, Symbols &out) {
+    if ((sym->flags.load(std::memory_order_relaxed) & ~USED) || sym->isTagged())
+      out.push_back(sym);
+  };
   assert(ctx.symAux.size() == 1);
-  for (Symbol *sym : ctx.symtab->getSymbols())
+  for (Symbol *sym :
+       parallelFlatMap<Symbol *>(ctx.symtab->getSymbols(), 4096, select))
     fn(*sym);
 
   // Local symbols may need the aforementioned non-preemptible ifunc and GOT
   // handling. They don't need regular PLT.
-  for (ELFFileBase *file : ctx.objectFiles)
-    for (Symbol *sym : file->getLocalSymbols())
-      fn(*sym);
+  for (Symbol *sym : parallelFlatMap<Symbol *>(
+           ctx.objectFiles, 16, [&](ELFFileBase *file, Symbols &out) {
+             for (Symbol *sym : file->getLocalSymbols())
+               select(sym, out);
+           }))
+    fn(*sym);
 
   if (needsTlsIe)
     ctx.hasTlsIe.store(true, std::memory_order_relaxed);
