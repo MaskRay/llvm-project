@@ -57,6 +57,8 @@ void CIRGenerator::Initialize(ASTContext &astContext) {
                      langOpts.RelativeCXXABIVTables);
 }
 
+void CIRGenerator::finishCodeGen() { cgm.reset(); }
+
 bool CIRGenerator::verifyModule() const { return cgm->verifyModule(); }
 
 cir::Module CIRGenerator::getModule() const { return cgm->getModule(); }

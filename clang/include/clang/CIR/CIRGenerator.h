@@ -92,6 +92,9 @@ public:
 
   bool verifyModule() const;
 
+  // Free the state of CIRGen, which refers to the AST. The module stays valid.
+  void finishCodeGen();
+
   // Return the Decl that generated the given mangled name, if known. Used
   // to recover a source location for backend diagnostics (e.g. frame-size
   // or resource-limit warnings) that lack debug info.

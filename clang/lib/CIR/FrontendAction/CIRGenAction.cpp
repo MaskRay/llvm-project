@@ -133,15 +133,15 @@ static cir::LogicalResult runCIRPipeline(const FrontendOptions &FEOpts,
 // has been through the CIR-to-CIR pipeline. Language facts are read from the
 // module's #cir.lowering_options and target facts from \p CI, so this
 // does not need an ASTContext and can also run on CIR loaded from a file.
-// \p HandleLoweredModule, if set, runs on the lowered LLVM module before
-// linking. \p CIRModule is not used after that.
-static void emitCIRModuleOutput(
-    CIRGenAction::OutputType Action, CompilerInstance &CI,
-    cir::Module CIRModule, llvm::LLVMContext &LLVMCtx,
-    SmallVectorImpl<::clang::LinkModule> &LinkModules,
-    BackendDiagnosticConsumer &DiagConsumer,
-    std::unique_ptr<raw_pwrite_stream> OutputStream,
-    llvm::function_ref<void(llvm::Module &)> HandleLoweredModule = {}) {
+// \p ReleaseCIR, if set, runs after the lowering. \p CIRModule is not used
+// after that.
+static void
+emitCIRModuleOutput(CIRGenAction::OutputType Action, CompilerInstance &CI,
+                    cir::Module CIRModule, llvm::LLVMContext &LLVMCtx,
+                    SmallVectorImpl<::clang::LinkModule> &LinkModules,
+                    BackendDiagnosticConsumer &DiagConsumer,
+                    std::unique_ptr<raw_pwrite_stream> OutputStream,
+                    llvm::function_ref<void()> ReleaseCIR = {}) {
   CodeGenOptions &CGO = CI.getCodeGenOpts();
   switch (Action) {
   case CIRGenAction::OutputType::EmitCIR:
@@ -193,7 +193,7 @@ static void emitCIRModuleOutput(
         direct::lowerDirectlyFromCIRToLLVMIR(
             CIRModule, LLVMCtx, &CI.getVirtualFileSystem(),
             /*disableVerification=*/!CGO.VerifyModule,
-            /*releaseBodies=*/bool(HandleLoweredModule));
+            /*releaseBodies=*/bool(ReleaseCIR));
     if (!LLVMModule) {
       // Lowering errors are already routed through CIRDiagnosticHandler.
       // Only emit the generic error if nothing was reported.
@@ -204,8 +204,8 @@ static void emitCIRModuleOutput(
 
     LLVMModule->setDataLayout(CI.getTarget().getDataLayoutString());
 
-    if (HandleLoweredModule)
-      HandleLoweredModule(*LLVMModule);
+    if (ReleaseCIR)
+      ReleaseCIR();
 
     if (linkInModules(*LLVMModule, LinkModules, CGO, CI.getLangOpts(),
                       CI.getTargetOpts(), DiagConsumer))
@@ -434,6 +434,20 @@ public:
 
     cir::Module CIRModule = Gen->getModule();
 
+    // Map the emitted functions back to their source declarations so backend
+    // diagnostics point at the original source.
+    for (cir::FuncOp Func : CIRModule.getOps<cir::FuncOp>())
+      if (const Decl *FD = Gen->getDeclForMangledName(Func.getSymName()))
+        DiagConsumer.addFunctionSourceLocation(Func.getSymName(),
+                                               C.getFullLoc(FD->getLocation()));
+
+    // The passes and the lowering only use CIR.
+    Gen->finishCodeGen();
+    if (CGO.ClearASTBeforeBackend) {
+      C.cleanup();
+      C.getAllocator().Reset();
+    }
+
     if (runCIRPipeline(FEOptions, CI.getLangOpts(), CGO, Action, CIRModule)
             .failed()) {
       // Pass-side errors already routed through ClangIRDiagnosticHandler.
@@ -443,21 +457,14 @@ public:
       return;
     }
 
-    auto HandleLoweredModule = [&](llvm::Module &LLVMModule) {
-      // Map the emitted LLVM functions back to their source declarations so
-      // backend diagnostics point at the original source.
-      for (llvm::Function &F : LLVMModule.functions())
-        if (const Decl *FD = Gen->getDeclForMangledName(F.getName()))
-          DiagConsumer.addFunctionSourceLocation(
-              F.getName(), FD->getASTContext().getFullLoc(FD->getLocation()));
+    auto ReleaseCIR = [&] {
       // Free the CIR, so that it does not add to the peak memory use of the
       // backend.
       DiagHandler.reset();
       Gen.reset();
     };
     emitCIRModuleOutput(Action, CI, CIRModule, LLVMCtx, LinkModules,
-                        DiagConsumer, std::move(OutputStream),
-                        HandleLoweredModule);
+                        DiagConsumer, std::move(OutputStream), ReleaseCIR);
   }
 
   void HandleTagDeclDefinition(TagDecl *D) override {
