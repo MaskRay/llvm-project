@@ -17,20 +17,12 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringMap.h"
-#include "llvm/CodeGen/Lindwurm/DebugInstrs.h"
+#include "llvm/CodeGen/Lindwurm/MachineImport.h"
 #include "llvm/CodeGen/Lindwurm/RegAlloc.h"
-#include "llvm/CodeGen/MachineOperand.h"
-#include "llvm/IR/DebugLoc.h"
 #include <optional>
 
 namespace llvm {
-class BasicBlock;
-class MachineBasicBlock;
-class MachineFunction;
-class MachineInstr;
-class MCSymbol;
 class TargetInstrInfo;
-class TargetRegisterInfo;
 
 namespace lindwurm {
 
@@ -117,18 +109,7 @@ public:
 // The result of Op in a register, for an operation with one.
 Value &getAArch64Result(Operation &Op);
 
-// An MIFunction made of a MachineFunction, and what leads back.
-struct AArch64ImportedFunction {
-  std::unique_ptr<MIFunction> F;
-  // The frame index of each slot the MachineFunction has.
-  DenseMap<const StackObject *, int> FrameIndices;
-  // The operand that names each symbol, without its offset.
-  StringMap<MachineOperand> Symbols;
-  DenseMap<const Block *, const BasicBlock *> BasicBlocks;
-  DenseMap<const Operation *, DebugLoc> Locations;
-  // The instruction of each call, whose register mask, symbols, metadata and
-  // call site information the export carries over.
-  DenseMap<const Operation *, const MachineInstr *> Calls;
+struct AArch64ImportedFunction : ImportedFunction {
   // The jump table of each block that jumps through one, and where each edge
   // of the block led.
   struct JumpTable {
@@ -136,19 +117,8 @@ struct AArch64ImportedFunction {
     SmallVector<MachineBasicBlock *, 8> Dests;
   };
   DenseMap<const Block *, JumpTable> JumpTables;
-  // The labels in front of and behind each invoke, and the pseudo instruction
-  // that ends the frame of its call.
-  struct Invoke {
-    MCSymbol *Begin, *End;
-    const MachineInstr *FrameEnd;
-  };
-  DenseMap<const Operation *, Invoke> Invokes;
-  // The entry of MachineFunction::getLandingPads() that each landing pad stands
-  // in for.
-  DenseMap<const Block *, unsigned> LandingPads;
-  // What the function returns in, in the order of the exit's arguments.
-  SmallVector<MCRegister, 4> ReturnRegs;
-  ImportedDebugInstrs Debug;
+  // The pseudo instruction that ends the frame of the call of each invoke.
+  DenseMap<const Operation *, const MachineInstr *> FrameEnds;
 };
 
 // Make MF, in SSA form, an MIFunction. Returns what in MF has no MIR yet, in

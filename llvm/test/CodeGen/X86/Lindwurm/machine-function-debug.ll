@@ -147,6 +147,18 @@ entry:
   ret i64 %m
 }
 
+; Only the low half of %x is computed, so no register holds the variable.
+define i64 @narrowed(i64 %a, i64 %b) !dbg !96 {
+entry:
+  %s = lshr i64 %a, 31
+  %x = xor i64 %s, %a, !dbg !98
+    #dbg_value(i64 %x, !97, !DIExpression(), !98)
+  %h = shl i64 %x, 32
+  %r = or disjoint i64 %h, 5
+  %q = mul i64 %r, %b
+  ret i64 %q
+}
+
 ; The type of an indirect call that is checked.
 define void @kcfi(ptr %f) !dbg !70 {
 entry:
@@ -228,6 +240,11 @@ entry:
 ; CHECK:         DBG_VALUE 7, $noreg,
 ; CHECK-NOT:     DBG_
 
+; CHECK-LABEL: name: narrowed
+; CHECK:         DBG_VALUE_LIST {{.*}}, !DIExpression(DW_OP_LLVM_arg, 0), $noreg,
+; CHECK:         XOR32rr
+; CHECK-NOT:     debug-instr-number
+
 ; CHECK-LABEL: name: kcfi
 ; CHECK:       callSites:
 ; CHECK-NEXT:    - { bb: '%bb.0', offset: {{[0-9]+}}, fwdArgRegs: [] }
@@ -287,3 +304,6 @@ entry:
 !93 = distinct !DISubprogram(name: "superseded", scope: !1, file: !1, line: 80, type: !7, scopeLine: 80, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)
 !94 = !DILocalVariable(name: "v", scope: !93, file: !1, line: 81, type: !5)
 !95 = !DILocation(line: 80, scope: !93)
+!96 = distinct !DISubprogram(name: "narrowed", scope: !1, file: !1, line: 90, type: !7, scopeLine: 90, spFlags: DISPFlagDefinition | DISPFlagOptimized, unit: !0)
+!97 = !DILocalVariable(name: "x", scope: !96, file: !1, line: 91, type: !5)
+!98 = !DILocation(line: 90, scope: !96)

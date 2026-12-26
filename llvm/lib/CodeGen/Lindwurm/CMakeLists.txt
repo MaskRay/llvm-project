@@ -10,6 +10,8 @@ add_llvm_component_library(LLVMLindwurm
   EdgeMoves.cpp
   IR.cpp
   Liveness.cpp
+  MachineExport.cpp
+  MachineImport.cpp
   MIR.cpp
   MIRParser.cpp
   MIRPrinter.cpp
