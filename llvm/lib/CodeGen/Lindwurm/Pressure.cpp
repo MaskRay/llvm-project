@@ -323,10 +323,9 @@ struct PressureContext {
   ArrayRef<PressureBank> Banks;
   RegUnits UnspillableUnits;
   Numbering Numbers;
-  // Up to date but for what Rebase changed since.
-  Liveness &Live;
+  const Liveness &Live;
 
-  PressureContext(const MIFunction &F, Liveness &Live,
+  PressureContext(const MIFunction &F, const Liveness &Live,
                   ArrayRef<PressureBank> Banks, ArrayRef<MCPhysReg> Unspillable)
       : F(F), Regs(F.Tgt.getRegisters()), Banks(Banks), Numbers(F), Live(Live) {
     assert(Banks.size() <= MaxBanks);
@@ -826,7 +825,7 @@ std::optional<Score> BlockProblem::evaluate(ArrayRef<Operation *> Order) {
 }
 
 //===----------------------------------------------------------------------===//
-// Requested pairs and carried values
+// Orders of a block
 //===----------------------------------------------------------------------===//
 
 static void setOperations(Block &B, ArrayRef<Operation *> Order) {
@@ -855,55 +854,6 @@ static bool isAcceptable(const std::optional<Score> &New, const Score &Baseline,
                          ArrayRef<unsigned> Limits) {
   return New && New->CarriedCopies <= Baseline.CarriedCopies &&
          !exceeds(*New, Limits);
-}
-
-// Where a carried update must come in front of readers of the old value, as
-// the `inc` of an index in front of the comparison that loads through it, let
-// them read the new value: the update then overwrites the old one in place and
-// the edge needs no copy. The rewrite stays only where the copy goes and no
-// peak rises. Whether any did.
-static bool rebaseCarriedReaders(Block &B, PressureContext &Ctx,
-                                 RebaseRead Rebase) {
-  BlockProblem Problem(Ctx, B, nullptr, nullptr);
-  std::optional<Score> Baseline = Problem.evaluate(B.Operations);
-  if (!Baseline || !Baseline->CarriedCopies)
-    return false;
-  SmallVector<unsigned, MaxBanks> Limits = getLimits(Ctx.Banks, *Baseline);
-  bool Changed = false;
-  for (const CarriedUpdate &C : Problem.Carried) {
-    Operation *Update = Problem.Operations[C.Definition];
-    Value *Old = Problem.Values[C.Old];
-    SmallVector<Operation *, 2> Readers;
-    for (Operand &Use : Old->uses()) {
-      Operation *Reader = Use.getOperation();
-      if (Reader && Reader->Parent == &B && Reader != Update &&
-          Ctx.Numbers.Positions.lookup(Reader) > int(C.Definition) &&
-          !is_contained(Readers, Reader))
-        Readers.push_back(Reader);
-    }
-    if (Readers.empty())
-      continue;
-    SmallVector<std::function<void()>, 2> Undos;
-    for (Operation *Reader : Readers) {
-      std::function<void()> Undo = Rebase(*Reader, *Update);
-      if (!Undo)
-        break;
-      Undos.push_back(std::move(Undo));
-    }
-    if (Undos.size() == Readers.size()) {
-      std::optional<Score> New =
-          BlockProblem(Ctx, B, nullptr, nullptr).evaluate(B.Operations);
-      if (New && New->CarriedCopies < Baseline->CarriedCopies &&
-          isAcceptable(New, *Baseline, Limits)) {
-        Baseline = New;
-        Changed = true;
-        continue;
-      }
-    }
-    for (std::function<void()> &Undo : reverse(Undos))
-      Undo();
-  }
-  return Changed;
 }
 
 //===----------------------------------------------------------------------===//
@@ -1125,15 +1075,14 @@ void PressureSearch::retry(Schedule &Incumbent) {
     Incumbent = std::move(*New);
 }
 
-void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
+void lindwurm::schedulePressure(MIFunction &F, const Liveness &Live,
                                 ArrayRef<PressureBank> Banks,
                                 ArrayRef<MCPhysReg> Unspillable,
                                 ShouldScheduleAdjacent Policy,
-                                CanCommute Commute, RebaseRead Rebase) {
+                                CanCommute Commute) {
   assert(F.hasProperty(FunctionProperty::Scheduled) &&
          !F.hasProperty(FunctionProperty::RegistersAssigned));
   PressureContext Ctx(F, Live, Banks, Unspillable);
-  bool Rebased = false;
   for (Block *B : F.Blocks) {
     unsigned Size = count_if(B->Operations, [](const Operation *Op) {
       return !Op->hasTrait(Trait::Unscheduled);
@@ -1172,11 +1121,7 @@ void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
         Order.push_back(Problem.Operations[Index]);
       setOperations(*B, Order);
     }
-    if (Rebase && Best.S.CarriedCopies)
-      Rebased |= rebaseCarriedReaders(*B, Ctx, Rebase);
   }
-  if (Rebased)
-    Live = Liveness(F);
 }
 
 // The order with the operation at End moved up behind the one at Start, along
@@ -1276,7 +1221,7 @@ static bool sunkOrder(ArrayRef<Operation *> Operations, const Operation *First,
 }
 
 void lindwurm::pairAccesses(
-    MIFunction &F, Liveness &Live, ArrayRef<PressureBank> Banks,
+    MIFunction &F, const Liveness &Live, ArrayRef<PressureBank> Banks,
     ArrayRef<MCPhysReg> Unspillable,
     function_ref<std::optional<PairableAccess>(const Operation &)> GetAccess) {
   std::optional<PressureContext> Ctx;

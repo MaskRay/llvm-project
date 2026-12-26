@@ -19,7 +19,6 @@
 #include "llvm/ADT/SmallString.h"
 #include "llvm/CodeGen/Lindwurm/Analysis.h"
 #include "llvm/CodeGen/Lindwurm/MIR.h"
-#include <functional>
 #include <optional>
 
 namespace llvm::lindwurm {
@@ -183,12 +182,6 @@ struct ScheduleOptions {
 // the processor fuses.
 using ShouldScheduleAdjacent =
     function_ref<bool(const Operation &First, const Operation &Second)>;
-// Make First, a reader of the old value of a carried update, read the result
-// of Mover in place of the value Mover computes it from, so that First can
-// come behind Mover, where the target can express the same access that way.
-// Returns what undoes it, or null with nothing changed.
-using RebaseRead =
-    function_ref<std::function<void()>(Operation &First, Operation &Mover)>;
 // The pairs of operands of an operation that register allocation may swap.
 using CanCommute =
     function_ref<void(const Operation &Op,
@@ -197,13 +190,11 @@ using CanCommute =
 // Reorder the blocks of the scheduled, unallocated F where a bounded search
 // finds an order that needs fewer spills, copies or saved registers without
 // raising the peak demand of a bank above that of the given order and its
-// capacity, and where Rebase saves a loop edge its copy. Policy, Commute and
-// Rebase may be null. Live is kept up to date.
-void schedulePressure(MIFunction &F, Liveness &Live,
+// capacity. Policy and Commute may be null.
+void schedulePressure(MIFunction &F, const Liveness &Live,
                       ArrayRef<PressureBank> Banks,
                       ArrayRef<MCPhysReg> Unspillable,
-                      ShouldScheduleAdjacent Policy, CanCommute Commute,
-                      RebaseRead Rebase);
+                      ShouldScheduleAdjacent Policy, CanCommute Commute);
 
 // A load or a store that the target can combine with another one of the same
 // base and kind that accesses the memory next to it.
@@ -226,7 +217,7 @@ struct PairableAccess {
 // itself last, where an update of the base can join them. GetAccess returns
 // nothing for an operation of which there are no pairs.
 void pairAccesses(
-    MIFunction &F, Liveness &Live, ArrayRef<PressureBank> Banks,
+    MIFunction &F, const Liveness &Live, ArrayRef<PressureBank> Banks,
     ArrayRef<MCPhysReg> Unspillable,
     function_ref<std::optional<PairableAccess>(const Operation &)> GetAccess);
 

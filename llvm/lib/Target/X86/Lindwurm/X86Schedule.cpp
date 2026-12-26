@@ -135,99 +135,6 @@ static bool fuses(const MCSubtargetInfo &STI, const Operation &First,
   }
 }
 
-// Make the address of First read the result of Mover, which adds a constant to
-// a 64-bit register (`lea`, `add`, `sub`, `inc`, `dec`), in place of that
-// register, with the constant taken off the displacement, so that Mover can go
-// first: First stays next to its branch, or the old value dies at Mover. Only
-// a plain base or index register of an address without a symbol, or relative
-// to a stack object, is rebased, never a value First also reads otherwise, and
-// the displacement stays a signed 32-bit one.
-static std::function<void()> rebaseRead(Operation &First, Operation &Mover) {
-  auto OnlyAddress = [](Operation &Op) -> AddressMode * {
-    AddressMode *Found = nullptr;
-    for (const OperandSpec &Spec : Op.Name->Specs)
-      if (Spec.Kind == OperandSpec::Address) {
-        if (Found)
-          return nullptr;
-        Found = &Op.Props[Spec.Field].Address;
-      }
-    return Found;
-  };
-  Value *Register;
-  int64_t StepOffset;
-  switch (Mover.Name->MCOpcode) {
-  case X86::LEA64r: {
-    AddressMode *Step = OnlyAddress(Mover);
-    if (!Step || Step->Seg != Segment::None || Step->Base < 0 ||
-        Step->Index >= 0 || !Step->HasAddress ||
-        Step->Address.Reloc != Relocation::Absolute ||
-        Step->Address.SymbolKind != ConstantAddress::NoSymbol)
-      return nullptr;
-    Register = Mover.Operands[Step->Base]->get();
-    StepOffset = Step->Address.Offset;
-    break;
-  }
-  case X86::ADD64ri32:
-  case X86::SUB64ri32: {
-    const Property &Immediate =
-        Mover.Props[Mover.Name->findSpec(OperandSpec::Immediate)->Field];
-    if (Immediate.IsAddress ||
-        !isInt<32>(Immediate.Int))
-      return nullptr;
-    Register = Mover.Operands[0]->get();
-    StepOffset =
-        Mover.Name->MCOpcode == X86::ADD64ri32 ? Immediate.Int : -Immediate.Int;
-    break;
-  }
-  case X86::INC64r:
-  case X86::DEC64r:
-    Register = Mover.Operands[0]->get();
-    StepOffset = Mover.Name->MCOpcode == X86::INC64r ? 1 : -1;
-    break;
-  default:
-    return nullptr;
-  }
-  AddressMode *Mode = OnlyAddress(First);
-  if (!Mode || Mode->Seg != Segment::None)
-    return nullptr;
-  if (Mode->HasAddress && Mode->Address.Reloc != Relocation::StackAddress &&
-      !(Mode->Address.Reloc == Relocation::Absolute &&
-        Mode->Address.SymbolKind == ConstantAddress::NoSymbol))
-    return nullptr;
-  SmallVector<unsigned, 2> Uses;
-  for (Operand *O : First.Operands)
-    if (O->get() == Register) {
-      if (int(O->Number) != Mode->Base && int(O->Number) != Mode->Index)
-        return nullptr;
-      Uses.push_back(O->Number);
-    }
-  if (Uses.empty())
-    return nullptr;
-  int64_t Delta = 0;
-  if (is_contained(Uses, unsigned(Mode->Base)))
-    Delta += StepOffset;
-  if (is_contained(Uses, unsigned(Mode->Index)))
-    Delta += StepOffset * (int64_t(1) << Mode->Scale);
-  int64_t Offset = (Mode->HasAddress ? Mode->Address.Offset : 0) - Delta;
-  if (!isInt<32>(Offset))
-    return nullptr;
-  AddressMode Old = *Mode;
-  if (Mode->HasAddress && Mode->Address.Reloc != Relocation::Absolute) {
-    Mode->Address.Offset = Offset;
-  } else {
-    Mode->HasAddress = Offset != 0;
-    Mode->Address = ConstantAddress();
-    Mode->Address.Offset = Offset;
-  }
-  for (unsigned Index : Uses)
-    First.Operands[Index]->set(Mover.Results[0]);
-  return [&First, Mode, Old, Uses, Register] {
-    for (unsigned Index : Uses)
-      First.Operands[Index]->set(Register);
-    *Mode = Old;
-  };
-}
-
 void lindwurm::hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
                                  const CFGInfo &CFG) {
   const MCSubtargetInfo &STI = *F.STI;
@@ -308,7 +215,7 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   SmallVector<MCPhysReg, 4> Single(Reserved.begin(), Reserved.end());
   Single.push_back(X86::EFLAGS);
   Liveness Live(F);
-  schedulePressure(F, Live, Banks, Single, Policy, getX86Commutations, rebaseRead);
+  schedulePressure(F, Live, Banks, Single, Policy, getX86Commutations);
   hoistCallReaders(F, Live, Banks);
   hoistFlagProducers(F, Unspillable, Policy);
   unfoldX86TiedReads(F, Tgt, Live);
