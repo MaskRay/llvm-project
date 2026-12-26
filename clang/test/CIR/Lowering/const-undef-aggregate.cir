@@ -1,31 +1,39 @@
-// RUN: cir-opt %s -cir-to-llvm -o - | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --target x86_64-unknown-linux-gnu --disable-cc-lowering | FileCheck %s
 
-// An undef or poison aggregate constant lowers to llvm.mlir.undef or
-// llvm.mlir.poison of the whole type, before the per-type lowering.
+// An undef or poison aggregate constant lowers to undef or poison of the whole
+// type.
 
 !s32i = !cir.int<s, 32>
 !rec_S = !cir.struct<"S" {data !s32i, data !cir.float}>
 
 module {
-  // CHECK-LABEL: llvm.func @undef_aggregates
-  cir.func @undef_aggregates() {
-    // CHECK: llvm.mlir.undef : !llvm.array<4 x i32>
+  // CHECK: %struct.S = type { i32, float }
+
+  // CHECK-LABEL: define void @undef_aggregates(
+  cir.func @undef_aggregates(%a: !cir.ptr<!cir.array<!s32i x 4>>, %s: !cir.ptr<!rec_S>, %c: !cir.ptr<!cir.complex<!cir.float>>) {
+    // CHECK: store [4 x i32] undef, ptr
     %0 = cir.const #cir.undef : !cir.array<!s32i x 4>
-    // CHECK: llvm.mlir.undef : !llvm.struct<"struct.S", (i32, f32)>
+    cir.store %0, %a : !cir.array<!s32i x 4>, !cir.ptr<!cir.array<!s32i x 4>>
+    // CHECK: store %struct.S undef, ptr
     %1 = cir.const #cir.undef : !rec_S
-    // CHECK: llvm.mlir.undef : !llvm.struct<(f32, f32)>
+    cir.store %1, %s : !rec_S, !cir.ptr<!rec_S>
+    // CHECK: store { float, float } undef, ptr
     %2 = cir.const #cir.undef : !cir.complex<!cir.float>
+    cir.store %2, %c : !cir.complex<!cir.float>, !cir.ptr<!cir.complex<!cir.float>>
     cir.return
   }
 
-  // CHECK-LABEL: llvm.func @poison_aggregates
-  cir.func @poison_aggregates() {
-    // CHECK: llvm.mlir.poison : !llvm.array<4 x i32>
+  // CHECK-LABEL: define void @poison_aggregates(
+  cir.func @poison_aggregates(%a: !cir.ptr<!cir.array<!s32i x 4>>, %s: !cir.ptr<!rec_S>, %c: !cir.ptr<!cir.complex<!cir.float>>) {
+    // CHECK: store [4 x i32] poison, ptr
     %0 = cir.const #cir.poison : !cir.array<!s32i x 4>
-    // CHECK: llvm.mlir.poison : !llvm.struct<"struct.S", (i32, f32)>
+    cir.store %0, %a : !cir.array<!s32i x 4>, !cir.ptr<!cir.array<!s32i x 4>>
+    // CHECK: store %struct.S poison, ptr
     %1 = cir.const #cir.poison : !rec_S
-    // CHECK: llvm.mlir.poison : !llvm.struct<(f32, f32)>
+    cir.store %1, %s : !rec_S, !cir.ptr<!rec_S>
+    // CHECK: store { float, float } poison, ptr
     %2 = cir.const #cir.poison : !cir.complex<!cir.float>
+    cir.store %2, %c : !cir.complex<!cir.float>, !cir.ptr<!cir.complex<!cir.float>>
     cir.return
   }
 }

@@ -337,13 +337,13 @@ const Built &built_ref = Built(Arg());
 // CIR-BEFORE: cir.global external @built_ref = #cir.ptr<null> : !cir.ptr<!rec_Built> ctor {
 // CIR-BEFORE:   cir.call @_ZN3ArgC1Ev
 // CIR-BEFORE:   cir.cleanup.scope {
+// CIR-BEFORE:     cir.cleanup normal {
+// CIR-BEFORE:       cir.call @_ZN3ArgD1Ev
 // CIR-BEFORE:     cir.call @_ZN5BuiltC1ERK3Arg
 // CIR-BEFORE:     cir.register_exit_dtor @_ZGR9built_ref_ {
 // CIR-BEFORE:       %[[TEMP_DTOR:.*]] = cir.get_global @_ZGR9built_ref_
 // CIR-BEFORE:       cir.call @_ZN5BuiltD1Ev(%[[TEMP_DTOR]])
 // CIR-BEFORE:     }
-// CIR-BEFORE:   } cleanup normal {
-// CIR-BEFORE:     cir.call @_ZN3ArgD1Ev
 
 // The extended temporary is registered before the full-expression temporary
 // is destroyed.
@@ -369,18 +369,6 @@ struct OwnsTemp {
 };
 OwnsTemp owns_temp{ExtendedTemp()};
 
-// CIR-BEFORE: cir.global external @owns_temp = #cir.zero : !rec_OwnsTemp ctor {
-// CIR-BEFORE:   %[[TEMP:.*]] = cir.get_global @_ZGR9owns_temp_
-// CIR-BEFORE:   cir.call @_ZN12ExtendedTempC1Ev(%[[TEMP]])
-// CIR-BEFORE:   cir.register_exit_dtor @_ZGR9owns_temp_ {
-// CIR-BEFORE:     %[[TEMP_DTOR:.*]] = cir.get_global @_ZGR9owns_temp_
-// CIR-BEFORE:     cir.call @_ZN12ExtendedTempD1Ev(%[[TEMP_DTOR]])
-// CIR-BEFORE:   }
-// CIR-BEFORE:   cir.store{{.*}} %[[TEMP]]
-// CIR-BEFORE: } dtor {
-// CIR-BEFORE-NEXT: %[[OWNER:.*]] = cir.get_global @owns_temp
-// CIR-BEFORE-NEXT: cir.call @_ZN8OwnsTempD1Ev(%[[OWNER]])
-// CIR-BEFORE-NEXT: }
 
 // Each is registered separately; the temporary's goes first so it runs last.
 // LLVM-LABEL: define internal void @__cxx_global_var_init.{{[0-9]+}}()

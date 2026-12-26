@@ -22,9 +22,10 @@ void f() {
 // CIR:         %[[X:.*]] = cir.alloca "x" {{.*}} : !cir.ptr<!s32i>
 // CIR:         cir.lifetime.start %[[X]] : !cir.ptr<!s32i>
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR:             cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
+// CIR:           }
 // CIR:           cir.call @_Z3usei
-// CIR:         } cleanup normal {
-// CIR:           cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
 // CIR:         }
 
 // LLVM-LABEL: define{{.*}} void @_Z1fv()
@@ -38,8 +39,8 @@ struct S {
 };
 
 // The destructor runs before lifetime.end: the end marker is the outermost
-// cleanup, so it is emitted after the destructor call. FileCheck matches in
-// order, which pins the relative ordering.
+// cleanup, so it runs after the destructor call. FileCheck matches in order,
+// which pins the relative ordering.
 void g() {
   S s;
 }
@@ -47,8 +48,10 @@ void g() {
 // CIR-LABEL: cir.func{{.*}} @_Z1gv()
 // CIR:         %[[S:.*]] = cir.alloca "s" {{.*}} : !cir.ptr<!rec_S>
 // CIR:         cir.lifetime.start %[[S]] : !cir.ptr<!rec_S>
-// CIR:         cir.call @_ZN1SD1Ev(%[[S]])
-// CIR:         cir.lifetime.end %[[S]] : !cir.ptr<!rec_S>
+// CIR:         cir.cleanup normal {
+// CIR-NEXT:      cir.lifetime.end %[[S]] : !cir.ptr<!rec_S>
+// CIR:         cir.cleanup normal {
+// CIR-NEXT:      cir.call @_ZN1SD1Ev(%[[S]])
 
 // LLVM-LABEL: define{{.*}} void @_Z1gv()
 // LLVM:         %[[S:.*]] = alloca %struct.S
@@ -116,9 +119,11 @@ void if_body(int n) {
 // CIR:           %[[X:.*]] = cir.alloca "x" {{.*}} : !cir.ptr<!s32i>
 // CIR:           cir.lifetime.start %[[X]] : !cir.ptr<!s32i>
 // CIR:           cir.cleanup.scope {
+// CIR:             cir.cleanup normal {
+// CIR:               cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.call @_Z3usei
-// CIR:           } cleanup normal {
-// CIR:             cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:    }
@@ -149,9 +154,10 @@ void eh_cleanup() {
 // CIR-EH:         %[[X:.*]] = cir.alloca "x" {{.*}} : !cir.ptr<!s32i>
 // CIR-EH:         cir.lifetime.start %[[X]] : !cir.ptr<!s32i>
 // CIR-EH:         cir.cleanup.scope {
+// CIR-EH:           cir.cleanup all {
+// CIR-EH:             cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
+// CIR-EH:           }
 // CIR-EH:           cir.call @_Z9may_throwv()
-// CIR-EH:         } cleanup all {
-// CIR-EH:           cir.lifetime.end %[[X]] : !cir.ptr<!s32i>
 // CIR-EH:         }
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z10eh_cleanupv()
@@ -365,12 +371,12 @@ void catch_by_ref() {
 // CIR-EH:         } catch [type #cir.global_view<@_ZTI2Ex>{{.*}}] (%[[TOK:[^:]*]]:
 // CIR-EH-NEXT:      cir.lifetime.start %[[E]] : !cir.ptr<!cir.ptr<!rec_Ex>>
 // CIR-EH-NEXT:      cir.cleanup.scope {
+// CIR-EH-NEXT:        cir.cleanup all {
+// CIR-EH-NEXT:          cir.lifetime.end %[[E]] : !cir.ptr<!cir.ptr<!rec_Ex>>
+// CIR-EH-NEXT:          cir.yield
+// CIR-EH-NEXT:        }
 // CIR-EH-NEXT:        %[[CATCH_TOK:.*]], %{{.*}} = cir.begin_catch %[[TOK]]
-// CIR-EH:             } cleanup all {
 // CIR-EH:               cir.end_catch %[[CATCH_TOK]]
-// CIR-EH:             }
-// CIR-EH:           } cleanup all {
-// CIR-EH-NEXT:        cir.lifetime.end %[[E]] : !cir.ptr<!cir.ptr<!rec_Ex>>
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z12catch_by_refv()
 // LLVM-EH:         call void @llvm.lifetime.start.p0(ptr %[[E:.*]])
@@ -395,12 +401,14 @@ void catch_by_value() {
 // CIR-EH:         } catch [type #cir.global_view<@_ZTI4Copy>{{.*}}] (%[[TOK:[^:]*]]:
 // CIR-EH-NEXT:      cir.lifetime.start %[[C]] : !cir.ptr<!rec_Copy>
 // CIR-EH-NEXT:      cir.cleanup.scope {
+// CIR-EH:        cir.cleanup all {
+// CIR-EH-NEXT:          cir.lifetime.end %[[C]] : !cir.ptr<!rec_Copy>
+// CIR-EH:          cir.yield
+// CIR-EH-NEXT:        }
 // CIR-EH-NEXT:        cir.construct_catch_param non_trivial_copy %[[TOK]] to %[[C]]
 // CIR-EH-NEXT:        %[[CATCH_TOK:.*]], %{{.*}} = cir.begin_catch %[[TOK]]
-// CIR-EH:                 cir.call @_ZN4CopyD1Ev(%[[C]])
 // CIR-EH:               cir.end_catch %[[CATCH_TOK]]
-// CIR-EH:           } cleanup all {
-// CIR-EH-NEXT:        cir.lifetime.end %[[C]] : !cir.ptr<!rec_Copy>
+// CIR-EH:               cir.call @_ZN4CopyD1Ev(%[[C]])
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z14catch_by_valuev()
 // LLVM-EH:         call void @llvm.lifetime.start.p0(ptr %[[C:.*]])
@@ -426,11 +434,12 @@ void lifetime_in_try() {
 // CIR-EH:         cir.try {
 // CIR-EH:           cir.lifetime.start %[[X]]
 // CIR-EH:           cir.cleanup.scope {
+// CIR-EH:             cir.cleanup all {
+// CIR-EH:               cir.lifetime.end %[[X]]
+// CIR-EH:             }
 // CIR-EH:             cir.call @_Z9may_throwv()
 // CIR-EH:             cir.call @_Z3usei
-// CIR-EH:           } cleanup all {
-// CIR-EH:             cir.lifetime.end %[[X]]
-// CIR-EH:         } catch all
+// CIR-EH:           }
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z15lifetime_in_tryv()
 // LLVM-EH:         call void @llvm.lifetime.start.p0(ptr %[[X:.*]])
@@ -452,14 +461,14 @@ void lifetime_in_dtor_scope() {
 // CIR-EH:         %[[S:.*]] = cir.alloca "s"
 // CIR-EH:         %[[X:.*]] = cir.alloca "x"
 // CIR-EH:         cir.lifetime.start %[[S]]
-// CIR-EH:         cir.lifetime.start %[[X]]
-// CIR-EH:         cir.call @_Z3usei
-// CIR-EH:         } cleanup all {
-// CIR-EH:           cir.lifetime.end %[[X]]
-// CIR-EH:         } cleanup all {
-// CIR-EH:           cir.call @_ZN1SD1Ev(%[[S]])
-// CIR-EH:         } cleanup all {
+// CIR-EH:         cir.cleanup all {
 // CIR-EH:           cir.lifetime.end %[[S]]
+// CIR-EH:         cir.cleanup all {
+// CIR-EH:           cir.call @_ZN1SD1Ev(%[[S]])
+// CIR-EH:         cir.lifetime.start %[[X]]
+// CIR-EH:         cir.cleanup all {
+// CIR-EH:           cir.lifetime.end %[[X]]
+// CIR-EH:         cir.call @_Z3usei
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z22lifetime_in_dtor_scopev()
 // LLVM-EH:         call void @llvm.lifetime.start.p0(ptr %[[S:.*]])
@@ -483,15 +492,15 @@ void lifetime_around_dtor_scope() {
 // CIR-EH:         %[[X:.*]] = cir.alloca "x"
 // CIR-EH:         %[[S:.*]] = cir.alloca "s"
 // CIR-EH:         cir.lifetime.start %[[X]]
+// CIR-EH:         cir.cleanup all {
+// CIR-EH:           cir.lifetime.end %[[X]]
 // CIR-EH:         cir.call @_Z3usei
 // CIR-EH:         cir.lifetime.start %[[S]]
-// CIR-EH:         cir.call @_Z3usei
-// CIR-EH:         } cleanup all {
-// CIR-EH:           cir.call @_ZN1SD1Ev(%[[S]])
-// CIR-EH:         } cleanup all {
+// CIR-EH:         cir.cleanup all {
 // CIR-EH:           cir.lifetime.end %[[S]]
-// CIR-EH:         } cleanup all {
-// CIR-EH:           cir.lifetime.end %[[X]]
+// CIR-EH:         cir.cleanup all {
+// CIR-EH:           cir.call @_ZN1SD1Ev(%[[S]])
+// CIR-EH:         cir.call @_Z3usei
 
 // LLVM-EH-LABEL: define{{.*}} void @_Z26lifetime_around_dtor_scopev()
 // LLVM-EH:         call void @llvm.lifetime.start.p0(ptr %[[X:.*]])
@@ -518,9 +527,9 @@ void lifetime_in_loop() {
 // CIR-EH:         } do {
 // CIR-EH:           %[[X:.*]] = cir.alloca "x"
 // CIR-EH:           cir.lifetime.start %[[X]]
-// CIR-EH:           cir.call @_Z3usei
-// CIR-EH:           } cleanup all {
+// CIR-EH:           cir.cleanup all {
 // CIR-EH:             cir.lifetime.end %[[X]]
+// CIR-EH:           cir.call @_Z3usei
 // CIR-EH:         } cleanup all {
 // CIR-EH:           cir.call @_ZN8LoopCondD1Ev(%[[C]])
 // CIR-EH:           cir.lifetime.end %[[C]]

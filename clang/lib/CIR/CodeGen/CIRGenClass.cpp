@@ -29,10 +29,10 @@ namespace {
 // TODO(cir): a lot of what we see under this namespace is a strong candidate
 // to be shared between LLVM and CIR codegen.
 
-/// RAII object to indicate that codegen is copying the value representation
-/// instead of the object representation. Useful when copying a struct or
-/// class which has uninitialized members and we're only performing
-/// lvalue-to-rvalue conversion on the object but not its members.
+// RAII object to indicate that codegen is copying the value representation
+// instead of the object representation. Useful when copying a struct or
+// class which has uninitialized members and we're only performing
+// lvalue-to-rvalue conversion on the object but not its members.
 class CopyingValueRepresentation {
 public:
   explicit CopyingValueRepresentation(CIRGenFunction &cgf)
@@ -138,9 +138,9 @@ protected:
 
 private:
   void emitMemcpyIR(Address destPtr, Address srcPtr, CharUnits size) {
-    mlir::Location loc = cgf.getLoc(methodLoc);
+    cir::Location loc = cgf.getLoc(methodLoc);
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    mlir::Value sizeOp =
+    cir::Value sizeOp =
         builder.getConstInt(loc, cgf.sizeTy, size.getQuantity());
     Address destCast = destPtr.withElementType(builder, cgf.voidTy);
     Address srcCast = srcPtr.withElementType(builder, cgf.voidTy);
@@ -291,10 +291,10 @@ public:
 };
 } // namespace
 
-/// Return the smallest possible amount of storage that might be allocated
-/// starting from the beginning of an object of a particular class.
-///
-/// This may be smaller than sizeof(RD) if RD has virtual base classes.
+// Return the smallest possible amount of storage that might be allocated
+// starting from the beginning of an object of a particular class.
+//
+// This may be smaller than sizeof(RD) if RD has virtual base classes.
 CharUnits CIRGenModule::getMinimumClassObjectSize(const CXXRecordDecl *rd) {
   if (!rd->hasDefinition())
     return CharUnits::One();
@@ -310,9 +310,9 @@ CharUnits CIRGenModule::getMinimumClassObjectSize(const CXXRecordDecl *rd) {
   return std::max(layout.getNonVirtualSize(), CharUnits::One());
 }
 
-/// Checks whether the given constructor is a valid subject for the
-/// complete-to-base constructor delegation optimization, i.e. emitting the
-/// complete constructor as a simple call to the base constructor.
+// Checks whether the given constructor is a valid subject for the
+// complete-to-base constructor delegation optimization, i.e. emitting the
+// complete constructor as a simple call to the base constructor.
 bool CIRGenFunction::isConstructorDelegationValid(
     const CXXConstructorDecl *ctor) {
   // Currently we disable the optimization for classes with virtual bases
@@ -373,7 +373,7 @@ static void emitMemberInitializer(CIRGenFunction &cgf,
   FieldDecl *field = memberInit->getAnyMember();
   QualType fieldType = field->getType();
 
-  mlir::Value thisPtr = cgf.loadCXXThis();
+  cir::Value thisPtr = cgf.loadCXXThis();
   CanQualType recordTy = cgf.getContext().getCanonicalTagType(classDecl);
 
   // If a base constructor is being emitted, create an LValue that has the
@@ -422,7 +422,7 @@ static void emitMemberInitializer(CIRGenFunction &cgf,
 }
 
 namespace {
-/// Call the destructor for a direct base class.
+// Call the destructor for a direct base class.
 struct CallBaseDtor final : EHScopeStack::Cleanup {
   const CXXRecordDecl *baseClass;
   bool baseIsVirtual;
@@ -446,9 +446,9 @@ struct CallBaseDtor final : EHScopeStack::Cleanup {
   }
 };
 
-/// If the delegating constructor's body throws after the delegated-to
-/// constructor completes, destroy the object (mirrors CGClass.cpp's
-/// CallDelegatingCtorDtor).
+// If the delegating constructor's body throws after the delegated-to
+// constructor completes, destroy the object (mirrors CGClass.cpp's
+// CallDelegatingCtorDtor).
 struct CallDelegatingCtorDtor final : EHScopeStack::Cleanup {
   const CXXDestructorDecl *dtor;
   Address addr;
@@ -467,13 +467,13 @@ struct CallDelegatingCtorDtor final : EHScopeStack::Cleanup {
 
 } // end anonymous namespace
 
-/// Gets the address of a direct base class within a complete object.
-/// This should only be used for (1) non-virtual bases or (2) virtual bases
-/// when the type is known to be complete (e.g. in complete destructors).
-///
-/// The object pointed to by 'thisAddr' is assumed to be non-null.
+// Gets the address of a direct base class within a complete object.
+// This should only be used for (1) non-virtual bases or (2) virtual bases
+// when the type is known to be complete (e.g. in complete destructors).
+//
+// The object pointed to by 'thisAddr' is assumed to be non-null.
 Address CIRGenFunction::getAddressOfDirectBaseInCompleteClass(
-    mlir::Location loc, Address thisAddr, const CXXRecordDecl *derived,
+    cir::Location loc, Address thisAddr, const CXXRecordDecl *derived,
     const CXXRecordDecl *base, bool baseIsVirtual) {
   // 'thisAddr' must be a pointer (in some address space) to Derived.
   assert(thisAddr.getElementType() == convertType(derived));
@@ -491,7 +491,7 @@ Address CIRGenFunction::getAddressOfDirectBaseInCompleteClass(
                                      /*assumeNotNull=*/true);
 }
 
-void CIRGenFunction::emitBaseInitializer(mlir::Location loc,
+void CIRGenFunction::emitBaseInitializer(cir::Location loc,
                                          const CXXRecordDecl *classDecl,
                                          CXXCtorInitializer *baseInit) {
   assert(curFuncDecl && "loading 'this' without a func declaration?");
@@ -524,12 +524,12 @@ void CIRGenFunction::emitBaseInitializer(mlir::Location loc,
   emitAggExpr(baseInit->getInit(), aggSlot);
 
   if (cgm.getLangOpts().Exceptions && !baseClassDecl->hasTrivialDestructor())
-    ehStack.pushCleanup<CallBaseDtor>(EHCleanup, baseClassDecl,
+    ehStack.pushCleanup<CallBaseDtor>(EHCleanup | UntilScopeEnd, baseClassDecl,
                                       /*baseIsVirtual=*/isBaseVirtual);
 }
 
-/// This routine generates necessary code to initialize base classes and
-/// non-static data members belonging to this constructor.
+// This routine generates necessary code to initialize base classes and
+// non-static data members belonging to this constructor.
 void CIRGenFunction::emitCtorPrologue(const CXXConstructorDecl *cd,
                                       CXXCtorType ctorType,
                                       FunctionArgList &args) {
@@ -577,7 +577,7 @@ void CIRGenFunction::emitCtorPrologue(const CXXConstructorDecl *cd,
       llvm::make_range(virtualBaseEnd, nonVirtualBaseEnd);
   auto memberInits = llvm::make_range(nonVirtualBaseEnd, allInits.end());
 
-  const mlir::Value oldThisValue = cxxThisValue;
+  const cir::Value oldThisValue = cxxThisValue;
 
   auto emitInitializer = [&](CXXCtorInitializer *baseInit) {
     if (cgm.getCodeGenOpts().StrictVTablePointers &&
@@ -626,15 +626,15 @@ void CIRGenFunction::emitCtorPrologue(const CXXConstructorDecl *cd,
 }
 
 static Address applyNonVirtualAndVirtualOffset(
-    mlir::Location loc, CIRGenFunction &cgf, Address addr,
-    CharUnits nonVirtualOffset, mlir::Value virtualOffset,
+    cir::Location loc, CIRGenFunction &cgf, Address addr,
+    CharUnits nonVirtualOffset, cir::Value virtualOffset,
     const CXXRecordDecl *derivedClass, const CXXRecordDecl *nearestVBase,
-    mlir::Type baseValueTy = {}, bool assumeNotNull = true) {
+    cir::Type baseValueTy = {}, bool assumeNotNull = true) {
   // Assert that we have something to do.
   assert(!nonVirtualOffset.isZero() || virtualOffset != nullptr);
 
   // Compute the offset from the static and dynamic components.
-  mlir::Value baseOffset;
+  cir::Value baseOffset;
   if (!nonVirtualOffset.isZero()) {
     if (virtualOffset) {
       // The virtual offset is always a ptrdiff_t: how it is stored in the
@@ -656,14 +656,14 @@ static Address applyNonVirtualAndVirtualOffset(
   // Apply the base offset.  cir.ptr_stride adjusts by a number of elements,
   // not bytes.  So the pointer must be cast to a byte pointer and back.
 
-  mlir::Value ptr = addr.getPointer();
-  mlir::Type charPtrType =
-      cgf.getBuilder().getPointerTo(cgf.uInt8Ty, addr.getAddressSpace());
-  mlir::Value charPtr = cgf.getBuilder().createBitcast(ptr, charPtrType);
-  mlir::Value adjusted =
+  cir::Value ptr = addr.getPointer();
+  cir::Type charPtrType = cgf.getBuilder().getPointerTo(
+      cgf.uInt8Ty, addr.getAddressSpace(cgf.getBuilder()));
+  cir::Value charPtr = cgf.getBuilder().createBitcast(ptr, charPtrType);
+  cir::Value adjusted =
       cir::PtrStrideOp::create(cgf.getBuilder(), loc, charPtrType, charPtr,
                                baseOffset, /*in_bounds=*/true);
-  ptr = cgf.getBuilder().createBitcast(adjusted, ptr.getType());
+  ptr = cgf.getBuilder().createBitcast(adjusted, ptr.getType(cgf.getBuilder()));
 
   // If we have a virtual component, the alignment of the result will
   // be relative only to the known alignment of that vbase.
@@ -677,13 +677,13 @@ static Address applyNonVirtualAndVirtualOffset(
   }
   alignment = alignment.alignmentAtOffset(nonVirtualOffset);
 
-  return Address(ptr, alignment);
+  return Address(cgf.getBuilder(), ptr, alignment);
 }
 
-void CIRGenFunction::initializeVTablePointer(mlir::Location loc,
+void CIRGenFunction::initializeVTablePointer(cir::Location loc,
                                              const VPtr &vptr) {
   // Compute the address point.
-  mlir::Value vtableAddressPoint =
+  cir::Value vtableAddressPoint =
       cgm.getCXXABI().getVTableAddressPointInStructor(
           *this, vptr.vtableClass, vptr.base, vptr.nearestVBase);
 
@@ -691,10 +691,10 @@ void CIRGenFunction::initializeVTablePointer(mlir::Location loc,
     return;
 
   // Compute where to store the address point.
-  mlir::Value virtualOffset{};
+  cir::Value virtualOffset{};
   CharUnits nonVirtualOffset = CharUnits::Zero();
 
-  mlir::Type baseValueTy;
+  cir::Type baseValueTy;
   if (cgm.getCXXABI().isVirtualOffsetNeededForVTableField(*this, vptr)) {
     // We need to use the virtual base offset offset because the virtual base
     // might have a different offset in the most derived class.
@@ -722,14 +722,14 @@ void CIRGenFunction::initializeVTablePointer(mlir::Location loc,
   // the same addr space.
   auto vtablePtr =
       cir::VTableGetVPtrOp::create(builder, loc, classAddr.getPointer());
-  Address vtableField = Address(vtablePtr, classAddr.getAlignment());
+  Address vtableField = Address(builder, vtablePtr, classAddr.getAlignment());
   cir::StoreOp store =
       builder.createStore(loc, vtableAddressPoint, vtableField);
   decorateOperationWithTBAA(store, cgm.getTBAAVTablePtrAccessInfo());
   assert(!cir::MissingFeatures::createInvariantGroup());
 }
 
-void CIRGenFunction::initializeVTablePointers(mlir::Location loc,
+void CIRGenFunction::initializeVTablePointers(cir::Location loc,
                                               const CXXRecordDecl *rd) {
   // Ignore classes without a vtable.
   if (!rd->isDynamicClass())
@@ -829,7 +829,7 @@ Address CIRGenFunction::loadCXXThisAddress() {
     cxxThisAlignment = cgm.getClassPointerAlignment(rd);
   }
 
-  return Address(loadCXXThis(), cxxThisAlignment);
+  return Address(builder, loadCXXThis(), cxxThisAlignment);
 }
 
 void CIRGenFunction::emitInitializerForField(FieldDecl *field, LValue lhs,
@@ -865,7 +865,7 @@ void CIRGenFunction::emitInitializerForField(FieldDecl *field, LValue lhs,
 }
 
 Address CIRGenFunction::emitCXXMemberDataPointerAddress(
-    const Expr *e, Address base, mlir::Value memberPtr,
+    const Expr *e, Address base, cir::Value memberPtr,
     const MemberPointerType *memberPtrType, LValueBaseInfo *baseInfo) {
   assert(!cir::MissingFeatures::cxxABI());
 
@@ -923,8 +923,8 @@ CIRGenModule::getDynamicOffsetAlignment(CharUnits actualBaseAlign,
   return std::min(actualBaseAlign, expectedTargetAlign);
 }
 
-/// Return the best known alignment for a pointer to a virtual base,
-/// given the alignment of a pointer to the derived class.
+// Return the best known alignment for a pointer to a virtual base,
+// given the alignment of a pointer to the derived class.
 clang::CharUnits
 CIRGenModule::getVBaseAlignment(CharUnits actualDerivedAlign,
                                 const CXXRecordDecl *derivedClass,
@@ -941,42 +941,42 @@ CIRGenModule::getVBaseAlignment(CharUnits actualDerivedAlign,
                                    expectedVBaseAlign);
 }
 
-/// Emit a loop to call a particular constructor for each of several members
-/// of an array.
-///
-/// \param ctor the constructor to call for each element
-/// \param arrayType the type of the array to initialize
-/// \param arrayBegin an arrayType*
-/// \param zeroInitialize true if each element should be
-///   zero-initialized before it is constructed
+// Emit a loop to call a particular constructor for each of several members
+// of an array.
+//
+// \param ctor the constructor to call for each element
+// \param arrayType the type of the array to initialize
+// \param arrayBegin an arrayType*
+// \param zeroInitialize true if each element should be
+//   zero-initialized before it is constructed
 void CIRGenFunction::emitCXXAggrConstructorCall(
     const CXXConstructorDecl *ctor, const clang::ArrayType *arrayType,
     Address arrayBegin, const CXXConstructExpr *e, bool newPointerIsChecked,
     bool zeroInitialize) {
   QualType elementType;
-  mlir::Value numElements = emitArrayLength(arrayType, elementType, arrayBegin);
+  cir::Value numElements = emitArrayLength(arrayType, elementType, arrayBegin);
   emitCXXAggrConstructorCall(ctor, numElements, arrayBegin, e,
                              newPointerIsChecked, zeroInitialize,
                              /*endOfInit=*/Address::invalid());
 }
 
-/// Emit a loop to call a particular constructor for each of several members
-/// of an array.
-///
-/// \param ctor the constructor to call for each element
-/// \param numElements the number of elements in the array;
-///   may be zero
-/// \param arrayBase a T*, where T is the type constructed by ctor
-/// \param zeroInitialize true if each element should be
-///   zero-initialized before it is constructed
-/// \param endOfInit if valid, an alloca holding the upper bound of an
-///   already-pushed irregular partial-array EH cleanup. When valid, the
-///   loop body will update this slot before each constructor call so the
-///   caller's cleanup covers loop-constructed elements, and no
-///   partial-destruction region is attached to the resulting
-///   cir::ArrayCtor op.
+// Emit a loop to call a particular constructor for each of several members
+// of an array.
+//
+// \param ctor the constructor to call for each element
+// \param numElements the number of elements in the array;
+//   may be zero
+// \param arrayBase a T*, where T is the type constructed by ctor
+// \param zeroInitialize true if each element should be
+//   zero-initialized before it is constructed
+// \param endOfInit if valid, an alloca holding the upper bound of an
+//   already-pushed irregular partial-array EH cleanup. When valid, the
+//   loop body will update this slot before each constructor call so the
+//   caller's cleanup covers loop-constructed elements, and no
+//   partial-destruction region is attached to the resulting
+//   cir::ArrayCtor op.
 void CIRGenFunction::emitCXXAggrConstructorCall(
-    const CXXConstructorDecl *ctor, mlir::Value numElements, Address arrayBase,
+    const CXXConstructorDecl *ctor, cir::Value numElements, Address arrayBase,
     const CXXConstructExpr *e, bool newPointerIsChecked, bool zeroInitialize,
     Address endOfInit) {
   // It's legal for numElements to be zero.  This can happen both
@@ -987,19 +987,20 @@ void CIRGenFunction::emitCXXAggrConstructorCall(
 
   // Peel any array types wrapped in the address element type down to the CIR
   // type of a single constructed object.
-  mlir::Type elementType = arrayBase.getElementType();
-  while (auto maybeArrayTy = mlir::dyn_cast<cir::ArrayType>(elementType))
+  cir::Type elementType = arrayBase.getElementType();
+  while (auto maybeArrayTy = cir::dyn_cast<cir::ArrayType>(elementType))
     elementType = maybeArrayTy.getElementType();
   cir::PointerType ptrToElmType =
-      builder.getPointerTo(elementType, arrayBase.getAddressSpace());
+      builder.getPointerTo(elementType, arrayBase.getAddressSpace(builder));
 
   bool useDynamicArrayCtor = true;
   uint64_t constElementCount = 0;
-  if (auto constantOp = numElements.getDefiningOp<cir::ConstantOp>()) {
-    constElementCount = CIRGenFunction::getZExtIntValueFromConstOp(constantOp);
+  if (auto constantOp = numElements.getDefiningOp<cir::ConstantOp>(builder)) {
+    constElementCount =
+        CIRGenFunction::getZExtIntValueFromConstOp(builder, constantOp);
     if (constElementCount == 0)
       return;
-    if (constantOp.use_empty())
+    if (constantOp->use_empty())
       constantOp.erase();
     useDynamicArrayCtor = false;
   }
@@ -1017,9 +1018,9 @@ void CIRGenFunction::emitCXXAggrConstructorCall(
   CharUnits eltAlignment = arrayBase.getAlignment().alignmentOfArrayElement(
       getContext().getTypeSizeInChars(type));
 
-  mlir::Location loc = getLoc(*currSrcLoc);
+  cir::Location loc = getLoc(*currSrcLoc);
 
-  mlir::Value dynamicElPtr;
+  cir::Value dynamicElPtr;
   if (useDynamicArrayCtor)
     dynamicElPtr =
         builder.createPtrBitcast(arrayBase.getPointer(), elementType);
@@ -1032,9 +1033,8 @@ void CIRGenFunction::emitCXXAggrConstructorCall(
                                   !ctor->getParent()->hasTrivialDestructor() &&
                                   !endOfInit.isValid();
 
-  auto emitCtorBody = [&](mlir::OpBuilder &b, mlir::Location l) {
-    mlir::BlockArgument arg =
-        b.getInsertionBlock()->addArgument(ptrToElmType, l);
+  auto emitCtorBody = [&](cir::OpBuilder &b, cir::Location l) {
+    cir::BlockArgument arg = b.getInsertionBlock().addArgument(ptrToElmType, l);
     Address curAddr = Address(arg, elementType, eltAlignment);
     // Extend the caller's irregular partial-array cleanup to cover the
     // element we're about to construct. If this constructor throws, the
@@ -1065,11 +1065,10 @@ void CIRGenFunction::emitCXXAggrConstructorCall(
     cir::YieldOp::create(b, l);
   };
 
-  llvm::function_ref<void(mlir::OpBuilder &, mlir::Location)>
+  llvm::function_ref<void(cir::OpBuilder &, cir::Location)>
       emitPartialDtorBody = nullptr;
-  auto partialDtorBuilder = [&](mlir::OpBuilder &b, mlir::Location l) {
-    mlir::BlockArgument arg =
-        b.getInsertionBlock()->addArgument(ptrToElmType, l);
+  auto partialDtorBuilder = [&](cir::OpBuilder &b, cir::Location l) {
+    cir::BlockArgument arg = b.getInsertionBlock().addArgument(ptrToElmType, l);
     Address curAddr = Address(arg, elementType, eltAlignment);
     emitCXXDestructorCall(ctor->getParent()->getDestructor(), Dtor_Complete,
                           /*forVirtualBase=*/false,
@@ -1085,7 +1084,7 @@ void CIRGenFunction::emitCXXAggrConstructorCall(
   } else {
     cir::ArrayType arrayTy =
         cir::ArrayType::get(elementType, constElementCount);
-    mlir::Value arrayOp =
+    cir::Value arrayOp =
         builder.createPtrBitcast(arrayBase.getPointer(), arrayTy);
     cir::ArrayCtor::create(builder, loc, arrayOp, emitCtorBody,
                            emitPartialDtorBody);
@@ -1252,14 +1251,14 @@ void CIRGenFunction::destroyCXXObject(CIRGenFunction &cgf, Address addr,
                             /*delegating=*/false, addr, type);
 }
 
-mlir::Value CIRGenFunction::loadThisForDtorDelete(const CXXDestructorDecl *dd) {
+cir::Value CIRGenFunction::loadThisForDtorDelete(const CXXDestructorDecl *dd) {
   if (Expr *thisArg = dd->getOperatorDeleteThisArg())
     return emitScalarExpr(thisArg);
   return loadCXXThis();
 }
 
 namespace {
-/// Call the operator delete associated with the current destructor.
+// Call the operator delete associated with the current destructor.
 struct CallDtorDelete final : EHScopeStack::Cleanup {
   CallDtorDelete() {}
 
@@ -1295,12 +1294,12 @@ public:
 };
 } // namespace
 
-/// Emit all code that comes at the end of class's destructor. This is to call
-/// destructors on members and base classes in reverse order of their
-/// construction.
-///
-/// For a deleting destructor, this pushes the cleanup that calls operator
-/// delete. The caller handles a destroying operator delete.
+// Emit all code that comes at the end of class's destructor. This is to call
+// destructors on members and base classes in reverse order of their
+// construction.
+//
+// For a deleting destructor, this pushes the cleanup that calls operator
+// delete. The caller handles a destroying operator delete.
 void CIRGenFunction::enterDtorCleanups(const CXXDestructorDecl *dd,
                                        CXXDtorType dtorType) {
   assert((!dd->isTrivial() || dd->hasAttr<DLLExportAttr>()) &&
@@ -1348,7 +1347,8 @@ void CIRGenFunction::enterDtorCleanups(const CXXDestructorDecl *dd,
         // destructor.
         assert(!cir::MissingFeatures::sanitizers());
       } else {
-        ehStack.pushCleanup<CallBaseDtor>(NormalAndEHCleanup, baseClassDecl,
+        ehStack.pushCleanup<CallBaseDtor>(NormalAndEHCleanup | UntilScopeEnd,
+                                          baseClassDecl,
                                           /*baseIsVirtual=*/true);
       }
     }
@@ -1370,7 +1370,8 @@ void CIRGenFunction::enterDtorCleanups(const CXXDestructorDecl *dd,
     if (baseClassDecl->hasTrivialDestructor())
       assert(!cir::MissingFeatures::sanitizers());
     else
-      ehStack.pushCleanup<CallBaseDtor>(NormalAndEHCleanup, baseClassDecl,
+      ehStack.pushCleanup<CallBaseDtor>(NormalAndEHCleanup | UntilScopeEnd,
+                                        baseClassDecl,
                                         /*baseIsVirtual=*/false);
   }
 
@@ -1390,7 +1391,7 @@ void CIRGenFunction::enterDtorCleanups(const CXXDestructorDecl *dd,
 
     CleanupKind cleanupKind = getCleanupKind(dtorKind);
     assert(!cir::MissingFeatures::useEHCleanupForArray());
-    ehStack.pushCleanup<DestroyField>(cleanupKind, field,
+    ehStack.pushCleanup<DestroyField>(cleanupKind | UntilScopeEnd, field,
                                       getDestroyer(dtorKind));
   }
 }
@@ -1427,8 +1428,8 @@ void CIRGenFunction::emitCXXDestructorCall(const CXXDestructorDecl *dd,
                                      delegating, thisAddr, thisTy);
 }
 
-mlir::Value CIRGenFunction::getVTTParameter(GlobalDecl gd, bool forVirtualBase,
-                                            bool delegating) {
+cir::Value CIRGenFunction::getVTTParameter(GlobalDecl gd, bool forVirtualBase,
+                                           bool delegating) {
   if (!cgm.getCXXABI().needsVTTParameter(gd))
     return nullptr;
 
@@ -1457,30 +1458,31 @@ mlir::Value CIRGenFunction::getVTTParameter(GlobalDecl gd, bool forVirtualBase,
     assert(subVTTIndex != 0 && "Sub-VTT index must be greater than zero!");
   }
 
-  mlir::Location loc = cgm.getLoc(rd->getBeginLoc());
+  cir::Location loc = cgm.getLoc(rd->getBeginLoc());
   if (cgm.getCXXABI().needsVTTParameter(curGD)) {
     // A VTT parameter was passed to the constructor, use it.
-    mlir::Value vtt = loadCXXVTT();
-    return builder.createVTTAddrPoint(loc, vtt.getType(), vtt, subVTTIndex);
+    cir::Value vtt = loadCXXVTT();
+    return builder.createVTTAddrPoint(loc, vtt.getType(builder), vtt,
+                                      subVTTIndex);
   } else {
     // We're the complete constructor, so get the VTT by name.
     cir::GlobalOp vtt = cgm.getVTables().getAddrOfVTT(rd);
-    mlir::Type voidPtrTy = convertType(getContext().VoidPtrTy);
+    cir::Type voidPtrTy = convertType(getContext().VoidPtrTy);
     cir::PointerType vttTy =
         builder.getPointerTo(voidPtrTy, vtt.getAddrSpaceAttr());
-    auto vttSym = mlir::FlatSymbolRefAttr::get(vtt.getSymNameAttr());
+    auto vttSym = cir::SymbolRefAttr::get(vtt.getSymNameAttr());
     return builder.createVTTAddrPoint(loc, vttTy, vttSym, subVTTIndex);
   }
 }
 
 Address CIRGenFunction::getAddressOfDerivedClass(
-    mlir::Location loc, Address baseAddr, const CXXRecordDecl *derived,
+    cir::Location loc, Address baseAddr, const CXXRecordDecl *derived,
     llvm::iterator_range<CastExpr::path_const_iterator> path,
     bool nullCheckValue) {
   assert(!path.empty() && "Base path should not be empty!");
 
   QualType derivedTy = getContext().getCanonicalTagType(derived);
-  mlir::Type derivedValueTy = convertType(derivedTy);
+  cir::Type derivedValueTy = convertType(derivedTy);
   CharUnits nonVirtualOffset =
       cgm.computeNonVirtualBaseClassOffset(derived, path);
 
@@ -1523,7 +1525,7 @@ Address CIRGenFunction::getAddressOfBaseClass(
   }
 
   // Get the base pointer type.
-  mlir::Type baseValueTy = convertType((path.end()[-1])->getType());
+  cir::Type baseValueTy = convertType((path.end()[-1])->getType());
 
   // If there is no virtual base, use cir.base_class_addr.  It takes care of
   // the adjustment and the null pointer check.
@@ -1535,7 +1537,7 @@ Address CIRGenFunction::getAddressOfBaseClass(
 
   assert(!cir::MissingFeatures::sanitizers());
 
-  mlir::Location mlirLoc = getLoc(loc);
+  cir::Location cirLoc = getLoc(loc);
 
   // Computing the virtual offset requires reading the vtable, which is only
   // safe to do once we know the pointer isn't null. Guard the whole
@@ -1544,40 +1546,40 @@ Address CIRGenFunction::getAddressOfBaseClass(
     CharUnits alignment =
         cgm.getVBaseAlignment(value.getAlignment(), derived, vBase)
             .alignmentAtOffset(nonVirtualOffset);
-    mlir::Type basePtrTy =
-        builder.getPointerTo(baseValueTy, value.getAddressSpace());
-    mlir::Value ptrIsNull = builder.createPtrIsNull(value.getPointer());
-    mlir::Value result =
+    cir::Type basePtrTy =
+        builder.getPointerTo(baseValueTy, value.getAddressSpace(builder));
+    cir::Value ptrIsNull = builder.createPtrIsNull(value.getPointer());
+    cir::Value result =
         cir::TernaryOp::create(
-            builder, mlirLoc, ptrIsNull,
-            [&](mlir::OpBuilder &, mlir::Location) {
+            builder, cirLoc, ptrIsNull,
+            [&](cir::OpBuilder &, cir::Location) {
               builder.createYield(
-                  mlirLoc, builder.getNullPtr(basePtrTy, mlirLoc).getResult());
+                  cirLoc, builder.getNullPtr(basePtrTy, cirLoc).getResult());
             },
-            [&](mlir::OpBuilder &, mlir::Location) {
-              mlir::Value virtualOffset =
+            [&](cir::OpBuilder &, cir::Location) {
+              cir::Value virtualOffset =
                   cgm.getCXXABI().getVirtualBaseClassOffset(
-                      mlirLoc, *this, value, derived, vBase);
+                      cirLoc, *this, value, derived, vBase);
               Address adjusted = applyNonVirtualAndVirtualOffset(
-                  mlirLoc, *this, value, nonVirtualOffset, virtualOffset,
+                  cirLoc, *this, value, nonVirtualOffset, virtualOffset,
                   derived, vBase, baseValueTy, /*assumeNotNull=*/true);
               adjusted = adjusted.withElementType(builder, baseValueTy);
-              builder.createYield(mlirLoc, adjusted.getPointer());
+              builder.createYield(cirLoc, adjusted.getPointer());
             })
             .getResult();
     return Address(result, baseValueTy, alignment);
   }
 
   // Compute the virtual offset.
-  mlir::Value virtualOffset = nullptr;
+  cir::Value virtualOffset = nullptr;
   if (vBase) {
     virtualOffset = cgm.getCXXABI().getVirtualBaseClassOffset(
-        mlirLoc, *this, value, derived, vBase);
+        cirLoc, *this, value, derived, vBase);
   }
 
   // Apply both offsets.
   value = applyNonVirtualAndVirtualOffset(
-      mlirLoc, *this, value, nonVirtualOffset, virtualOffset, derived, vBase,
+      cirLoc, *this, value, nonVirtualOffset, virtualOffset, derived, vBase,
       baseValueTy, not nullCheckValue);
 
   // Cast to the destination type.
@@ -1601,8 +1603,8 @@ bool CIRGenFunction::shouldEmitVTableTypeCheckedLoad(const CXXRecordDecl *rd) {
 }
 
 void CIRGenFunction::emitTypeMetadataCodeForVCall(const CXXRecordDecl *rd,
-                                                  mlir::Value vtable,
-                                                  mlir::Location loc) {
+                                                  cir::Value vtable,
+                                                  cir::Location loc) {
   if (sanOpts.has(SanitizerKind::CFIVCall)) {
     cgm.errorNYI(loc, "emitTypeMetadataCodeForVCall: CFI");
     return;
@@ -1615,19 +1617,19 @@ void CIRGenFunction::emitTypeMetadataCodeForVCall(const CXXRecordDecl *rd,
     return;
 
   QualType ty = getContext().getCanonicalTagType(rd);
-  mlir::Value typeTest = cir::VTableTypeTestOp::create(
+  cir::Value typeTest = cir::VTableTypeTestOp::create(
       builder, loc, vtable, cgm.getTypeId(ty),
       /*publicVisibility=*/!cgm.hasHiddenLTOVisibility(rd),
       /*internal=*/!isExternallyVisible(ty->getLinkage()));
   cir::AssumeOp::create(builder, loc, typeTest, cir::AssumeBundleKind::None,
-                        mlir::ValueRange{});
+                        cir::ValueRange{});
 }
 
-mlir::Value CIRGenFunction::getVTablePtr(mlir::Location loc, Address thisAddr,
-                                         const CXXRecordDecl *rd) {
+cir::Value CIRGenFunction::getVTablePtr(cir::Location loc, Address thisAddr,
+                                        const CXXRecordDecl *rd) {
   auto vtablePtr =
       cir::VTableGetVPtrOp::create(builder, loc, thisAddr.getPointer());
-  Address vtablePtrAddr = Address(vtablePtr, thisAddr.getAlignment());
+  Address vtablePtrAddr = Address(builder, vtablePtr, thisAddr.getAlignment());
 
   cir::LoadOp vtable = builder.createLoad(loc, vtablePtrAddr);
   decorateOperationWithTBAA(vtable, cgm.getTBAAVTablePtrAccessInfo());
@@ -1648,7 +1650,7 @@ void CIRGenFunction::emitCXXConstructorCall(const clang::CXXConstructorDecl *d,
                                             const clang::CXXConstructExpr *e) {
   Address thisAddr = thisAVS.getAddress();
   QualType thisType = d->getThisType();
-  mlir::Value thisPtr = thisAddr.getPointer();
+  cir::Value thisPtr = thisAddr.getPointer();
 
   assert(!cir::MissingFeatures::addressSpace());
 
@@ -1776,7 +1778,7 @@ void CIRGenFunction::emitInlinedInheritingCXXConstructorCall(
   for (auto [idx, arg, parm] :
        llvm::zip_longest(llvm::index_range{0, args.size()}, args, params)) {
     if (idx < params.size() && isa<ImplicitParamDecl>(*parm)) {
-      mlir::Location parmLoc = getLoc((*parm)->getSourceRange());
+      cir::Location parmLoc = getLoc((*parm)->getSourceRange());
       RValue argVal = arg->getRValue(*this, parmLoc);
 
       LValue allocaVal = makeAddrLValue(

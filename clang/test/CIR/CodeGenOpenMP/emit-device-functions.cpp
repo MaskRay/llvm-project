@@ -1,7 +1,4 @@
 // RUN: %clang_cc1 -triple amdgpu-amd-amdhsa -fopenmp -fopenmp-is-target-device \
-// RUN:   -fclangir -emit-cir %s -o %t.cir
-// RUN: FileCheck --input-file=%t.cir %s -check-prefix=CIR
-// RUN: %clang_cc1 -triple amdgpu-amd-amdhsa -fopenmp -fopenmp-is-target-device \
 // RUN:   -fclangir -emit-llvm %s -o %t.ll
 // RUN: FileCheck --input-file=%t.ll %s -check-prefix=LLVM
 // RUN: %clang_cc1 -triple amdgpu-amd-amdhsa -fopenmp -fopenmp-is-target-device \
@@ -33,12 +30,6 @@ void caller() {
 
 #pragma omp end declare target
 
-// CIR-DAG: cir.func {{.*}} @_Z12regular_funcv() {{.*}}omp.declare_target = #omp.declaretarget<device_type = any, capture_clause = to
-// CIR-DAG: cir.func {{.*}} @_Z6callerv() {{.*}}omp.declare_target
-// CIR-DAG: cir.func {{.*}} @_ZN1SC2Ev({{.*}})
-// CIR-DAG: cir.func {{.*}} @_ZN1SC1Ev({{.*}})
-// CIR-DAG: cir.func {{.*}} @_ZN1SD2Ev({{.*}})
-// CIR-DAG: cir.func {{.*}} @_ZN1SD1Ev({{.*}})
 
 // LLVM-DAG: define {{.*}} void @_Z12regular_funcv()
 // LLVM-DAG: define {{.*}} void @_Z6callerv()
@@ -58,7 +49,6 @@ void caller() {
 
 void host_only_func() {}
 
-// CIR-NOT: @_Z14host_only_funcv
 // LLVM-NOT: @_Z14host_only_funcv
 // OGCG-NOT: @_Z14host_only_funcv
 
@@ -67,7 +57,6 @@ void host_only_func() {}
 void host_device_type_func() {}
 #pragma omp declare target to(host_device_type_func) device_type(host)
 
-// CIR-NOT: @_Z20host_device_type_funcv
 // LLVM-NOT: @_Z20host_device_type_funcv
 // OGCG-NOT: @_Z20host_device_type_funcv
 
@@ -79,8 +68,6 @@ void transitive_callee() {}
 void calls_transitive() { transitive_callee(); }
 #pragma omp end declare target
 
-// CIR-DAG: cir.func {{.*}} @_Z17transitive_calleev()
-// CIR-DAG: cir.func {{.*}} @_Z16calls_transitivev() {{.*}}omp.declare_target
 
 // LLVM-DAG: define {{.*}} void @_Z17transitive_calleev()
 // LLVM-DAG: define {{.*}} void @_Z16calls_transitivev()

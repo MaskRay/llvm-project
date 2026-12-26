@@ -264,10 +264,13 @@ int call_on_derived_temporary() { return make_dtor_derived()(1008); }
 // CIR:         %[[TMP:.+]] = cir.alloca "ref.tmp0" align(1) : !cir.ptr<!rec_DtorDerived>
 // CIR-NEXT:    cir.call @_Z17make_dtor_derivedv(%[[TMP]])
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR:      cir.cleanup normal {
+// CIR-NEXT:        cir.call @_ZN11DtorDerivedD1Ev(%[[TMP]])
+// CIR:        cir.yield
+// CIR-NEXT:      }
 // CIR-NEXT:      %[[ARG:.+]] = cir.const #cir.int<1008> : !s32i
 // CIR-NEXT:      %{{.+}} = cir.call @_ZN13InheritedBaseclEi(%[[ARG]]) : (!s32i {llvm.noundef}) -> (!s32i {llvm.noundef})
-// CIR:         } cleanup normal {
-// CIR-NEXT:      cir.call @_ZN11DtorDerivedD1Ev(%[[TMP]])
+// CIR:    }
 
 // LLVM-LABEL: define dso_local noundef i32 @_Z25call_on_derived_temporaryv()
 // LLVM:         %[[TMP:.+]] = alloca %struct.DtorDerived, align 1

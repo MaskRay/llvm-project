@@ -40,8 +40,8 @@ const S &r = S();
 void del(S *p) { delete[] p; }
 
 // CIR: cir.func {{.*}}@_Z3delP1S({{.*}}) cc(spir_function)
-// CIR:   cir.call @_ZN1SD1Ev(%{{.*}}) cc(spir_function) nothrow
 // CIR:   cir.call @_ZdaPvm(%{{.*}}, %{{.*}}) cc(spir_function) nothrow
+// CIR:   cir.call @_ZN1SD1Ev(%{{.*}}) cc(spir_function) nothrow
 
 // LLVM: define dso_local spir_func void @_Z3delP1S(
 // LLVM:   call spir_func void @_ZN1SD1Ev(ptr {{.*}}%{{.*}})

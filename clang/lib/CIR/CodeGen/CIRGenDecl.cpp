@@ -15,7 +15,6 @@
 #include "CIRGenConstantEmitter.h"
 #include "CIRGenFunction.h"
 #include "EHScopeStack.h"
-#include "mlir/IR/Location.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Attrs.inc"
 #include "clang/AST/Decl.h"
@@ -26,6 +25,7 @@
 #include "clang/Basic/Cuda.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "llvm/Support/SaveAndRestore.h"
 
@@ -33,8 +33,8 @@ using namespace clang;
 using namespace clang::CIRGen;
 
 namespace {
-/// Call the function named by a variable's `cleanup` attribute with the
-/// variable's address when it goes out of scope.
+// Call the function named by a variable's `cleanup` attribute with the
+// variable's address when it goes out of scope.
 struct CallCleanupFunction final : EHScopeStack::Cleanup {
   const CIRGenFunctionInfo &fnInfo;
   Address addr;
@@ -62,8 +62,8 @@ struct CallCleanupFunction final : EHScopeStack::Cleanup {
     // Classic codegen only emits a bitcast, which asserts for the latter.
     // Both casts are no-ops when the types already match.
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    auto argPtrTy = mlir::cast<cir::PointerType>(cgf.convertType(argTy));
-    mlir::Value arg =
+    auto argPtrTy = cir::cast<cir::PointerType>(cgf.convertType(argTy));
+    cir::Value arg =
         builder.createPtrBitcast(addr.getPointer(), argPtrTy.getPointee());
     arg = cgf.performAddrSpaceCast(arg, argPtrTy);
 
@@ -79,23 +79,23 @@ struct CallLifetimeEnd final : EHScopeStack::Cleanup {
   // The raw alloca pointer (in the alloca address space). Mirrors classic
   // CodeGen's CallLifetimeEnd, which stores the llvm::Value pointer rather
   // than an Address.
-  mlir::Value addr;
-  CallLifetimeEnd(mlir::Value addr) : addr(addr) {}
+  cir::Value addr;
+  CallLifetimeEnd(cir::Value addr) : addr(addr) {}
   bool isRedundantBeforeReturn() override { return true; }
   void emit(CIRGenFunction &cgf, Flags flags) override {
-    cgf.emitLifetimeEndOp(addr.getLoc(), addr);
+    cgf.emitLifetimeEndOp(addr.getLoc(cgf.getBuilder()), addr);
   }
 };
 
 CIRGenFunction::AutoVarEmission
 CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
-                                  mlir::OpBuilder::InsertPoint ip) {
+                                  cir::OpBuilder::InsertPoint ip) {
   QualType ty = d.getType();
   assert(
       ty.getAddressSpace() == LangAS::Default ||
       (ty.getAddressSpace() == LangAS::opencl_private && getLangOpts().OpenCL));
 
-  mlir::Location loc = getLoc(d.getSourceRange());
+  cir::Location loc = getLoc(d.getSourceRange());
   bool nrvo =
       getContext().getLangOpts().ElideConstructors && d.isNRVOVariable();
 
@@ -182,7 +182,7 @@ CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
       }
     } else {
       // A normal fixed sized variable becomes an alloca in the entry block,
-      mlir::Type allocaTy = convertTypeForMem(ty);
+      cir::Type allocaTy = convertTypeForMem(ty);
       // Create the temp alloca and declare variable using it.
       address = createTempAlloca(allocaTy, alignment, loc, d.getName(),
                                  /*arraySize=*/nullptr, /*alloca=*/nullptr, ip);
@@ -195,7 +195,7 @@ CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
       assert(!cir::MissingFeatures::lifetimeMarkersBypass());
       if (shouldEmitLifetimeMarkersForAutoVar() && haveInsertPoint()) {
         emission.useLifetimeMarkers = emitLifetimeStartOp(
-            loc, address.getUnderlyingAllocaOp().getResult());
+            loc, address.getUnderlyingAllocaOp(builder).getResult());
       }
     }
   } else {
@@ -208,8 +208,8 @@ CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
           cgm.getDataLayout().getAlignment(defaultTy, false));
       Address stack = createTempAlloca(defaultTy, align, loc, "saved_stack");
 
-      mlir::Value v = builder.createStackSave(loc, defaultTy);
-      assert(v.getType() == allocaInt8PtrTy);
+      cir::Value v = builder.createStackSave(loc, defaultTy);
+      assert(v.getType(builder) == allocaInt8PtrTy);
       builder.createStore(loc, v, stack);
 
       didCallStackSave = true;
@@ -220,7 +220,7 @@ CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
     }
 
     VlaSizePair vlaSize = getVLASize(ty);
-    mlir::Type memTy = convertTypeForMem(vlaSize.type);
+    cir::Type memTy = convertTypeForMem(vlaSize.type);
 
     // Allocate memory for the array.
     address =
@@ -243,13 +243,14 @@ CIRGenFunction::emitAutoVarAlloca(const VarDecl &d,
   // address-space cast back to it.
   if (emission.useLifetimeMarkers)
     ehStack.pushCleanup<CallLifetimeEnd>(
-        NormalEHLifetimeMarker, address.getUnderlyingAllocaOp().getResult());
+        NormalEHLifetimeMarker | UntilScopeEnd,
+        address.getUnderlyingAllocaOp(builder).getResult());
 
   return emission;
 }
 
-/// Determine whether the given initializer is trivial in the sense
-/// that it requires no code to be generated.
+// Determine whether the given initializer is trivial in the sense
+// that it requires no code to be generated.
 bool CIRGenFunction::isTrivialInitializer(const Expr *init) {
   if (!init)
     return true;
@@ -266,13 +267,12 @@ bool CIRGenFunction::isTrivialInitializer(const Expr *init) {
 static void emitStoresForConstant(CIRGenModule &cgm, const VarDecl &d,
                                   Address addr, bool isVolatile,
                                   CIRGenBuilderTy &builder,
-                                  mlir::TypedAttr constant) {
-  mlir::Type ty = constant.getType();
-  cir::CIRDataLayout layout{cgm.getModule()};
+                                  cir::TypedAttr constant) {
+  cir::Type ty = constant.getType();
+  cir::DataLayout layout{cgm.getModule()};
   uint64_t constantSize = layout.getTypeAllocSize(ty);
   if (!constantSize)
     return;
-  assert(!cir::MissingFeatures::addAutoInitAnnotation());
   assert(!cir::MissingFeatures::vectorConstants());
 
   if (addr.getElementType() != ty)
@@ -282,13 +282,13 @@ static void emitStoresForConstant(CIRGenModule &cgm, const VarDecl &d,
   // The address is usually and alloca, but there is at least one case where
   // emitAutoVarInit is called from the OpenACC codegen with an address that
   // is not an alloca.
-  cir::AllocaOp allocaOp = addr.getUnderlyingAllocaOp();
+  cir::AllocaOp allocaOp = addr.getUnderlyingAllocaOp(builder);
   if (allocaOp)
-    allocaOp.setInitAttr(mlir::UnitAttr::get(&cgm.getMLIRContext()));
+    allocaOp.setInit(true);
 
   // There are cases where OpenACC codegen calls emitAutoVarInit with a
   // temporary decl that doesn't have a source range set.
-  mlir::Location loc = builder.getUnknownLoc();
+  cir::Location loc = builder.getUnknownLoc();
   if (d.getSourceRange().isValid())
     loc = cgm.getLoc(d.getSourceRange());
 
@@ -298,6 +298,38 @@ static void emitStoresForConstant(CIRGenModule &cgm, const VarDecl &d,
   // shouldUseMemSetToInitialize, shouldSplitConstantStore) by transforming
   // into cir.global + cir.get_global + cir.copy when appropriate.
   builder.createStore(loc, builder.getConstant(loc, constant), addr);
+}
+
+void CIRGenFunction::emitAutoInit(cir::Location loc, cir::Value ptr) {
+  using Kind = LangOptions::TrivialAutoVarInitKind;
+  Kind kind = getLangOpts().getTrivialAutoVarInit();
+  if (kind != Kind::Uninitialized)
+    cir::AutoInitOp::create(builder, loc,
+                            kind == Kind::Zero ? cir::AutoInitKind::Zero
+                                               : cir::AutoInitKind::Pattern,
+                            ptr);
+}
+
+void CIRGenFunction::emitAutoInit(const VarDecl &d, Address addr) {
+  const LangOptions &opts = getLangOpts();
+  if (opts.getTrivialAutoVarInit() ==
+      LangOptions::TrivialAutoVarInitKind::Uninitialized)
+    return;
+  auto isExcluded = [](const Decl *decl) {
+    return decl && decl->hasAttr<NoTrivialAutoVarInitAttr>();
+  };
+  // A constexpr variable is always initialized.
+  if (d.isConstexpr() || d.hasAttr<UninitializedAttr>() ||
+      isExcluded(d.getType()->getAsTagDecl()) || isExcluded(curFuncDecl))
+    return;
+  if (opts.TrivialAutoVarInitStopAfter)
+    cgm.errorNYI(d.getSourceRange(), "-ftrivial-auto-var-init-stop-after");
+  cir::DataLayout layout{cgm.getModule()};
+  if (opts.TrivialAutoVarInitMaxSize &&
+      layout.getTypeAllocSize(addr.getElementType()) >
+          opts.TrivialAutoVarInitMaxSize)
+    return;
+  emitAutoInit(getLoc(d.getSourceRange()), addr.getPointer());
 }
 
 void CIRGenFunction::emitAutoVarInit(
@@ -332,28 +364,12 @@ void CIRGenFunction::emitAutoVarInit(
   // emit the initializer first, then copy into the variable.
   assert(!cir::MissingFeatures::opAllocaCaptureByInit());
 
-  // Note: constexpr already initializes everything correctly.
-  LangOptions::TrivialAutoVarInitKind trivialAutoVarInit =
-      (d.isConstexpr()
-           ? LangOptions::TrivialAutoVarInitKind::Uninitialized
-           : (d.getAttr<UninitializedAttr>()
-                  ? LangOptions::TrivialAutoVarInitKind::Uninitialized
-                  : getContext().getLangOpts().getTrivialAutoVarInit()));
-
-  auto initializeWhatIsTechnicallyUninitialized = [&](Address addr) {
-    if (trivialAutoVarInit ==
-        LangOptions::TrivialAutoVarInitKind::Uninitialized)
-      return;
-
-    cgm.errorNYI(d.getSourceRange(), "emitAutoVarInit: trivial initialization");
-  };
-
   if (isTrivialInitializer(init)) {
-    initializeWhatIsTechnicallyUninitialized(addr);
+    emitAutoInit(d, addr);
     return;
   }
 
-  mlir::Attribute constant;
+  cir::Attribute constant;
   if (emission.isConstantAggregate ||
       d.mightBeUsableInConstantExpressions(getContext())) {
     // FIXME: Differently from LLVM we try not to emit / lower too much
@@ -362,12 +378,6 @@ void CIRGenFunction::emitAutoVarInit(
     // frequently return an empty Attribute, to signal we want to codegen
     // some trivial ctor calls and whatnots.
     constant = ConstantEmitter(*this).tryEmitAbstractForInitializer(d);
-    if (constant && !mlir::isa<cir::ZeroAttr>(constant) &&
-        (trivialAutoVarInit !=
-         LangOptions::TrivialAutoVarInitKind::Uninitialized)) {
-      cgm.errorNYI(d.getSourceRange(), "emitAutoVarInit: constant aggregate");
-      return;
-    }
   }
 
   // NOTE(cir): In case we have a constant initializer, we can just emit a
@@ -375,7 +385,9 @@ void CIRGenFunction::emitAutoVarInit(
   // CXX temporary object creation, we ensure the ctor call is used deferring
   // its removal/optimization to the CIR lowering.
   if (!constant || isa<CXXTemporaryObjectExpr>(init)) {
-    initializeWhatIsTechnicallyUninitialized(addr);
+    // The initializer may read the variable, and a constructor may leave
+    // members uninitialized.
+    emitAutoInit(d, addr);
     LValue lv = makeAddrLValue(addr, type, AlignmentSource::Decl);
     emitExprAsInit(init, &d, lv);
 
@@ -384,24 +396,24 @@ void CIRGenFunction::emitAutoVarInit(
       // out of it while trying to build the expression, mark it as such.
       Address addr = lv.getAddress();
       assert(addr.isValid() && "Should have an address");
-      cir::AllocaOp allocaOp = addr.getUnderlyingAllocaOp();
+      cir::AllocaOp allocaOp = addr.getUnderlyingAllocaOp(builder);
       assert(allocaOp && "Address should come straight out of the alloca");
 
-      if (!allocaOp.use_empty())
-        allocaOp.setInitAttr(mlir::UnitAttr::get(&getMLIRContext()));
+      if (!allocaOp->use_empty())
+        allocaOp.setInit(true);
     }
 
     return;
   }
 
-  // FIXME(cir): migrate most of this file to use mlir::TypedAttr directly.
-  auto typedConstant = mlir::dyn_cast<mlir::TypedAttr>(constant);
+  // FIXME(cir): migrate most of this file to use cir::TypedAttr directly.
+  auto typedConstant = cir::dyn_cast<cir::TypedAttr>(constant);
   assert(typedConstant && "expected typed attribute");
   if (!emission.isConstantAggregate) {
     // For simple scalar/complex initialization, store the value directly.
     LValue lv = makeAddrLValue(addr, type);
     assert(init && "expected initializer");
-    mlir::Location initLoc = getLoc(init->getSourceRange());
+    cir::Location initLoc = getLoc(init->getSourceRange());
     // lv.setNonGC(true);
     return emitStoreThroughLValue(
         RValue::get(builder.getConstant(initLoc, typedConstant)), lv);
@@ -430,15 +442,15 @@ void CIRGenFunction::emitAutoVarCleanups(
 
     const CIRGenFunctionInfo &info =
         cgm.getTypes().arrangeFunctionDeclaration(fd);
-    ehStack.pushCleanup<CallCleanupFunction>(NormalAndEHCleanup, f, &info,
-                                             emission.getObjectAddress(*this),
-                                             d.getType(), ca);
+    ehStack.pushCleanup<CallCleanupFunction>(
+        NormalAndEHCleanup | UntilScopeEnd, f, &info,
+        emission.getObjectAddress(*this), d.getType(), ca);
   }
 }
 
-/// Emit code and set up symbol table for a variable declaration with auto,
-/// register, or no storage class specifier. These turn into simple stack
-/// objects, globals depending on target.
+// Emit code and set up symbol table for a variable declaration with auto,
+// register, or no storage class specifier. These turn into simple stack
+// objects, globals depending on target.
 void CIRGenFunction::emitAutoVarDecl(const VarDecl &d) {
   CIRGenFunction::AutoVarEmission emission = emitAutoVarAlloca(d);
   emitAutoVarInit(emission);
@@ -446,9 +458,9 @@ void CIRGenFunction::emitAutoVarDecl(const VarDecl &d) {
 }
 
 namespace {
-/// Finds the temporaries with a destructor that the initializer of a variable
-/// with automatic storage duration lifetime-extends. Their cleanups are pushed
-/// onto the EH stack when the initializer's full-expression ends.
+// Finds the temporaries with a destructor that the initializer of a variable
+// with automatic storage duration lifetime-extends. Their cleanups are pushed
+// onto the EH stack when the initializer's full-expression ends.
 class LifetimeExtendedTemporaryFinder
     : public RecursiveASTVisitor<LifetimeExtendedTemporaryFinder> {
   const VarDecl &var;
@@ -458,7 +470,7 @@ class LifetimeExtendedTemporaryFinder
 public:
   explicit LifetimeExtendedTemporaryFinder(const VarDecl &var) : var(var) {}
 
-  /// The types of the temporaries that were found.
+  // The types of the temporaries that were found.
   ArrayRef<QualType> found() const { return types; }
 
   // Look into the semantic form of initializer lists, which holds the backing
@@ -466,8 +478,8 @@ public:
   // The array filler of an initializer list is not visited.
   bool shouldVisitImplicitCode() const { return true; }
 
-  /// Records the type of each temporary requiring destruction whose lifetime
-  /// is extended by \c var.
+  // Records the type of each temporary requiring destruction whose lifetime
+  // is extended by \c var.
   bool VisitMaterializeTemporaryExpr(MaterializeTemporaryExpr *m) {
     if (m->getExtendingDecl() != &var ||
         m->getStorageDuration() != SD_Automatic || !visited.insert(m).second)
@@ -519,7 +531,7 @@ void CIRGenFunction::emitLoopConditionVariable(
 
   // The loop's cleanup region destroys the variable first, then the
   // temporaries in reverse order of construction. A throw would skip the
-  // remaining destructors because CFG flattening does not yet support EH paths
+  // remaining destructors because the lowering does not support EH paths
   // in loop cleanup regions.
   if (getLangOpts().Exceptions && !extendedTemporaries.empty() &&
       ((d.needsDestruction(getContext()) != QualType::DK_none &&
@@ -560,11 +572,11 @@ void CIRGenFunction::emitAutoVarDeclWithCapturedCleanups(
 
   Address activeFlag = Address::invalid();
   if (needsCleanup || extendsTemporaries) {
-    mlir::Location loc = getLoc(d.getSourceRange());
+    cir::Location loc = getLoc(d.getSourceRange());
     activeFlag = createTempAllocaWithoutCast(
         builder.getBoolTy(), CharUnits::One(), loc, "cond.cleanup.isactive",
         /*arraySize=*/nullptr,
-        builder.getBestAllocaInsertPoint(getCurFunctionEntryBlock()));
+        getAllocaInsertPoint(getCurFunctionEntryBlock()));
     builder.createFlagStore(loc, false, activeFlag.getPointer());
   }
 
@@ -600,7 +612,7 @@ void CIRGenFunction::emitAutoVarDeclWithCapturedCleanups(
 
   if (activeFlag.isValid()) {
     // Construction has completed, so activate the destructor cleanups.
-    mlir::Location loc = getLoc(d.getSourceRange());
+    cir::Location loc = getLoc(d.getSourceRange());
     builder.createFlagStore(loc, true, activeFlag.getPointer());
   }
 
@@ -694,18 +706,18 @@ CIRGenModule::getOrCreateStaticVarDecl(const VarDecl &d,
   else
     name = getStaticDeclName(*this, d);
 
-  mlir::Type lty = getTypes().convertTypeForMem(ty);
+  cir::Type lty = getTypes().convertTypeForMem(ty);
 
   // OpenCL variables in local address space and CUDA shared
   // variables cannot have an initializer.
-  mlir::Attribute init = nullptr;
+  cir::Attribute init = nullptr;
   if (ty.getAddressSpace() == LangAS::opencl_local ||
       d.hasAttr<CUDASharedAttr>() || d.hasAttr<LoaderUninitializedAttr>())
     init = cir::UndefAttr::get(lty);
   else
     init = emitNullConstantAttr(ty);
 
-  mlir::ptr::MemorySpaceAttrInterface addrSpace =
+  cir::ptr::MemorySpaceAttrInterface addrSpace =
       getGlobalCIRAddressSpace(getGlobalVarAddressSpace(&d));
 
   cir::GlobalOp gv =
@@ -713,7 +725,7 @@ CIRGenModule::getOrCreateStaticVarDecl(const VarDecl &d,
                                     lty, false, linkage, addrSpace);
   insertGlobalSymbol(gv);
   // TODO(cir): infer visibility from linkage in global op builder.
-  gv.setVisibility(getMLIRVisibilityFromCIRLinkage(linkage));
+  gv.setVisibility(getSymbolVisibilityFromLinkage(linkage));
   gv.setInitialValueAttr(init);
   gv.setAlignment(getASTContext().getDeclAlign(&d).getAsAlign().value());
 
@@ -754,21 +766,15 @@ CIRGenModule::getOrCreateStaticVarDecl(const VarDecl &d,
     // never defer them.
     assert(isa<ObjCMethodDecl>(dc) && "unexpected parent code decl");
   }
-  if (gd.getDecl()) {
-    if (getLangOpts().OpenMPIsTargetDevice) {
-      // Disable emission of the parent function for the OpenMP device codegen.
-      // TODO(cir): Use CGOpenMPRuntime::DisableAutoDeclareTargetRAII here.
-      errorNYI(d.getSourceRange(),
-               "OpenMP: DisableAutoDeclareTargetRAII for static local");
-    }
+  // The code for a device may only need a part of the function.
+  if (gd.getDecl() && !getLangOpts().OpenMPIsTargetDevice)
     (void)getAddrOfGlobal(gd);
-  }
 
   return gv;
 }
 
 Address CIRGenModule::createUnnamedGlobalFrom(const VarDecl &d,
-                                              mlir::Attribute constAttr,
+                                              cir::Attribute constAttr,
                                               CharUnits align) {
   auto functionName = [&](const DeclContext *dc) -> std::string {
     if (const auto *fd = dyn_cast<FunctionDecl>(dc)) {
@@ -792,7 +798,7 @@ Address CIRGenModule::createUnnamedGlobalFrom(const VarDecl &d,
   // want to reuse them.
   cir::GlobalOp &cacheEntry = initializerConstants[&d];
   if (!cacheEntry || cacheEntry.getInitialValue() != constAttr) {
-    auto ty = mlir::cast<mlir::TypedAttr>(constAttr).getType();
+    auto ty = cir::cast<cir::TypedAttr>(constAttr).getType();
     bool isConstant = true;
 
     std::string name;
@@ -809,8 +815,8 @@ Address CIRGenModule::createUnnamedGlobalFrom(const VarDecl &d,
         cir::GlobalLinkageKind::PrivateLinkage);
     insertGlobalSymbol(gv);
     // TODO(cir): infer visibility from linkage in global op builder.
-    gv.setVisibility(getMLIRVisibilityFromCIRLinkage(
-        cir::GlobalLinkageKind::PrivateLinkage));
+    gv.setVisibility(
+        getSymbolVisibilityFromLinkage(cir::GlobalLinkageKind::PrivateLinkage));
     gv.setInitialValueAttr(constAttr);
     gv.setAlignment(align.getAsAlign().value());
     gv.setUnnamedAddr(true);
@@ -823,20 +829,20 @@ Address CIRGenModule::createUnnamedGlobalFrom(const VarDecl &d,
 
   // Create a GetGlobalOp to get a pointer to the global
   assert(!cir::MissingFeatures::addressSpace());
-  mlir::Type eltTy = mlir::cast<mlir::TypedAttr>(constAttr).getType();
+  cir::Type eltTy = cir::cast<cir::TypedAttr>(constAttr).getType();
   auto ptrTy = builder.getPointerTo(cacheEntry.getSymType());
-  mlir::Value globalPtr = cir::GetGlobalOp::create(
+  cir::Value globalPtr = cir::GetGlobalOp::create(
       builder, getLoc(d.getLocation()), ptrTy, cacheEntry.getSymName());
   return Address(globalPtr, eltTy, align);
 }
 
-/// Add the initializer for 'd' to the global variable that has already been
-/// created for it. If the initializer has a different type than gv does, this
-/// may free gv and return a different one. Otherwise it just returns gv.
+// Add the initializer for 'd' to the global variable that has already been
+// created for it. If the initializer has a different type than gv does, this
+// may free gv and return a different one. Otherwise it just returns gv.
 cir::GlobalOp CIRGenFunction::addInitializerToStaticVarDecl(
     const VarDecl &d, cir::GlobalOp gv, cir::GetGlobalOp gvAddr) {
   ConstantEmitter emitter(*this);
-  mlir::TypedAttr init = mlir::dyn_cast_if_present<mlir::TypedAttr>(
+  cir::TypedAttr init = cir::dyn_cast_if_present<cir::TypedAttr>(
       emitter.tryEmitForInitializer(d));
 
   // If constant emission failed, then this should be a C++ static
@@ -875,7 +881,7 @@ cir::GlobalOp CIRGenFunction::addInitializerToStaticVarDecl(
     // Given those constraints, thread in the GetGlobalOp and update it
     // directly.
     assert(!cir::MissingFeatures::addressSpace());
-    gvAddr.getAddr().setType(builder.getPointerTo(init.getType()));
+    gvAddr.getAddr().setType(builder, builder.getPointerTo(init.getType()));
   }
 
   bool needsDtor =
@@ -906,16 +912,16 @@ void CIRGenFunction::emitStaticVarDecl(const VarDecl &d,
   cir::GlobalOp globalOp = cgm.getOrCreateStaticVarDecl(d, linkage);
   // TODO(cir): we should have a way to represent global ops as values without
   // having to emit a get global op. Sometimes these emissions are not used.
-  mlir::Value addr =
+  cir::Value addr =
       builder.createGetGlobal(globalOp, d.getTLSKind() != VarDecl::TLS_None);
-  auto getAddrOp = addr.getDefiningOp<cir::GetGlobalOp>();
+  auto getAddrOp = addr.getDefiningOp<cir::GetGlobalOp>(builder);
   assert(getAddrOp && "expected cir::GetGlobalOp");
 
   CharUnits alignment = getContext().getDeclAlign(&d);
 
   // Store into LocalDeclMap before generating initializer to handle
   // circular references.
-  mlir::Type elemTy = convertTypeForMem(d.getType());
+  cir::Type elemTy = convertTypeForMem(d.getType());
   setAddrOfLocalVar(&d, Address(addr, elemTy, alignment));
 
   // We can't have a VLA here, but we can have a pointer to a VLA,
@@ -925,7 +931,7 @@ void CIRGenFunction::emitStaticVarDecl(const VarDecl &d,
     emitVariablyModifiedType(d.getType());
 
   // Save the type in case adding the initializer forces a type change.
-  mlir::Type expectedType = addr.getType();
+  cir::Type expectedType = addr.getType(builder);
 
   cir::GlobalOp var = globalOp;
 
@@ -972,7 +978,7 @@ void CIRGenFunction::emitStaticVarDecl(const VarDecl &d,
   //
   // FIXME: It is really dangerous to store this in the map; if anyone
   // RAUW's the GV uses of this constant will be invalid.
-  mlir::Value castedAddr =
+  cir::Value castedAddr =
       builder.createBitcast(getAddrOp.getAddr(), expectedType);
   castedAddr = cgm.castGlobalToDeclAddrSpace(castedAddr, d);
   localDeclMap.find(&d)->second = Address(castedAddr, elemTy, alignment);
@@ -987,7 +993,7 @@ void CIRGenFunction::emitScalarInit(const Expr *init, LValue lvalue,
   assert(!cir::MissingFeatures::objCLifetime());
 
   SourceLocRAIIObject locRAII{*this, init->getSourceRange()};
-  mlir::Value value = emitScalarExpr(init);
+  cir::Value value = emitScalarExpr(init);
   if (capturedByInit) {
     cgm.errorNYI(init->getSourceRange(), "emitScalarInit: captured by init");
     return;
@@ -1018,11 +1024,11 @@ void CIRGenFunction::emitExprAsInit(const Expr *init, const ValueDecl *d,
     emitScalarInit(init, lvalue);
     return;
   case cir::TEK_Complex: {
-    mlir::Value complex = emitComplexExpr(init);
+    cir::Value complex = emitComplexExpr(init);
     if (capturedByInit)
       cgm.errorNYI(init->getSourceRange(),
                    "emitExprAsInit: complex type captured by init");
-    mlir::Location loc = getLoc(init->getExprLoc());
+    cir::Location loc = getLoc(init->getExprLoc());
     emitStoreOfComplex(loc, complex, lvalue,
                        /*isInit*/ true);
     return;
@@ -1112,6 +1118,11 @@ void CIRGenFunction::emitDecl(const Decl &d, bool evaluateConditionDecl) {
   case Decl::LifetimeExtendedTemporary:
   case Decl::RequiresExprBody:
   case Decl::UnnamedGlobalConstant:
+  case Decl::OMPCapturedExpr:
+  case Decl::OMPDeclareMapper:
+  case Decl::OMPDeclareReduction:
+  case Decl::OMPRequires:
+  case Decl::OMPThreadPrivate:
     // None of these decls require codegen support.
     return;
 
@@ -1135,31 +1146,11 @@ void CIRGenFunction::emitDecl(const Decl &d, bool evaluateConditionDecl) {
     return;
   }
   case Decl::OpenACCDeclare:
-    emitOpenACCDeclare(cast<OpenACCDeclareDecl>(d));
-    return;
   case Decl::OpenACCRoutine:
-    emitOpenACCRoutine(cast<OpenACCRoutineDecl>(d));
-    return;
-  case Decl::OMPThreadPrivate:
-    emitOMPThreadPrivateDecl(cast<OMPThreadPrivateDecl>(d));
-    return;
   case Decl::OMPGroupPrivate:
-    emitOMPGroupPrivateDecl(cast<OMPGroupPrivateDecl>(d));
-    return;
   case Decl::OMPAllocate:
-    emitOMPAllocateDecl(cast<OMPAllocateDecl>(d));
-    return;
-  case Decl::OMPCapturedExpr:
-    emitOMPCapturedExpr(cast<OMPCapturedExprDecl>(d));
-    return;
-  case Decl::OMPRequires:
-    emitOMPRequiresDecl(cast<OMPRequiresDecl>(d));
-    return;
-  case Decl::OMPDeclareMapper:
-    emitOMPDeclareMapper(cast<OMPDeclareMapperDecl>(d));
-    return;
-  case Decl::OMPDeclareReduction:
-    emitOMPDeclareReduction(cast<OMPDeclareReductionDecl>(d));
+    cgm.errorNYI(d.getSourceRange(),
+                 std::string("emitDecl: ") + d.getDeclKindName());
     return;
   case Decl::Typedef:     // typedef int X;
   case Decl::TypeAlias: { // using X = int; [C++0x]
@@ -1179,7 +1170,7 @@ void CIRGenFunction::emitDecl(const Decl &d, bool evaluateConditionDecl) {
   }
 }
 
-void CIRGenFunction::emitNullabilityCheck(LValue lhs, mlir::Value rhs,
+void CIRGenFunction::emitNullabilityCheck(LValue lhs, cir::Value rhs,
                                           SourceLocation loc) {
   if (!sanOpts.has(SanitizerKind::NullabilityAssign))
     return;
@@ -1206,10 +1197,10 @@ struct DestroyObject final : EHScopeStack::Cleanup {
 };
 
 template <class Derived> struct DestroyNRVOVariable : EHScopeStack::Cleanup {
-  DestroyNRVOVariable(Address addr, QualType type, mlir::Value nrvoFlag)
+  DestroyNRVOVariable(Address addr, QualType type, cir::Value nrvoFlag)
       : nrvoFlag(nrvoFlag), addr(addr), ty(type) {}
 
-  mlir::Value nrvoFlag;
+  cir::Value nrvoFlag;
   Address addr;
   QualType ty;
 
@@ -1218,14 +1209,14 @@ template <class Derived> struct DestroyNRVOVariable : EHScopeStack::Cleanup {
     bool nrvo = flags.isForNormalCleanup() && nrvoFlag;
 
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     if (nrvo) {
       // If we exited via NRVO, we skip the destructor call.
-      mlir::Location loc = addr.getPointer().getLoc();
-      mlir::Value didNRVO = builder.createFlagLoad(loc, nrvoFlag);
-      mlir::Value notNRVO = builder.createNot(didNRVO);
+      cir::Location loc = addr.getPointer().getLoc(builder);
+      cir::Value didNRVO = builder.createFlagLoad(loc, nrvoFlag);
+      cir::Value notNRVO = builder.createNot(didNRVO);
       cir::IfOp::create(builder, loc, notNRVO, /*withElseRegion=*/false,
-                        [&](mlir::OpBuilder &b, mlir::Location) {
+                        [&](cir::OpBuilder &b, cir::Location) {
                           static_cast<Derived *>(this)->emitDestructorCall(cgf);
                           builder.createYield(loc);
                         });
@@ -1240,7 +1231,7 @@ template <class Derived> struct DestroyNRVOVariable : EHScopeStack::Cleanup {
 struct DestroyNRVOVariableCXX final
     : DestroyNRVOVariable<DestroyNRVOVariableCXX> {
   DestroyNRVOVariableCXX(Address addr, QualType type,
-                         const CXXDestructorDecl *dtor, mlir::Value nrvoFlag)
+                         const CXXDestructorDecl *dtor, cir::Value nrvoFlag)
       : DestroyNRVOVariable<DestroyNRVOVariableCXX>(addr, type, nrvoFlag),
         dtor(dtor) {}
 
@@ -1258,22 +1249,22 @@ struct CallStackRestore final : EHScopeStack::Cleanup {
   CallStackRestore(Address stack) : stack(stack) {}
   bool isRedundantBeforeReturn() override { return true; }
   void emit(CIRGenFunction &cgf, Flags flags) override {
-    mlir::Location loc = stack.getPointer().getLoc();
-    mlir::Value v = cgf.getBuilder().createLoad(loc, stack);
+    cir::Location loc = stack.getPointer().getLoc(cgf.getBuilder());
+    cir::Value v = cgf.getBuilder().createLoad(loc, stack);
     cgf.getBuilder().createStackRestore(loc, v);
   }
 };
 
-/// A cleanup which performs a partial array destroy where the end pointer is
-/// irregularly determined and must be loaded from a local.
+// A cleanup which performs a partial array destroy where the end pointer is
+// irregularly determined and must be loaded from a local.
 struct IrregularPartialArrayDestroy final : EHScopeStack::Cleanup {
-  mlir::Value arrayBegin;
+  cir::Value arrayBegin;
   Address arrayEndPointer;
   QualType elementType;
   CharUnits elementAlign;
   CIRGenFunction::Destroyer *destroyer;
 
-  IrregularPartialArrayDestroy(mlir::Value arrayBegin, Address arrayEndPointer,
+  IrregularPartialArrayDestroy(cir::Value arrayBegin, Address arrayEndPointer,
                                QualType elementType, CharUnits elementAlign,
                                CIRGenFunction::Destroyer *destroyer)
       : arrayBegin(arrayBegin), arrayEndPointer(arrayEndPointer),
@@ -1282,20 +1273,20 @@ struct IrregularPartialArrayDestroy final : EHScopeStack::Cleanup {
 
   void emit(CIRGenFunction &cgf, Flags flags) override {
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    mlir::Location loc = arrayBegin.getLoc();
+    cir::Location loc = arrayBegin.getLoc(builder);
 
-    mlir::Value arrayEnd = builder.createLoad(loc, arrayEndPointer);
+    cir::Value arrayEnd = builder.createLoad(loc, arrayEndPointer);
 
     // baseElementType gets us the final 'element' type, which should be the
     // RecordType, looking through any multi-dimension arrays.
     QualType baseElementType = cgf.getContext().getBaseElementType(elementType);
 
-    mlir::Type cirElementType = cgf.convertTypeForMem(baseElementType);
+    cir::Type cirElementType = cgf.convertTypeForMem(baseElementType);
     cir::PointerType ptrToElmType = builder.getPointerTo(
-        cirElementType,
-        mlir::cast<cir::PointerType>(arrayBegin.getType()).getAddrSpace());
+        cirElementType, cir::cast<cir::PointerType>(arrayBegin.getType(builder))
+                            .getAddrSpace());
 
-    mlir::Value begin = arrayBegin;
+    cir::Value begin = arrayBegin;
     if (baseElementType != elementType) {
       begin = builder.createPtrBitcast(begin, cirElementType);
       arrayEnd = builder.createPtrBitcast(arrayEnd, cirElementType);
@@ -1304,29 +1295,29 @@ struct IrregularPartialArrayDestroy final : EHScopeStack::Cleanup {
     // The cleanup is destroying elements in reverse from arrayEnd back to
     // begin, but only if arrayEnd != begin (i.e. something was
     // constructed).
-    mlir::Value ne =
+    cir::Value ne =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::ne, arrayEnd, begin);
     cir::IfOp::create(
         builder, loc, ne, /*withElseRegion=*/false,
-        [&](mlir::OpBuilder &b, mlir::Location loc) {
+        [&](cir::OpBuilder &b, cir::Location loc) {
           Address iterAddr = cgf.createTempAlloca(
               ptrToElmType, cgf.getPointerAlign(), loc, "__array_idx");
           builder.createStore(loc, arrayEnd, iterAddr);
           builder.createDoWhile(
               loc,
               /*condBuilder=*/
-              [&](mlir::OpBuilder &b, mlir::Location loc) {
-                mlir::Value cur = builder.createLoad(loc, iterAddr);
-                mlir::Value cmp = cir::CmpOp::create(
+              [&](cir::OpBuilder &b, cir::Location loc) {
+                cir::Value cur = builder.createLoad(loc, iterAddr);
+                cir::Value cmp = cir::CmpOp::create(
                     builder, loc, cir::CmpOpKind::ne, cur, begin);
                 builder.createCondition(cmp);
               },
               /*bodyBuilder=*/
-              [&](mlir::OpBuilder &b, mlir::Location loc) {
-                mlir::Value cur = builder.createLoad(loc, iterAddr);
+              [&](cir::OpBuilder &b, cir::Location loc) {
+                cir::Value cur = builder.createLoad(loc, iterAddr);
                 cir::ConstantOp negOne = builder.getConstInt(
-                    loc, mlir::cast<cir::IntType>(cgf.ptrDiffTy), -1);
-                mlir::Value prev =
+                    loc, cir::cast<cir::IntType>(cgf.ptrDiffTy), -1);
+                cir::Value prev =
                     cir::PtrStrideOp::create(builder, loc, ptrToElmType, cur,
                                              negOne, /*in_bounds=*/true);
                 builder.createStore(loc, prev, iterAddr);
@@ -1340,13 +1331,13 @@ struct IrregularPartialArrayDestroy final : EHScopeStack::Cleanup {
 };
 } // namespace
 
-/// Push an EH cleanup to destroy already-constructed elements of the given
-/// array. The cleanup is deactivated when the enclosing
-/// CleanupDeactivationScope exits.
-///
-/// \param elementType - the immediate element type of the array;
-///   possibly still an array type
-void CIRGenFunction::pushIrregularPartialArrayCleanup(mlir::Value arrayBegin,
+// Push an EH cleanup to destroy already-constructed elements of the given
+// array. The cleanup is deactivated when the enclosing
+// CleanupDeactivationScope exits.
+//
+// \param elementType - the immediate element type of the array;
+//   possibly still an array type
+void CIRGenFunction::pushIrregularPartialArrayCleanup(cir::Value arrayBegin,
                                                       Address arrayEndPointer,
                                                       QualType elementType,
                                                       CharUnits elementAlign,
@@ -1356,8 +1347,8 @@ void CIRGenFunction::pushIrregularPartialArrayCleanup(mlir::Value arrayBegin,
       destroyer);
 }
 
-/// pushEHDestroyIfNeeded - Push the standard destructor for the given type as
-/// an EH-only cleanup. If EH cleanup is not needed, just return.
+// pushEHDestroyIfNeeded - Push the standard destructor for the given type as
+// an EH-only cleanup. If EH cleanup is not needed, just return.
 void CIRGenFunction::pushEHDestroyIfNeeded(QualType::DestructionKind dtorKind,
                                            Address addr, QualType type) {
   if (!needsEHCleanup(dtorKind))
@@ -1367,8 +1358,8 @@ void CIRGenFunction::pushEHDestroyIfNeeded(QualType::DestructionKind dtorKind,
   pushDestroy(EHCleanup, addr, type, getDestroyer(dtorKind));
 }
 
-/// Push the standard destructor for the given type as
-/// at least a normal cleanup.
+// Push the standard destructor for the given type as
+// at least a normal cleanup.
 void CIRGenFunction::pushDestroy(QualType::DestructionKind dtorKind,
                                  Address addr, QualType type) {
   assert(dtorKind && "cannot push destructor for trivial type");
@@ -1379,7 +1370,8 @@ void CIRGenFunction::pushDestroy(QualType::DestructionKind dtorKind,
 
 void CIRGenFunction::pushDestroy(CleanupKind cleanupKind, Address addr,
                                  QualType type, Destroyer *destroyer) {
-  pushFullExprCleanup<DestroyObject>(cleanupKind, addr, type, destroyer);
+  pushFullExprCleanup<DestroyObject>(cleanupKind | UntilScopeEnd, addr, type,
+                                     destroyer);
 }
 
 void CIRGenFunction::pushDestroyAndDeferDeactivation(
@@ -1431,8 +1423,8 @@ void CIRGenFunction::pushPendingCleanupToEHStack(
   std::optional<CapturedCleanups::CaptureScope> capture;
   if (entry.capturedBy)
     capture.emplace(*entry.capturedBy);
-  ehStack.pushCleanup<DestroyObject>(entry.kind, entry.addr, entry.type,
-                                     entry.destroyer);
+  ehStack.pushCleanup<DestroyObject>(entry.kind | UntilScopeEnd, entry.addr,
+                                     entry.type, entry.destroyer);
 
   if (entry.activeFlag.isValid()) {
     EHCleanupScope &scope = cast<EHCleanupScope>(*ehStack.begin());
@@ -1442,14 +1434,13 @@ void CIRGenFunction::pushPendingCleanupToEHStack(
   }
 }
 
-/// Destroys all the elements of the given array, beginning from last to first.
-///
-/// \param begin - a type* denoting the first element of the array
-/// \param numElements - the number of elements in the array
-/// \param elementType - the element type of the array
-/// \param destroyer - the function to call to destroy elements
-void CIRGenFunction::emitArrayDestroy(mlir::Value begin,
-                                      mlir::Value numElements,
+// Destroys all the elements of the given array, beginning from last to first.
+//
+// \param begin - a type* denoting the first element of the array
+// \param numElements - the number of elements in the array
+// \param elementType - the element type of the array
+// \param destroyer - the function to call to destroy elements
+void CIRGenFunction::emitArrayDestroy(cir::Value begin, cir::Value numElements,
                                       QualType elementType,
                                       CharUnits elementAlign,
                                       Destroyer *destroyer) {
@@ -1457,14 +1448,14 @@ void CIRGenFunction::emitArrayDestroy(mlir::Value begin,
 
   // Differently from LLVM traditional codegen, use a higher level
   // representation instead of lowering directly to a loop.
-  mlir::Type cirElementType = convertTypeForMem(elementType);
+  cir::Type cirElementType = convertTypeForMem(elementType);
   cir::PointerType ptrToElmType = builder.getPointerTo(
       cirElementType,
-      mlir::cast<cir::PointerType>(begin.getType()).getAddrSpace());
+      cir::cast<cir::PointerType>(begin.getType(builder)).getAddrSpace());
 
-  auto regionBuilder = [&](mlir::OpBuilder &b, mlir::Location loc) {
-    mlir::BlockArgument arg =
-        b.getInsertionBlock()->addArgument(ptrToElmType, loc);
+  auto regionBuilder = [&](cir::OpBuilder &b, cir::Location loc) {
+    cir::BlockArgument arg =
+        b.getInsertionBlock().addArgument(ptrToElmType, loc);
     Address curAddr = Address(arg, cirElementType, elementAlign);
     assert(!cir::MissingFeatures::dtorCleanups());
 
@@ -1475,55 +1466,56 @@ void CIRGenFunction::emitArrayDestroy(mlir::Value begin,
   };
 
   // For a constant array size, use the static form of ArrayDtor.
-  if (auto constantCount = numElements.getDefiningOp<cir::ConstantOp>()) {
+  if (auto constantCount =
+          numElements.getDefiningOp<cir::ConstantOp>(builder)) {
     uint64_t size = 0;
     if (auto constIntAttr = constantCount.getValueAttr<cir::IntAttr>())
       size = constIntAttr.getUInt();
     auto arrayTy = cir::ArrayType::get(cirElementType, size);
-    mlir::Value arrayOp = builder.createPtrBitcast(begin, arrayTy);
+    cir::Value arrayOp = builder.createPtrBitcast(begin, arrayTy);
     cir::ArrayDtor::create(builder, getLoc(*currSrcLoc), arrayOp,
                            regionBuilder);
     return;
   }
 
   // For a dynamic array size (VLA), use the dynamic form of ArrayDtor.
-  mlir::Value elemBegin = builder.createPtrBitcast(begin, cirElementType);
+  cir::Value elemBegin = builder.createPtrBitcast(begin, cirElementType);
   cir::ArrayDtor::create(builder, getLoc(*currSrcLoc), elemBegin, numElements,
                          regionBuilder);
 }
 
-/// Immediately perform the destruction of the given object.
-///
-/// \param addr - the address of the object; a type*
-/// \param type - the type of the object; if an array type, all
-///   objects are destroyed in reverse order
-/// \param destroyer - the function to call to destroy individual
-///   elements
+// Immediately perform the destruction of the given object.
+//
+// \param addr - the address of the object; a type*
+// \param type - the type of the object; if an array type, all
+//   objects are destroyed in reverse order
+// \param destroyer - the function to call to destroy individual
+//   elements
 void CIRGenFunction::emitDestroy(Address addr, QualType type,
                                  Destroyer *destroyer) {
   const ArrayType *arrayType = getContext().getAsArrayType(type);
   if (!arrayType)
     return destroyer(*this, addr, type);
 
-  mlir::Value length = emitArrayLength(arrayType, type, addr);
+  cir::Value length = emitArrayLength(arrayType, type, addr);
 
   CharUnits elementAlign = addr.getAlignment().alignmentOfArrayElement(
       getContext().getTypeSizeInChars(type));
 
   // If the array length is constant, we can check for zero at compile time.
-  auto constantCount = length.getDefiningOp<cir::ConstantOp>();
+  auto constantCount = length.getDefiningOp<cir::ConstantOp>(builder);
   if (constantCount) {
-    auto constIntAttr = mlir::dyn_cast<cir::IntAttr>(constantCount.getValue());
+    auto constIntAttr = cir::dyn_cast<cir::IntAttr>(constantCount.getValue());
     if (constIntAttr && constIntAttr.getUInt() == 0)
       return;
   }
 
-  mlir::Value begin = addr.getPointer();
+  cir::Value begin = addr.getPointer();
   assert(!cir::MissingFeatures::useEHCleanupForArray());
   emitArrayDestroy(begin, length, type, elementAlign, destroyer);
 
   // If the array destroy didn't use the length op, we can erase it.
-  if (constantCount && constantCount.use_empty())
+  if (constantCount && constantCount->use_empty())
     constantCount.erase();
 }
 
@@ -1544,10 +1536,10 @@ CIRGenFunction::getDestroyer(QualType::DestructionKind kind) {
 }
 
 void CIRGenFunction::pushStackRestore(CleanupKind kind, Address spMem) {
-  ehStack.pushCleanup<CallStackRestore>(kind, spMem);
+  ehStack.pushCleanup<CallStackRestore>(kind | UntilScopeEnd, spMem);
 }
 
-/// Enter a destroy cleanup for the given local variable.
+// Enter a destroy cleanup for the given local variable.
 void CIRGenFunction::emitAutoVarTypeCleanup(
     const CIRGenFunction::AutoVarEmission &emission,
     QualType::DestructionKind dtorKind) {
@@ -1560,7 +1552,7 @@ void CIRGenFunction::emitAutoVarTypeCleanup(
   const VarDecl *var = emission.variable;
   QualType type = var->getType();
 
-  CleanupKind cleanupKind = NormalAndEHCleanup;
+  CleanupKind cleanupKind = NormalAndEHCleanup | UntilScopeEnd;
   CIRGenFunction::Destroyer *destroyer = nullptr;
 
   switch (dtorKind) {
@@ -1604,11 +1596,11 @@ void CIRGenFunction::maybeEmitDeferredVarDeclInit(const VarDecl *vd) {
   }
 }
 
-bool CIRGenFunction::emitLifetimeStartOp(mlir::Location loc, mlir::Value addr) {
+bool CIRGenFunction::emitLifetimeStartOp(cir::Location loc, cir::Value addr) {
   if (!shouldEmitLifetimeMarkers)
     return false;
 
-  assert(mlir::cast<cir::PointerType>(addr.getType()).getAddrSpace() ==
+  assert(cir::cast<cir::PointerType>(addr.getType(builder)).getAddrSpace() ==
              cir::normalizeDefaultAddressSpace(getCIRAllocaAddressSpace()) &&
          "Pointer should be in alloca address space");
 
@@ -1616,11 +1608,11 @@ bool CIRGenFunction::emitLifetimeStartOp(mlir::Location loc, mlir::Value addr) {
   return true;
 }
 
-void CIRGenFunction::emitLifetimeEndOp(mlir::Location loc, mlir::Value addr) {
+void CIRGenFunction::emitLifetimeEndOp(cir::Location loc, cir::Value addr) {
   if (!shouldEmitLifetimeMarkers)
     return;
 
-  assert(mlir::cast<cir::PointerType>(addr.getType()).getAddrSpace() ==
+  assert(cir::cast<cir::PointerType>(addr.getType(builder)).getAddrSpace() ==
              cir::normalizeDefaultAddressSpace(getCIRAllocaAddressSpace()) &&
          "Pointer should be in alloca address space");
 

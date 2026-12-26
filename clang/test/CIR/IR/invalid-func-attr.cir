@@ -13,7 +13,7 @@ module {
 // -----
 
 module {
-  // expected-error@+1 {{attribute 'mustprogress' must be a unit attribute}}
+  // expected-error@+1 {{expects 'mustprogress' to be a unit attribute}}
   cir.func @badMustProgressKind() attributes {mustprogress = 1 : i32} {
     cir.return
   }
@@ -22,7 +22,7 @@ module {
 // -----
 
 module {
-  // expected-error@+1 {{attribute 'uwtable' must be a #cir.uwtable attribute}}
+  // expected-error@+1 {{invalid value of attribute 'uwtable': 1 : i32}}
   cir.func @badUwtableKind() attributes {uwtable = 1 : i32} {
     cir.return
   }
@@ -41,7 +41,7 @@ module {
 // -----
 
 module {
-  // expected-error@+1 {{attribute 'frame_pointer' must be a #cir.frame_pointer attribute}}
+  // expected-error@+1 {{invalid value of attribute 'frame_pointer': "all"}}
   cir.func @badFramePointerKind() attributes {frame_pointer = "all"} {
     cir.return
   }
@@ -60,7 +60,7 @@ module {
 // -----
 
 module {
-  // expected-error@+1 {{attribute 'vscale_range' must be a #cir.vscale_range attribute}}
+  // expected-error@+1 {{invalid value of attribute 'vscale_range': 1 : i32}}
   cir.func @badVScaleRangeKind() attributes {vscale_range = 1 : i32} {
     cir.return
   }

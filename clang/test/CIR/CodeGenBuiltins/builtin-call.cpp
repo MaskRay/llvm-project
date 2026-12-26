@@ -208,9 +208,7 @@ void unreachable2() {
 
 // LLVMCIR-LABEL: @_Z12unreachable2v
 // LLVMCIR:         unreachable
-// LLVMCIR:       {{.+}}:
-// LLVMCIR-NEXT:    call void @_Z2f1v()
-// LLVMCIR:       }
+// LLVMCIR-NEXT:  }
 
 // OGCG-LABEL: @_Z12unreachable2v
 // OGCG:         unreachable
@@ -241,9 +239,7 @@ void trap2() {
 // LLVMCIR-LABEL: @_Z5trap2v
 // LLVMCIR:         call void @llvm.trap()
 // LLVMCIR-NEXT:    unreachable
-// LLVMCIR:       {{.+}}:
-// LLVMCIR-NEXT:    call void @_Z2f1v()
-// LLVMCIR:       }
+// LLVMCIR-NEXT:  }
 
 // OGCG-LABEL: define{{.*}} void @_Z5trap2v
 // OGCG:         call void @llvm.trap()
@@ -266,11 +262,27 @@ bool test_multiple_allocas(unsigned long n) {
   return a != b;
 }
 
+// The variables are before both.
 // CIR-LABEL: @_Z21test_multiple_allocasm(
+// CIR:         %{{.+}} = cir.alloca "b"
 // CIR:         %{{.+}} = cir.alloca "bi_alloca" {{.*}} size(%{{.+}}) : !cir.ptr<!u8i>
 // CIR:         %{{.+}} = cir.alloca "bi_alloca" {{.*}} size(%{{.+}}) : !cir.ptr<!u8i>
 
 // LLVM-LABEL: @_Z21test_multiple_allocasm(
 // LLVM:         alloca i8, i64 %{{.+}}
 // LLVM:         alloca i8, i64 %{{.+}}
+
+void *sink;
+void test_alloca_first() {
+  sink = __builtin_alloca(8);
+  int b;
+}
+
+// CIR-LABEL: @_Z17test_alloca_firstv(
+// CIR:         %{{.+}} = cir.alloca "b"
+// CIR:         %{{.+}} = cir.alloca "bi_alloca"
+
+// LLVM-LABEL: @_Z17test_alloca_firstv(
+// LLVM:         alloca i32
+// LLVM:         alloca i8, i64 8
 

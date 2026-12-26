@@ -141,13 +141,8 @@ void f5(void) {
 // LLVM: define{{.*}} void @f5()
 // LLVM:   br label %[[SCOPE:.*]]
 // LLVM: [[SCOPE]]:
-// LLVM:   br label %[[LOOP:.*]]
-// LLVM: [[LOOP]]:
-// LLVM:   br i1 true, label %[[LOOP_BODY:.*]], label %[[LOOP_EXIT:.*]]
-// LLVM: [[LOOP_BODY]]:
-// LLVM:   br label %[[LOOP]]
-// LLVM: [[LOOP_EXIT]]:
-// LLVM:   ret void
+// LLVM-NEXT:   br label %[[SCOPE]]
+// LLVM-NEXT: }
 
 // OGCG: define{{.*}} void @f5()
 // OGCG: entry:

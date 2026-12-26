@@ -46,8 +46,19 @@ bool test_temp_or() { return make_temp(1) || make_temp(2); }
 // CIR:   %[[ONE:.*]] = cir.const #cir.int<1>
 // CIR:   cir.call @_ZN1BC2Ei(%[[REF_TMP0]], %[[ONE]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1BD2Ev(%[[REF_TMP0]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[MAKE_TEMP0:.*]] = cir.call @_Z9make_tempRK1B(%[[REF_TMP0]])
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZN1BD2Ev(%[[REF_TMP1]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[CLEANUP_COND]]
 // CIR:       %[[TERNARY:.*]] = cir.ternary(%[[MAKE_TEMP0]], true {
@@ -63,16 +74,7 @@ bool test_temp_or() { return make_temp(1) || make_temp(2); }
 // CIR:       })
 // CIR:       cir.store{{.*}} %[[TERNARY]], %[[RET_ADDR]]
 // CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZN1BD2Ev(%[[REF_TMP1]])
-// CIR:       }
-// CIR:       cir.yield
 // CIR:     }
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1BD2Ev(%[[REF_TMP0]])
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   %[[RETVAL:.*]] = cir.load{{.*}} %[[RET_ADDR]]
@@ -95,7 +97,7 @@ bool test_temp_or() { return make_temp(1) || make_temp(2); }
 // LLVM:   %[[MAKE_TEMP1:.*]] = call {{.*}} i1 @_Z9make_tempRK1B(ptr {{.*}} %[[REF_TMP1]])
 // LLVM:   br label %[[RESULT_BLOCK]]
 // LLVM: [[RESULT_BLOCK]]:
-// LLVM:   %[[RESULT:.*]] = phi i1 [ %[[MAKE_TEMP1]], %[[TERN_FALSE]] ], [ true, %[[TERN_TRUE]] ]
+// LLVM:   %[[RESULT:.*]] = phi i1 [ true, %[[TERN_TRUE]] ], [ %[[MAKE_TEMP1]], %[[TERN_FALSE]] ]
 // LLVM:   %[[FLAG_BYTE:.*]] = load i8, ptr %[[CLEANUP_COND]]
 // LLVM:   %[[FLAG:.*]] = trunc i8 %[[FLAG_BYTE]] to i1
 // LLVM:   br i1 %[[FLAG]], label %[[DTOR1:.*]], label %[[DONE:.*]]
@@ -144,8 +146,19 @@ bool test_temp_and() { return make_temp(1) && make_temp(2); }
 // CIR:   %[[ONE:.*]] = cir.const #cir.int<1>
 // CIR:   cir.call @_ZN1BC2Ei(%[[REF_TMP0]], %[[ONE]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1BD2Ev(%[[REF_TMP0]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[MAKE_TEMP0:.*]] = cir.call @_Z9make_tempRK1B(%[[REF_TMP0]])
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZN1BD2Ev(%[[REF_TMP1]])
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[CLEANUP_COND]]
 // CIR:       %[[TERNARY:.*]] = cir.ternary(%[[MAKE_TEMP0]], true {
@@ -161,16 +174,7 @@ bool test_temp_and() { return make_temp(1) && make_temp(2); }
 // CIR:       })
 // CIR:       cir.store{{.*}} %[[TERNARY]], %[[RET_ADDR]]
 // CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[CLEANUP_COND]]
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZN1BD2Ev(%[[REF_TMP1]])
-// CIR:       }
-// CIR:       cir.yield
 // CIR:     }
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1BD2Ev(%[[REF_TMP0]])
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   %[[RETVAL:.*]] = cir.load{{.*}} %[[RET_ADDR]]
@@ -193,7 +197,7 @@ bool test_temp_and() { return make_temp(1) && make_temp(2); }
 // LLVM: [[TERN_FALSE]]:
 // LLVM:   br label %[[RESULT_BLOCK]]
 // LLVM: [[RESULT_BLOCK]]:
-// LLVM:   %[[RESULT:.*]] = phi i1 [ false, %[[TERN_FALSE]] ], [ %[[MAKE_TEMP1]], %[[TERN_TRUE]] ]
+// LLVM:   %[[RESULT:.*]] = phi i1 [ %[[MAKE_TEMP1]], %[[TERN_TRUE]] ], [ false, %[[TERN_FALSE]] ]
 // LLVM:   %[[FLAG_BYTE:.*]] = load i8, ptr %[[CLEANUP_COND]]
 // LLVM:   %[[FLAG:.*]] = trunc i8 %[[FLAG_BYTE]] to i1
 // LLVM:   br i1 %[[FLAG]], label %[[DTOR1:.*]], label %[[DONE:.*]]
@@ -329,19 +333,18 @@ int test_temp_in_condition(G &obj) {
 // CIR:     %[[LOAD_OBJ:.*]] = cir.load{{.*}} %[[OBJ]] : !cir.ptr<!cir.ptr<!rec_G>>, !cir.ptr<!rec_G>
 // CIR:     cir.call @_ZNK1G4copyEv(%[[REF_TMP0]], %[[LOAD_OBJ]]) : (!cir.ptr<!rec_G> {{.*}}llvm.sret = !rec_G{{.*}}, !cir.ptr<!rec_G> {{.*}}) -> ()
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN1GD1Ev(%[[REF_TMP0]]) nothrow : (!cir.ptr<!rec_G> {{.*}}) -> ()
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR:       cir.call @_ZN1GC1Ei(%[[REF_TMP1]], %[[ONE]]) : (!cir.ptr<!rec_G> {{.*}}, !s32i {{.*}}) -> ()
-// CIR:       cir.cleanup.scope {
-// CIR:         %[[EQUAL:.*]] = cir.call @_ZNK1GeqERKS_(%[[REF_TMP0]], %[[REF_TMP1]]) : (!cir.ptr<!rec_G> {{.*}}, !cir.ptr<!rec_G> {{.*}}) -> (!cir.bool {{.*}})
-// CIR:         cir.store{{.*}} %[[EQUAL]], %[[CLEANUP_TMP]]
-// CIR:         cir.yield
-// CIR:       } cleanup normal {
+// CIR:       cir.cleanup normal {
 // CIR:         cir.call @_ZN1GD1Ev(%[[REF_TMP1]]) nothrow : (!cir.ptr<!rec_G> {{.*}}) -> ()
 // CIR:         cir.yield
 // CIR:       }
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN1GD1Ev(%[[REF_TMP0]]) nothrow : (!cir.ptr<!rec_G> {{.*}}) -> ()
+// CIR:       %[[EQUAL:.*]] = cir.call @_ZNK1GeqERKS_(%[[REF_TMP0]], %[[REF_TMP1]]) : (!cir.ptr<!rec_G> {{.*}}, !cir.ptr<!rec_G> {{.*}}) -> (!cir.bool {{.*}})
+// CIR:       cir.store{{.*}} %[[EQUAL]], %[[CLEANUP_TMP]]
 // CIR:       cir.yield
 // CIR:     }
 // CIR:     %[[CONDITION:.*]] = cir.load{{.*}} %[[CLEANUP_TMP]] : !cir.ptr<!cir.bool>, !cir.bool
@@ -364,35 +367,24 @@ int test_temp_in_condition(G &obj) {
 // LLVM:   %[[REF_TMP1:.*]] = alloca %struct.G
 // LLVM:   %[[TMP_RESULT:.*]] = alloca i8
 // LLVM:   store ptr %[[ARG0]], ptr %[[OBJ]]
-// LLVM:   br label %[[SCOPE_BEGIN:.*]]
-// LLVM: [[SCOPE_BEGIN]]:
 // LLVM:   %[[LOAD_OBJ:.*]] = load ptr, ptr %[[OBJ]]
 // LLVM:   call void @_ZNK1G4copyEv(ptr {{.*}} sret(%struct.G) {{.*}} %[[REF_TMP0]], ptr {{.*}} %[[LOAD_OBJ]])
-// LLVM:   br label %[[CLEAN_SCOPE_ONE:.*]]
-// LLVM: [[CLEAN_SCOPE_ONE]]:
 // LLVM:   call void @_ZN1GC1Ei(ptr {{.*}} %[[REF_TMP1]], i32 {{.*}} 1)
-// LLVM:   br label %[[CLEAN_SCOPE_TWO:.*]]
-// LLVM: [[CLEAN_SCOPE_TWO]]:
 // LLVM:   %[[EQUAL:.*]] = call noundef zeroext i1 @_ZNK1GeqERKS_(ptr {{.*}} %[[REF_TMP0]], ptr {{.*}} %[[REF_TMP1]])
 // LLVM:   %[[ZEXT:.*]] = zext i1 %[[EQUAL]] to i8
 // LLVM:   store i8 %[[ZEXT]], ptr %[[TMP_RESULT]]
-// LLVM:   br label %[[CLEAN_SCOPE_TWO_CLEANUP:.*]]
-// LLVM: [[CLEAN_SCOPE_TWO_CLEANUP]]:
 // LLVM:   call void @_ZN1GD1Ev(ptr {{.*}} %[[REF_TMP1]])
-// LLVM:   br label %[[CLEAN_SCOPE_ONE_CLEANUP:.*]]
-// LLVM: [[CLEAN_SCOPE_ONE_CLEANUP]]:
 // LLVM:   call void @_ZN1GD1Ev(ptr {{.*}} %[[REF_TMP0]])
-// LLVM:   br label %[[SCOPE_CONTINUE:.*]]
-// LLVM: [[SCOPE_CONTINUE]]:
 // LLVM:   %[[LOAD_RESULT:.*]] = load i8, ptr %[[TMP_RESULT]]
 // LLVM:   %[[TRUNC:.*]] = trunc i8 %[[LOAD_RESULT]] to i1
 // LLVM:   br i1 %[[TRUNC]], label %[[TRUE_BLOCK:.*]], label %[[FALSE_BLOCK:.*]]
 // LLVM: [[TRUE_BLOCK]]:
 // LLVM:   store i32 1, ptr %[[RET_ADDR]]
-// LLVM:   %[[RETVAL:.*]] = load i32, ptr %[[RET_ADDR]]
-// LLVM:   ret i32 %[[RETVAL]]
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[FALSE_BLOCK]]:
 // LLVM:   store i32 0, ptr %[[RET_ADDR]]
+// LLVM:   br label %[[RETURN]]
+// LLVM: [[RETURN]]:
 // LLVM:   %[[RETVAL:.*]] = load i32, ptr %[[RET_ADDR]]
 // LLVM:   ret i32 %[[RETVAL]]
 
@@ -435,10 +427,11 @@ void test_base_dtor_call_virtual_base() {
 
 // CIR: cir.func {{.*}} @_ZN7DerivedD1Ev
 // CIR:   %[[THIS:.*]] = cir.load %{{.*}}
+// CIR:   cir.cleanup normal {
+// CIR:     %[[VIRTUAL_BASE:.*]] = cir.base_class_addr nonnull %[[THIS]] [0] : !cir.ptr<!rec_Derived> -> !cir.ptr<!rec_VirtualBase>
+// CIR:     cir.call @_ZN11VirtualBaseD2Ev(%[[VIRTUAL_BASE]])
 // CIR:   %[[VTT:.*]] = cir.vtt.address_point @_ZTT7Derived, offset = 0 -> !cir.ptr<!cir.ptr<!void>>
 // CIR:   cir.call @_ZN7DerivedD2Ev(%[[THIS]], %[[VTT]])
-// CIR:   %[[VIRTUAL_BASE:.*]] = cir.base_class_addr nonnull %[[THIS]] [0] : !cir.ptr<!rec_Derived> -> !cir.ptr<!rec_VirtualBase>
-// CIR:   cir.call @_ZN11VirtualBaseD2Ev(%[[VIRTUAL_BASE]])
 
 // LLVM: define {{.*}} void @_ZN7DerivedD1Ev
 // LLVM:   call void @_ZN7DerivedD2Ev(ptr {{.*}} %{{.*}}, ptr {{.*}} @_ZTT7Derived)

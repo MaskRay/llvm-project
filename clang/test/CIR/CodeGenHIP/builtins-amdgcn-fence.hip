@@ -14,8 +14,6 @@
 
 #define __device__ __attribute__((device))
 
-// CIR-DAG: #[[MMRA_G:.*]] = #llvm.mmra_tag<"amdgpu-synchronize-as":"global">
-// CIR-DAG: #[[MMRA_L:.*]] = #llvm.mmra_tag<"amdgpu-synchronize-as":"local">
 
 // CIR-LABEL: @_Z6scopesv
 // LLVM-LABEL: @_Z6scopesv
@@ -46,13 +44,13 @@ __device__ void scopes() {
 // CIR-LABEL: @_Z9addrspacev
 // LLVM-LABEL: @_Z9addrspacev
 __device__ void addrspace() {
-  // CIR: cir.atomic.fence syncscope(workgroup) release {llvm.mmra = #[[MMRA_G]]}
+  // CIR: cir.atomic.fence syncscope(workgroup) release synchronize_as ["global"]
   // LLVM: fence syncscope("workgroup") release, !mmra ![[GLOBAL:[0-9]+]]
   __builtin_amdgcn_fence(__ATOMIC_RELEASE, "workgroup", "global");
-  // CIR: cir.atomic.fence syncscope(workgroup) acquire {llvm.mmra = #[[MMRA_L]]}
+  // CIR: cir.atomic.fence syncscope(workgroup) acquire synchronize_as ["local"]
   // LLVM: fence syncscope("workgroup") acquire, !mmra ![[LOCAL:[0-9]+]]
   __builtin_amdgcn_fence(__ATOMIC_ACQUIRE, "workgroup", "local");
-  // CIR: cir.atomic.fence syncscope(device) seq_cst {llvm.mmra = [#[[MMRA_G]], #[[MMRA_L]]]}
+  // CIR: cir.atomic.fence syncscope(device) seq_cst synchronize_as ["global", "local"]
   // AMD: fence syncscope("agent") seq_cst, !mmra ![[BOTH:[0-9]+]]
   // SPV: fence syncscope("device") seq_cst, !mmra ![[BOTH:[0-9]+]]
   __builtin_amdgcn_fence(__ATOMIC_SEQ_CST, "agent", "local", "global");

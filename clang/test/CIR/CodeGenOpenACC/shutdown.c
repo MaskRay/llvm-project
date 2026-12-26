@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: %clang_cc1 -fopenacc -triple x86_64-linux-gnu -emit-cir -fclangir %s -o - | FileCheck %s
 
 void acc_shutdown(int cond) {

@@ -156,9 +156,10 @@ void for_range4() {
 // CIR:        %[[E:.*]] = cir.call @_ZN8IteratordeEv(%[[BEGIN_ADDR]])
 // CIR:        cir.store{{.*}} %[[E]], %[[E_ADDR]]
 // CIR:        cir.cleanup.scope {
-// CIR:          cir.yield
-// CIR:        } cleanup normal {
-// CIR:          cir.call @_ZN7HasDtorD1Ev(%[[HD]]) nothrow 
+// CIR:          cir.cleanup normal {
+// CIR:            cir.call @_ZN7HasDtorD1Ev(%[[HD]]) nothrow 
+// CIR:            cir.yield
+// CIR:          }
 // CIR:          cir.yield
 // CIR:        }
 // CIR:        cir.yield

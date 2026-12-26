@@ -93,22 +93,19 @@ void call_virtual_fn_in_cleanup_scope() {
 // CIR:   %[[B:.*]] = cir.alloca "b" {{.*}} init : !cir.ptr<!rec_B>
 // CIR:   cir.call @_ZN1BC2Ev(%[[B]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:      cir.call @_ZN1BD1Ev(%[[B]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
+// CIR:      cir.yield
+// CIR:     }
 // CIR:    %[[C_LITERAL:.*]] = cir.const #cir.int<99> : !s8i
 // CIR:    cir.call @_ZN1B1fEc(%[[B]], %[[C_LITERAL]]) : (!cir.ptr<!rec_B> {{.*}}, !s8i {{.*}}) -> ()
-// CIR:    cir.yield
-// CIR:   } cleanup  normal {
-// CIR:    cir.call @_ZN1BD1Ev(%[[B]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
 // CIR:    cir.yield
 // CIR:   }
 
 // LLVM: define {{.*}} void @_Z32call_virtual_fn_in_cleanup_scopev()
 // LLVM:   %[[B:.*]] = alloca %struct.B
 // LLVM:   call void @_ZN1BC2Ev(ptr {{.*}} %[[B]])
-// LLVM:   br label %[[CLEANUP_SCOPE:.*]]
-// LLVM: [[CLEANUP_SCOPE]]:
 // LLVM:    call void @_ZN1B1fEc(ptr {{.*}} %[[B]], i8 noundef signext 99)
-// LLVM:    br label %[[NORMAL_CLEANUP:.*]]
-// LLVM: [[NORMAL_CLEANUP]]:
 // LLVM:    call void @_ZN1BD1Ev(ptr {{.*}} %[[B]])
 
 // OGCG: define {{.*}} void @_Z32call_virtual_fn_in_cleanup_scopev()

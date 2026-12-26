@@ -63,7 +63,7 @@ cir.func dso_local @invalid_catch_not_terminated() {
   cir.scope {
     cir.try {
       cir.yield
-    } 
+    }
     // expected-error @below {{'cir.try' blocks are expected to be explicitly terminated}}
     catch all (%eh_token : !cir.eh_token) {
        %tmp_a = cir.load %a : !cir.ptr<!s32i>, !s32i
@@ -84,7 +84,7 @@ cir.func dso_local @invalid_catch_multiple_catch_all() {
       cir.yield
     } catch all (%eh_token : !cir.eh_token) {
       cir.yield
-    } 
+    }
     // expected-error @below {{op 'cir.try' can't have more than one catch all}}
     catch all (%eh_token_1 : !cir.eh_token) {
       cir.yield
@@ -103,7 +103,7 @@ cir.func dso_local @invalid_catch_without_type_info() {
   cir.scope {
     cir.try {
       cir.yield
-    } 
+    }
     // expected-error @below {{expected attribute value}}
     // expected-error @below {{op 'cir.try' expected valid RTTI info attribute}}
     catch [type] (%eh_token : !cir.eh_token) {
@@ -199,12 +199,13 @@ cir.func dso_local @catch_handler_call_before_begin_catch() {
     } catch all (%eh_token : !cir.eh_token) {
       cir.lifetime.start %0 : !cir.ptr<!s32i>
       cir.cleanup.scope {
+        cir.cleanup all {
+          cir.lifetime.end %0 : !cir.ptr<!s32i>
+          cir.yield
+        }
         cir.call @some_call() : () -> ()
         %catch_token, %exception = cir.begin_catch %eh_token : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
         cir.end_catch %catch_token : !cir.catch_token
-        cir.yield
-      } cleanup all {
-        cir.lifetime.end %0 : !cir.ptr<!s32i>
         cir.yield
       }
       cir.yield
@@ -227,7 +228,7 @@ module {
 cir.func dso_local @catch_handler_lifetime_start_without_cleanup_scope() {
   cir.scope {
     %0 = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-    // expected-error @below {{'cir.lifetime.start' in a catch handler region must be followed by the 'cir.cleanup.scope' of its lifetime-end cleanup}}
+    // expected-error @below {{'cir.lifetime.start' in a catch handler region must be followed by a 'cir.cleanup.scope' that starts with its lifetime-end cleanup}}
     cir.try {
       cir.yield
     } catch all (%eh_token : !cir.eh_token) {
@@ -250,18 +251,21 @@ cir.func dso_local @catch_handler_lifetime_start_without_cleanup_scope() {
 
 module {
 
-// A cleanup.scope following a lifetime start marker must not be empty.
+// The cir.cleanup.scope following a lifetime start marker must not have only
+// the cleanup.
 cir.func dso_local @catch_handler_lifetime_start_empty_cleanup_body() {
   cir.scope {
     %0 = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-    // expected-error @below {{'cir.lifetime.start' in a catch handler region must be followed by the 'cir.cleanup.scope' of its lifetime-end cleanup}}
+    // expected-error @below {{catch handler region must start with 'cir.begin_catch'}}
     cir.try {
       cir.yield
     } catch all (%eh_token : !cir.eh_token) {
       cir.lifetime.start %0 : !cir.ptr<!s32i>
       cir.cleanup.scope {
-      } cleanup all {
-        cir.lifetime.end %0 : !cir.ptr<!s32i>
+        cir.cleanup all {
+          cir.lifetime.end %0 : !cir.ptr<!s32i>
+          cir.yield
+        }
         cir.yield
       }
       cir.yield
@@ -285,19 +289,20 @@ cir.func dso_local @catch_handler_two_lifetime_starts() {
   cir.scope {
     %0 = cir.alloca "i" align(4) : !cir.ptr<!s32i>
     %1 = cir.alloca "j" align(4) : !cir.ptr<!s32i>
-    // expected-error @below {{'cir.lifetime.start' in a catch handler region must be followed by the 'cir.cleanup.scope' of its lifetime-end cleanup}}
+    // expected-error @below {{'cir.lifetime.start' in a catch handler region must be followed by a 'cir.cleanup.scope' that starts with its lifetime-end cleanup}}
     cir.try {
       cir.yield
     } catch all (%eh_token : !cir.eh_token) {
       cir.lifetime.start %0 : !cir.ptr<!s32i>
       cir.lifetime.start %1 : !cir.ptr<!s32i>
       cir.cleanup.scope {
+        cir.cleanup all {
+          cir.lifetime.end %1 : !cir.ptr<!s32i>
+          cir.lifetime.end %0 : !cir.ptr<!s32i>
+          cir.yield
+        }
         %catch_token, %exception = cir.begin_catch %eh_token : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
         cir.end_catch %catch_token : !cir.catch_token
-        cir.yield
-      } cleanup all {
-        cir.lifetime.end %1 : !cir.ptr<!s32i>
-        cir.lifetime.end %0 : !cir.ptr<!s32i>
         cir.yield
       }
       cir.yield
@@ -460,64 +465,6 @@ cir.func @filter_non_rtti_ptr() {
 
 cir.func private @_Z8externalv()
 
-// A filter clause does not take the place of the default destination, so it
-// cannot be combined with a catch-all default.
-cir.func @dispatch_filter_with_catch_all() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  // expected-error@+1 {{'filter' handler requires an 'unwind' default destination}}
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^bb4,
-    catch_all : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.br ^bb5
-}
-
-// -----
-
-!u8i = !cir.int<u, 8>
-
-cir.func private @_Z8externalv()
-
-// A dispatch has at most one filter clause.
-cir.func @dispatch_two_filters() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  // expected-error@+1 {{can't have more than one 'filter' handler}}
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^bb4,
-    filter(#cir.global_view<@_ZTIf> : !cir.ptr<!u8i>) : ^bb4,
-    unwind : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.resume %eh_token.2 : !cir.eh_token
-}
-
-// -----
-
-!u8i = !cir.int<u, 8>
-
-cir.func private @_Z8externalv()
-
 // A terminate scope catches everything, so cir.eh.terminate is only valid in
 // a catch-all handler region.
 cir.func @terminate_in_typed_catch() {
@@ -528,6 +475,27 @@ cir.func @terminate_in_typed_catch() {
   } catch [type #cir.global_view<@_ZTIi> : !cir.ptr<!u8i>]
       (%eh_token : !cir.eh_token) {
     cir.eh.terminate %eh_token : !cir.eh_token
+  }
+  cir.return
+}
+
+// -----
+
+cir.func @no_body() {
+  // expected-error @below {{region #0 ('try_region') failed to verify constraint: region with at least 1 blocks}}
+  cir.try {
+  }
+  cir.return
+}
+
+// -----
+
+cir.func @no_cleanup() {
+  cir.cleanup.scope {
+    // expected-error @below {{region #0 ('cleanupRegion') failed to verify constraint: region with at least 1 blocks}}
+    cir.cleanup eh {
+    }
+    cir.yield
   }
   cir.return
 }

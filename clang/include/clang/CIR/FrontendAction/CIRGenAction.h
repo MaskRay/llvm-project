@@ -13,17 +13,9 @@
 #include "clang/Frontend/FrontendAction.h"
 #include "llvm/ADT/SmallVector.h"
 
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/OwningOpRef.h"
-
 namespace llvm {
 class LLVMContext;
 } // namespace llvm
-
-namespace mlir {
-class MLIRContext;
-class ModuleOp;
-} // namespace mlir
 
 namespace cir {
 class CIRGenConsumer;
@@ -41,8 +33,6 @@ public:
 
 private:
   friend class CIRGenConsumer;
-
-  mlir::OwningOpRef<mlir::ModuleOp> MLIRMod;
 
   std::unique_ptr<llvm::LLVMContext> Ctx;
   llvm::SmallVector<clang::LinkModule> LinkModules;

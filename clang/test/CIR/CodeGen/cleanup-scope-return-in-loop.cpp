@@ -31,13 +31,13 @@ int test_cleanup_return_in_loop(int n) {
 // CIR:         } body {
 // CIR:           cir.scope {
 // CIR:             cir.cleanup.scope {
-// CIR:               cir.continue
+// CIR:               cir.cleanup normal {
+// CIR:                 cir.call @_ZN5StrukD1Ev
+// CIR:                 cir.yield
+// CIR:               }
 // CIR:               cir.return
-// CIR:             } cleanup normal {
-// CIR:               cir.call @_ZN5StrukD1Ev
-// CIR:               cir.yield
-// CIR:         cir.yield
-// CIR:         } step {
+// CIR:             }
+// CIR:           cir.yield
 // CIR:       cir.return
 
 // LLVM: define dso_local noundef i32 @_Z27test_cleanup_return_in_loopi(i32 noundef %{{.*}})

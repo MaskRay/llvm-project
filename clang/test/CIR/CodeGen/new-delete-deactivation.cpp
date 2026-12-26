@@ -28,22 +28,22 @@ A *deact_simple() { return new A(makeB()); }
 // CIR:   %[[ACTIVE:.*]] = cir.alloca "cleanup.isactive" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[PTR:.*]] = cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR:       cir.if %[[IS_ACTIVE]] {
+// CIR:         cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:       }
+// CIR:     }
 // CIR:     %[[TRUE:.*]] = cir.const #true
 // CIR:     cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     cir.call @_Z5makeBv(%[[TMP]]) : (!cir.ptr<!rec_B> {{.*}}llvm.sret = !rec_B{{.*}}) -> ()
-// CIR:     cir.cleanup.scope {
-// CIR:       %[[CONV:.*]] = cir.call @_ZN1BcviEv(%[[TMP]])
-// CIR:       cir.call @_ZN1AC1Ei({{.*}})
-// CIR:       %[[FALSE:.*]] = cir.const #false
-// CIR:       cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR:     } cleanup all {
+// CIR:     cir.cleanup all {
 // CIR:       cir.call @_ZN1BD1Ev(%[[TMP]]) nothrow
 // CIR:     }
-// CIR:   } cleanup eh {
-// CIR:     %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR:     cir.if %[[IS_ACTIVE]] {
-// CIR:       cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:     }
+// CIR:     %[[CONV:.*]] = cir.call @_ZN1BcviEv(%[[TMP]])
+// CIR:     cir.call @_ZN1AC1Ei({{.*}})
+// CIR:     %[[FALSE:.*]] = cir.const #false
+// CIR:     cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:   }
 
 // LLVM-LABEL: define dso_local ptr @_Z12deact_simplev() {{.*}} personality ptr @__gxx_personality_v0 {
@@ -108,16 +108,17 @@ A *deact_if(bool cond) {
 // CIR:     %[[ACTIVE:.*]] = cir.alloca "cleanup.isactive" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:     %[[PTR:.*]] = cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:         }
+// CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       cir.call @_ZN1AC1Ei({{.*}})
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR:     } cleanup eh {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:       }
 // CIR:     }
 // CIR:   }
 
@@ -164,16 +165,17 @@ A *deact_ternary(bool cond) { return (new A(makeB()), cond) ? nullptr : nullptr;
 // CIR:   %[[ACTIVE:.*]] = cir.alloca "cleanup.isactive" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[PTR:.*]] = cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR:       cir.if %[[IS_ACTIVE]] {
+// CIR:         cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:       }
+// CIR:     }
 // CIR:     %[[TRUE:.*]] = cir.const #true
 // CIR:     cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     cir.call @_ZN1AC1Ei({{.*}})
 // CIR:     %[[FALSE:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR:   } cleanup eh {
-// CIR:     %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR:     cir.if %[[IS_ACTIVE]] {
-// CIR:       cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:     }
 // CIR:   }
 
 // LLVM-LABEL: define dso_local ptr @_Z13deact_ternaryb(i1 %0) {{.*}} personality ptr @__gxx_personality_v0 {
@@ -221,16 +223,17 @@ A *deact_while_cond(int n) {
 // CIR:   cir.while {
 // CIR:     %[[PTR:.*]] = cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup eh {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:         }
+// CIR:       }
 // CIR:       %[[TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       cir.call @_ZN1AC1Ei({{.*}})
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR:     } cleanup eh {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:       }
 // CIR:     }
 // CIR:     cir.condition({{.*}})
 // CIR:   } do {
@@ -249,8 +252,6 @@ A *deact_while_cond(int n) {
 // LLVM:           to label %[[INVOKE_CONT2:.*]] unwind label %[[UNWIND_INNER:.*]]
 // LLVM: [[INVOKE_CONT2]]:
 // LLVM:   store i8 0, ptr %[[ACTIVE]]
-// LLVM:   br label %[[NORMAL_CLEANUP:.*]]
-// LLVM: [[NORMAL_CLEANUP]]:
 // LLVM:   call void @_ZN1BD1Ev(ptr {{.*}} %[[TMP]]) #[[ATTR_NOUNWIND]]
 // LLVM: [[UNWIND_INNER]]:
 // LLVM:   landingpad { ptr, i32 }
@@ -301,16 +302,17 @@ A *deact_switch(int kind) {
 // CIR:     cir.case(equal, [#cir.int<1> : !s32i]) {
 // CIR:       %[[PTR:.*]] = cir.call @_Znwm({{.*}}) {{{.*}}builtin, memory_effects = #cir.memory_effects<other = none, arg_mem = none, inaccessible_mem = readwrite, errno_mem = write, target_mem0 = none, target_mem1 = none>}
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup eh {
+// CIR:           %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR:           cir.if %[[IS_ACTIVE]] {
+// CIR:             cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
+// CIR:           }
+// CIR:         }
 // CIR:         %[[TRUE:.*]] = cir.const #true
 // CIR:         cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:         cir.call @_ZN1AC1Ei({{.*}})
 // CIR:         %[[FALSE:.*]] = cir.const #false
 // CIR:         cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
-// CIR:       } cleanup eh {
-// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR:         cir.if %[[IS_ACTIVE]] {
-// CIR:           cir.call @_ZdlPv(%[[PTR]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr}) -> ()
-// CIR:         }
 // CIR:       }
 // CIR:     }
 // CIR:   }

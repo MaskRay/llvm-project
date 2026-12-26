@@ -22,16 +22,16 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-/// Emit code to cause the variable at the given address to be considered as
-/// constant from this point onwards.
+// Emit code to cause the variable at the given address to be considered as
+// constant from this point onwards.
 static void emitDeclInvariant(CIRGenFunction &cgf, const VarDecl *d) {
-  mlir::Value addr = cgf.cgm.getAddrOfGlobalVar(d);
+  cir::Value addr = cgf.cgm.getAddrOfGlobalVar(d);
   cgf.emitInvariantStart(cgf.getContext().getTypeSizeInChars(d->getType()),
                          addr, cgf.getLoc(d->getSourceRange()));
 }
 
-void CIRGenFunction::emitInvariantStart(CharUnits size, mlir::Value addr,
-                                        mlir::Location loc) {
+void CIRGenFunction::emitInvariantStart(CharUnits size, cir::Value addr,
+                                        cir::Location loc) {
   // Do not emit the intrinsic if we're not optimizing.
   if (!cgm.getCodeGenOpts().OptimizationLevel)
     return;
@@ -40,47 +40,46 @@ void CIRGenFunction::emitInvariantStart(CharUnits size, mlir::Value addr,
 
   // Create the size constant as i64
   uint64_t width = size.getQuantity();
-  mlir::Value sizeValue = builder.getConstInt(loc, builder.getSInt64Ty(),
-                                              static_cast<int64_t>(width));
+  cir::Value sizeValue = builder.getConstInt(loc, builder.getSInt64Ty(),
+                                             static_cast<int64_t>(width));
 
   // Create the intrinsic call. The llvm.invariant.start intrinsic returns a
   // token, but we don't need to capture it. The address space will be
   // automatically handled when the intrinsic is lowered to LLVM IR.
   cir::LLVMIntrinsicCallOp::create(
-      builder, loc, builder.getStringAttr("invariant.start"), addr.getType(),
-      mlir::ValueRange{sizeValue, addr});
+      builder, loc, builder.getStringAttr("invariant.start"),
+      addr.getType(builder), cir::ValueRange{sizeValue, addr});
 }
 
-/// The ctor and dtor regions of a global (or static local) hold a single block,
-/// but an initializer can have control flow: a `throw` or a trap ends the block
-/// it is in, and the rest of the initializer goes in a new, unreachable one.
-/// If emitting into \p region produced more than one block, move them all into
-/// a cir.scope, leaving the region with one block that holds the scope.
+// The ctor and dtor regions of a global (or static local) hold a single block,
+// but an initializer can have control flow: a `throw` or a trap ends the block
+// it is in, and the rest of the initializer goes in a new, unreachable one.
+// If emitting into \p region produced more than one block, move them all into
+// a cir.scope, leaving the region with one block that holds the scope.
 static void wrapMultiBlockRegionInScope(CIRGenBuilderTy &builder,
-                                        mlir::Region &region,
-                                        mlir::Location loc) {
+                                        cir::Region region, cir::Location loc) {
   if (region.empty() || region.hasOneBlock())
     return;
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
-  mlir::Block *wrapper = builder.createBlock(&region, region.begin());
+  cir::OpBuilder::InsertionGuard guard(builder);
+  cir::Block wrapper = builder.createBlock(region, region.begin());
   builder.setInsertionPointToStart(wrapper);
   auto scope = cir::ScopeOp::create(builder, loc,
-                                    [](mlir::OpBuilder &, mlir::Location) {});
+                                    [](cir::OpBuilder &, cir::Location) {});
 
   // Swap the scope's empty block for the original blocks, which already end in
   // the cir.yield that terminates the scope.
-  mlir::Region &scopeRegion = scope.getRegion();
-  scopeRegion.getBlocks().clear();
-  scopeRegion.getBlocks().splice(scopeRegion.end(), region.getBlocks(),
-                                 std::next(region.begin()), region.end());
+  cir::Region scopeRegion = scope.getRegion();
+  scopeRegion.clear();
+  scopeRegion.splice(scopeRegion.end(), region, std::next(region.begin()),
+                     region.end());
 
   builder.setInsertionPointToEnd(wrapper);
   cir::YieldOp::create(builder, loc);
 }
 
 static void emitDeclInit(CIRGenFunction &cgf, const VarDecl *varDecl,
-                         cir::GlobalOp globalOp, mlir::Region &ctorRegion) {
+                         cir::GlobalOp globalOp, cir::Region ctorRegion) {
   assert((varDecl->hasGlobalStorage() ||
           (varDecl->hasLocalStorage() &&
            cgf.getContext().getLangOpts().OpenCLCPlusPlus)) &&
@@ -91,14 +90,14 @@ static void emitDeclInit(CIRGenFunction &cgf, const VarDecl *varDecl,
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
   // Set up the ctor region.
-  mlir::OpBuilder::InsertionGuard guard(builder);
-  mlir::Block *block = builder.createBlock(&ctorRegion);
+  cir::OpBuilder::InsertionGuard guard(builder);
+  cir::Block block = builder.createBlock(ctorRegion);
   CIRGenFunction::LexicalScope lexScope{cgf, globalOp.getLoc(),
                                         builder.getInsertionBlock()};
   lexScope.setAsGlobalInit();
   builder.setInsertionPointToStart(block);
 
-  Address declAddr(cgf.cgm.getAddrOfGlobalVar(varDecl),
+  Address declAddr(builder, cgf.cgm.getAddrOfGlobalVar(varDecl),
                    cgf.cgm.getASTContext().getDeclAlign(varDecl));
 
   QualType type = varDecl->getType();
@@ -128,7 +127,7 @@ static void emitDeclInit(CIRGenFunction &cgf, const VarDecl *varDecl,
 }
 
 static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
-                            cir::GlobalOp addr, mlir::Region &dtorRegion) {
+                            cir::GlobalOp addr, cir::Region dtorRegion) {
   // Honor __attribute__((no_destroy)) and bail instead of attempting
   // to emit a reference to a possibly nonexistent destructor, which
   // in turn can cause a crash. This will result in a global constructor
@@ -158,11 +157,11 @@ static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
   // Prepare the dtor region.
-  mlir::OpBuilder::InsertionGuard guard(builder);
+  cir::OpBuilder::InsertionGuard guard(builder);
   // Lifetime extended temporaries might have already created a block, so use
   // that if it exists.
-  mlir::Block *block = dtorRegion.empty() ? builder.createBlock(&dtorRegion)
-                                          : &dtorRegion.front();
+  cir::Block block =
+      dtorRegion.empty() ? builder.createBlock(dtorRegion) : dtorRegion.front();
   CIRGenFunction::LexicalScope lexScope{cgf, addr.getLoc(), block};
   lexScope.setAsGlobalInit();
   builder.setInsertionPointToStart(block);
@@ -199,16 +198,17 @@ static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
     // a pointer to the narrowed type rather than the variable's declared
     // type.  Mirror the cast pattern from `emitGlobalVarDeclLValue` so the
     // destructor receives a `this` pointer typed as the declared class.
-    mlir::Value thisAddr = cgm.getAddrOfGlobalVar(vd);
-    mlir::Type realVarTy = cgm.getTypes().convertTypeForMem(type);
+    cir::Value thisAddr = cgm.getAddrOfGlobalVar(vd);
+    cir::Type realVarTy = cgm.getTypes().convertTypeForMem(type);
     cir::PointerType realPtrTy = cir::PointerType::get(
         realVarTy,
-        mlir::cast<cir::PointerType>(thisAddr.getType()).getAddrSpace());
-    if (realPtrTy != thisAddr.getType())
-      thisAddr = builder.createBitcast(thisAddr.getLoc(), thisAddr, realPtrTy);
+        cir::cast<cir::PointerType>(thisAddr.getType(builder)).getAddrSpace());
+    if (realPtrTy != thisAddr.getType(builder))
+      thisAddr =
+          builder.createBitcast(thisAddr.getLoc(builder), thisAddr, realPtrTy);
     // Make sure the call and the callee agree on calling convention.
     builder.createCallOp(cgf.getLoc(vd->getSourceRange()), fnOp,
-                         mlir::ValueRange{thisAddr}, /*attrs=*/{},
+                         cir::ValueRange{thisAddr}, /*attrs=*/{},
                          /*argAttrs=*/{}, /*resAttrs=*/{},
                          fnOp.getCallingConv());
     assert(fnOp && "expected cir.func");
@@ -224,8 +224,8 @@ static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
     // FIXME(cir): We should create a new operation here to explicitly get the
     // address of the global into whose dtor region we are emiiting the destroy.
     // The same applies to code above where it is calling getAddrOfGlobalVar.
-    mlir::Value globalVal = builder.createGetGlobal(addr);
-    globalVal.getDefiningOp<cir::GetGlobalOp>().setStaticLocal(
+    cir::Value globalVal = builder.createGetGlobal(addr);
+    globalVal.getDefiningOp<cir::GetGlobalOp>(builder).setStaticLocal(
         addr.getDynamicInitGuard().has_value() && vd->isLocalVarDecl());
     CharUnits alignment = cgf.getContext().getDeclAlign(vd);
     Address globalAddr{globalVal, cgf.convertTypeForMem(type), alignment};
@@ -233,11 +233,11 @@ static void emitDeclDestroy(CIRGenFunction &cgf, const VarDecl *vd,
   }
 
   builder.setInsertionPointToEnd(block);
-  if (block->empty()) {
-    block->erase();
+  if (block.empty()) {
+    block.erase();
     // Don't confuse lexical cleanup.
     builder.clearInsertionPoint();
-  } else if (!block->mightHaveTerminator()) {
+  } else if (!block.mightHaveTerminator()) {
     // Temporary cleanup might have created a yield already: if not, create one.
     cir::YieldOp::create(builder, addr.getLoc());
   }
@@ -253,13 +253,13 @@ cir::FuncOp CIRGenModule::codegenCXXStructor(GlobalDecl gd) {
   CIRGenFunction cgf{*this, builder};
   curCGF = &cgf;
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
+    cir::OpBuilder::InsertionGuard guard(builder);
     cgf.generateCode(gd, fn, funcType);
   }
   curCGF = nullptr;
 
   setNonAliasAttributes(gd, fn);
-  setCIRFunctionAttributesForDefinition(mlir::cast<FunctionDecl>(gd.getDecl()),
+  setCIRFunctionAttributesForDefinition(cir::cast<FunctionDecl>(gd.getDecl()),
                                         fn);
   return fn;
 }
@@ -305,8 +305,8 @@ getCIRTemplateSpecializationKind(clang::TemplateSpecializationKind kind) {
 void CIRGenModule::emitCXXSpecialVarDeclInit(const VarDecl *varDecl,
                                              cir::GlobalOp addr,
                                              bool performInit,
-                                             mlir::Region &ctorRegion,
-                                             mlir::Region &dtorRegion) {
+                                             cir::Region ctorRegion,
+                                             cir::Region dtorRegion) {
   QualType ty = varDecl->getType();
   assert(curCGF && "Special var init only available inside of a function");
   CIRGenFunction &cgf = *curCGF;
@@ -330,7 +330,7 @@ void CIRGenModule::emitCXXSpecialVarDeclInit(const VarDecl *varDecl,
   assert(!cir::MissingFeatures::addressSpace());
 
   // Attach the AST handle for consumers that need arbitrary AST properties.
-  addr.setAstAttr(cir::ASTVarDeclAttr::get(&getMLIRContext(), varDecl));
+  addr.setAstAttr(cir::ASTVarDeclAttr::get(&getCIRContext(), varDecl));
 
   // For dynamic-init-guarded globals, also materialize the specific facts
   // LoweringPrepare needs into a serializable attribute, so that lowering can
@@ -338,7 +338,7 @@ void CIRGenModule::emitCXXSpecialVarDeclInit(const VarDecl *varDecl,
   // flows). This is orthogonal to the AST handle above.
   if (addr.getDynamicInitGuard().has_value())
     addr.setDynamicInitInfoAttr(cir::DynamicInitInfoAttr::get(
-        &getMLIRContext(), varDecl->isLocalVarDecl(),
+        &getCIRContext(), varDecl->isLocalVarDecl(),
         getCIRTLSKind(varDecl->getTLSKind()), varDecl->isInline(),
         getCIRTemplateSpecializationKind(
             varDecl->getTemplateSpecializationKind())));
@@ -359,12 +359,12 @@ void CIRGenModule::emitCXXSpecialVarDeclInit(const VarDecl *varDecl,
       // initialization but before the yield.
       if (isConstantStorage) {
         CIRGenBuilderTy &builder = cgf.getBuilder();
-        mlir::OpBuilder::InsertionGuard guard(builder);
+        cir::OpBuilder::InsertionGuard guard(builder);
         // Set insertion point to end of ctor region (before yield)
         if (!ctorRegion.empty()) {
-          mlir::Block *block = &ctorRegion.back();
+          cir::Block block = ctorRegion.back();
           // Find the yield op and insert before it
-          mlir::Operation *yieldOp = block->getTerminator();
+          cir::Operation yieldOp = block.getTerminator();
           if (yieldOp) {
             builder.setInsertionPoint(yieldOp);
             emitDeclInvariant(cgf, varDecl);
@@ -382,33 +382,33 @@ void CIRGenModule::emitCXXSpecialVarDeclInit(const VarDecl *varDecl,
     return;
   }
 
-  mlir::OpBuilder::InsertionGuard guard(builder);
-  auto *block = builder.createBlock(&ctorRegion);
+  cir::OpBuilder::InsertionGuard guard(builder);
+  auto block = builder.createBlock(ctorRegion);
   CIRGenFunction::LexicalScope scope{*curCGF, addr.getLoc(),
                                      builder.getInsertionBlock()};
   scope.setAsGlobalInit();
   builder.setInsertionPointToStart(block);
-  mlir::Value getGlobal = builder.createGetGlobal(addr, varDecl->getTLSKind());
+  cir::Value getGlobal = builder.createGetGlobal(addr, varDecl->getTLSKind());
   // If we're initializing a guarded local static, set the flag that
   // indicates that. Namespace-scope vague-linkage globals also get a
   // dynamic-init guard, but aren't "static locals".
-  getGlobal.getDefiningOp<cir::GetGlobalOp>().setStaticLocal(
+  getGlobal.getDefiningOp<cir::GetGlobalOp>(builder).setStaticLocal(
       addr.getDynamicInitGuard().has_value() && varDecl->isLocalVarDecl());
 
-  Address declAddr(getGlobal, getASTContext().getDeclAlign(varDecl));
+  Address declAddr(builder, getGlobal, getASTContext().getDeclAlign(varDecl));
   assert(performInit && "cannot have a constant initializer which needs "
                         "destruction for reference");
   RValue rv = cgf.emitReferenceBindingToExpr(varDecl->getInit());
   {
-    mlir::OpBuilder::InsertionGuard guard(builder);
-    mlir::Operation *rvalDefOp = rv.getValue().getDefiningOp();
-    if (rvalDefOp && rvalDefOp->getBlock()) {
-      mlir::Block *rvalSrcBlock = rvalDefOp->getBlock();
+    cir::OpBuilder::InsertionGuard guard(builder);
+    cir::Operation rvalDefOp = rv.getValue().getDefiningOp(builder);
+    if (rvalDefOp && rvalDefOp.getBlock()) {
+      cir::Block rvalSrcBlock = rvalDefOp.getBlock();
 
-      if (!rvalSrcBlock->empty() && isa<cir::YieldOp>(rvalSrcBlock->back())) {
-        mlir::Operation &front = rvalSrcBlock->front();
-        getGlobal.getDefiningOp()->moveBefore(&front);
-        builder.setInsertionPoint(cast<cir::YieldOp>(rvalSrcBlock->back()));
+      if (!rvalSrcBlock.empty() && isa<cir::YieldOp>(rvalSrcBlock.back())) {
+        cir::Operation front = rvalSrcBlock.front();
+        getGlobal.getDefiningOp(builder).moveBefore(front);
+        builder.setInsertionPoint(cast<cir::YieldOp>(rvalSrcBlock.back()));
       }
     }
     cgf.emitStoreOfScalar(rv.getValue(), declAddr, /*isVolatile=*/false, ty,
@@ -457,9 +457,9 @@ void CIRGenModule::emitCXXStaticLocalVarDeclInit(const VarDecl *varDecl,
                                                  bool performInit) {
   assert(varDecl->isStaticLocal());
 
-  auto initOp =
-      cir::LocalInitOp::create(builder, addr->getLoc(), addr.getSymNameAttr(),
-                               varDecl->getTLSKind() != VarDecl::TLS_None);
+  auto initOp = cir::LocalInitOp::create(
+      builder, addr->getLoc(), cir::SymbolRefAttr::get(addr.getSymNameAttr()),
+      varDecl->getTLSKind() != VarDecl::TLS_None);
 
   emitCXXSpecialVarDeclInit(varDecl, addr, performInit, initOp.getCtorRegion(),
                             initOp.getDtorRegion());

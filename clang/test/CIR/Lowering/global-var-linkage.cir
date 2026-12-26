@@ -1,7 +1,6 @@
-// RUN: cir-opt %s -cir-to-llvm -o %t.mlir
-// RUN: FileCheck --input-file=%t.mlir %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
-// Test that various linkage types are correctly lowered from CIR to LLVM dialect.
+// Test that various linkage types are correctly lowered from CIR to LLVM IR.
 
 !s32i = !cir.int<s, 32>
 
@@ -13,8 +12,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   cir.global appending @eeee = #cir.const_array<[#cir.int<1> : !s32i, #cir.int<2> : !s32i]> : !cir.array<!s32i x 2>
 }
 
-// CHECK: llvm.mlir.global external @aaaa
-// CHECK: llvm.mlir.global internal @bbbb
-// CHECK: llvm.mlir.global linkonce_odr @cccc
-// CHECK: llvm.mlir.global weak_odr @dddd
-// CHECK: llvm.mlir.global appending @eeee
+// CHECK: @aaaa = global i32
+// CHECK: @bbbb = internal global i32
+// CHECK: @cccc = linkonce_odr global i32
+// CHECK: @dddd = weak_odr global i32
+// CHECK: @eeee = appending global [2 x i32]

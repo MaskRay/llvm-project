@@ -37,6 +37,9 @@ void test(Dtor *ptr) {
 // CIR:     %[[COOKIE_PTR:.*]] = cir.cast bitcast %[[ALLOC_PTR]] : !cir.ptr<!u8i> -> !cir.ptr<!u64i>
 // CIR:     %[[NUM_ELEM:.*]] = cir.load{{.*}} %[[COOKIE_PTR]] : !cir.ptr<!u64i>, !u64i
 //
+// Call unsized operator delete[] with just the pointer.
+// CIR:     cir.call @_ZdaPv(%[[VOID_PTR]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
+//
 // Compute end pointer and check for empty array.
 // CIR:     %[[END:.*]] = cir.ptr_stride inbounds %[[PTR]], %[[NUM_ELEM]] : (!cir.ptr<!rec_Dtor>, !u64i) -> !cir.ptr<!rec_Dtor>
 // CIR:     %[[NOT_EMPTY:.*]] = cir.cmp ne %[[END]], %[[PTR]] : !cir.ptr<!rec_Dtor>
@@ -58,9 +61,6 @@ void test(Dtor *ptr) {
 // CIR:         cir.condition(%[[DONE]])
 // CIR:       }
 // CIR:     }
-//
-// Call unsized operator delete[] with just the pointer.
-// CIR:     cir.call @_ZdaPv(%[[VOID_PTR]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 // CIR:   }
 
 // LLVM: define {{.*}} void @_Z4testP4Dtor
@@ -87,8 +87,6 @@ void test(Dtor *ptr) {
 // LLVM:   call void @_ZN4DtorD1Ev(ptr %[[PREV]])
 // LLVM:   br label %[[LOOP_COND]]
 // LLVM: [[LOOP_END]]:
-// LLVM:   br label %[[CALL_DELETE]]
-// LLVM: [[CALL_DELETE]]:
 // LLVM:   call void @_ZdaPv(ptr allocptr noundef %[[ALLOC_PTR]])
 // LLVM:   br label %[[DONE]]
 // LLVM: [[DONE]]:

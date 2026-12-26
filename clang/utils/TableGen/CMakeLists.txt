@@ -4,7 +4,9 @@ add_tablegen(clang-tblgen CLANG
   DESTINATION "${CLANG_TOOLS_INSTALL_DIR}"
   EXPORT Clang
   ASTTableGen.cpp
-  CIRLoweringEmitter.cpp
+  CIRDialectEmitter.cpp
+  CIROpEmitter.cpp
+  CIRTypeEmitter.cpp
   ClangASTNodesEmitter.cpp
   ClangASTPropertiesEmitter.cpp
   ClangAttrEmitter.cpp

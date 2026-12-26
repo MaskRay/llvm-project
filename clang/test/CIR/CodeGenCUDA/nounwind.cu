@@ -59,9 +59,9 @@ __global__ void kernel(int *p) { *p = caller(*p); }
 // CIR: cir.func{{.*}}@caller(
 // CIR-SAME: nothrow, nounwind
 // CIR-NOT: cir.try_call
-// CIR: cir.call @ext(%{{.*}}) nothrow nounwind
-// CIR-NOT: cir.try_call
 // CIR: cir.call @_ZN1DD1Ev(%{{.*}}) nothrow nounwind
+// CIR-NOT: cir.try_call
+// CIR: cir.call @ext(%{{.*}}) nothrow nounwind
 // CIR-NOT: cir.try_call
 // CIR: cir.func private @ext(
 // CIR-SAME: nothrow, nounwind

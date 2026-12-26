@@ -118,12 +118,14 @@ Task promise_and_params(Dtor a, int i, Dtor b) {
 // CIR-NOT:       cir.call {{@_ZN4DtorD1Ev|@_ZN4Task12promise_typeD1Ev}}
 // CIR:         }, body : {
 // CIR-EH:        %[[LOCAL:.*]] = cir.alloca "local"
+// CIR:           cir.cleanup.scope {
+// CIR-NOEH-NEXT:   cir.cleanup normal {
+// CIR-EH-NEXT:     cir.cleanup all {
+// CIR-NEXT:          cir.call @_ZN4DtorD1Ev(%[[LOCAL]])
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR:             cir.await(user,
 // CIR:             },)
-// CIR-NEXT:        cir.yield
-// CIR-NOEH-NEXT: } cleanup normal {
-// CIR-EH-NEXT:   } cleanup all {
-// CIR-NEXT:        cir.call @_ZN4DtorD1Ev(%[[LOCAL]])
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.call @_ZN4Task12promise_type11return_voidEv(
@@ -231,21 +233,23 @@ TmpTask init_temporaries(TmpMove m) { co_return; }
 // CIR:           %[[PTMP:.*]] = cir.alloca "agg.tmp1"
 // CIR:           cir.call @_ZN3TmpC1Ev(%[[MTMP]])
 // CIR-NEXT:      cir.cleanup.scope {
+// CIR-NOEH-NEXT:        cir.cleanup normal {
+// CIR-EH-NEXT:        cir.cleanup all {
+// CIR-NEXT:          cir.call @_ZN3TmpD1Ev(%[[MTMP]])
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        cir.call @_ZN7TmpMoveC1EOS_3Tmp(%[[M]], %arg0, %[[MTMP]])
-// CIR-NEXT:        cir.yield
-// CIR-NOEH-NEXT: } cleanup normal {
-// CIR-EH-NEXT:   } cleanup all {
-// CIR-NEXT:        cir.call @_ZN3TmpD1Ev(%[[MTMP]])
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.coroutine initialSuspend : {
 // CIR-NEXT:        cir.call @_ZN3TmpC1Ev(%[[PTMP]])
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NOEH-NEXT:          cir.cleanup normal {
+// CIR-EH-NEXT:          cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN3TmpD1Ev(%[[PTMP]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          cir.call @_ZN7TmpTask12promise_typeC1E3Tmp(%[[PROMISE]], %[[PTMP]])
-// CIR-NEXT:          cir.yield
-// CIR-NOEH-NEXT:   } cleanup normal {
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-NEXT:          cir.call @_ZN3TmpD1Ev(%[[PTMP]])
 // CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NOT:         cir.cleanup.scope
@@ -276,12 +280,14 @@ GROTask gro_temporary() { co_return; }
 // CIR-LABEL: cir.func coroutine {{.*}} @_Z13gro_temporaryv(
 // CIR:         cir.coroutine initialSuspend : {
 // CIR:           cir.cleanup.scope {
+// CIR-NOEH:             cir.cleanup normal {
+// CIR-EH:             cir.cleanup all {
+// CIR-NEXT:          cir.call @_ZN3TmpD1Ev
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR-NEXT:        cir.call @_ZN7GROTask12promise_type17get_return_objectE3Tmp(
 // CIR-NOT:         cir.await
-// CIR-NOEH:      } cleanup normal {
-// CIR-EH:        } cleanup all {
-// CIR-NEXT:        cir.call @_ZN3TmpD1Ev
-// CIR-NEXT:        cir.yield
+// CIR:             cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.call @_ZN7GROTask12promise_type15initial_suspendEv(
 // CIR:           cir.await(init,
@@ -323,6 +329,14 @@ CondGROTask cond_gro_temporary() { co_return; }
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.coroutine initialSuspend : {
 // CIR:           cir.cleanup.scope {
+// CIR-NOEH:             cir.cleanup normal {
+// CIR-EH:             cir.cleanup all {
+// CIR-NEXT:          %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:          cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:            cir.call @_ZN7CondTmpD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:        %{{.*}} = cir.ternary(%{{.*}}, true {
@@ -330,11 +344,6 @@ CondGROTask cond_gro_temporary() { co_return; }
 // CIR-NEXT:          %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:          cir.store %[[TRUE]], %[[ACTIVE]]
 // CIR:             cir.call @_ZN11CondGROTask12promise_type17get_return_objectEb(
-// CIR-NOEH:      } cleanup normal {
-// CIR-EH:        } cleanup all {
-// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:          cir.call @_ZN7CondTmpD1Ev(%[[TMP]])
 // CIR:           cir.await(init,
 // CIR:         }, destroy : {
 // CIR-NOT:       cir.call @_ZN7CondTmpD1Ev
@@ -352,6 +361,14 @@ TrivialTask cond_param_temporary(CondMove m) { co_return; }
 // CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_CondTmp>
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.cleanup.scope {
+// CIR-NOEH:           cir.cleanup normal {
+// CIR-EH:           cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN7CondTmpD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:        }
+// CIR-NEXT:        cir.yield
+// CIR-NEXT:      }
 // CIR-NEXT:      %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:      %{{.*}} = cir.ternary(%{{.*}}, true {
@@ -359,11 +376,6 @@ TrivialTask cond_param_temporary(CondMove m) { co_return; }
 // CIR-NEXT:        %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:        cir.store %[[TRUE]], %[[ACTIVE]]
 // CIR:           cir.call @_ZN8CondMoveC1EOS_b(%[[M]],
-// CIR-NOEH:    } cleanup normal {
-// CIR-EH:      } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN7CondTmpD1Ev(%[[TMP]])
 // CIR:         cir.coroutine initialSuspend : {
 // CIR:         }, destroy : {
 // CIR-NEXT:      cir.call @_ZN8CondMoveD1Ev(%[[M]])
@@ -470,26 +482,30 @@ ThrowingDtorTask destroy_throws(Dtor p) { co_return; }
 // CIR-NOEH-NEXT: cir.call @_ZN16ThrowingDtorTask12promise_typeD1Ev(%[[PROMISE]])
 // CIR-NOEH-NEXT: cir.call @_ZN4DtorD1Ev(%[[P]])
 // CIR-EH-NEXT:   cir.cleanup.scope {
+// CIR-EH-NEXT:     cir.cleanup all {
+// CIR-NEXT:        %[[MEM:.*]] = cir.coro.intrinsic.free
+// CIR:             cir.call @_ZdlPvm(%[[MEM]], {{.*}}) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR-EH:            cir.yield
+// CIR-EH-NEXT:     }
 // CIR-EH-NEXT:     cir.cleanup.scope {
-// CIR-EH-NEXT:       cir.cleanup.scope {
+// CIR-EH-NEXT:       cir.cleanup all {
+// CIR-EH-NEXT:         cir.call @_ZN4DtorD1Ev(%[[P]])
 // CIR-EH-NEXT:         cir.yield
-// CIR-EH-NEXT:       } cleanup all {
-// CIR-EH-NEXT:         cir.call @_ZN16ThrowingDtorTask12promise_typeD1Ev(%[[PROMISE]])
+// CIR-EH-NEXT:       }
+// CIR-EH-NEXT:       cir.cleanup.scope {
+// CIR-EH-NEXT:         cir.cleanup all {
+// CIR-EH-NEXT:           cir.call @_ZN16ThrowingDtorTask12promise_typeD1Ev(%[[PROMISE]])
+// CIR-EH-NEXT:           cir.yield
+// CIR-EH-NEXT:         }
 // CIR-EH-NEXT:         cir.yield
 // CIR-EH-NEXT:       }
 // CIR-EH-NEXT:       cir.yield
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-EH-NEXT:       cir.call @_ZN4DtorD1Ev(%[[P]])
-// CIR-EH-NEXT:       cir.yield
 // CIR-EH-NEXT:     }
 // CIR-EH-NEXT:     cir.yield
-// CIR-EH-NEXT:   } cleanup all {
-// CIR-NEXT:      %[[MEM:.*]] = cir.coro.intrinsic.free
-// CIR:           cir.call @_ZdlPvm(%[[MEM]], {{.*}}) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
-// CIR:         }, exit : {
+// CIR-EH-NEXT:   }
 
-// At -O1, the lifetime ends of the promise and of the parameter copy are
-// nested cleanup scopes as well.
+// At -O1, the lifetime ends of the promise and of the parameter copy have
+// cleanup scopes as well.
 
 // CIR-O1-LABEL: cir.func coroutine {{.*}} @_Z14destroy_throws4Dtor(
 // CIR-O1:         %[[P:.*]] = cir.alloca "p"
@@ -500,33 +516,40 @@ ThrowingDtorTask destroy_throws(Dtor p) { co_return; }
 // CIR-O1-NOEH-NEXT: cir.call @_ZN4DtorD1Ev(%[[P]])
 // CIR-O1-NOEH-NEXT: cir.lifetime.end %[[P]]
 // CIR-O1-EH-NEXT:   cir.cleanup.scope {
+// CIR-O1-EH-NEXT:     cir.cleanup all {
+// CIR-O1-NEXT:        cir.coro.intrinsic.free
+// CIR-O1-EH:       cir.yield
+// CIR-O1-EH-NEXT:     }
 // CIR-O1-EH-NEXT:     cir.cleanup.scope {
+// CIR-O1-EH-NEXT:       cir.cleanup all {
+// CIR-O1-EH-NEXT:         cir.lifetime.end %[[P]]
+// CIR-O1-EH-NEXT:         cir.yield
+// CIR-O1-EH-NEXT:       }
 // CIR-O1-EH-NEXT:       cir.cleanup.scope {
+// CIR-O1-EH-NEXT:         cir.cleanup all {
+// CIR-O1-EH-NEXT:           cir.call @_ZN4DtorD1Ev(%[[P]])
+// CIR-O1-EH-NEXT:           cir.yield
+// CIR-O1-EH-NEXT:         }
 // CIR-O1-EH-NEXT:         cir.cleanup.scope {
-// CIR-O1-EH-NEXT:           cir.cleanup.scope {
+// CIR-O1-EH-NEXT:           cir.cleanup all {
+// CIR-O1-EH-NEXT:             cir.lifetime.end %[[PROMISE]]
 // CIR-O1-EH-NEXT:             cir.yield
-// CIR-O1-EH-NEXT:           } cleanup all {
-// CIR-O1-EH-NEXT:             cir.call @_ZN16ThrowingDtorTask12promise_typeD1Ev(%[[PROMISE]])
+// CIR-O1-EH-NEXT:           }
+// CIR-O1-EH-NEXT:           cir.cleanup.scope {
+// CIR-O1-EH-NEXT:             cir.cleanup all {
+// CIR-O1-EH-NEXT:               cir.call @_ZN16ThrowingDtorTask12promise_typeD1Ev(%[[PROMISE]])
+// CIR-O1-EH-NEXT:               cir.yield
+// CIR-O1-EH-NEXT:             }
 // CIR-O1-EH-NEXT:             cir.yield
 // CIR-O1-EH-NEXT:           }
 // CIR-O1-EH-NEXT:           cir.yield
-// CIR-O1-EH-NEXT:         } cleanup all {
-// CIR-O1-EH-NEXT:           cir.lifetime.end %[[PROMISE]]
-// CIR-O1-EH-NEXT:           cir.yield
 // CIR-O1-EH-NEXT:         }
-// CIR-O1-EH-NEXT:         cir.yield
-// CIR-O1-EH-NEXT:       } cleanup all {
-// CIR-O1-EH-NEXT:         cir.call @_ZN4DtorD1Ev(%[[P]])
 // CIR-O1-EH-NEXT:         cir.yield
 // CIR-O1-EH-NEXT:       }
 // CIR-O1-EH-NEXT:       cir.yield
-// CIR-O1-EH-NEXT:     } cleanup all {
-// CIR-O1-EH-NEXT:       cir.lifetime.end %[[P]]
-// CIR-O1-EH-NEXT:       cir.yield
 // CIR-O1-EH-NEXT:     }
 // CIR-O1-EH-NEXT:     cir.yield
-// CIR-O1-EH-NEXT:   } cleanup all {
-// CIR-O1-NEXT:      cir.coro.intrinsic.free
+// CIR-O1-EH-NEXT:   }
 
 // OGCG-EH-LABEL: define {{.*}} @_Z14destroy_throws4Dtor(
 // OGCG-EH:       coro.cleanup:
@@ -564,35 +587,41 @@ Task param_destroy_throws(Dtor a, ThrowingDtor b, Dtor c) { co_return; }
 // CIR-NOEH-NEXT: cir.call @_ZN12ThrowingDtorD1Ev(%[[B]])
 // CIR-NOEH-NEXT: cir.call @_ZN4DtorD1Ev(%[[A]])
 // CIR-EH-NEXT:   cir.cleanup.scope {
+// CIR-EH-NEXT:     cir.cleanup all {
+// CIR-NEXT:        %[[MEM:.*]] = cir.coro.intrinsic.free
+// CIR:             cir.call @_ZdlPvm(%[[MEM]], {{.*}}) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR-EH:            cir.yield
+// CIR-EH-NEXT:     }
 // CIR-EH-NEXT:     cir.cleanup.scope {
+// CIR-EH-NEXT:       cir.cleanup all {
+// CIR-EH-NEXT:         cir.call @_ZN4DtorD1Ev(%[[A]])
+// CIR-EH-NEXT:         cir.yield
+// CIR-EH-NEXT:       }
 // CIR-EH-NEXT:       cir.cleanup.scope {
+// CIR-EH-NEXT:         cir.cleanup all {
+// CIR-EH-NEXT:           cir.call @_ZN12ThrowingDtorD1Ev(%[[B]])
+// CIR-EH-NEXT:           cir.yield
+// CIR-EH-NEXT:         }
 // CIR-EH-NEXT:         cir.cleanup.scope {
-// CIR-EH-NEXT:           cir.cleanup.scope {
+// CIR-EH-NEXT:           cir.cleanup all {
+// CIR-EH-NEXT:             cir.call @_ZN4DtorD1Ev(%[[C]])
 // CIR-EH-NEXT:             cir.yield
-// CIR-EH-NEXT:           } cleanup all {
-// CIR-EH-NEXT:             cir.call @_ZN4Task12promise_typeD1Ev(%[[PROMISE]])
+// CIR-EH-NEXT:           }
+// CIR-EH-NEXT:           cir.cleanup.scope {
+// CIR-EH-NEXT:             cir.cleanup all {
+// CIR-EH-NEXT:               cir.call @_ZN4Task12promise_typeD1Ev(%[[PROMISE]])
+// CIR-EH-NEXT:               cir.yield
+// CIR-EH-NEXT:             }
 // CIR-EH-NEXT:             cir.yield
 // CIR-EH-NEXT:           }
 // CIR-EH-NEXT:           cir.yield
-// CIR-EH-NEXT:         } cleanup all {
-// CIR-EH-NEXT:           cir.call @_ZN4DtorD1Ev(%[[C]])
-// CIR-EH-NEXT:           cir.yield
 // CIR-EH-NEXT:         }
-// CIR-EH-NEXT:         cir.yield
-// CIR-EH-NEXT:       } cleanup all {
-// CIR-EH-NEXT:         cir.call @_ZN12ThrowingDtorD1Ev(%[[B]])
 // CIR-EH-NEXT:         cir.yield
 // CIR-EH-NEXT:       }
 // CIR-EH-NEXT:       cir.yield
-// CIR-EH-NEXT:     } cleanup all {
-// CIR-EH-NEXT:       cir.call @_ZN4DtorD1Ev(%[[A]])
-// CIR-EH-NEXT:       cir.yield
 // CIR-EH-NEXT:     }
 // CIR-EH-NEXT:     cir.yield
-// CIR-EH-NEXT:   } cleanup all {
-// CIR-NEXT:      %[[MEM:.*]] = cir.coro.intrinsic.free
-// CIR:           cir.call @_ZdlPvm(%[[MEM]], {{.*}}) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
-// CIR:         }, exit : {
+// CIR-EH-NEXT:   }
 
 // OGCG-EH-LABEL: define {{.*}} @_Z20param_destroy_throws4Dtor12ThrowingDtorS_(
 // OGCG-EH:         %[[A_COPY:.+]] = alloca %struct.Dtor

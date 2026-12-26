@@ -49,8 +49,6 @@ extern void a(const char *);
 // LLVM-NEXT:    call void @__cpu_indicator_init()
 //
 // CIR leaves an extra branch/newline/label here.
-// LLVMCIR-NEXT:     br label %[[BRANCH:.*]]
-// LLVMCIR:          [[BRANCH]]:
 //
 // LLVM-NEXT:    [[TMP0:%.*]] = load i32, ptr getelementptr inbounds nuw (i8, ptr @__cpu_model, i64 12), align 4
 // LLVM-NEXT:    [[TMP1:%.*]] = and i32 [[TMP0]], 256

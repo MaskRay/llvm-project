@@ -11,31 +11,23 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/IR/AttrTypeSubElements.h"
-#include "mlir/IR/BuiltinTypes.h"
-#include "mlir/IR/MLIRContext.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "gtest/gtest.h"
 
-using namespace mlir;
 using namespace cir;
 
 namespace {
 
 class RecordTypeVerifyTest : public ::testing::Test {
 protected:
-  RecordTypeVerifyTest() { context.loadDialect<cir::CIRDialect>(); }
+  Context context;
 
-  MLIRContext context;
-
-  StringAttr getName(llvm::StringRef name) {
-    return StringAttr::get(&context, name);
-  }
+  StringAttr getName(StringRef name) { return StringAttr::get(&context, name); }
 
   IntType getU8() { return IntType::get(&context, 8, false); }
 
-  /// A zero-width bit-field, which owns no storage.
+  // A zero-width bit-field, which owns no storage.
   BitFieldType getZeroWidth() {
     IntType s32 = IntType::get(&context, 32, true);
     return BitFieldType::get(
@@ -56,7 +48,7 @@ TEST_F(RecordTypeVerifyTest, ReplacingWithValidMembersSucceeds) {
       return u16;
     return std::nullopt;
   });
-  auto replaced = mlir::dyn_cast<StructType>(replacer.replace(anon));
+  auto replaced = dyn_cast<StructType>(replacer.replace(anon));
   ASSERT_TRUE(replaced);
   EXPECT_EQ(replaced.getMembers().front(), u16);
 }

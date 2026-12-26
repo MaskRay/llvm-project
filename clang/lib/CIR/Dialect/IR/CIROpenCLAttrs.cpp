@@ -1,4 +1,4 @@
-//===- CIROpenCLAttrs.cpp - OpenCL specific attributes in CIR -------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -12,11 +12,10 @@
 
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 
-#include "mlir/IR/Attributes.h"
-#include "mlir/IR/Diagnostics.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/Diagnostics.h"
 #include "llvm/ADT/STLExtras.h"
 
-using namespace mlir;
 using namespace cir;
 
 //===----------------------------------------------------------------------===//

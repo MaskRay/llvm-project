@@ -236,6 +236,10 @@ cir.func @construct_kind_mismatch_in_lifetime_scope() {
         (%eh_token: !cir.eh_token) {
       cir.lifetime.start %p : !cir.ptr<!cir.ptr<!cir.ptr<!s32i>>>
       cir.cleanup.scope {
+        cir.cleanup all {
+          cir.lifetime.end %p : !cir.ptr<!cir.ptr<!cir.ptr<!s32i>>>
+          cir.yield
+        }
         cir.construct_catch_param reference_to_pointer %eh_token to %p using
           : !cir.ptr<!cir.ptr<!cir.ptr<!s32i>>>
         %catch_token, %exn_ptr = cir.begin_catch %eh_token
@@ -244,9 +248,6 @@ cir.func @construct_kind_mismatch_in_lifetime_scope() {
         cir.init_catch_param reference %exn_ptr to %p
           : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!cir.ptr<!s32i>>>
         cir.end_catch %catch_token : !cir.catch_token
-        cir.yield
-      } cleanup all {
-        cir.lifetime.end %p : !cir.ptr<!cir.ptr<!cir.ptr<!s32i>>>
         cir.yield
       }
       cir.yield

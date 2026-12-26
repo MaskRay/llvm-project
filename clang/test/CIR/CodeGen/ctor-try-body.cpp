@@ -23,22 +23,24 @@ S::S() try : S(1) {
 // CIR:     cir.try {
 // CIR:       cir.call @_ZN1SC2Ei(
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup eh {
+// CIR:           cir.call @_ZN1SD2Ev({{.*}}) nothrow
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         cir.call @_Z8mayThrowv() : () -> ()
-// CIR:         cir.yield
-// CIR:       } cleanup eh {
-// CIR:         cir.call @_ZN1SD2Ev({{.*}}) nothrow
 // CIR:         cir.yield
 // CIR:       }
 // CIR:       cir.yield
 // CIR:     } catch all ({{.*}}: !cir.eh_token{{.*}}) {
 // CIR:       %[[CATCH_TOK:.*]], %[[EXN_PTR:.*]] = cir.begin_catch {{.*}} : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup all {
+// CIR:           cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         cir.throw
 // CIR:         cir.unreachable
 // CIR:       ^bb1:
-// CIR:         cir.yield
-// CIR:       } cleanup all {
-// CIR:         cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
 // CIR:         cir.yield
 // CIR:       }
 // CIR:       cir.yield
@@ -48,7 +50,8 @@ S::S() try : S(1) {
 // CIR: }
 
 // LLVM: define {{.*}} void @_ZN1SC2Ev(
-// LLVM:   invoke void @_ZN1SC2Ei(
+// LLVMCIR:   call void @_ZN1SC2Ei(
+// OGCG:   invoke void @_ZN1SC2Ei(
 // LLVM:   invoke void @_Z8mayThrowv()
 // LLVM:   call void @_ZN1SD2Ev({{.*}})
 // LLVM:   call ptr @__cxa_begin_catch(
@@ -80,25 +83,27 @@ Throws::Throws() try : Throws(1) {
 // CIR:     cir.try {
 // CIR:       cir.call @_ZN6ThrowsC2Ei(
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup eh {
+// CIR:           cir.call @_ZN6ThrowsD2Ev({{.*}}) nothrow
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         cir.call @_Z8mayThrowv() : () -> ()
-// CIR:         cir.yield
-// CIR:       } cleanup eh {
-// CIR:         cir.call @_ZN6ThrowsD2Ev({{.*}}) nothrow
 // CIR:         cir.yield
 // CIR:       }
 // CIR:       cir.yield
 // CIR:     } catch all ({{.*}}: !cir.eh_token{{.*}}) {
 // CIR:       %[[CATCH_TOK:.*]], %[[EXN_PTR:.*]] = cir.begin_catch {{.*}} : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup all {
+// CIR:           cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         %[[EXCEPT:.*]] = cir.alloc.exception 4 -> !cir.ptr<!s32i>
 // CIR:         %[[FIVE:.*]] = cir.const #cir.int<5> : !s32i
 // CIR:         cir.store align(16) %[[FIVE]], %[[EXCEPT]] : !s32i, !cir.ptr<!s32i>
 // CIR:         cir.throw %[[EXCEPT]] : !cir.ptr<!s32i>, @_ZTIi
 // CIR:         cir.unreachable
 // CIR:       ^bb1:
-// CIR:         cir.yield
-// CIR:       } cleanup all {
-// CIR:         cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
 // CIR:         cir.yield
 // CIR:       }
 // CIR:       cir.yield
@@ -108,7 +113,8 @@ Throws::Throws() try : Throws(1) {
 // CIR: }
 
 // LLVM: define {{.*}} void @_ZN6ThrowsC2Ev(
-// LLVM:   invoke void @_ZN6ThrowsC2Ei(
+// LLVMCIR:   call void @_ZN6ThrowsC2Ei(
+// OGCG:   invoke void @_ZN6ThrowsC2Ei(
 // LLVM:   invoke void @_Z8mayThrowv()
 // LLVM:   call void @_ZN6ThrowsD2Ev({{.*}})
 // LLVM:   call ptr @__cxa_begin_catch(
@@ -168,13 +174,14 @@ struct HasThings : Base {
 // CIR-NEXT:    } catch all (%[[CATCH_ARG:.*]]: !cir.eh_token {{.*}}) {
 // CIR-NEXT:      %[[CATCH_TOK:.*]], %[[EX_PTR:.*]] = cir.begin_catch %[[CATCH_ARG]] : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
 // CIR-NEXT:      cir.cleanup.scope {
+// CIR-NEXT:        cir.cleanup all {
+// CIR-NEXT:          cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:        }
 // CIR-NEXT:        cir.call @_Z12side_effect2v() : () -> ()
 // CIR-NEXT:        cir.throw
 // CIR-NEXT:        cir.unreachable
 // CIR-NEXT:      ^bb1:
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup all {
-// CIR-NEXT:        cir.end_catch %[[CATCH_TOK]] : !cir.catch_token
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.yield

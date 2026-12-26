@@ -1,4 +1,4 @@
-//===--- LowerModule.cpp - Lower CIR Module to a Target -------------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -13,10 +13,10 @@
 
 #include "LowerModule.h"
 #include "CIRCXXABI.h"
-#include "mlir/IR/BuiltinAttributes.h"
 #include "clang/Basic/LangOptions.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TargetOptions.h"
+#include "clang/CIR/IR/Attrs.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "llvm/Support/ErrorHandling.h"
 
@@ -43,8 +43,7 @@ static std::unique_ptr<CIRCXXABI> createCXXABI(LowerModule &lm) {
 }
 
 LowerModule::LowerModule(clang::LangOptions langOpts,
-                         clang::CodeGenOptions codeGenOpts,
-                         mlir::ModuleOp &module,
+                         clang::CodeGenOptions codeGenOpts, cir::Module &module,
                          std::unique_ptr<clang::TargetInfo> target)
     : module(module), langOpts(std::move(langOpts)), target(std::move(target)) {
   if (this->target)
@@ -58,7 +57,7 @@ const TargetLoweringInfo &LowerModule::getTargetLoweringInfo() {
 }
 
 // TODO: not to create it every time
-std::unique_ptr<LowerModule> createLowerModule(mlir::ModuleOp module) {
+std::unique_ptr<LowerModule> createLowerModule(cir::Module module) {
   // If the triple is not present, e.g. CIR modules parsed from text, or clang
   // has no TargetInfo support for it yet, LowerModule currently gets created
   // with null target and abi. If triple becomes a requirement, we should not
@@ -79,8 +78,8 @@ std::unique_ptr<LowerModule> createLowerModule(mlir::ModuleOp module) {
   // is absent (e.g. hand-written CIR) the defaults are kept;
   clang::LangOptions langOpts;
   if (auto loweringLangOpts =
-          mlir::dyn_cast_if_present<cir::LoweringOptionsAttr>(
-              module->getAttr(cir::CIRDialect::getLoweringOptionsAttrName()))) {
+          cir::dyn_cast_if_present<cir::LoweringOptionsAttr>(
+              module->getAttr(cir::AttrName::LoweringOptions))) {
     langOpts.Exceptions = loweringLangOpts.getExceptions();
     langOpts.ThreadsafeStatics = loweringLangOpts.getThreadsafeStatics();
     langOpts.CUDA = loweringLangOpts.getCuda();
@@ -106,8 +105,7 @@ std::unique_ptr<LowerModule> createLowerModule(mlir::ModuleOp module) {
   // Some langopts are still not lowered.
   assert(!cir::MissingFeatures::lowerModuleLangOpts());
 
-  if (auto cxxABI = module->getAttrOfType<mlir::StringAttr>(
-          cir::CIRDialect::getCXXABIAttrName()))
+  if (auto cxxABI = module->getAttr(cir::AttrName::CXXABI))
     langOpts.CXXABI = clang::TargetCXXABI::getKind(cxxABI.getValue());
 
   // FIXME(cir): This just uses the default code generation options. We need to
@@ -115,8 +113,8 @@ std::unique_ptr<LowerModule> createLowerModule(mlir::ModuleOp module) {
   assert(!cir::MissingFeatures::lowerModuleCodeGenOpts());
   clang::CodeGenOptions codeGenOpts;
 
-  if (auto optInfo = mlir::cast_if_present<cir::OptInfoAttr>(
-          module->getAttr(cir::CIRDialect::getOptInfoAttrName()))) {
+  if (auto optInfo = cir::cast_if_present<cir::OptInfoAttr>(
+          module->getAttr(cir::AttrName::OptInfo))) {
     codeGenOpts.OptimizationLevel = optInfo.getLevel();
     codeGenOpts.OptimizeSize = optInfo.getSize();
   }

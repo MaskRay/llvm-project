@@ -20,7 +20,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/RecordLayout.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
-#include "clang/CIR/Dialect/IR/CIRDataLayout.h"
+#include "clang/CIR/IR/DataLayout.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/RecordLayoutUtils.h"
 #include "clang/CodeGenUtils/TargetUtils.h"
@@ -33,8 +33,8 @@ using namespace clang;
 using namespace clang::CIRGen;
 
 namespace {
-/// The CIRRecordLowering is responsible for lowering an ASTRecordLayout to an
-/// mlir::Type. Some of the lowering is straightforward, some is not.
+// The CIRRecordLowering is responsible for lowering an ASTRecordLayout to an
+// cir::Type. Some of the lowering is straightforward, some is not.
 // TODO: Detail some of the complexities and weirdnesses?
 // (See CGRecordLayoutBuilder.cpp)
 struct CIRRecordLowering final {
@@ -45,19 +45,19 @@ struct CIRRecordLowering final {
   struct MemberInfo final {
     CharUnits offset;
     enum class InfoKind { VFPtr, Field, Base, VBase } kind;
-    mlir::Type data;
-    /// What this member holds, recorded on the CIR record type.
+    cir::Type data;
+    // What this member holds, recorded on the CIR record type.
     cir::RecordMemberKind memberKind;
     union {
       const FieldDecl *fieldDecl;
       const CXXRecordDecl *cxxRecordDecl;
     };
-    MemberInfo(CharUnits offset, InfoKind kind, mlir::Type data,
+    MemberInfo(CharUnits offset, InfoKind kind, cir::Type data,
                cir::RecordMemberKind memberKind,
                const FieldDecl *fieldDecl = nullptr)
         : offset{offset}, kind{kind}, data{data}, memberKind{memberKind},
           fieldDecl{fieldDecl} {}
-    MemberInfo(CharUnits offset, InfoKind kind, mlir::Type data,
+    MemberInfo(CharUnits offset, InfoKind kind, cir::Type data,
                cir::RecordMemberKind memberKind, const CXXRecordDecl *rd)
         : offset{offset}, kind{kind}, data{data}, memberKind{memberKind},
           cxxRecordDecl{rd} {}
@@ -77,47 +77,47 @@ struct CIRRecordLowering final {
         field->getBitWidthValue(), field->isUnnamedBitField());
   }
 
-  MemberInfo makeAccessUnitInfo(CharUnits offset, mlir::Type storage,
+  MemberInfo makeAccessUnitInfo(CharUnits offset, cir::Type storage,
                                 llvm::ArrayRef<cir::BitFieldDeclAttr> fields) {
-    mlir::Type unitTy =
-        cir::BitFieldType::get(&cirGenTypes.getMLIRContext(), storage, fields);
+    cir::Type unitTy =
+        cir::BitFieldType::get(&cirGenTypes.getCIRContext(), storage, fields);
     // If the access unit doesn't hold any named fields, it's empty.
     const bool holdsNamedField =
-        mlir::cast<cir::BitFieldType>(unitTy).holdsNamedField();
+        cir::cast<cir::BitFieldType>(unitTy).holdsNamedField();
     return makeStorageInfo(offset, unitTy,
                            holdsNamedField ? cir::RecordMemberKind::BitField
                                            : cir::RecordMemberKind::Empty);
   }
 
-  /// The member for a zero-width bit-field, which belongs to no access unit
-  /// and owns no bytes.  It sits at its own offset, where the run it ended
-  /// stops.
+  // The member for a zero-width bit-field, which belongs to no access unit
+  // and owns no bytes.  It sits at its own offset, where the run it ended
+  // stops.
   MemberInfo makeZeroWidthBitFieldInfo(const FieldDecl *field) {
     assert(field->isZeroLengthBitField() && "not a zero-width bit-field");
     return makeAccessUnitInfo(bitsToCharUnits(getFieldBitOffset(field)),
-                              /*storage=*/mlir::Type{}, getBitFieldDecl(field));
+                              /*storage=*/cir::Type{}, getBitFieldDecl(field));
   }
 
   // The constructor.
   CIRRecordLowering(CIRGenTypes &cirGenTypes, const RecordDecl *recordDecl,
                     bool packed);
 
-  /// Constructs a MemberInfo instance from an offset and mlir::Type.
-  MemberInfo makeStorageInfo(CharUnits offset, mlir::Type data,
+  // Constructs a MemberInfo instance from an offset and cir::Type.
+  MemberInfo makeStorageInfo(CharUnits offset, cir::Type data,
                              cir::RecordMemberKind memberKind) {
     return MemberInfo(offset, MemberInfo::InfoKind::Field, data, memberKind);
   }
 
   // Layout routines.
   void setBitFieldInfo(const FieldDecl *fd, CharUnits startOffset,
-                       mlir::Type storageType);
+                       cir::Type storageType);
 
   void lower(bool nonVirtualBaseType);
   void lowerUnion(bool nonVirtualBaseType);
 
-  /// Determines if we need a packed llvm struct.
+  // Determines if we need a packed llvm struct.
   void determinePacked(bool nvBaseType);
-  /// Inserts padding everywhere it's needed.
+  // Inserts padding everywhere it's needed.
   void insertPadding();
 
   void computeVolatileBitfields();
@@ -129,9 +129,9 @@ struct CIRRecordLowering final {
   accumulateBitFields(RecordDecl::field_iterator field,
                       RecordDecl::field_iterator fieldEnd);
 
-  mlir::Type getVFPtrType();
+  cir::Type getVFPtrType();
 
-  /// Helper function to check if the target machine is BigEndian.
+  // Helper function to check if the target machine is BigEndian.
   bool isBigEndian() const { return astContext.getTargetInfo().isBigEndian(); }
 
   CharUnits bitsToCharUnits(uint64_t bitOffset) {
@@ -140,17 +140,17 @@ struct CIRRecordLowering final {
 
   void calculateZeroInit();
 
-  CharUnits getSize(mlir::Type Ty) {
+  CharUnits getSize(cir::Type Ty) {
     return CharUnits::fromQuantity(dataLayout.getTypeAllocSize(Ty));
   }
-  CharUnits getSizeInBits(mlir::Type ty) {
-    return CharUnits::fromQuantity(dataLayout.layout.getTypeSizeInBits(ty));
+  CharUnits getSizeInBits(cir::Type ty) {
+    return CharUnits::fromQuantity(dataLayout.getTypeSizeInBits(ty));
   }
 
-  /// The record is marked packed when a member's offset is not a multiple of
-  /// this alignment.
-  CharUnits getMemberAlignment(mlir::Type ty) {
-    return CharUnits::fromQuantity(dataLayout.layout.getTypeABIAlignment(ty));
+  // The record is marked packed when a member's offset is not a multiple of
+  // this alignment.
+  CharUnits getMemberAlignment(cir::Type ty) {
+    return CharUnits::fromQuantity(dataLayout.getTypeABIAlignment(ty));
   }
 
   bool isZeroInitializable(const FieldDecl *fd) {
@@ -160,10 +160,10 @@ struct CIRRecordLowering final {
     return cirGenTypes.isZeroInitializable(rd);
   }
 
-  /// The mark for a member, given whether it holds data for argument passing
-  /// and whether it is a bit-field.  A run of bit-fields shares one access
-  /// unit whose width can be narrower than the declared type of the bit-field
-  /// it holds.
+  // The mark for a member, given whether it holds data for argument passing
+  // and whether it is a bit-field.  A run of bit-fields shares one access
+  // unit whose width can be narrower than the declared type of the bit-field
+  // it holds.
   static cir::RecordMemberKind makeMemberKind(bool holdsData,
                                               bool isNamedBitField) {
     if (!holdsData)
@@ -172,18 +172,18 @@ struct CIRRecordLowering final {
                            : cir::RecordMemberKind::Data;
   }
 
-  /// The mark for a field that is not a bit-field.  A run of bit-fields is one
-  /// member per access unit rather than one per field, so a bit-field is
-  /// marked where its unit is built.
+  // The mark for a field that is not a bit-field.  A run of bit-fields is one
+  // member per access unit rather than one per field, so a bit-field is
+  // marked where its unit is built.
   cir::RecordMemberKind getFieldMemberKind(const FieldDecl *fd) {
     assert(!fd->isBitField() && "a bit-field is marked with its access unit");
     return makeMemberKind(/*holdsData=*/!isEmptyFieldForABI(astContext, fd),
                           /*isNamedBitField=*/false);
   }
 
-  /// The mark for a base subobject.  A base contributes no ABI data when it is
-  /// empty for the ABI, which is not the same as CXXRecordDecl::isEmpty(): a
-  /// base holding only unnamed bit-fields is laid out but carries no data.
+  // The mark for a base subobject.  A base contributes no ABI data when it is
+  // empty for the ABI, which is not the same as CXXRecordDecl::isEmpty(): a
+  // base holding only unnamed bit-fields is laid out but carries no data.
   cir::RecordMemberKind getBaseMemberKind(const CXXRecordDecl *baseDecl) {
     return isEmptyRecordForABI(astContext,
                                astContext.getCanonicalTagType(baseDecl))
@@ -191,46 +191,46 @@ struct CIRRecordLowering final {
                : cir::RecordMemberKind::Data;
   }
 
-  /// Wraps cir::IntType with some implicit arguments.
-  mlir::Type getUIntNType(uint64_t numBits) {
+  // Wraps cir::IntType with some implicit arguments.
+  cir::Type getUIntNType(uint64_t numBits) {
     unsigned alignedBits = llvm::PowerOf2Ceil(numBits);
     alignedBits = std::max(8u, alignedBits);
-    return cir::IntType::get(&cirGenTypes.getMLIRContext(), alignedBits,
+    return cir::IntType::get(&cirGenTypes.getCIRContext(), alignedBits,
                              /*isSigned=*/false);
   }
 
-  mlir::Type getCharType() {
-    return cir::IntType::get(&cirGenTypes.getMLIRContext(),
+  cir::Type getCharType() {
+    return cir::IntType::get(&cirGenTypes.getCIRContext(),
                              astContext.getCharWidth(),
                              /*isSigned=*/false);
   }
 
-  mlir::Type getByteArrayType(CharUnits numberOfChars) {
+  cir::Type getByteArrayType(CharUnits numberOfChars) {
     assert(!numberOfChars.isZero() && "Empty byte arrays aren't allowed.");
-    mlir::Type type = getCharType();
+    cir::Type type = getCharType();
     return numberOfChars == CharUnits::One()
                ? type
                : cir::ArrayType::get(type, numberOfChars.getQuantity());
   }
 
   // Gets the CIR BaseSubobject type from a CXXRecordDecl.
-  mlir::Type getStorageType(const CXXRecordDecl *RD) {
+  cir::Type getStorageType(const CXXRecordDecl *RD) {
     return cirGenTypes.getCIRGenRecordLayout(RD).getBaseSubobjectCIRType();
   }
   // This is different from LLVM traditional codegen because CIRGen uses arrays
   // of bytes instead of arbitrary-sized integers. This is important for packed
   // structures support.
-  mlir::Type getBitfieldStorageType(unsigned numBits) {
+  cir::Type getBitfieldStorageType(unsigned numBits) {
     unsigned alignedBits = llvm::alignTo(numBits, astContext.getCharWidth());
     if (cir::isValidFundamentalIntWidth(alignedBits))
       return builder.getUIntNTy(alignedBits);
 
-    mlir::Type type = getCharType();
+    cir::Type type = getCharType();
     return cir::ArrayType::get(type, alignedBits / astContext.getCharWidth());
   }
 
-  mlir::Type getStorageType(const FieldDecl *fieldDecl) {
-    mlir::Type type = cirGenTypes.convertTypeForMem(fieldDecl->getType());
+  cir::Type getStorageType(const FieldDecl *fieldDecl) {
+    cir::Type type = cirGenTypes.convertTypeForMem(fieldDecl->getType());
     if (fieldDecl->isBitField()) {
       cirGenTypes.getCGModule().errorNYI(recordDecl->getSourceRange(),
                                          "getStorageType for bitfields");
@@ -243,36 +243,36 @@ struct CIRRecordLowering final {
     return type;
   }
 
-  /// Whether \p type, or the innermost element type of an array \p type, is a
-  /// bool vector whose storage integer is aligned differently from the
-  /// vector.  A bool vector is stored as an integer with one bit per element,
-  /// at least a byte wide.  The vector is aligned to its own size, so an
-  /// integer with the same alignment also has the same allocation size.
-  /// Classic CodeGen lays a mismatched member out as that integer and fills
-  /// the difference with padding bytes, which this layout does not do yet.
-  bool hasBoolVectorStorageAlignMismatch(mlir::Type type) {
-    while (auto arrTy = mlir::dyn_cast<cir::ArrayType>(type))
+  // Whether \p type, or the innermost element type of an array \p type, is a
+  // bool vector whose storage integer is aligned differently from the
+  // vector.  A bool vector is stored as an integer with one bit per element,
+  // at least a byte wide.  The vector is aligned to its own size, so an
+  // integer with the same alignment also has the same allocation size.
+  // Classic CodeGen lays a mismatched member out as that integer and fills
+  // the difference with padding bytes, which this layout does not do yet.
+  bool hasBoolVectorStorageAlignMismatch(cir::Type type) {
+    while (auto arrTy = cir::dyn_cast<cir::ArrayType>(type))
       type = arrTy.getElementType();
-    auto vecTy = mlir::dyn_cast<cir::VectorType>(type);
-    if (!vecTy || !mlir::isa<cir::BoolType>(vecTy.getElementType()))
+    auto vecTy = cir::dyn_cast<cir::VectorType>(type);
+    if (!vecTy || !cir::isa<cir::BoolType>(vecTy.getElementType()))
       return false;
     auto storageTy =
-        mlir::IntegerType::get(type.getContext(), vecTy.getBoolStorageWidth());
-    return dataLayout.layout.getTypeABIAlignment(storageTy) !=
-           dataLayout.layout.getTypeABIAlignment(vecTy);
+        cir::IntegerType::get(type.getContext(), vecTy.getBoolStorageWidth());
+    return dataLayout.getTypeABIAlignment(storageTy) !=
+           dataLayout.getTypeABIAlignment(vecTy);
   }
 
   uint64_t getFieldBitOffset(const FieldDecl *fieldDecl) {
     return astRecordLayout.getFieldOffset(fieldDecl->getFieldIndex());
   }
 
-  /// Fills out the structures that are ultimately consumed.
+  // Fills out the structures that are ultimately consumed.
   void fillOutputFields();
 
   void appendPaddingBytes(CharUnits size) {
     if (size.isZero())
       return;
-    mlir::Type padTy = getByteArrayType(size);
+    cir::Type padTy = getByteArrayType(size);
     if (recordDecl->isUnion()) {
       assert(!unionPadding && "at most one union tail-padding type");
       unionPadding = padTy;
@@ -281,7 +281,7 @@ struct CIRRecordLowering final {
     }
   }
 
-  void addField(mlir::Type ty, cir::RecordMemberKind memberKind) {
+  void addField(cir::Type ty, cir::RecordMemberKind memberKind) {
     fieldTypes.push_back(ty);
     fieldKinds.push_back(memberKind);
   }
@@ -291,7 +291,7 @@ struct CIRRecordLowering final {
     fieldKinds.clear();
   }
 
-  llvm::ArrayRef<mlir::Type> getFieldTypes() const { return fieldTypes; }
+  llvm::ArrayRef<cir::Type> getFieldTypes() const { return fieldTypes; }
   llvm::ArrayRef<cir::RecordMemberKind> getFieldKinds() const {
     return fieldKinds;
   }
@@ -304,12 +304,12 @@ struct CIRRecordLowering final {
   const ASTRecordLayout &astRecordLayout;
   // Helpful intermediate data-structures
   std::vector<MemberInfo> members;
-  mlir::Type unionPadding;
+  cir::Type unionPadding;
   llvm::DenseMap<const FieldDecl *, CIRGenBitFieldInfo> bitFields;
   llvm::DenseMap<const FieldDecl *, unsigned> fieldIdxMap;
   llvm::DenseMap<const CXXRecordDecl *, unsigned> nonVirtualBases;
   llvm::DenseMap<const CXXRecordDecl *, unsigned> virtualBases;
-  cir::CIRDataLayout dataLayout;
+  cir::DataLayout dataLayout;
 
   LLVM_PREFERRED_TYPE(bool)
   unsigned zeroInitializable : 1;
@@ -322,7 +322,7 @@ private:
   // Output fields, consumed by CIRGenTypes::computeRecordLayout.  Private so
   // that every append goes through addField and fieldKinds stays parallel to
   // fieldTypes.
-  llvm::SmallVector<mlir::Type, 16> fieldTypes;
+  llvm::SmallVector<cir::Type, 16> fieldTypes;
   llvm::SmallVector<cir::RecordMemberKind> fieldKinds;
 
   CIRRecordLowering(const CIRRecordLowering &) = delete;
@@ -342,7 +342,7 @@ CIRRecordLowering::CIRRecordLowering(CIRGenTypes &cirGenTypes,
 
 void CIRRecordLowering::setBitFieldInfo(const FieldDecl *fd,
                                         CharUnits startOffset,
-                                        mlir::Type storageType) {
+                                        cir::Type storageType) {
   CIRGenBitFieldInfo &info = bitFields[fd->getCanonicalDecl()];
   info.isSigned = fd->getType()->isSignedIntegerOrEnumerationType();
   info.offset =
@@ -449,7 +449,7 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
     // Where the current run's access unit sits in members, and the bit-fields
     // it holds so far.  The unit grows as new bit-fields are added.
     size_t unitIdx = 0;
-    mlir::Type unitStorage;
+    cir::Type unitStorage;
     llvm::SmallVector<cir::BitFieldDeclAttr> unitFields;
     for (; field != fieldEnd && field->isBitField(); ++field) {
       // Zero-width bitfields end runs.
@@ -459,7 +459,7 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
         continue;
       }
       uint64_t bitOffset = getFieldBitOffset(*field);
-      mlir::Type type = cirGenTypes.convertTypeForMem(field->getType());
+      cir::Type type = cirGenTypes.convertTypeForMem(field->getType());
       cir::BitFieldDeclAttr decl = getBitFieldDecl(*field);
       // If we don't have a run yet, or don't live within the previous run's
       // allocated storage then we allocate some storage and start a new run.
@@ -589,7 +589,7 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
       if (!installBest) {
         // Determine if accumulating the just-seen span will create an expensive
         // access unit or not.
-        mlir::Type type = getUIntNType(astContext.toBits(accessSize));
+        cir::Type type = getUIntNType(astContext.toBits(accessSize));
         if (!astContext.getTargetInfo().hasCheapUnalignedBitFieldAccess()) {
           // Unaligned accesses are expensive. Only accumulate if the new unit
           // is naturally aligned. Otherwise install the best we have, which is
@@ -667,7 +667,7 @@ CIRRecordLowering::accumulateBitFields(RecordDecl::field_iterator field,
         // Add the storage member for the access unit to the record. The
         // bitfields get the offset of their storage but come afterward and
         // remain there after a stable sort.
-        mlir::Type type;
+        cir::Type type;
         if (bestClipped) {
           assert(getSize(getUIntNType(astContext.toBits(accessSize))) >
                      accessSize &&
@@ -864,8 +864,8 @@ convertRecordArgPassingKind(RecordArgPassingKind kind) {
   llvm_unreachable("unknown RecordArgPassingKind");
 }
 
-/// Whether the member kinds on \p recordTy answer the record's ABI emptiness
-/// the same way the AST predicate does.
+// Whether the member kinds on \p recordTy answer the record's ABI emptiness
+// the same way the AST predicate does.
 [[maybe_unused]] static bool
 marksMatchABIEmptiness(const ASTContext &astContext, const RecordDecl *rd,
                        cir::RecordType recordTy) {
@@ -886,7 +886,7 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
   // it equals ty because callers such as getStorageType(const CXXRecordDecl *)
   // read it unconditionally when laying out potentially-overlapping
   // ([[no_unique_address]]) fields; a null baseTy would otherwise propagate as
-  // a null mlir::Type into the members vector and trip the !empty() assertion
+  // a null cir::Type into the members vector and trip the !empty() assertion
   // in fillOutputFields.
   cir::RecordType baseTy;
   if (llvm::isa<CXXRecordDecl>(rd)) {
@@ -941,7 +941,7 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
 
   // Queue ABI metadata for the module-level cir.record_layouts attribute.
   if (ty->getName()) {
-    mlir::MLIRContext *mlirCtx = ty->getContext();
+    cir::Context *cirCtx = ty->getContext();
     cir::ArgPassingKind apk =
         convertRecordArgPassingKind(rd->getArgPassingRestrictions());
 
@@ -955,10 +955,10 @@ CIRGenTypes::computeRecordLayout(const RecordDecl *rd, cir::RecordType *ty) {
     bool isTransparentUnion = rd->hasAttr<TransparentUnionAttr>();
     bool hasFlexibleArrayMember = rd->hasFlexibleArrayMember();
 
-    auto addLayout = [&](mlir::StringAttr name, uint64_t align,
+    auto addLayout = [&](cir::StringAttr name, uint64_t align,
                          uint64_t unadjusted) {
       cgm.addRecordLayout(name, cir::RecordLayoutAttr::get(
-                                    mlirCtx, apk, hasTrivialDestructor, align,
+                                    cirCtx, apk, hasTrivialDestructor, align,
                                     unadjusted, isTransparentUnion,
                                     hasFlexibleArrayMember));
     };
@@ -1051,15 +1051,14 @@ void CIRRecordLowering::lowerUnion(bool nonVirtualBaseType) {
 
   // First, accumulate all the types.
   for (const FieldDecl *field : recordDecl->fields()) {
-    mlir::Type fieldType;
+    cir::Type fieldType;
     cir::RecordMemberKind fieldKind;
     if (field->isBitField()) {
       if (field->isZeroLengthBitField())
         continue;
       // Every variant starts at offset zero, so a bit-field variant is an
       // access unit of its own, holding that one field.
-      mlir::Type unitStorage =
-          getBitfieldStorageType(field->getBitWidthValue());
+      cir::Type unitStorage = getBitfieldStorageType(field->getBitWidthValue());
       setBitFieldInfo(field, CharUnits::Zero(), unitStorage);
       MemberInfo unit = makeAccessUnitInfo(CharUnits::Zero(), unitStorage,
                                            getBitFieldDecl(field));
@@ -1103,8 +1102,8 @@ void CIRRecordLowering::lowerUnion(bool nonVirtualBaseType) {
     return;
   }
 
-  mlir::Type storageType =
-      cir::UnionType::getUnionStorageType(dataLayout.layout, getFieldTypes());
+  cir::Type storageType =
+      cir::UnionType::getUnionStorageType(dataLayout, getFieldTypes());
 
   // If our storage size was bigger than our required size (can happen in the
   // case of packed bitfields on Itanium) then just use an I8 array.
@@ -1138,26 +1137,26 @@ void CIRRecordLowering::lowerUnion(bool nonVirtualBaseType) {
   packed = !layoutSize.isMultipleOf(getMemberAlignment(storageType));
 }
 
-/// The AAPCS that defines that, when possible, bit-fields should
-/// be accessed using containers of the declared type width:
-/// When a volatile bit-field is read, and its container does not overlap with
-/// any non-bit-field member or any zero length bit-field member, its container
-/// must be read exactly once using the access width appropriate to the type of
-/// the container. When a volatile bit-field is written, and its container does
-/// not overlap with any non-bit-field member or any zero-length bit-field
-/// member, its container must be read exactly once and written exactly once
-/// using the access width appropriate to the type of the container. The two
-/// accesses are not atomic.
-///
-/// Enforcing the width restriction can be disabled using
-/// -fno-aapcs-bitfield-width.
+// The AAPCS that defines that, when possible, bit-fields should
+// be accessed using containers of the declared type width:
+// When a volatile bit-field is read, and its container does not overlap with
+// any non-bit-field member or any zero length bit-field member, its container
+// must be read exactly once using the access width appropriate to the type of
+// the container. When a volatile bit-field is written, and its container does
+// not overlap with any non-bit-field member or any zero-length bit-field
+// member, its container must be read exactly once and written exactly once
+// using the access width appropriate to the type of the container. The two
+// accesses are not atomic.
+//
+// Enforcing the width restriction can be disabled using
+// -fno-aapcs-bitfield-width.
 void CIRRecordLowering::computeVolatileBitfields() {
   if (!CodeGenUtils::isAAPCS(astContext.getTargetInfo()) ||
       !cirGenTypes.getCGModule().getCodeGenOpts().AAPCSBitfieldWidth)
     return;
 
   for (auto &[field, info] : bitFields) {
-    mlir::Type resLTy = cirGenTypes.convertTypeForMem(field->getType());
+    cir::Type resLTy = cirGenTypes.convertTypeForMem(field->getType());
 
     if (astContext.toBits(astRecordLayout.getAlignment()) <
         getSizeInBits(resLTy).getQuantity())
@@ -1321,6 +1320,6 @@ void CIRRecordLowering::accumulateVPtrs() {
                                        "accumulateVPtrs: hasOwnVBPtr");
 }
 
-mlir::Type CIRRecordLowering::getVFPtrType() {
+cir::Type CIRRecordLowering::getVFPtrType() {
   return cir::VPtrType::get(builder.getContext());
 }

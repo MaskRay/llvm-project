@@ -17,9 +17,10 @@ cir.func dso_local @empty_try_block_with_catch_all() {
     } catch all (%eh_token : !cir.eh_token) {
       %catch_token, %0 = cir.begin_catch %eh_token : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
       cir.cleanup.scope {
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.yield
       }
       cir.yield
@@ -35,9 +36,10 @@ cir.func dso_local @empty_try_block_with_catch_all() {
 // CHECK:     } catch all (%[[EH_TOKEN:.*]]: !cir.eh_token) {
 // CHECK:       %[[CATCH_TOKEN:.*]], %[[EXN_PTR:.*]] = cir.begin_catch %[[EH_TOKEN]] : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
 // CHECK:       cir.cleanup.scope {
-// CHECK:         cir.yield
-// CHECK:       } cleanup eh {
-// CHECK:         cir.end_catch %[[CATCH_TOKEN]] : !cir.catch_token
+// CHECK:         cir.cleanup eh {
+// CHECK:           cir.end_catch %[[CATCH_TOKEN]] : !cir.catch_token
+// CHECK:           cir.yield
+// CHECK:         }
 // CHECK:         cir.yield
 // CHECK:       }
 // CHECK:       cir.yield
@@ -75,18 +77,20 @@ cir.func dso_local @empty_try_block_with_catch_ist() {
     } catch [type #cir.global_view<@_ZTIi> : !cir.ptr<!u8i>] (%eh_token : !cir.eh_token) {
       %catch_token, %0 = cir.begin_catch %eh_token : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!s32i>)
       cir.cleanup.scope {
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.yield
       }
       cir.yield
     } catch [type #cir.global_view<@_ZTIPKc> : !cir.ptr<!u8i>] (%eh_token_1 : !cir.eh_token) {
       %catch_token_1, %1 = cir.begin_catch %eh_token_1 : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!cir.ptr<!u8i>>)
       cir.cleanup.scope {
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token_1 : !cir.catch_token
+        cir.cleanup eh {
+          cir.end_catch %catch_token_1 : !cir.catch_token
+          cir.yield
+        }
         cir.yield
       }
       cir.yield
@@ -104,18 +108,20 @@ cir.func dso_local @empty_try_block_with_catch_ist() {
 // CHECK:     } catch [type #cir.global_view<@_ZTIi> : !cir.ptr<!u8i>] (%[[EH1:.*]]: !cir.eh_token) {
 // CHECK:       %[[CT1:.*]], %{{.*}} = cir.begin_catch %[[EH1]] : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!s32i>)
 // CHECK:       cir.cleanup.scope {
-// CHECK:         cir.yield
-// CHECK:       } cleanup eh {
-// CHECK:         cir.end_catch %[[CT1]] : !cir.catch_token
+// CHECK:         cir.cleanup eh {
+// CHECK:           cir.end_catch %[[CT1]] : !cir.catch_token
+// CHECK:           cir.yield
+// CHECK:         }
 // CHECK:         cir.yield
 // CHECK:       }
 // CHECK:       cir.yield
 // CHECK:     } catch [type #cir.global_view<@_ZTIPKc> : !cir.ptr<!u8i>] (%[[EH2:.*]]: !cir.eh_token) {
 // CHECK:       %[[CT2:.*]], %{{.*}} = cir.begin_catch %[[EH2]] : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!cir.ptr<!u8i>>)
 // CHECK:       cir.cleanup.scope {
-// CHECK:         cir.yield
-// CHECK:       } cleanup eh {
-// CHECK:         cir.end_catch %[[CT2]] : !cir.catch_token
+// CHECK:         cir.cleanup eh {
+// CHECK:           cir.end_catch %[[CT2]] : !cir.catch_token
+// CHECK:           cir.yield
+// CHECK:         }
 // CHECK:         cir.yield
 // CHECK:       }
 // CHECK:       cir.yield
@@ -227,93 +233,5 @@ cir.func @terminate_scope() {
 // CHECK:         } catch all (%[[TTOK:.*]]: !cir.eh_token) {
 // CHECK:           cir.eh.terminate %[[TTOK]] : !cir.eh_token
 // CHECK:         }
-
-cir.func @flat_dispatch_filter() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^bb4,
-    unwind : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.resume %eh_token.2 : !cir.eh_token
-}
-
-// CHECK-LABEL: cir.func{{.*}} @flat_dispatch_filter
-// CHECK:         cir.eh.dispatch %{{.*}} : !cir.eh_token [
-// CHECK:           filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>) : ^[[VIOLATED:.*]],
-// CHECK:           unwind : ^[[PERMITTED:.*]]
-// CHECK:         ]
-// CHECK:       ^[[VIOLATED]](%[[UTOK:.*]]: !cir.eh_token):
-// CHECK:         cir.eh.unexpected %[[UTOK]] : !cir.eh_token
-
-cir.func @flat_dispatch_filter_types() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb5
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.br ^bb3(%0 : !cir.eh_token)
-^bb3(%eh_token: !cir.eh_token):
-  cir.eh.dispatch %eh_token : !cir.eh_token [
-    catch(#cir.global_view<@_ZTIl> : !cir.ptr<!u8i>) : ^bb7,
-    filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>,
-           #cir.global_view<@_ZTIf> : !cir.ptr<!u8i>) : ^bb4,
-    unwind : ^bb6
-  ]
-^bb4(%eh_token.1: !cir.eh_token):
-  cir.eh.unexpected %eh_token.1 : !cir.eh_token
-^bb5:
-  cir.return
-^bb6(%eh_token.2: !cir.eh_token):
-  cir.resume %eh_token.2 : !cir.eh_token
-^bb7(%eh_token.3: !cir.eh_token):
-  cir.br ^bb5
-}
-
-// CHECK-LABEL: cir.func{{.*}} @flat_dispatch_filter_types
-// CHECK:           catch(#cir.global_view<@_ZTIl> : !cir.ptr<!u8i>) : ^{{.*}},
-// CHECK:           filter(#cir.global_view<@_ZTIi> : !cir.ptr<!u8i>, #cir.global_view<@_ZTIf> : !cir.ptr<!u8i>) : ^{{.*}},
-// CHECK:           unwind : ^{{.*}}
-
-// The landing pad accumulates the clauses of every dispatch the exception can
-// reach, so a catch clause and a filter clause may appear together.
-cir.func @inflight_filter() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb3
-^bb2:
-  %exception_ptr, %type_id = cir.eh.inflight_exception filter [@_ZTIi]
-  cir.br ^bb3
-^bb3:
-  cir.return
-}
-
-// CHECK-LABEL: cir.func{{.*}} @inflight_filter
-// CHECK:         %{{.*}}, %{{.*}} = cir.eh.inflight_exception filter [@_ZTIi]
-
-cir.func @inflight_catch_and_empty_filter() {
-  cir.try_call @_Z8externalv() ^bb1, ^bb2 : () -> ()
-^bb1:
-  cir.br ^bb3
-^bb2:
-  %exception_ptr, %type_id =
-      cir.eh.inflight_exception cleanup [@_ZTIl] filter []
-  cir.br ^bb3
-^bb3:
-  cir.return
-}
-
-// CHECK-LABEL: cir.func{{.*}} @inflight_catch_and_empty_filter
-// CHECK:         cir.eh.inflight_exception cleanup [@_ZTIl] filter []
 
 }

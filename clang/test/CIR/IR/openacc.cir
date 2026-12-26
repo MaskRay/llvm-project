@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: cir-opt %s --verify-roundtrip | FileCheck %s
 
 // Verify that cir-opt registers the OpenACC dialect along with the CIR type

@@ -13,16 +13,15 @@
 #ifndef LLVM_CLANG_LIB_CIR_CIRGENTYPECACHE_H
 #define LLVM_CLANG_LIB_CIR_CIRGENTYPECACHE_H
 
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
 #include "clang/AST/CharUnits.h"
 #include "clang/Basic/AddressSpaces.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 
 namespace clang::CIRGen {
 
-/// This structure provides a set of types that are commonly used
-/// during IR emission. It's initialized once in CodeGenModule's
-/// constructor and then copied around into new CIRGenFunction's.
+// This structure provides a set of types that are commonly used
+// during IR emission. It's initialized once in CodeGenModule's
+// constructor and then copied around into new CIRGenFunction's.
 struct CIRGenTypeCache {
   CIRGenTypeCache() {}
 
@@ -54,37 +53,37 @@ struct CIRGenTypeCache {
   // ClangIR floating-point types whose format is selected at run time
   cir::MFloat8Type mFloat8Ty;
 
-  /// ClangIR char
-  mlir::Type uCharTy;
+  // ClangIR char
+  cir::Type uCharTy;
 
-  /// intptr_t, size_t, and ptrdiff_t, which we assume are the same size.
+  // intptr_t, size_t, and ptrdiff_t, which we assume are the same size.
   union {
     cir::IntType uIntPtrTy;
     cir::IntType sizeTy;
   };
 
-  mlir::Type ptrDiffTy;
+  cir::Type ptrDiffTy;
 
-  /// void* in address space 0
+  // void* in address space 0
   cir::PointerType voidPtrTy;
   cir::PointerType uInt8PtrTy;
 
-  /// void* in alloca address space
+  // void* in alloca address space
   cir::PointerType allocaInt8PtrTy;
 
-  /// The size and alignment of a pointer into the generic address space.
+  // The size and alignment of a pointer into the generic address space.
   union {
     unsigned char PointerAlignInBytes;
     unsigned char PointerSizeInBytes;
   };
 
-  /// The size and alignment of size_t.
+  // The size and alignment of size_t.
   union {
     unsigned char SizeSizeInBytes; // sizeof(size_t)
     unsigned char SizeAlignInBytes;
   };
 
-  mlir::ptr::MemorySpaceAttrInterface cirAllocaAddressSpace;
+  cir::ptr::MemorySpaceAttrInterface cirAllocaAddressSpace;
 
   clang::CharUnits getSizeSize() const {
     return clang::CharUnits::fromQuantity(SizeSizeInBytes);
@@ -97,7 +96,7 @@ struct CIRGenTypeCache {
     return clang::CharUnits::fromQuantity(PointerAlignInBytes);
   }
 
-  mlir::ptr::MemorySpaceAttrInterface getCIRAllocaAddressSpace() const {
+  cir::ptr::MemorySpaceAttrInterface getCIRAllocaAddressSpace() const {
     return cirAllocaAddressSpace;
   }
 };

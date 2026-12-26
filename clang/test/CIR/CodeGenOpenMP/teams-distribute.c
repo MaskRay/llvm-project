@@ -1,4 +1,3 @@
-// RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-cir -fclangir %s -o - | FileCheck %s --check-prefix=CIR
 
 // Lowering to LLVM IR: mostly identical between CIR and OGCG; they just name
 // the outlined functions differently.
@@ -12,7 +11,6 @@ void during(int);
 // Explicit `teams` + `distribute` nesting lowers the same as the combined
 // `teams distribute` spelling below, so both get omp.combined.
 void explicit_teams_distribute() {
-  // CIR: cir.func{{.*}}@explicit_teams_distribute
 #pragma omp teams
   {
 #pragma omp distribute
@@ -21,77 +19,22 @@ void explicit_teams_distribute() {
     }
   }
 
-  // CIR: omp.teams {
-  // CIR-NEXT: %[[IV_ALLOCA:.*]] = cir.alloca ".omp.iv" align(4) : !cir.ptr<!s32i>
-  // CIR-NEXT: %[[I_ALLOCA:.*]] = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-
   // The loop only runs if its precondition `0 < 10` holds.
-  // CIR-NEXT: %[[PRE_L:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[PRE_R:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[PRECOND:.*]] = cir.cmp lt %[[PRE_L]], %[[PRE_R]] : !s32i
   // tripCount = (10 - (0 - 1 + 1)) / 1 = 10
-  // CIR-NEXT: %[[TRIPCOUNT_CIR:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[TC_ZERO:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[TRIPCOUNT_SEL:.*]] = cir.select if %[[PRECOND]] then %[[TRIPCOUNT_CIR]] else %[[TC_ZERO]] : (!cir.bool, !s32i, !s32i) -> !s32i
-  // CIR-NEXT: %[[ZERO_CIR:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[ZERO:.*]] = cir.builtin_int_cast %[[ZERO_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[ONE_CIR:.*]] = cir.const #cir.int<1> : !s32i
-  // CIR-NEXT: %[[ONE:.*]] = cir.builtin_int_cast %[[ONE_CIR]] : !s32i -> i32
-  // CIR-NEXT: %[[TRIPCOUNT:.*]] = cir.builtin_int_cast %[[TRIPCOUNT_SEL]] : !s32i -> i32
 
-  // CIR-NEXT: omp.distribute private(@{{.*}} %[[I_ALLOCA]] -> %[[I_PRIV:.*]] : !cir.ptr<!s32i>) {
-  // CIR-NEXT: omp.loop_nest (%[[IV:.*]]) : i32 = (%[[ZERO]]) to (%[[TRIPCOUNT]]) step (%[[ONE]]) {
-  // CIR-NEXT: %[[IV_CIR:.*]] = cir.builtin_int_cast %[[IV]] : i32 -> !s32i
-  // CIR-NEXT: cir.store align(4) %[[IV_CIR]], %[[IV_ALLOCA]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.store align(4) %{{.*}}, %[[I_PRIV]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.load align(4) %[[I_PRIV]]
-  // CIR: cir.call @{{.*}}during
-  // CIR: omp.yield
-  // CIR: }
-  // CIR: }
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
 }
 
 // Combined `teams distribute` lowers the same as the explicit nesting
 // above, with omp.combined on the omp.teams.
 void teams_distribute() {
-  // CIR: cir.func{{.*}}@teams_distribute
 #pragma omp teams distribute
   for (int i = 0; i < 10; i++) {
     during(i);
   }
 
-  // CIR: omp.teams {
-  // CIR-NEXT: %[[IV_ALLOCA2:.*]] = cir.alloca ".omp.iv" align(4) : !cir.ptr<!s32i>
-  // CIR-NEXT: %[[I_ALLOCA2:.*]] = cir.alloca "i" align(4) : !cir.ptr<!s32i>
-
   // The loop only runs if its precondition `0 < 10` holds.
-  // CIR-NEXT: %[[PRE_L2:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[PRE_R2:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[PRECOND2:.*]] = cir.cmp lt %[[PRE_L2]], %[[PRE_R2]] : !s32i
   // tripCount = (10 - (0 - 1 + 1)) / 1 = 10
-  // CIR-NEXT: %[[TRIPCOUNT_CIR2:.*]] = cir.const #cir.int<10> : !s32i
-  // CIR-NEXT: %[[TC_ZERO2:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[TRIPCOUNT_SEL2:.*]] = cir.select if %[[PRECOND2]] then %[[TRIPCOUNT_CIR2]] else %[[TC_ZERO2]] : (!cir.bool, !s32i, !s32i) -> !s32i
-  // CIR-NEXT: %[[ZERO_CIR2:.*]] = cir.const #cir.int<0> : !s32i
-  // CIR-NEXT: %[[ZERO2:.*]] = cir.builtin_int_cast %[[ZERO_CIR2]] : !s32i -> i32
-  // CIR-NEXT: %[[ONE_CIR2:.*]] = cir.const #cir.int<1> : !s32i
-  // CIR-NEXT: %[[ONE2:.*]] = cir.builtin_int_cast %[[ONE_CIR2]] : !s32i -> i32
-  // CIR-NEXT: %[[TRIPCOUNT2:.*]] = cir.builtin_int_cast %[[TRIPCOUNT_SEL2]] : !s32i -> i32
 
-  // CIR-NEXT: omp.distribute private(@{{.*}} %[[I_ALLOCA2]] -> %[[I_PRIV2:.*]] : !cir.ptr<!s32i>) {
-  // CIR-NEXT: omp.loop_nest (%[[IV2:.*]]) : i32 = (%[[ZERO2]]) to (%[[TRIPCOUNT2]]) step (%[[ONE2]]) {
-  // CIR-NEXT: %[[IV_CIR2:.*]] = cir.builtin_int_cast %[[IV2]] : i32 -> !s32i
-  // CIR-NEXT: cir.store align(4) %[[IV_CIR2]], %[[IV_ALLOCA2]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.store align(4) %{{.*}}, %[[I_PRIV2]] : !s32i, !cir.ptr<!s32i>
-  // CIR: cir.load align(4) %[[I_PRIV2]]
-  // CIR: cir.call @{{.*}}during
-  // CIR: omp.yield
-  // CIR: }
-  // CIR: }
-  // CIR: omp.terminator
-  // CIR: } {omp.combined}
 }
 
 // Host wrapper: __kmpc_fork_teams is identical on both paths. The

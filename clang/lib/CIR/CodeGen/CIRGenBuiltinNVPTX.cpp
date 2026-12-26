@@ -12,9 +12,9 @@
 
 #include "CIRGenFunction.h"
 
-#include "mlir/IR/Value.h"
 #include "clang/Basic/TargetBuiltins.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Operation.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/IntrinsicsNVPTX.h"
 #include "llvm/Support/NVPTXAddrSpace.h"
@@ -24,15 +24,15 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-static mlir::Value makeLdu(CIRGenFunction &cgf, const CallExpr *expr,
-                           llvm::StringRef intrinsicName) {
+static cir::Value makeLdu(CIRGenFunction &cgf, const CallExpr *expr,
+                          llvm::StringRef intrinsicName) {
   auto &builder = cgf.getBuilder();
   Address ptr = cgf.emitPointerWithAlignment(expr->getArg(0));
   QualType argType = expr->getArg(0)->getType();
-  mlir::Type elemTy = cgf.convertTypeForMem(argType->getPointeeType());
+  cir::Type elemTy = cgf.convertTypeForMem(argType->getPointeeType());
   clang::CharUnits align = ptr.getAlignment();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
-  mlir::Value alignVal =
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Value alignVal =
       builder.getConstantInt(loc, builder.getSInt32Ty(), align.getQuantity());
   return cir::LLVMIntrinsicCallOp::create(
              builder, loc, builder.getStringAttr(intrinsicName), elemTy,
@@ -40,18 +40,18 @@ static mlir::Value makeLdu(CIRGenFunction &cgf, const CallExpr *expr,
       .getResult();
 }
 
-static mlir::Value makeLdg(CIRGenFunction &cgf, const CallExpr *expr) {
+static cir::Value makeLdg(CIRGenFunction &cgf, const CallExpr *expr) {
   auto &builder = cgf.getBuilder();
   Address ptr = cgf.emitPointerWithAlignment(expr->getArg(0));
   QualType argType = expr->getArg(0)->getType();
-  mlir::Type elemTy = cgf.convertTypeForMem(argType->getPointeeType());
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Type elemTy = cgf.convertTypeForMem(argType->getPointeeType());
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
 
   // Use addrspace(1) for NVPTX ADDRESS_SPACE_GLOBAL.
-  mlir::Type globalPtrTy = cir::PointerType::get(
+  cir::Type globalPtrTy = cir::PointerType::get(
       elemTy, cir::TargetAddressSpaceAttr::get(
                   builder.getContext(), llvm::NVPTXAS::ADDRESS_SPACE_GLOBAL));
-  mlir::Value asc =
+  cir::Value asc =
       builder.createAddrSpaceCast(loc, ptr.getPointer(), globalPtrTy);
   cir::LoadOp load =
       builder.createAlignedLoad(loc, elemTy, asc, ptr.getAlignment());
@@ -59,98 +59,97 @@ static mlir::Value makeLdg(CIRGenFunction &cgf, const CallExpr *expr) {
   return load.getResult();
 }
 
-/// Emit a CIR LLVMIntrinsicCallOp for a unary NVVM intrinsic.
-/// The result type is inferred from the single argument.
-static mlir::Value emitUnaryNVVMIntrinsic(CIRGenFunction &cgf,
-                                          const CallExpr *expr,
-                                          llvm::StringRef intrinsicName) {
+// Emit a CIR LLVMIntrinsicCallOp for a unary NVVM intrinsic.
+// The result type is inferred from the single argument.
+static cir::Value emitUnaryNVVMIntrinsic(CIRGenFunction &cgf,
+                                         const CallExpr *expr,
+                                         llvm::StringRef intrinsicName) {
   auto &builder = cgf.getBuilder();
-  mlir::Value arg = cgf.emitScalarExpr(expr->getArg(0));
+  cir::Value arg = cgf.emitScalarExpr(expr->getArg(0));
   return cir::LLVMIntrinsicCallOp::create(
              builder, cgf.getLoc(expr->getExprLoc()),
-             builder.getStringAttr(intrinsicName), arg.getType(), {arg})
+             builder.getStringAttr(intrinsicName), arg.getType(builder), {arg})
       .getResult();
 }
 
-/// Emit a CIR LLVMIntrinsicCallOp for an NVVM fadd/fmul intrinsic, which takes
-/// the rounding mode as a trailing operand.
-static mlir::Value emitNVVMFPArith(CIRGenFunction &cgf, const CallExpr *expr,
-                                   llvm::StringRef intrinsicName,
-                                   llvm::APFloat::roundingMode rm) {
+// Emit a CIR LLVMIntrinsicCallOp for an NVVM fadd/fmul intrinsic, which takes
+// the rounding mode as a trailing operand.
+static cir::Value emitNVVMFPArith(CIRGenFunction &cgf, const CallExpr *expr,
+                                  llvm::StringRef intrinsicName,
+                                  llvm::APFloat::roundingMode rm) {
   auto &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
-  mlir::Value lhs = cgf.emitScalarExpr(expr->getArg(0));
-  mlir::Value rhs = cgf.emitScalarExpr(expr->getArg(1));
-  mlir::Value rnd =
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Value lhs = cgf.emitScalarExpr(expr->getArg(0));
+  cir::Value rhs = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Value rnd =
       builder.getConstInt(loc, builder.getSInt32Ty(), static_cast<int>(rm));
   return cir::LLVMIntrinsicCallOp::create(builder, loc,
                                           builder.getStringAttr(intrinsicName),
-                                          lhs.getType(), {lhs, rhs, rnd})
+                                          lhs.getType(builder), {lhs, rhs, rnd})
       .getResult();
 }
 
-/// Emit a CIR LLVMIntrinsicCallOp for an NVVM fma intrinsic, which takes the
-/// rounding mode as a trailing operand.
-static mlir::Value emitNVVMFMA(CIRGenFunction &cgf, const CallExpr *expr,
-                               llvm::StringRef intrinsicName,
-                               llvm::APFloat::roundingMode rm) {
+// Emit a CIR LLVMIntrinsicCallOp for an NVVM fma intrinsic, which takes the
+// rounding mode as a trailing operand.
+static cir::Value emitNVVMFMA(CIRGenFunction &cgf, const CallExpr *expr,
+                              llvm::StringRef intrinsicName,
+                              llvm::APFloat::roundingMode rm) {
   auto &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
-  mlir::Value a = cgf.emitScalarExpr(expr->getArg(0));
-  mlir::Value b = cgf.emitScalarExpr(expr->getArg(1));
-  mlir::Value c = cgf.emitScalarExpr(expr->getArg(2));
-  mlir::Value rnd =
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Value a = cgf.emitScalarExpr(expr->getArg(0));
+  cir::Value b = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Value c = cgf.emitScalarExpr(expr->getArg(2));
+  cir::Value rnd =
       builder.getConstInt(loc, builder.getSInt32Ty(), static_cast<int>(rm));
   return cir::LLVMIntrinsicCallOp::create(builder, loc,
                                           builder.getStringAttr(intrinsicName),
-                                          a.getType(), {a, b, c, rnd})
+                                          a.getType(builder), {a, b, c, rnd})
       .getResult();
 }
 
-static mlir::Value emitBar0Reduction(CIRGenFunction &cgf, const CallExpr *expr,
-                                     llvm::StringRef intrinsicName,
-                                     bool returnsPred) {
+static cir::Value emitBar0Reduction(CIRGenFunction &cgf, const CallExpr *expr,
+                                    llvm::StringRef intrinsicName,
+                                    bool returnsPred) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
-  mlir::Type si32Ty = builder.getSInt32Ty();
-  mlir::Value zero = builder.getNullValue(si32Ty, loc);
-  mlir::Value pred = builder.createCompare(
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Type si32Ty = builder.getSInt32Ty();
+  cir::Value zero = builder.getNullValue(si32Ty, loc);
+  cir::Value pred = builder.createCompare(
       loc, cir::CmpOpKind::ne, cgf.emitScalarExpr(expr->getArg(0)), zero);
-  mlir::Type resultTy = returnsPred ? mlir::Type(builder.getBoolTy()) : si32Ty;
-  mlir::Value result = builder.emitIntrinsicCallOp(
-      loc, intrinsicName, resultTy, mlir::ValueRange{zero, pred});
+  cir::Type resultTy = returnsPred ? cir::Type(builder.getBoolTy()) : si32Ty;
+  cir::Value result = builder.emitIntrinsicCallOp(loc, intrinsicName, resultTy,
+                                                  cir::ValueRange{zero, pred});
   if (returnsPred)
     result = builder.createBoolToInt(result, si32Ty);
   return result;
 }
 
-static mlir::Value makeScopedAtomicRMW(CIRGenFunction &cgf,
-                                       const CallExpr *expr,
-                                       cir::AtomicFetchKind kind,
-                                       cir::SyncScopeKind scope) {
+static cir::Value makeScopedAtomicRMW(CIRGenFunction &cgf, const CallExpr *expr,
+                                      cir::AtomicFetchKind kind,
+                                      cir::SyncScopeKind scope) {
   auto &builder = cgf.getBuilder();
   Address destAddr = cgf.emitPointerWithAlignment(expr->getArg(0));
-  mlir::Value destValue = destAddr.emitRawPointer();
-  mlir::Value val = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Value destValue = destAddr.emitRawPointer();
+  cir::Value val = cgf.emitScalarExpr(expr->getArg(1));
   auto rmwi = cir::AtomicFetchOp::create(
       builder, cgf.getLoc(expr->getSourceRange()), destValue, val, kind,
       cir::MemOrder::Relaxed, scope,
-      builder.getAlignmentAttr(destAddr.getAlignment()),
+      builder.alignmentOrNone(destAddr.getAlignment()),
       /*is_volatile=*/false, /*fetch_first=*/true);
   return rmwi->getResult(0);
 }
 
-static mlir::Value makeScopedAtomicXchg(CIRGenFunction &cgf,
-                                        const CallExpr *expr,
-                                        cir::SyncScopeKind scope) {
+static cir::Value makeScopedAtomicXchg(CIRGenFunction &cgf,
+                                       const CallExpr *expr,
+                                       cir::SyncScopeKind scope) {
   auto &builder = cgf.getBuilder();
   Address destAddr = cgf.emitPointerWithAlignment(expr->getArg(0));
-  mlir::Value destValue = destAddr.emitRawPointer();
-  mlir::Value val = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Value destValue = destAddr.emitRawPointer();
+  cir::Value val = cgf.emitScalarExpr(expr->getArg(1));
   auto xchg = cir::AtomicXchgOp::create(
       builder, cgf.getLoc(expr->getSourceRange()), destValue, val,
       cir::MemOrder::Relaxed, scope,
-      builder.getAlignmentAttr(destAddr.getAlignment()),
+      builder.alignmentOrNone(destAddr.getAlignment()),
       /*is_volatile=*/false);
   return xchg.getResult();
 }
@@ -282,8 +281,8 @@ static NVPTXMmaLdstInfo getNVPTXMmaLdstInfo(unsigned BuiltinID) {
 #undef MMA_LDST
 #undef MMA_INTR
 
-static void storeWMMAFragment(CIRGenBuilderTy &builder, mlir::Location loc,
-                              mlir::Value result, Address dst,
+static void storeWMMAFragment(CIRGenBuilderTy &builder, cir::Location loc,
+                              cir::Value result, Address dst,
                               unsigned numRegisters) {
   CharUnits alignment =
       std::min(dst.getAlignment(), CharUnits::fromQuantity(4));
@@ -294,21 +293,21 @@ static void storeWMMAFragment(CIRGenBuilderTy &builder, mlir::Location loc,
 
   // FP16 intrinsic registers are <2 x half>, stored in i32 fragment slots.
   for (unsigned i = 0; i < numRegisters; ++i) {
-    mlir::Value value = cir::ExtractMemberOp::create(builder, loc, result, i);
+    cir::Value value = cir::ExtractMemberOp::create(builder, loc, result, i);
     value = builder.createBitcast(loc, value, dst.getElementType());
-    mlir::Value ptr = builder.createPtrStride(loc, dst.emitRawPointer(),
-                                              builder.getSInt32(i, loc));
-    builder.createStore(loc, value, Address(ptr, alignment));
+    cir::Value ptr = builder.createPtrStride(loc, dst.emitRawPointer(),
+                                             builder.getSInt32(i, loc));
+    builder.createStore(loc, value, Address(builder, ptr, alignment));
   }
 }
 
-static std::optional<mlir::Value>
+static std::optional<cir::Value>
 emitWMMALoad(CIRGenFunction &cgf, const CallExpr *expr, unsigned builtinId) {
   auto &builder = cgf.getBuilder();
-  mlir::Location loc = cgf.getLoc(expr->getExprLoc());
+  cir::Location loc = cgf.getLoc(expr->getExprLoc());
   Address dst = cgf.emitPointerWithAlignment(expr->getArg(0));
-  mlir::Value src = cgf.emitScalarExpr(expr->getArg(1));
-  mlir::Value ldm = cgf.emitScalarExpr(expr->getArg(2));
+  cir::Value src = cgf.emitScalarExpr(expr->getArg(1));
+  cir::Value ldm = cgf.emitScalarExpr(expr->getArg(2));
   std::optional<llvm::APSInt> isColMajorArg =
       expr->getArg(3)->getIntegerConstantExpr(cgf.getContext());
   if (!isColMajorArg)
@@ -321,17 +320,17 @@ emitWMMALoad(CIRGenFunction &cgf, const CallExpr *expr, unsigned builtinId) {
     return std::nullopt;
 
   cir::FuncType intrinsicType =
-      cgf.getIntrinsicType(intrinsicId, {src.getType()});
+      cgf.getIntrinsicType(intrinsicId, {src.getType(builder)});
   llvm::StringRef name = llvm::Intrinsic::getBaseName(intrinsicId);
   assert(name.starts_with("llvm.") && "Not an LLVM intrinsic!");
   name = name.drop_front(5);
-  mlir::Value result = builder.emitIntrinsicCallOp(
-      loc, name, intrinsicType.getReturnType(), mlir::ValueRange{src, ldm});
+  cir::Value result = builder.emitIntrinsicCallOp(
+      loc, name, intrinsicType.getReturnType(), cir::ValueRange{src, ldm});
   storeWMMAFragment(builder, loc, result, dst, info.NumResults);
-  return mlir::Value{};
+  return cir::Value{};
 }
 
-std::optional<mlir::Value>
+std::optional<cir::Value>
 CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
   switch (builtinId) {
   case NVPTX::BI__nvvm_atom_add_gen_i:
@@ -612,7 +611,7 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   // WMMA fragment loads.
   case NVPTX::BI__hmma_m16n16k16_ld_a:
   case NVPTX::BI__hmma_m16n16k16_ld_b:
@@ -678,7 +677,7 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   // BI__hmma_m16n16k16_mma_<Dtype><CType>(d, a, b, c, layout, satf) -->
   // Intrinsic::nvvm_wmma_m16n16k16_mma_sync<layout A,B><DType><CType><Satf>
   case NVPTX::BI__hmma_m16n16k16_mma_f16f16:
@@ -711,28 +710,28 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   // The following builtins require half type support
   case NVPTX::BI__nvvm_ff2f16x2_rn:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_ff2f16x2_rn_relu:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_ff2f16x2_rz:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_ff2f16x2_rz_relu:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_fma_rn_f16:
   case NVPTX::BI__nvvm_fma_rn_f16x2:
   case NVPTX::BI__nvvm_fma_rn_bf16:
@@ -1044,7 +1043,7 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_ldu_h:
   case NVPTX::BI__nvvm_ldu_h2:
     return makeLdu(*this, expr, "nvvm.ldu.global.f");
@@ -1052,142 +1051,142 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_cp_async_ca_shared_global_8:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_cp_async_ca_shared_global_16:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_cp_async_cg_shared_global_16:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_clusterid_x:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_clusterid_y:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_clusterid_z:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_clusterid_w:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_nclusterid_x:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_nclusterid_y:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_nclusterid_z:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_nclusterid_w:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_ctaid_x:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_ctaid_y:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_ctaid_z:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_ctaid_w:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_nctaid_x:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_nctaid_y:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_nctaid_z:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_nctaid_w:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_ctarank:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_read_ptx_sreg_cluster_nctarank:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_is_explicit_cluster:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_isspacep_shared_cluster:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_mapa:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_mapa_shared_cluster:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_getctarank:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_getctarank_shared_cluster:
     cgm.errorNYI(expr->getSourceRange(),
                  std::string("unimplemented NVPTX builtin call: ") +
                      getContext().BuiltinInfo.getName(builtinId));
-    return mlir::Value{};
+    return cir::Value{};
   case NVPTX::BI__nvvm_barrier_cluster_arrive:
     return builder.emitIntrinsicCallOp(getLoc(expr->getExprLoc()),
                                        "nvvm.barrier.cluster.arrive",
@@ -1207,23 +1206,23 @@ CIRGenFunction::emitNVPTXBuiltinExpr(unsigned builtinId, const CallExpr *expr) {
   case NVPTX::BI__nvvm_bar_sync:
     return builder.emitIntrinsicCallOp(
         getLoc(expr->getExprLoc()), "nvvm.barrier.cta.sync.aligned.all",
-        builder.getVoidTy(), mlir::ValueRange{emitScalarExpr(expr->getArg(0))});
+        builder.getVoidTy(), cir::ValueRange{emitScalarExpr(expr->getArg(0))});
   case NVPTX::BI__syncthreads:
     return builder.emitIntrinsicCallOp(
         getLoc(expr->getExprLoc()), "nvvm.barrier.cta.sync.aligned.all",
         builder.getVoidTy(),
-        mlir::ValueRange{builder.getConstInt(getLoc(expr->getExprLoc()),
-                                             builder.getSInt32Ty(), 0)});
+        cir::ValueRange{builder.getConstInt(getLoc(expr->getExprLoc()),
+                                            builder.getSInt32Ty(), 0)});
   case NVPTX::BI__nvvm_barrier_sync:
     return builder.emitIntrinsicCallOp(
         getLoc(expr->getExprLoc()), "nvvm.barrier.cta.sync.all",
-        builder.getVoidTy(), mlir::ValueRange{emitScalarExpr(expr->getArg(0))});
+        builder.getVoidTy(), cir::ValueRange{emitScalarExpr(expr->getArg(0))});
   case NVPTX::BI__nvvm_barrier_sync_cnt:
     return builder.emitIntrinsicCallOp(
         getLoc(expr->getExprLoc()), "nvvm.barrier.cta.sync.count",
         builder.getVoidTy(),
-        mlir::ValueRange{emitScalarExpr(expr->getArg(0)),
-                         emitScalarExpr(expr->getArg(1))});
+        cir::ValueRange{emitScalarExpr(expr->getArg(0)),
+                        emitScalarExpr(expr->getArg(1))});
   case NVPTX::BI__nvvm_bar0_and:
     return emitBar0Reduction(*this, expr,
                              "nvvm.barrier.cta.red.and.aligned.all",

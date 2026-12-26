@@ -112,5 +112,6 @@ AS1 V *to_virtual_base(AS1 W *w) { return w; }
 // LLVM-LABEL: define {{.*}}@_Z15to_virtual_basePU3AS11W
 // LLVM: load ptr, ptr addrspace(1) %[[W:.*]], align 8
 // LLVM: %[[VBASE:.*]] = getelementptr inbounds i8, ptr addrspace(1) %[[W]], i64 %{{.*}}
-// LLVM: phi ptr addrspace(1) [ %[[VBASE]], %{{.*}} ], [ null, %{{.*}} ]
+// LLVMCIR: phi ptr addrspace(1) [ null, %{{.*}} ], [ %[[VBASE]], %{{.*}} ]
+// OGCG: phi ptr addrspace(1) [ %[[VBASE]], %{{.*}} ], [ null, %{{.*}} ]
 

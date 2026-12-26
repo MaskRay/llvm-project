@@ -15,15 +15,15 @@
 #define CLANG_LIB_CODEGEN_CIRGENCALL_H
 
 #include "CIRGenValue.h"
-#include "mlir/IR/Operation.h"
 #include "clang/AST/GlobalDecl.h"
+#include "clang/CIR/IR/Operation.h"
 #include "llvm/ADT/SmallVector.h"
 
 namespace clang::CIRGen {
 
 class CIRGenFunction;
 
-/// Abstract information about a function or function prototype.
+// Abstract information about a function or function prototype.
 class CIRGenCalleeInfo {
   const clang::FunctionProtoType *calleeProtoTy;
   clang::GlobalDecl calleeDecl;
@@ -82,14 +82,15 @@ class CIRGenCallee {
 public:
   CIRGenCallee() : kindOrFunctionPtr(SpecialKind::Invalid) {}
 
-  CIRGenCallee(const CIRGenCalleeInfo &abstractInfo, mlir::Operation *funcPtr)
-      : kindOrFunctionPtr(SpecialKind(reinterpret_cast<uintptr_t>(funcPtr))),
+  CIRGenCallee(const CIRGenCalleeInfo &abstractInfo, cir::Operation funcPtr)
+      : kindOrFunctionPtr(SpecialKind(
+            reinterpret_cast<uintptr_t>(funcPtr.getAsOpaquePointer()))),
         abstractInfo(abstractInfo) {
     assert(funcPtr && "configuring callee without function pointer");
   }
 
   static CIRGenCallee
-  forDirect(mlir::Operation *funcPtr,
+  forDirect(cir::Operation funcPtr,
             const CIRGenCalleeInfo &abstractInfo = CIRGenCalleeInfo()) {
     return CIRGenCallee(abstractInfo, funcPtr);
   }
@@ -135,8 +136,8 @@ public:
     return uintptr_t(kindOrFunctionPtr) > uintptr_t(SpecialKind::Last);
   }
 
-  /// If this is a delayed callee computation of some sort, prepare a concrete
-  /// callee
+  // If this is a delayed callee computation of some sort, prepare a concrete
+  // callee
   CIRGenCallee prepareConcreteCallee(CIRGenFunction &cgf) const;
 
   CIRGenCalleeInfo getAbstractInfo() const {
@@ -146,9 +147,10 @@ public:
     return abstractInfo;
   }
 
-  mlir::Operation *getFunctionPointer() const {
+  cir::Operation getFunctionPointer() const {
     assert(isOrdinary());
-    return reinterpret_cast<mlir::Operation *>(kindOrFunctionPtr);
+    return llvm::PointerLikeTypeTraits<cir::Operation>::getFromVoidPointer(
+        reinterpret_cast<void *>(kindOrFunctionPtr));
   }
 
   bool isVirtual() const { return kindOrFunctionPtr == SpecialKind::Virtual; }
@@ -184,14 +186,15 @@ public:
     return virtualInfo.fTy;
   }
 
-  void setFunctionPointer(mlir::Operation *functionPtr) {
+  void setFunctionPointer(cir::Operation functionPtr) {
     assert(isOrdinary());
-    kindOrFunctionPtr = SpecialKind(reinterpret_cast<uintptr_t>(functionPtr));
+    kindOrFunctionPtr = SpecialKind(
+        reinterpret_cast<uintptr_t>(functionPtr.getAsOpaquePointer()));
   }
 };
 
-/// Type for representing both the decl and type of parameters to a function.
-/// The decl must be either a ParmVarDecl or ImplicitParamDecl.
+// Type for representing both the decl and type of parameters to a function.
+// The decl must be either a ParmVarDecl or ImplicitParamDecl.
 class FunctionArgList : public llvm::SmallVector<const clang::VarDecl *, 16> {};
 
 struct CallArg {
@@ -202,8 +205,8 @@ private:
   };
   bool hasLV;
 
-  /// A data-flow flag to make sure getRValue and/or copyInto are not
-  /// called twice for duplicated IR emission.
+  // A data-flow flag to make sure getRValue and/or copyInto are not
+  // called twice for duplicated IR emission.
   mutable bool isUsed;
 
 public:
@@ -217,9 +220,9 @@ public:
 
   bool hasLValue() const { return hasLV; }
 
-  /// \returns an independent RValue. If the CallArg contains an LValue,
-  /// a temporary copy is returned.
-  RValue getRValue(CIRGenFunction &cgf, mlir::Location loc) const;
+  // \returns an independent RValue. If the CallArg contains an LValue,
+  // a temporary copy is returned.
+  RValue getRValue(CIRGenFunction &cgf, cir::Location loc) const;
 
   LValue getKnownLValue() const {
     assert(hasLV && !isUsed);
@@ -233,7 +236,7 @@ public:
 
   bool isAggregate() const { return hasLV || rv.isAggregate(); }
 
-  void copyInto(CIRGenFunction &cgf, Address addr, mlir::Location loc) const;
+  void copyInto(CIRGenFunction &cgf, Address addr, cir::Location loc) const;
 };
 
 class CallArgList : public llvm::SmallVector<CallArg, 8> {
@@ -244,9 +247,9 @@ public:
     emplace_back(lvalue, type);
   }
 
-  /// Add all the arguments from another CallArgList to this one. After doing
-  /// this, the old CallArgList retains its list of arguments, but must not
-  /// be used to emit a call.
+  // Add all the arguments from another CallArgList to this one. After doing
+  // this, the old CallArgList retains its list of arguments, but must not
+  // be used to emit a call.
   void addFrom(const CallArgList &other) {
     insert(end(), other.begin(), other.end());
     // Classic codegen has handling for these here. We may not need it here for
@@ -257,8 +260,8 @@ public:
   }
 };
 
-/// Contains the address where the return value of a function can be stored, and
-/// whether the address is volatile or not.
+// Contains the address where the return value of a function can be stored, and
+// whether the address is volatile or not.
 class ReturnValueSlot {
   Address addr = Address::invalid();
 

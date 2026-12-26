@@ -1,9 +1,6 @@
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-unknown-linux-gnu -fcxx-exceptions -fexceptions -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s -check-prefix=CIR
 
-// FIXME: we currently don't have flatten-cfg for coroutines or lower to LLVM-IR
-// implemented correctly, so this tests only the CIR output.
-
 #include "Inputs/coroutine.h"
 
 TaskWithEH simple_eh_body() {
@@ -26,10 +23,11 @@ TaskWithEH simple_eh_body() {
 // CIR:       cir.co_return
 // CIR:     } catch all {{.*}} {
 // CIR:       cir.cleanup.scope {
+// CIR:         cir.cleanup all {
+// CIR:           cir.end_catch
+// CIR:           cir.yield
+// CIR:         }
 // CIR:         cir.call @_ZN10TaskWithEH12promise_type19unhandled_exceptionEv
-// CIR:         cir.yield
-// CIR:       } cleanup all {
-// CIR:         cir.end_catch
 // CIR:         cir.yield
 // CIR:       }
 // CIR:       cir.yield
@@ -59,10 +57,11 @@ TaskThrowingInit throwing_init_suspend() {
 // CIR:      } catch all {{.*}} {
 // CIR:        cir.begin_catch
 // CIR:        cir.cleanup.scope {
+// CIR:          cir.cleanup all {
+// CIR:            cir.end_catch
+// CIR:            cir.yield
+// CIR:          }
 // CIR:          cir.call @_ZN16TaskThrowingInit12promise_type19unhandled_exceptionEv
-// CIR:          cir.yield
-// CIR:        } cleanup all {
-// CIR:          cir.end_catch
 // CIR:          cir.yield
 // CIR:        }
 // CIR:        cir.yield
@@ -80,10 +79,11 @@ TaskThrowingInit throwing_init_suspend() {
 // CIR:         cir.co_return
 // CIR:       } catch all {{.*}} {
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup all {
+// CIR:             cir.end_catch
+// CIR:             cir.yield
+// CIR:           }
 // CIR:           cir.call @_ZN16TaskThrowingInit12promise_type19unhandled_exceptionEv
-// CIR:           cir.yield
-// CIR:         } cleanup all {
-// CIR:           cir.end_catch
 // CIR:           cir.yield
 // CIR:         }
 // CIR:         cir.yield

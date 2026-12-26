@@ -1,4 +1,4 @@
-//===---- LowerItaniumCXXABI.cpp - Emit CIR code Itanium-specific code  ---===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -22,8 +22,8 @@
 
 #include "CIRCXXABI.h"
 #include "LowerModule.h"
-#include "mlir/IR/ImplicitLocOpBuilder.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Builder.h"
 #include "llvm/Support/ErrorHandling.h"
 
 namespace cir {
@@ -41,94 +41,88 @@ public:
       : CIRCXXABI(lm), useARMMethodPtrABI(useARMMethodPtrABI),
         use32BitVTableOffsetABI(use32BitVTableOffsetABI) {}
 
-  /// Lower the given data member pointer type to its ABI type. The returned
-  /// type is also a CIR type.
-  virtual mlir::Type
-  lowerDataMemberType(cir::DataMemberType type,
-                      const mlir::TypeConverter &typeConverter) const override;
+  // Lower the given data member pointer type to its ABI type. The returned
+  // type is also a CIR type.
+  virtual cir::Type
+  lowerDataMemberType(cir::DataMemberType type) const override;
 
-  mlir::Type
-  lowerMethodType(cir::MethodType type,
-                  const mlir::TypeConverter &typeConverter) const override;
+  cir::Type lowerMethodType(cir::MethodType type) const override;
 
-  mlir::TypedAttr lowerDataMemberConstant(
-      cir::DataMemberAttr attr, const mlir::DataLayout &layout,
-      const mlir::TypeConverter &typeConverter) const override;
+  cir::TypedAttr
+  lowerDataMemberConstant(cir::DataMemberAttr attr,
+                          const cir::DataLayout &layout) const override;
 
-  mlir::TypedAttr lowerDataMemberOffsetConstant(
-      cir::DataMemberOffsetAttr attr, const mlir::DataLayout &layout,
-      const mlir::TypeConverter &typeConverter) const override;
+  cir::TypedAttr
+  lowerDataMemberOffsetConstant(cir::DataMemberOffsetAttr attr,
+                                const cir::DataLayout &layout) const override;
 
-  mlir::TypedAttr
-  lowerMethodConstant(cir::MethodAttr attr, const mlir::DataLayout &layout,
-                      const mlir::TypeConverter &typeConverter) const override;
+  cir::TypedAttr
+  lowerMethodConstant(cir::MethodAttr attr,
+                      const cir::DataLayout &layout) const override;
 
-  mlir::Operation *
-  lowerGetRuntimeMember(cir::GetRuntimeMemberOp op, mlir::Type loweredResultTy,
-                        mlir::Value loweredAddr, mlir::Value loweredMember,
-                        mlir::OpBuilder &builder) const override;
+  cir::Value lowerGetRuntimeMember(cir::GetRuntimeMemberOp op,
+                                   cir::Value loweredMember,
+                                   cir::OpBuilder &builder) const override;
 
-  void lowerGetMethod(cir::GetMethodOp op, mlir::Value &callee,
-                      mlir::Value &thisArg, mlir::Value loweredMethod,
-                      mlir::Value loweredObjectPtr,
-                      mlir::ConversionPatternRewriter &rewriter) const override;
+  void lowerGetMethod(cir::GetMethodOp op, cir::Value &callee,
+                      cir::Value &thisArg, cir::Value loweredMethod,
+                      cir::Value loweredObjectPtr,
+                      cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerBaseDataMember(cir::BaseDataMemberOp op,
-                                  mlir::Value loweredSrc,
-                                  mlir::OpBuilder &builder) const override;
+  cir::Value lowerBaseDataMember(cir::BaseDataMemberOp op,
+                                 cir::Value loweredSrc,
+                                 cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerDerivedDataMember(cir::DerivedDataMemberOp op,
-                                     mlir::Value loweredSrc,
-                                     mlir::OpBuilder &builder) const override;
+  cir::Value lowerDerivedDataMember(cir::DerivedDataMemberOp op,
+                                    cir::Value loweredSrc,
+                                    cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerBaseMethod(cir::BaseMethodOp op, mlir::Value loweredSrc,
-                              mlir::OpBuilder &builder) const override;
+  cir::Value lowerBaseMethod(cir::BaseMethodOp op, cir::Value loweredSrc,
+                             cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerDerivedMethod(cir::DerivedMethodOp op,
-                                 mlir::Value loweredSrc,
-                                 mlir::OpBuilder &builder) const override;
+  cir::Value lowerDerivedMethod(cir::DerivedMethodOp op, cir::Value loweredSrc,
+                                cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerDataMemberCmp(cir::CmpOp op, mlir::Value loweredLhs,
-                                 mlir::Value loweredRhs,
-                                 mlir::OpBuilder &builder) const override;
+  cir::Value lowerDataMemberCmp(cir::CmpOp op, cir::Value loweredLhs,
+                                cir::Value loweredRhs,
+                                cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerMethodCmp(cir::CmpOp op, mlir::Value loweredLhs,
-                             mlir::Value loweredRhs,
-                             mlir::OpBuilder &builder) const override;
+  cir::Value lowerMethodCmp(cir::CmpOp op, cir::Value loweredLhs,
+                            cir::Value loweredRhs,
+                            cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerDataMemberBitcast(cir::CastOp op, mlir::Type loweredDstTy,
-                                     mlir::Value loweredSrc,
-                                     mlir::OpBuilder &builder) const override;
+  cir::Value lowerDataMemberBitcast(cir::CastOp op, cir::Type loweredDstTy,
+                                    cir::Value loweredSrc,
+                                    cir::OpBuilder &builder) const override;
 
-  mlir::Value
-  lowerDataMemberToBoolCast(cir::CastOp op, mlir::Value loweredSrc,
-                            mlir::OpBuilder &builder) const override;
+  cir::Value lowerDataMemberToBoolCast(cir::CastOp op, cir::Value loweredSrc,
+                                       cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerMethodBitcast(cir::CastOp op, mlir::Type loweredDstTy,
-                                 mlir::Value loweredSrc,
-                                 mlir::OpBuilder &builder) const override;
+  cir::Value lowerMethodBitcast(cir::CastOp op, cir::Type loweredDstTy,
+                                cir::Value loweredSrc,
+                                cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerMethodToBoolCast(cir::CastOp op, mlir::Value loweredSrc,
-                                    mlir::OpBuilder &builder) const override;
+  cir::Value lowerMethodToBoolCast(cir::CastOp op, cir::Value loweredSrc,
+                                   cir::OpBuilder &builder) const override;
 
-  mlir::Value lowerDynamicCast(cir::DynamicCastOp op,
-                               mlir::OpBuilder &builder) const override;
-  mlir::Value lowerVTableGetTypeInfo(cir::VTableGetTypeInfoOp op,
-                                     mlir::OpBuilder &builder) const override;
+  cir::Value lowerDynamicCast(cir::DynamicCastOp op,
+                              cir::OpBuilder &builder) const override;
+  cir::Value lowerVTableGetTypeInfo(cir::VTableGetTypeInfoOp op,
+                                    cir::OpBuilder &builder) const override;
 
   clang::CharUnits
   getArrayCookieSizeImpl(clang::CharUnits elementAlign) const override;
 
-  mlir::Value readArrayCookieImpl(mlir::Location loc, mlir::Value allocPtr,
-                                  clang::CharUnits cookieSize,
-                                  clang::CharUnits cookieAlignment,
-                                  const mlir::DataLayout &dataLayout,
-                                  CIRBaseBuilderTy &builder) const override;
+  cir::Value readArrayCookieImpl(cir::Location loc, cir::Value allocPtr,
+                                 clang::CharUnits cookieSize,
+                                 clang::CharUnits cookieAlignment,
+                                 const cir::DataLayout &dataLayout,
+                                 CIRBaseBuilderTy &builder) const override;
 };
 
-/// The ARM ABI differs from the Itanium one in its array cookie, which
-/// is always two size_t's at the start of the allocation (the element size,
-/// then the element count). It always uses the ARM member pointer ABI.
+// The ARM ABI differs from the Itanium one in its array cookie, which
+// is always two size_t's at the start of the allocation (the element size,
+// then the element count). It always uses the ARM member pointer ABI.
 class LowerARMCXXABI : public LowerItaniumCXXABI {
 public:
   explicit LowerARMCXXABI(LowerModule &lm, bool use32BitVTableOffsetABI = false)
@@ -138,11 +132,11 @@ public:
   clang::CharUnits
   getArrayCookieSizeImpl(clang::CharUnits elementAlign) const override;
 
-  mlir::Value readArrayCookieImpl(mlir::Location loc, mlir::Value allocPtr,
-                                  clang::CharUnits cookieSize,
-                                  clang::CharUnits cookieAlignment,
-                                  const mlir::DataLayout &dataLayout,
-                                  CIRBaseBuilderTy &builder) const override;
+  cir::Value readArrayCookieImpl(cir::Location loc, cir::Value allocPtr,
+                                 clang::CharUnits cookieSize,
+                                 clang::CharUnits cookieAlignment,
+                                 const cir::DataLayout &dataLayout,
+                                 CIRBaseBuilderTy &builder) const override;
 };
 
 } // namespace
@@ -194,20 +188,19 @@ static cir::IntType getPtrDiffCIRTy(LowerModule &lm) {
   const clang::TargetInfo &target = lm.getTarget();
   clang::TargetInfo::IntType ptrdiffTy =
       target.getPtrDiffType(clang::LangAS::Default);
-  return cir::IntType::get(lm.getMLIRContext(), target.getTypeWidth(ptrdiffTy),
+  return cir::IntType::get(lm.getCIRContext(), target.getTypeWidth(ptrdiffTy),
                            target.isTypeSigned(ptrdiffTy));
 }
 
-mlir::Type LowerItaniumCXXABI::lowerDataMemberType(
-    cir::DataMemberType type, const mlir::TypeConverter &typeConverter) const {
+cir::Type
+LowerItaniumCXXABI::lowerDataMemberType(cir::DataMemberType type) const {
   // Itanium C++ ABI 2.3.1:
   //   A data member pointer is represented as the data member's offset in bytes
   //   from the address point of an object of the base type, as a ptrdiff_t.
   return getPtrDiffCIRTy(lm);
 }
 
-mlir::Type LowerItaniumCXXABI::lowerMethodType(
-    cir::MethodType type, const mlir::TypeConverter &typeConverter) const {
+cir::Type LowerItaniumCXXABI::lowerMethodType(cir::MethodType type) const {
   // Itanium C++ ABI 2.3.2:
   //    In all representations, the basic ABI properties of member function
   //    pointer types are those of the following class, where fnptr_t is the
@@ -222,15 +215,14 @@ mlir::Type LowerItaniumCXXABI::lowerMethodType(
 
   // Note that clang CodeGen emits struct{ptrdiff_t, ptrdiff_t} for member
   // function pointers. Let's follow this approach.
-  mlir::Type members[] = {ptrdiffCIRTy, ptrdiffCIRTy};
+  cir::Type members[] = {ptrdiffCIRTy, ptrdiffCIRTy};
   return cir::StructType::get(type.getContext(), members, /*packed=*/false,
                               /*is_class=*/false,
                               cir::RecordType::getAllDataKinds(members));
 }
 
-mlir::TypedAttr LowerItaniumCXXABI::lowerDataMemberConstant(
-    cir::DataMemberAttr attr, const mlir::DataLayout &layout,
-    const mlir::TypeConverter &typeConverter) const {
+cir::TypedAttr LowerItaniumCXXABI::lowerDataMemberConstant(
+    cir::DataMemberAttr attr, const cir::DataLayout &layout) const {
   int64_t memberOffset;
   if (attr.isNullPtr()) {
     // Itanium C++ ABI 2.3:
@@ -242,36 +234,35 @@ mlir::TypedAttr LowerItaniumCXXABI::lowerDataMemberConstant(
     //   the class object containing it, represented as a ptrdiff_t.
     // Walk the GEP-style path, accumulating the byte offset at each step.
     memberOffset = 0;
-    mlir::Type currentTy = attr.getType().getClassTy();
+    cir::Type currentTy = attr.getType().getClassTy();
     for (int32_t idx : attr.getPath()) {
-      auto recTy = mlir::cast<cir::RecordType>(currentTy);
+      auto recTy = cir::cast<cir::RecordType>(currentTy);
       memberOffset += static_cast<int64_t>(recTy.getElementOffset(layout, idx));
       currentTy = recTy.getMembers()[idx];
     }
   }
 
-  mlir::Type abiTy = lowerDataMemberType(attr.getType(), typeConverter);
+  cir::Type abiTy = lowerDataMemberType(attr.getType());
   return cir::IntAttr::get(abiTy, memberOffset);
 }
 
-mlir::TypedAttr LowerItaniumCXXABI::lowerDataMemberOffsetConstant(
-    cir::DataMemberOffsetAttr attr, const mlir::DataLayout &layout,
-    const mlir::TypeConverter &typeConverter) const {
+cir::TypedAttr LowerItaniumCXXABI::lowerDataMemberOffsetConstant(
+    cir::DataMemberOffsetAttr attr, const cir::DataLayout &layout) const {
   // Itanium C++ ABI 2.3:
   //   A pointer to data member is an offset from the base address of the class
   //   object containing it, represented as a ptrdiff_t.
   // The offset is already known (the member has no CIR field index).
-  mlir::Type abiTy = lowerDataMemberType(attr.getType(), typeConverter);
+  cir::Type abiTy = lowerDataMemberType(attr.getType());
   return cir::IntAttr::get(abiTy, static_cast<int64_t>(attr.getOffset()));
 }
 
-mlir::TypedAttr LowerItaniumCXXABI::lowerMethodConstant(
-    cir::MethodAttr attr, const mlir::DataLayout &layout,
-    const mlir::TypeConverter &typeConverter) const {
+cir::TypedAttr
+LowerItaniumCXXABI::lowerMethodConstant(cir::MethodAttr attr,
+                                        const cir::DataLayout &layout) const {
   cir::IntType ptrdiffCIRTy = getPtrDiffCIRTy(lm);
 
-  auto loweredMethodTy = mlir::cast<cir::StructType>(
-      lowerMethodType(attr.getType(), typeConverter));
+  auto loweredMethodTy =
+      cir::cast<cir::StructType>(lowerMethodType(attr.getType()));
 
   auto zero = cir::IntAttr::get(ptrdiffCIRTy, 0);
 
@@ -295,7 +286,7 @@ mlir::TypedAttr LowerItaniumCXXABI::lowerMethodConstant(
     // clang CodeGen emits struct{null, null} for null member function pointers.
     // Let's do the same here.
     return cir::ConstRecordAttr::get(
-        loweredMethodTy, mlir::ArrayAttr::get(attr.getContext(), {zero, zero}));
+        loweredMethodTy, cir::ArrayAttr::get(attr.getContext(), {zero, zero}));
   }
 
   if (attr.isVirtual()) {
@@ -315,7 +306,7 @@ mlir::TypedAttr LowerItaniumCXXABI::lowerMethodConstant(
       auto ptr = cir::IntAttr::get(ptrdiffCIRTy, vtableOffset);
       auto one = cir::IntAttr::get(ptrdiffCIRTy, 1);
       return cir::ConstRecordAttr::get(
-          loweredMethodTy, mlir::ArrayAttr::get(attr.getContext(), {ptr, one}));
+          loweredMethodTy, cir::ArrayAttr::get(attr.getContext(), {ptr, one}));
     }
 
     // Itanium C++ ABI 2.3.2:
@@ -327,7 +318,7 @@ mlir::TypedAttr LowerItaniumCXXABI::lowerMethodConstant(
     //   uintfnptr_t is an unsigned integer of the same size as fnptr_t.
     auto ptr = cir::IntAttr::get(ptrdiffCIRTy, 1 + vtableOffset);
     return cir::ConstRecordAttr::get(
-        loweredMethodTy, mlir::ArrayAttr::get(attr.getContext(), {ptr, zero}));
+        loweredMethodTy, cir::ArrayAttr::get(attr.getContext(), {ptr, zero}));
   }
 
   // Itanium C++ ABI 2.3.2:
@@ -337,17 +328,17 @@ mlir::TypedAttr LowerItaniumCXXABI::lowerMethodConstant(
   //   ABI's representation of function pointers.
   auto ptr = cir::GlobalViewAttr::get(ptrdiffCIRTy, attr.getSymbol().value());
   return cir::ConstRecordAttr::get(
-      loweredMethodTy, mlir::ArrayAttr::get(attr.getContext(), {ptr, zero}));
+      loweredMethodTy, cir::ArrayAttr::get(attr.getContext(), {ptr, zero}));
 }
 
-mlir::Operation *LowerItaniumCXXABI::lowerGetRuntimeMember(
-    cir::GetRuntimeMemberOp op, mlir::Type loweredResultTy,
-    mlir::Value loweredAddr, mlir::Value loweredMember,
-    mlir::OpBuilder &builder) const {
+cir::Value
+LowerItaniumCXXABI::lowerGetRuntimeMember(cir::GetRuntimeMemberOp op,
+                                          cir::Value loweredMember,
+                                          cir::OpBuilder &builder) const {
   auto byteTy = cir::IntType::get(op.getContext(), 8, true);
   auto bytePtrTy = cir::PointerType::get(
       byteTy,
-      mlir::cast<cir::PointerType>(op.getAddr().getType()).getAddrSpace());
+      cir::cast<cir::PointerType>(op.getAddr().getType(op)).getAddrSpace());
   auto objectBytesPtr = cir::CastOp::create(
       builder, op.getLoc(), bytePtrTy, cir::CastKind::bitcast, op.getAddr());
   auto memberBytesPtr = cir::PtrStrideOp::create(
@@ -356,10 +347,11 @@ mlir::Operation *LowerItaniumCXXABI::lowerGetRuntimeMember(
                              cir::CastKind::bitcast, memberBytesPtr);
 }
 
-void LowerItaniumCXXABI::lowerGetMethod(
-    cir::GetMethodOp op, mlir::Value &callee, mlir::Value &thisArg,
-    mlir::Value loweredMethod, mlir::Value loweredObjectPtr,
-    mlir::ConversionPatternRewriter &rewriter) const {
+void LowerItaniumCXXABI::lowerGetMethod(cir::GetMethodOp op, cir::Value &callee,
+                                        cir::Value &thisArg,
+                                        cir::Value loweredMethod,
+                                        cir::Value loweredObjectPtr,
+                                        cir::OpBuilder &builder) const {
   // In the Itanium and ARM ABIs, method pointers have the form:
   //   struct { ptrdiff_t ptr; ptrdiff_t adj; } memptr;
   //
@@ -381,46 +373,46 @@ void LowerItaniumCXXABI::lowerGetMethod(
   // If the member is non-virtual, memptr.ptr is the address of
   // the function to call.
 
-  mlir::ImplicitLocOpBuilder locBuilder(op.getLoc(), rewriter);
-  mlir::Type calleePtrTy = op.getCallee().getType();
+  cir::Location loc = op.getLoc();
+  cir::Type calleePtrTy = op.getCallee().getType(op);
 
   cir::IntType ptrdiffCIRTy = getPtrDiffCIRTy(lm);
-  mlir::Value ptrdiffOne =
-      cir::ConstantOp::create(locBuilder, cir::IntAttr::get(ptrdiffCIRTy, 1));
+  cir::Value ptrdiffOne =
+      cir::ConstantOp::create(builder, loc, cir::IntAttr::get(ptrdiffCIRTy, 1));
 
-  mlir::Value rawAdj =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredMethod, 1);
-  mlir::Value adj = rawAdj;
+  cir::Value rawAdj = cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy,
+                                                   loweredMethod, 1);
+  cir::Value adj = rawAdj;
   if (useARMMethodPtrABI)
-    adj = cir::ShiftOp::create(locBuilder, ptrdiffCIRTy, adj, ptrdiffOne,
+    adj = cir::ShiftOp::create(builder, loc, ptrdiffCIRTy, adj, ptrdiffOne,
                                /*isLeftShift=*/false);
 
   // Apply the adjustment to the 'this' pointer.
-  mlir::Type thisVoidPtrTy =
-      cir::PointerType::get(cir::VoidType::get(locBuilder.getContext()),
-                            op.getObject().getType().getAddrSpace());
-  mlir::Value thisVoidPtr = cir::CastOp::create(
-      locBuilder, thisVoidPtrTy, cir::CastKind::bitcast, loweredObjectPtr);
-  thisArg = cir::PtrStrideOp::create(locBuilder, thisVoidPtrTy, thisVoidPtr,
+  cir::Type thisVoidPtrTy =
+      cir::PointerType::get(cir::VoidType::get(builder.getContext()),
+                            op.getObject().getType(op).getAddrSpace());
+  cir::Value thisVoidPtr = cir::CastOp::create(
+      builder, loc, thisVoidPtrTy, cir::CastKind::bitcast, loweredObjectPtr);
+  thisArg = cir::PtrStrideOp::create(builder, loc, thisVoidPtrTy, thisVoidPtr,
                                      adj, /*in_bounds=*/true);
 
   // Load the "ptr" field of the member function pointer and determine if it
   // points to a virtual function.
-  mlir::Value methodPtrField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredMethod, 0);
-  mlir::Value virtualBit;
+  cir::Value methodPtrField = cir::ExtractMemberOp::create(
+      builder, loc, ptrdiffCIRTy, loweredMethod, 0);
+  cir::Value virtualBit;
   if (useARMMethodPtrABI)
-    virtualBit = cir::AndOp::create(locBuilder, rawAdj, ptrdiffOne);
+    virtualBit = cir::AndOp::create(builder, loc, rawAdj, ptrdiffOne);
   else
-    virtualBit = cir::AndOp::create(locBuilder, methodPtrField, ptrdiffOne);
-  mlir::Value isVirtual = cir::CmpOp::create(locBuilder, cir::CmpOpKind::eq,
-                                             virtualBit, ptrdiffOne);
+    virtualBit = cir::AndOp::create(builder, loc, methodPtrField, ptrdiffOne);
+  cir::Value isVirtual = cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq,
+                                            virtualBit, ptrdiffOne);
 
   assert(!cir::MissingFeatures::emitCFICheck());
   assert(!cir::MissingFeatures::emitVFEInfo());
   assert(!cir::MissingFeatures::emitWPDInfo());
 
-  auto buildVirtualCallee = [&](mlir::OpBuilder &b, mlir::Location loc) {
+  auto buildVirtualCallee = [&](cir::OpBuilder &b, cir::Location loc) {
     // Load vtable pointer.
     auto vtablePtrPtr = cir::VTableGetVPtrOp::create(b, loc, thisArg);
     auto vtablePtr = cir::LoadOp::create(b, loc, vtablePtrPtr);
@@ -429,9 +421,9 @@ void LowerItaniumCXXABI::lowerGetMethod(
     // Apply the offset.
     // On ARM64, to reserve extra space in virtual member function pointers,
     // we only pay attention to the low 32 bits of the offset.
-    mlir::Value vtableOffset = methodPtrField;
+    cir::Value vtableOffset = methodPtrField;
     if (!useARMMethodPtrABI)
-      vtableOffset = cir::SubOp::create(b, loc, vtableOffset.getType(),
+      vtableOffset = cir::SubOp::create(b, loc, vtableOffset.getType(op),
                                         vtableOffset, ptrdiffOne);
     if (use32BitVTableOffsetABI) {
       auto u32Ty = cir::IntType::get(b.getContext(), 32, /*isSigned=*/false);
@@ -447,7 +439,7 @@ void LowerItaniumCXXABI::lowerGetMethod(
 
     // Get the pointer to the target virtual function from the entry at that
     // offset of the vtable.
-    mlir::Value fnPtr = cir::VTableGetVirtualFnByOffsetOp::create(
+    cir::Value fnPtr = cir::VTableGetVirtualFnByOffsetOp::create(
         b, loc, calleePtrTy, vtablePtr, vtableOffset);
 
     cir::YieldOp::create(b, loc, fnPtr);
@@ -455,9 +447,9 @@ void LowerItaniumCXXABI::lowerGetMethod(
   };
 
   callee = cir::TernaryOp::create(
-               locBuilder, isVirtual, /*thenBuilder=*/buildVirtualCallee,
+               builder, loc, isVirtual, /*thenBuilder=*/buildVirtualCallee,
                /*elseBuilder=*/
-               [&](mlir::OpBuilder &b, mlir::Location loc) {
+               [&](cir::OpBuilder &b, cir::Location loc) {
                  auto fnPtr = cir::CastOp::create(b, loc, calleePtrTy,
                                                   cir::CastKind::int_to_ptr,
                                                   methodPtrField);
@@ -466,15 +458,13 @@ void LowerItaniumCXXABI::lowerGetMethod(
                .getResult();
 }
 
-static mlir::Value lowerDataMemberCast(mlir::Operation *op,
-                                       mlir::Value loweredSrc,
-                                       std::int64_t offset,
-                                       bool isDerivedToBase,
-                                       mlir::OpBuilder &builder) {
+static cir::Value lowerDataMemberCast(cir::Operation op, cir::Value loweredSrc,
+                                      std::int64_t offset, bool isDerivedToBase,
+                                      cir::OpBuilder &builder) {
   if (offset == 0)
     return loweredSrc;
-  mlir::Location loc = op->getLoc();
-  mlir::Type ty = loweredSrc.getType();
+  cir::Location loc = op.getLoc();
+  cir::Type ty = loweredSrc.getType(op);
 
   auto getConstantInt = [&](int64_t value) -> cir::ConstantOp {
     return cir::ConstantOp::create(builder, loc, cir::IntAttr::get(ty, value));
@@ -485,7 +475,7 @@ static mlir::Value lowerDataMemberCast(mlir::Operation *op,
                                    nullValue);
 
   cir::ConstantOp offsetValue = getConstantInt(offset);
-  mlir::Value adjustedPtr;
+  cir::Value adjustedPtr;
   if (isDerivedToBase)
     adjustedPtr = cir::SubOp::create(builder, loc, loweredSrc, offsetValue,
                                      cir::OverflowFlags::NoSignedWrap);
@@ -497,27 +487,27 @@ static mlir::Value lowerDataMemberCast(mlir::Operation *op,
                                adjustedPtr);
 }
 
-mlir::Value
+cir::Value
 LowerItaniumCXXABI::lowerBaseDataMember(cir::BaseDataMemberOp op,
-                                        mlir::Value loweredSrc,
-                                        mlir::OpBuilder &builder) const {
-  return lowerDataMemberCast(op, loweredSrc, op.getOffset().getSExtValue(),
+                                        cir::Value loweredSrc,
+                                        cir::OpBuilder &builder) const {
+  return lowerDataMemberCast(op, loweredSrc, op.getOffset(),
                              /*isDerivedToBase=*/true, builder);
 }
 
-mlir::Value
+cir::Value
 LowerItaniumCXXABI::lowerDerivedDataMember(cir::DerivedDataMemberOp op,
-                                           mlir::Value loweredSrc,
-                                           mlir::OpBuilder &builder) const {
-  return lowerDataMemberCast(op, loweredSrc, op.getOffset().getSExtValue(),
+                                           cir::Value loweredSrc,
+                                           cir::OpBuilder &builder) const {
+  return lowerDataMemberCast(op, loweredSrc, op.getOffset(),
                              /*isDerivedToBase=*/false, builder);
 }
 
-static mlir::Value lowerMethodCast(mlir::Operation *op, mlir::Value loweredSrc,
-                                   std::int64_t offset, bool isDerivedToBase,
-                                   bool useARMMethodPtrABI,
-                                   LowerModule &lowerMod,
-                                   mlir::OpBuilder &builder) {
+static cir::Value lowerMethodCast(cir::Operation op, cir::Value loweredSrc,
+                                  std::int64_t offset, bool isDerivedToBase,
+                                  bool useARMMethodPtrABI,
+                                  LowerModule &lowerMod,
+                                  cir::OpBuilder &builder) {
   if (offset == 0)
     return loweredSrc;
 
@@ -527,91 +517,90 @@ static mlir::Value lowerMethodCast(mlir::Operation *op, mlir::Value loweredSrc,
     offset <<= 1;
 
   cir::IntType ptrdiffCIRTy = getPtrDiffCIRTy(lowerMod);
-  auto adjField = cir::ExtractMemberOp::create(builder, op->getLoc(),
+  auto adjField = cir::ExtractMemberOp::create(builder, op.getLoc(),
                                                ptrdiffCIRTy, loweredSrc, 1);
 
   auto offsetValue = cir::ConstantOp::create(
-      builder, op->getLoc(), cir::IntAttr::get(ptrdiffCIRTy, offset));
-  mlir::Value adjustedAdjField;
+      builder, op.getLoc(), cir::IntAttr::get(ptrdiffCIRTy, offset));
+  cir::Value adjustedAdjField;
   if (isDerivedToBase)
     adjustedAdjField =
-        cir::SubOp::create(builder, op->getLoc(), adjField, offsetValue,
+        cir::SubOp::create(builder, op.getLoc(), adjField, offsetValue,
                            cir::OverflowFlags::NoSignedWrap);
   else
     adjustedAdjField =
-        cir::AddOp::create(builder, op->getLoc(), adjField, offsetValue,
+        cir::AddOp::create(builder, op.getLoc(), adjField, offsetValue,
                            cir::OverflowFlags::NoSignedWrap);
 
-  return cir::InsertMemberOp::create(builder, op->getLoc(), loweredSrc, 1,
+  return cir::InsertMemberOp::create(builder, op.getLoc(), loweredSrc, 1,
                                      adjustedAdjField);
 }
 
-mlir::Value
-LowerItaniumCXXABI::lowerBaseMethod(cir::BaseMethodOp op,
-                                    mlir::Value loweredSrc,
-                                    mlir::OpBuilder &builder) const {
-  return lowerMethodCast(op, loweredSrc, op.getOffset().getSExtValue(),
+cir::Value LowerItaniumCXXABI::lowerBaseMethod(cir::BaseMethodOp op,
+                                               cir::Value loweredSrc,
+                                               cir::OpBuilder &builder) const {
+  return lowerMethodCast(op, loweredSrc, op.getOffset(),
                          /*isDerivedToBase=*/true, useARMMethodPtrABI, lm,
                          builder);
 }
 
-mlir::Value
+cir::Value
 LowerItaniumCXXABI::lowerDerivedMethod(cir::DerivedMethodOp op,
-                                       mlir::Value loweredSrc,
-                                       mlir::OpBuilder &builder) const {
-  return lowerMethodCast(op, loweredSrc, op.getOffset().getSExtValue(),
+                                       cir::Value loweredSrc,
+                                       cir::OpBuilder &builder) const {
+  return lowerMethodCast(op, loweredSrc, op.getOffset(),
                          /*isDerivedToBase=*/false, useARMMethodPtrABI, lm,
                          builder);
 }
 
-mlir::Value
-LowerItaniumCXXABI::lowerDataMemberCmp(cir::CmpOp op, mlir::Value loweredLhs,
-                                       mlir::Value loweredRhs,
-                                       mlir::OpBuilder &builder) const {
+cir::Value
+LowerItaniumCXXABI::lowerDataMemberCmp(cir::CmpOp op, cir::Value loweredLhs,
+                                       cir::Value loweredRhs,
+                                       cir::OpBuilder &builder) const {
   return cir::CmpOp::create(builder, op.getLoc(), op.getKind(), loweredLhs,
                             loweredRhs);
 }
 
-mlir::Value LowerItaniumCXXABI::lowerMethodCmp(cir::CmpOp op,
-                                               mlir::Value loweredLhs,
-                                               mlir::Value loweredRhs,
-                                               mlir::OpBuilder &builder) const {
+cir::Value LowerItaniumCXXABI::lowerMethodCmp(cir::CmpOp op,
+                                              cir::Value loweredLhs,
+                                              cir::Value loweredRhs,
+                                              cir::OpBuilder &builder) const {
   assert(op.getKind() == cir::CmpOpKind::eq ||
          op.getKind() == cir::CmpOpKind::ne);
 
-  mlir::ImplicitLocOpBuilder locBuilder(op.getLoc(), builder);
+  cir::Location loc = op.getLoc();
   cir::IntType ptrdiffCIRTy = getPtrDiffCIRTy(lm);
-  mlir::Value ptrdiffZero =
-      cir::ConstantOp::create(locBuilder, cir::IntAttr::get(ptrdiffCIRTy, 0));
+  cir::Value ptrdiffZero =
+      cir::ConstantOp::create(builder, loc, cir::IntAttr::get(ptrdiffCIRTy, 0));
 
-  mlir::Value lhsPtrField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredLhs, 0);
-  mlir::Value rhsPtrField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredRhs, 0);
-  mlir::Value ptrCmp =
-      cir::CmpOp::create(locBuilder, op.getKind(), lhsPtrField, rhsPtrField);
-  mlir::Value ptrCmpToNull =
-      cir::CmpOp::create(locBuilder, op.getKind(), lhsPtrField, ptrdiffZero);
+  cir::Value lhsPtrField =
+      cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredLhs, 0);
+  cir::Value rhsPtrField =
+      cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredRhs, 0);
+  cir::Value ptrCmp =
+      cir::CmpOp::create(builder, loc, op.getKind(), lhsPtrField, rhsPtrField);
+  cir::Value ptrCmpToNull =
+      cir::CmpOp::create(builder, loc, op.getKind(), lhsPtrField, ptrdiffZero);
 
-  mlir::Value lhsAdjField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredLhs, 1);
-  mlir::Value rhsAdjField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredRhs, 1);
-  mlir::Value adjCmp =
-      cir::CmpOp::create(locBuilder, op.getKind(), lhsAdjField, rhsAdjField);
+  cir::Value lhsAdjField =
+      cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredLhs, 1);
+  cir::Value rhsAdjField =
+      cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredRhs, 1);
+  cir::Value adjCmp =
+      cir::CmpOp::create(builder, loc, op.getKind(), lhsAdjField, rhsAdjField);
 
-  auto create_and = [&](mlir::Value lhs, mlir::Value rhs) {
-    return cir::AndOp::create(locBuilder, lhs.getType(), lhs, rhs);
+  auto create_and = [&](cir::Value lhs, cir::Value rhs) {
+    return cir::AndOp::create(builder, loc, lhs.getType(op), lhs, rhs);
   };
-  auto create_or = [&](mlir::Value lhs, mlir::Value rhs) {
-    return cir::OrOp::create(locBuilder, lhs.getType(), lhs, rhs);
+  auto create_or = [&](cir::Value lhs, cir::Value rhs) {
+    return cir::OrOp::create(builder, loc, lhs.getType(op), lhs, rhs);
   };
 
   // Null member function pointers on ARM clear the low bit of Adj,
   // so the zero condition has to check that neither low bit is set.
   if (useARMMethodPtrABI) {
-    mlir::Value one =
-        cir::ConstantOp::create(locBuilder, cir::IntAttr::get(ptrdiffCIRTy, 1));
+    cir::Value one = cir::ConstantOp::create(
+        builder, loc, cir::IntAttr::get(ptrdiffCIRTy, 1));
 
     // The low bit of the adjustment field is used to encode whether the member
     // function is virtual, but the ARM ABI specifies that for null pointers
@@ -627,10 +616,10 @@ mlir::Value LowerItaniumCXXABI::lowerMethodCmp(cir::CmpOp op,
     // cannot both be null (equality case -- ptrCmpToNull &= orAdjAnd1CmpZero),
     // and if either virtual bit is set, one of the pointers is not null
     // (inequality case -- ptrCmpToNull |= orAdjAnd1CmpZero).
-    mlir::Value orAdj = create_or(lhsAdjField, rhsAdjField);
-    mlir::Value orAdjAnd1 = create_and(orAdj, one);
-    mlir::Value orAdjAnd1CmpZero =
-        cir::CmpOp::create(locBuilder, op.getKind(), orAdjAnd1, ptrdiffZero);
+    cir::Value orAdj = create_or(lhsAdjField, rhsAdjField);
+    cir::Value orAdjAnd1 = create_and(orAdj, one);
+    cir::Value orAdjAnd1CmpZero =
+        cir::CmpOp::create(builder, loc, op.getKind(), orAdjAnd1, ptrdiffZero);
 
     if (op.getKind() == cir::CmpOpKind::eq)
       ptrCmpToNull = create_and(ptrCmpToNull, orAdjAnd1CmpZero);
@@ -638,7 +627,7 @@ mlir::Value LowerItaniumCXXABI::lowerMethodCmp(cir::CmpOp op,
       ptrCmpToNull = create_or(ptrCmpToNull, orAdjAnd1CmpZero);
   }
 
-  mlir::Value result;
+  cir::Value result;
   if (op.getKind() == cir::CmpOpKind::eq) {
     // (lhs.ptr == null || lhs.adj == rhs.adj) && lhs.ptr == rhs.ptr
     result = create_and(ptrCmp, create_or(ptrCmpToNull, adjCmp));
@@ -650,18 +639,18 @@ mlir::Value LowerItaniumCXXABI::lowerMethodCmp(cir::CmpOp op,
   return result;
 }
 
-mlir::Value LowerItaniumCXXABI::lowerDataMemberBitcast(
-    cir::CastOp op, mlir::Type loweredDstTy, mlir::Value loweredSrc,
-    mlir::OpBuilder &builder) const {
-  if (loweredSrc.getType() == loweredDstTy)
+cir::Value LowerItaniumCXXABI::lowerDataMemberBitcast(
+    cir::CastOp op, cir::Type loweredDstTy, cir::Value loweredSrc,
+    cir::OpBuilder &builder) const {
+  if (loweredSrc.getType(op) == loweredDstTy)
     return loweredSrc;
 
   return cir::CastOp::create(builder, op.getLoc(), loweredDstTy,
                              cir::CastKind::bitcast, loweredSrc);
 }
 
-mlir::Value LowerItaniumCXXABI::lowerDataMemberToBoolCast(
-    cir::CastOp op, mlir::Value loweredSrc, mlir::OpBuilder &builder) const {
+cir::Value LowerItaniumCXXABI::lowerDataMemberToBoolCast(
+    cir::CastOp op, cir::Value loweredSrc, cir::OpBuilder &builder) const {
   // Itanium C++ ABI 2.3:
   //   A NULL pointer is represented as -1.
   auto nullAttr = cir::IntAttr::get(getPtrDiffCIRTy(lm), -1);
@@ -670,19 +659,20 @@ mlir::Value LowerItaniumCXXABI::lowerDataMemberToBoolCast(
                             loweredSrc, nullValue);
 }
 
-mlir::Value
-LowerItaniumCXXABI::lowerMethodBitcast(cir::CastOp op, mlir::Type loweredDstTy,
-                                       mlir::Value loweredSrc,
-                                       mlir::OpBuilder &builder) const {
-  if (loweredSrc.getType() == loweredDstTy)
+cir::Value
+LowerItaniumCXXABI::lowerMethodBitcast(cir::CastOp op, cir::Type loweredDstTy,
+                                       cir::Value loweredSrc,
+                                       cir::OpBuilder &builder) const {
+  if (loweredSrc.getType(op) == loweredDstTy)
     return loweredSrc;
 
   return loweredSrc;
 }
 
-mlir::Value LowerItaniumCXXABI::lowerMethodToBoolCast(
-    cir::CastOp op, mlir::Value loweredSrc, mlir::OpBuilder &builder) const {
-  mlir::ImplicitLocOpBuilder locBuilder(op.getLoc(), builder);
+cir::Value
+LowerItaniumCXXABI::lowerMethodToBoolCast(cir::CastOp op, cir::Value loweredSrc,
+                                          cir::OpBuilder &builder) const {
+  cir::Location loc = op.getLoc();
 
   // Itanium C++ ABI 2.3.2:
   //
@@ -690,48 +680,48 @@ mlir::Value LowerItaniumCXXABI::lowerMethodToBoolCast(
   //   represented with ptr set to a null pointer. The value of adj is
   //   unspecified for null member function pointers.
   cir::IntType ptrdiffCIRTy = getPtrDiffCIRTy(lm);
-  mlir::Value ptrdiffZero =
-      cir::ConstantOp::create(locBuilder, cir::IntAttr::get(ptrdiffCIRTy, 0));
-  mlir::Value ptrField =
-      cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredSrc, 0);
+  cir::Value ptrdiffZero =
+      cir::ConstantOp::create(builder, loc, cir::IntAttr::get(ptrdiffCIRTy, 0));
+  cir::Value ptrField =
+      cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredSrc, 0);
 
-  mlir::Value result =
-      cir::CmpOp::create(locBuilder, cir::CmpOpKind::ne, ptrField, ptrdiffZero);
+  cir::Value result = cir::CmpOp::create(builder, loc, cir::CmpOpKind::ne,
+                                         ptrField, ptrdiffZero);
 
   // On ARM, a member function pointer is also non-null if the low bit of 'adj'
   // (the virtual bit) is set.
   if (useARMMethodPtrABI) {
-    mlir::Value one =
-        cir::ConstantOp::create(locBuilder, cir::IntAttr::get(ptrdiffCIRTy, 1));
-    mlir::Value adj =
-        cir::ExtractMemberOp::create(locBuilder, ptrdiffCIRTy, loweredSrc, 1);
-    mlir::Value virtualBit =
-        cir::AndOp::create(locBuilder, ptrdiffCIRTy, adj, one);
-    mlir::Value isVirtual = cir::CmpOp::create(locBuilder, cir::CmpOpKind::ne,
-                                               virtualBit, ptrdiffZero);
-    result = cir::OrOp::create(locBuilder, result, isVirtual);
+    cir::Value one = cir::ConstantOp::create(
+        builder, loc, cir::IntAttr::get(ptrdiffCIRTy, 1));
+    cir::Value adj =
+        cir::ExtractMemberOp::create(builder, loc, ptrdiffCIRTy, loweredSrc, 1);
+    cir::Value virtualBit =
+        cir::AndOp::create(builder, loc, ptrdiffCIRTy, adj, one);
+    cir::Value isVirtual = cir::CmpOp::create(builder, loc, cir::CmpOpKind::ne,
+                                              virtualBit, ptrdiffZero);
+    result = cir::OrOp::create(builder, loc, result, isVirtual);
   }
 
   return result;
 }
 
-static void buildBadCastCall(mlir::OpBuilder &builder, mlir::Location loc,
-                             mlir::FlatSymbolRefAttr badCastFuncRef) {
+static void buildBadCastCall(cir::OpBuilder &builder, cir::Location loc,
+                             cir::SymbolRefAttr badCastFuncRef) {
   // TODO(cir): set the runtime calling convention to this call.
   assert(!cir::MissingFeatures::opFuncCallingConv());
   auto callOp = cir::CallOp::create(builder, loc, badCastFuncRef,
                                     /*resType=*/cir::VoidType(),
-                                    /*operands=*/mlir::ValueRange{});
-  cir::setUnitAttr(callOp, cir::UnitAttrKind::NoReturn);
+                                    /*operands=*/cir::ValueRange{});
+  callOp->setAttr(cir::AttrName::NoReturn);
 
   cir::UnreachableOp::create(builder, loc);
   builder.clearInsertionPoint();
 }
 
-static mlir::Value buildDynamicCastAfterNullCheck(cir::DynamicCastOp op,
-                                                  mlir::OpBuilder &builder) {
-  mlir::Location loc = op->getLoc();
-  mlir::Value srcValue = op.getSrc();
+static cir::Value buildDynamicCastAfterNullCheck(cir::DynamicCastOp op,
+                                                 cir::OpBuilder &builder) {
+  cir::Location loc = op->getLoc();
+  cir::Value srcValue = op.getSrc();
   cir::DynamicCastInfoAttr castInfo = op.getInfo().value();
 
   // TODO(cir): consider address space
@@ -740,17 +730,17 @@ static mlir::Value buildDynamicCastAfterNullCheck(cir::DynamicCastOp op,
   auto voidPtrTy =
       cir::PointerType::get(cir::VoidType::get(builder.getContext()));
 
-  mlir::Value srcPtr = cir::CastOp::create(builder, loc, voidPtrTy,
-                                           cir::CastKind::bitcast, srcValue);
-  mlir::Value srcRtti =
+  cir::Value srcPtr = cir::CastOp::create(builder, loc, voidPtrTy,
+                                          cir::CastKind::bitcast, srcValue);
+  cir::Value srcRtti =
       cir::ConstantOp::create(builder, loc, castInfo.getSrcRtti());
-  mlir::Value destRtti =
+  cir::Value destRtti =
       cir::ConstantOp::create(builder, loc, castInfo.getDestRtti());
-  mlir::Value offsetHint =
+  cir::Value offsetHint =
       cir::ConstantOp::create(builder, loc, castInfo.getOffsetHint());
 
-  mlir::FlatSymbolRefAttr dynCastFuncRef = castInfo.getRuntimeFunc();
-  mlir::Value dynCastFuncArgs[4] = {srcPtr, srcRtti, destRtti, offsetHint};
+  cir::SymbolRefAttr dynCastFuncRef = castInfo.getRuntimeFunc();
+  cir::Value dynCastFuncArgs[4] = {srcPtr, srcRtti, destRtti, offsetHint};
 
   // TODO(cir): set the runtime calling convention to this call.
   assert(!cir::MissingFeatures::opFuncCallingConv());
@@ -759,23 +749,23 @@ static mlir::Value buildDynamicCastAfterNullCheck(cir::DynamicCastOp op,
                                                 voidPtrTy, dynCastFuncArgs);
   // Like classic codegen, which emits a nounwind runtime call.
   dynCastCall.setNounwind(true);
-  mlir::Value castedPtr = dynCastCall.getResult();
+  cir::Value castedPtr = dynCastCall.getResult();
 
-  assert(mlir::isa<cir::PointerType>(castedPtr.getType()) &&
+  assert(cir::isa<cir::PointerType>(castedPtr.getType(op)) &&
          "the return value of __dynamic_cast should be a ptr");
 
-  /// C++ [expr.dynamic.cast]p9:
-  ///   A failed cast to reference type throws std::bad_cast
+  // C++ [expr.dynamic.cast]p9:
+  //   A failed cast to reference type throws std::bad_cast
   if (op.isRefCast()) {
     // Emit a cir.if that checks the casted value.
-    mlir::Value null = cir::ConstantOp::create(
+    cir::Value null = cir::ConstantOp::create(
         builder, loc,
-        cir::ConstPtrAttr::get(castedPtr.getType(),
+        cir::ConstPtrAttr::get(castedPtr.getType(op),
                                builder.getI64IntegerAttr(0)));
-    mlir::Value castedPtrIsNull =
+    cir::Value castedPtrIsNull =
         cir::CmpOp::create(builder, loc, cir::CmpOpKind::eq, castedPtr, null);
     cir::IfOp::create(builder, loc, castedPtrIsNull, false,
-                      [&](mlir::OpBuilder &, mlir::Location) {
+                      [&](cir::OpBuilder &, cir::Location) {
                         buildBadCastCall(builder, loc,
                                          castInfo.getBadCastFunc());
                       });
@@ -787,9 +777,9 @@ static mlir::Value buildDynamicCastAfterNullCheck(cir::DynamicCastOp op,
                              castedPtr);
 }
 
-static mlir::Value buildDynamicCastToVoidAfterNullCheck(
-    cir::DynamicCastOp op, cir::LowerModule &lm, mlir::OpBuilder &builder) {
-  mlir::Location loc = op.getLoc();
+static cir::Value buildDynamicCastToVoidAfterNullCheck(
+    cir::DynamicCastOp op, cir::LowerModule &lm, cir::OpBuilder &builder) {
+  cir::Location loc = op.getLoc();
 
   // TODO(cir): consider address space of the vtable pointer.
   assert(!cir::MissingFeatures::addressSpace());
@@ -799,28 +789,26 @@ static mlir::Value buildDynamicCastToVoidAfterNullCheck(
   uint64_t vptrAlign = llvm::divideCeil(
       lm.getTarget().getPointerAlign(clang::LangAS::Default), 8);
   auto vptrPtr = cir::VTableGetVPtrOp::create(builder, loc, op.getSrc());
-  mlir::Value vptr =
-      cir::LoadOp::create(builder, loc, vptrPtr,
-                          /*isDeref=*/false,
-                          /*is_volatile=*/false,
-                          /*isNontemporal=*/false,
-                          /*alignment=*/builder.getI64IntegerAttr(vptrAlign),
-                          /*sync_scope=*/cir::SyncScopeKindAttr(),
-                          /*mem_order=*/cir::MemOrderAttr(),
-                          /*invariant=*/false, op.getTbaaAttr());
+  cir::Value vptr = cir::LoadOp::create(builder, loc, vptrPtr,
+                                        /*isDeref=*/false,
+                                        /*is_volatile=*/false,
+                                        /*isNontemporal=*/false,
+                                        /*alignment=*/vptrAlign,
+                                        /*sync_scope=*/{}, /*mem_order=*/{},
+                                        /*invariant=*/false, op.getTbaaAttr());
   // The Itanium ABI always places an offset to the complete object at entry -2
   // in the vtable.
-  mlir::Value offsetToTop = cir::VTableGetOffsetOp::create(
+  cir::Value offsetToTop = cir::VTableGetOffsetOp::create(
       builder, loc, getPtrDiffCIRTy(lm), vptr, /*index=*/-2,
       /*in_bounds=*/true);
 
   // Add the offset to the given pointer to get the cast result.
   // Cast the input pointer to a uint8_t* to allow pointer arithmetic.
-  mlir::Type u8PtrTy =
+  cir::Type u8PtrTy =
       cir::PointerType::get(cir::IntType::get(builder.getContext(), /*width=*/8,
                                               /*isSigned=*/false),
-                            op.getSrc().getType().getAddrSpace());
-  mlir::Value srcBytePtr = cir::CastOp::create(
+                            op.getSrc().getType(op).getAddrSpace());
+  cir::Value srcBytePtr = cir::CastOp::create(
       builder, loc, u8PtrTy, cir::CastKind::bitcast, op.getSrc());
   auto dstBytePtr = cir::PtrStrideOp::create(builder, loc, u8PtrTy, srcBytePtr,
                                              offsetToTop, /*in_bounds=*/true);
@@ -829,31 +817,30 @@ static mlir::Value buildDynamicCastToVoidAfterNullCheck(
                              dstBytePtr);
 }
 
-mlir::Value
-LowerItaniumCXXABI::lowerDynamicCast(cir::DynamicCastOp op,
-                                     mlir::OpBuilder &builder) const {
-  mlir::Location loc = op->getLoc();
-  mlir::Value srcValue = op.getSrc();
+cir::Value LowerItaniumCXXABI::lowerDynamicCast(cir::DynamicCastOp op,
+                                                cir::OpBuilder &builder) const {
+  cir::Location loc = op->getLoc();
+  cir::Value srcValue = op.getSrc();
 
   assert(!cir::MissingFeatures::emitTypeCheck());
 
   if (op.isRefCast())
     return buildDynamicCastAfterNullCheck(op, builder);
 
-  mlir::Value srcValueIsNotNull = cir::CastOp::create(
+  cir::Value srcValueIsNotNull = cir::CastOp::create(
       builder, loc, cir::BoolType::get(builder.getContext()),
       cir::CastKind::ptr_to_bool, srcValue);
   return cir::TernaryOp::create(
              builder, loc, srcValueIsNotNull,
-             [&](mlir::OpBuilder &, mlir::Location) {
-               mlir::Value castedValue =
+             [&](cir::OpBuilder &, cir::Location) {
+               cir::Value castedValue =
                    op.isCastToVoid()
                        ? buildDynamicCastToVoidAfterNullCheck(op, lm, builder)
                        : buildDynamicCastAfterNullCheck(op, builder);
                cir::YieldOp::create(builder, loc, castedValue);
              },
-             [&](mlir::OpBuilder &, mlir::Location) {
-               mlir::Value null = cir::ConstantOp::create(
+             [&](cir::OpBuilder &, cir::Location) {
+               cir::Value null = cir::ConstantOp::create(
                    builder, loc,
                    cir::ConstPtrAttr::get(op.getType(),
                                           builder.getI64IntegerAttr(0)));
@@ -861,28 +848,26 @@ LowerItaniumCXXABI::lowerDynamicCast(cir::DynamicCastOp op,
              })
       .getResult();
 }
-mlir::Value
+cir::Value
 LowerItaniumCXXABI::lowerVTableGetTypeInfo(cir::VTableGetTypeInfoOp op,
-                                           mlir::OpBuilder &builder) const {
+                                           cir::OpBuilder &builder) const {
   // The Itanium ABI always places the pointer to the type_info at entry -1 in
   // the vtable.
-  mlir::Location loc = op->getLoc();
-  if (!cir::usesRelativeVTables(op->getParentOfType<mlir::ModuleOp>()))
+  cir::Location loc = op->getLoc();
+  if (!cir::usesRelativeVTables(op->getParentOfType<cir::Module>()))
     return cir::VTableGetEntryOp::create(builder, loc, op.getType(),
                                          op.getVptr(), /*index=*/-1);
 
   // In the relative layout the entry refers to a hidden proxy of the type_info
   // pointer, which has to be loaded.
   auto proxyPtrTy = cir::PointerType::get(op.getType());
-  mlir::Value proxy = cir::VTableGetEntryOp::create(builder, loc, proxyPtrTy,
-                                                    op.getVptr(), /*index=*/-1);
+  cir::Value proxy = cir::VTableGetEntryOp::create(builder, loc, proxyPtrTy,
+                                                   op.getVptr(), /*index=*/-1);
   unsigned ptrAlign =
       lm.getTarget().getPointerAlign(clang::LangAS::Default) / 8;
-  return cir::LoadOp::create(
-      builder, loc, proxy, /*isDeref=*/false, /*isVolatile=*/false,
-      /*isNontemporal=*/false, builder.getI64IntegerAttr(ptrAlign),
-      cir::SyncScopeKindAttr(), cir::MemOrderAttr(),
-      /*invariant=*/false, /*tbaa=*/{});
+  return cir::LoadOp::create(builder, loc, proxy, /*isDeref=*/false,
+                             /*isVolatile=*/false,
+                             /*isNontemporal=*/false, /*alignment=*/ptrAlign);
 }
 
 clang::CharUnits LowerItaniumCXXABI::getArrayCookieSizeImpl(
@@ -894,13 +879,13 @@ clang::CharUnits LowerItaniumCXXABI::getArrayCookieSizeImpl(
   return std::max(sizeOfSizeT, elementAlign);
 }
 
-mlir::Value LowerItaniumCXXABI::readArrayCookieImpl(
-    mlir::Location loc, mlir::Value allocPtr, clang::CharUnits cookieSize,
-    clang::CharUnits cookieAlignment, const mlir::DataLayout &dataLayout,
+cir::Value LowerItaniumCXXABI::readArrayCookieImpl(
+    cir::Location loc, cir::Value allocPtr, clang::CharUnits cookieSize,
+    clang::CharUnits cookieAlignment, const cir::DataLayout &dataLayout,
     CIRBaseBuilderTy &builder) const {
   unsigned ptrSizeInBits = getPtrSizeInBits();
-  mlir::ptr::MemorySpaceAttrInterface addrSpace =
-      mlir::cast<cir::PointerType>(allocPtr.getType()).getAddrSpace();
+  cir::ptr::MemorySpaceAttrInterface addrSpace =
+      cir::cast<cir::PointerType>(allocPtr.getType(builder)).getAddrSpace();
   auto u8PtrTy = builder.getPointerTo(builder.getUIntNTy(8), addrSpace);
   auto ptrDiffTy = builder.getSIntNTy(ptrSizeInBits);
   auto sizeTy = builder.getUIntNTy(ptrSizeInBits);
@@ -910,10 +895,10 @@ mlir::Value LowerItaniumCXXABI::readArrayCookieImpl(
       clang::CharUnits::fromQuantity(ptrSizeInBits / 8);
   clang::CharUnits countOffset = cookieSize - sizeOfSizeT;
 
-  mlir::Value countBytePtr = allocPtr;
+  cir::Value countBytePtr = allocPtr;
   clang::CharUnits countAlignment = cookieAlignment;
   if (!countOffset.isZero()) {
-    mlir::Value offsetVal = cir::ConstantOp::create(
+    cir::Value offsetVal = cir::ConstantOp::create(
         builder, loc, cir::IntAttr::get(ptrDiffTy, countOffset.getQuantity()));
     countBytePtr = cir::PtrStrideOp::create(builder, loc, u8PtrTy, allocPtr,
                                             offsetVal, /*in_bounds=*/true);
@@ -921,13 +906,11 @@ mlir::Value LowerItaniumCXXABI::readArrayCookieImpl(
   }
 
   auto countPtrTy = cir::PointerType::get(sizeTy, addrSpace);
-  mlir::Value countPtr = cir::CastOp::create(
+  cir::Value countPtr = cir::CastOp::create(
       builder, loc, countPtrTy, cir::CastKind::bitcast, countBytePtr);
   return cir::LoadOp::create(
       builder, loc, countPtr, /*isDeref=*/false, /*isVolatile=*/false,
-      /*isNontemporal=*/false, builder.getAlignmentAttr(countAlignment),
-      cir::SyncScopeKindAttr(), cir::MemOrderAttr(),
-      /*invariant=*/false, /*tbaa=*/{});
+      /*isNontemporal=*/false, countAlignment.getQuantity());
 }
 
 clang::CharUnits
@@ -945,13 +928,13 @@ LowerARMCXXABI::getArrayCookieSizeImpl(clang::CharUnits elementAlign) const {
   return std::max(2 * sizeOfSizeT, elementAlign);
 }
 
-mlir::Value LowerARMCXXABI::readArrayCookieImpl(
-    mlir::Location loc, mlir::Value allocPtr, clang::CharUnits cookieSize,
-    clang::CharUnits cookieAlignment, const mlir::DataLayout &dataLayout,
+cir::Value LowerARMCXXABI::readArrayCookieImpl(
+    cir::Location loc, cir::Value allocPtr, clang::CharUnits cookieSize,
+    clang::CharUnits cookieAlignment, const cir::DataLayout &dataLayout,
     CIRBaseBuilderTy &builder) const {
   unsigned ptrSizeInBits = getPtrSizeInBits();
-  mlir::ptr::MemorySpaceAttrInterface addrSpace =
-      mlir::cast<cir::PointerType>(allocPtr.getType()).getAddrSpace();
+  cir::ptr::MemorySpaceAttrInterface addrSpace =
+      cir::cast<cir::PointerType>(allocPtr.getType(builder)).getAddrSpace();
   auto u8PtrTy = builder.getPointerTo(builder.getUIntNTy(8), addrSpace);
   auto ptrDiffTy = builder.getSIntNTy(ptrSizeInBits);
   auto sizeTy = builder.getUIntNTy(ptrSizeInBits);
@@ -960,21 +943,19 @@ mlir::Value LowerARMCXXABI::readArrayCookieImpl(
   // allocated pointer.
   clang::CharUnits sizeOfSizeT =
       clang::CharUnits::fromQuantity(ptrSizeInBits / 8);
-  mlir::Value offsetVal = cir::ConstantOp::create(
+  cir::Value offsetVal = cir::ConstantOp::create(
       builder, loc, cir::IntAttr::get(ptrDiffTy, sizeOfSizeT.getQuantity()));
-  mlir::Value countBytePtr = cir::PtrStrideOp::create(
+  cir::Value countBytePtr = cir::PtrStrideOp::create(
       builder, loc, u8PtrTy, allocPtr, offsetVal, /*in_bounds=*/true);
   clang::CharUnits countAlignment =
       cookieAlignment.alignmentAtOffset(sizeOfSizeT);
 
   auto countPtrTy = cir::PointerType::get(sizeTy, addrSpace);
-  mlir::Value countPtr = cir::CastOp::create(
+  cir::Value countPtr = cir::CastOp::create(
       builder, loc, countPtrTy, cir::CastKind::bitcast, countBytePtr);
   return cir::LoadOp::create(
       builder, loc, countPtr, /*isDeref=*/false, /*isVolatile=*/false,
-      /*isNontemporal=*/false, builder.getAlignmentAttr(countAlignment),
-      cir::SyncScopeKindAttr(), cir::MemOrderAttr(),
-      /*invariant=*/false, /*tbaa=*/{});
+      /*isNontemporal=*/false, countAlignment.getQuantity());
 }
 
 } // namespace cir

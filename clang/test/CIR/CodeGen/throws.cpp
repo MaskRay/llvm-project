@@ -20,8 +20,7 @@ int throw_in_global_init = (throw 1, 0);
 // LLVM-LABEL: define internal void @__cxx_global_var_init() #{{[0-9]+}}
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 0, ptr @throw_in_global_init
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init()
 // OGCG:         call void @__cxa_throw
@@ -42,8 +41,7 @@ int trap_in_global_init = (__builtin_trap(), 1);
 // LLVM-LABEL: define internal void @__cxx_global_var_init.1() #{{[0-9]+}}
 // LLVM:         call void @llvm.trap()
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 1, ptr @trap_in_global_init
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init.1()
 // OGCG:         call void @llvm.trap()
@@ -69,8 +67,7 @@ ThrowInGlobalCtorArg throw_in_global_ctor_arg = ThrowInGlobalCtorArg((throw 1, 0
 // LLVM-LABEL: define internal void @__cxx_global_var_init.2() #{{[0-9]+}}
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         call void @_ZN20ThrowInGlobalCtorArgC1Ei
-// LLVM:         ret void
+// LLVM-NEXT:  }
 
 // OGCG-LABEL: define internal void @__cxx_global_var_init.2()
 // OGCG:         call void @__cxa_throw
@@ -84,6 +81,10 @@ int use_throw_in_inline_global() { return throw_in_inline_global; }
 // CIR-LABEL: cir.func comdat("throw_in_inline_global") internal private @__cxx_global_var_init.3(){{.*}} {
 // CIR:         cir.call @__cxa_guard_acquire
 // CIR:         cir.cleanup.scope {
+// CIR-NEXT:           cir.cleanup eh {
+// CIR-NEXT:        cir.call @__cxa_guard_abort
+// CIR:             cir.yield
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.scope {
 // CIR:             cir.throw
 // CIR-NEXT:        cir.unreachable
@@ -92,8 +93,7 @@ int use_throw_in_inline_global() { return throw_in_inline_global; }
 // CIR-NEXT:        cir.yield
 // CIR-NEXT:      }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup eh {
-// CIR-NEXT:      cir.call @__cxa_guard_abort
+// CIR-NEXT:         }
 
 // LLVM-LABEL: define internal void @__cxx_global_var_init.3() #{{[0-9]+}} comdat($throw_in_inline_global)
 // LLVM:         call i32 @__cxa_guard_acquire
@@ -120,7 +120,7 @@ int use_throw_in_template_static() { return ThrowInTemplateStatic<int>::w; }
 // LLVM-LABEL: define internal void @__cxx_global_var_init.4() #{{[0-9]+}} comdat($_ZN21ThrowInTemplateStaticIiE1wE)
 // LLVM:         call void @__cxa_throw
 // LLVM-NEXT:    unreachable
-// LLVM:         store i32 0, ptr @_ZN21ThrowInTemplateStaticIiE1wE
+// LLVM-NOT:     store i32 0, ptr @_ZN21ThrowInTemplateStaticIiE1wE
 
 int throw_in_static_local_init() {
   static int s = (throw 1, 0);
@@ -188,8 +188,6 @@ int rethrow_from_block(int a, int b) {
 // LLVM: %[[B_ADDR:.*]] = alloca i32, align 4
 // LLVM: store i32 %{{.*}}, ptr %[[A_ADDR]], align 4
 // LLVM: store i32 %{{.*}}, ptr %[[B_ADDR]], align 4
-// LLVM: br label %[[CHECK_COND:.*]]
-// LLVM: [[CHECK_COND]]:
 // LLVM:  %[[TMP_B:.*]] = load i32, ptr %[[B_ADDR]], align 4
 // LLVM:  %[[IS_B_ZERO:.*]] = icmp eq i32 %[[TMP_B]], 0
 // LLVM:  br i1 %[[IS_B_ZERO]], label %[[IF_THEN:.*]], label %[[IF_END:.*]]
@@ -225,13 +223,13 @@ void throw_scalar() {
 // CIR: %[[EXCEPTION_ADDR:.*]] = cir.alloc.exception 4 -> !cir.ptr<!s32i>
 // CIR: %[[EXCEPTION_VALUE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR: cir.store{{.*}} %[[EXCEPTION_VALUE]], %[[EXCEPTION_ADDR]] : !s32i, !cir.ptr<!s32i>
-// CIR: cir.throw %[[EXCEPTION_ADDR]] : !cir.ptr<!s32i>, @_ZTIi
-// CIR: cir.unreachable
+// CIR-NEXT: cir.throw %[[EXCEPTION_ADDR]] : !cir.ptr<!s32i>, @_ZTIi
+// CIR-NEXT: cir.unreachable
 
 // LLVM: %[[EXCEPTION_ADDR:.*]] = call ptr @__cxa_allocate_exception(i64 4)
 // LLVM: store i32 1, ptr %[[EXCEPTION_ADDR]], align 16
-// LLVM: call void @__cxa_throw(ptr %[[EXCEPTION_ADDR]], ptr @_ZTIi, ptr null)
-// LLVM: unreachable
+// LLVM-NEXT: call void @__cxa_throw(ptr %[[EXCEPTION_ADDR]], ptr @_ZTIi, ptr null)
+// LLVM-NEXT: unreachable
 
 // OGCG: %[[EXCEPTION_ADDR:.*]] = call ptr @__cxa_allocate_exception(i64 4)
 // OGCG: store i32 1, ptr %[[EXCEPTION_ADDR]], align 16

@@ -33,3 +33,23 @@ module {
   // expected-error @below {{integer value too large for the given type}}
   cir.global external @s8_neg_overflow = #cir.int<-129> : !s8i
 }
+
+// -----
+
+// The value that stands for an absent field.
+
+!s64i = !cir.int<s, 64>
+
+cir.func @reserved_f64(%x : !s64i, %y : !s64i) {
+  // expected-error @below {{invalid kind of attribute specified}}
+  %r = cir.expect(%x, %y, 0x8000000000000001) : !s64i
+  cir.return
+}
+
+// -----
+
+cir.func @reserved_i64(%p : !cir.vptr) {
+  // expected-error @below {{invalid kind of attribute specified}}
+  %f = cir.vtable.get_virtual_fn %p[-9223372036854775807] : !cir.vptr -> !cir.ptr<!cir.func<()>>
+  cir.return
+}

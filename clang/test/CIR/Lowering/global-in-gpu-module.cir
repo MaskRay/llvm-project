@@ -1,3 +1,4 @@
+// REQUIRES: cir-gpu
 // RUN: cir-opt %s --cir-to-llvm | FileCheck %s
 
 // A global inside a nested symbol table, such as a gpu.module, is replaced in

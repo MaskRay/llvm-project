@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// These classes implement wrappers around mlir::Value in order to fully
+// These classes implement wrappers around cir::Value in order to fully
 // represent the range of values for C L- and R- values.
 //
 //===----------------------------------------------------------------------===//
@@ -21,21 +21,21 @@
 
 #include "CIRGenRecordLayout.h"
 #include "CIRGenTBAA.h"
-#include "mlir/IR/Value.h"
+#include "clang/CIR/IR/Operation.h"
 
 #include "clang/CIR/MissingFeatures.h"
 
 namespace clang::CIRGen {
 
-/// This trivial value class is used to represent the result of an
-/// expression that is evaluated. It can be one of three things: either a
-/// simple MLIR SSA value, a pair of SSA values for complex numbers, or the
-/// address of an aggregate value in memory.
+// This trivial value class is used to represent the result of an
+// expression that is evaluated. It can be one of three things: either a
+// simple SSA value, a pair of SSA values for complex numbers, or the
+// address of an aggregate value in memory.
 class RValue {
   enum Flavor { Scalar, Complex, Aggregate };
 
   union {
-    mlir::Value value;
+    cir::Value value;
 
     // Stores aggregate address.
     Address aggregateAddr;
@@ -54,25 +54,25 @@ public:
 
   bool isVolatileQualified() const { return isVolatile; }
 
-  /// Return the value of this scalar value.
-  mlir::Value getValue() const {
+  // Return the value of this scalar value.
+  cir::Value getValue() const {
     assert(isScalar() && "Not a scalar!");
     return value;
   }
 
-  /// Return the value of this complex value.
-  mlir::Value getComplexValue() const {
+  // Return the value of this complex value.
+  cir::Value getComplexValue() const {
     assert(isComplex() && "Not a complex!");
     return value;
   }
 
-  /// Return the value of the address of the aggregate.
+  // Return the value of the address of the aggregate.
   Address getAggregateAddress() const {
     assert(isAggregate() && "Not an aggregate!");
     return aggregateAddr;
   }
 
-  mlir::Value getAggregatePointer(QualType pointeeType) const {
+  cir::Value getAggregatePointer(QualType pointeeType) const {
     return getAggregateAddress().getPointer();
   }
 
@@ -81,7 +81,7 @@ public:
     return get(nullptr);
   }
 
-  static RValue get(mlir::Value v) {
+  static RValue get(cir::Value v) {
     RValue er;
     er.value = v;
     er.flavor = Scalar;
@@ -89,7 +89,7 @@ public:
     return er;
   }
 
-  static RValue getComplex(mlir::Value v) {
+  static RValue getComplex(cir::Value v) {
     RValue er;
     er.value = v;
     er.flavor = Complex;
@@ -100,9 +100,9 @@ public:
   // volatile or not.  Remove default to find all places that probably get this
   // wrong.
 
-  /// Convert an Address to an RValue. If the Address is not
-  /// signed, create an RValue using the unsigned address. Otherwise, resign the
-  /// address using the provided type.
+  // Convert an Address to an RValue. If the Address is not
+  // signed, create an RValue using the unsigned address. Otherwise, resign the
+  // address using the provided type.
   static RValue getAggregate(Address addr, bool isVolatile = false) {
     RValue er;
     er.aggregateAddr = addr;
@@ -112,26 +112,26 @@ public:
   }
 };
 
-/// The source of the alignment of an l-value; an expression of
-/// confidence in the alignment actually matching the estimate.
+// The source of the alignment of an l-value; an expression of
+// confidence in the alignment actually matching the estimate.
 enum class AlignmentSource {
-  /// The l-value was an access to a declared entity or something
-  /// equivalently strong, like the address of an array allocated by a
-  /// language runtime.
+  // The l-value was an access to a declared entity or something
+  // equivalently strong, like the address of an array allocated by a
+  // language runtime.
   Decl,
 
-  /// The l-value was considered opaque, so the alignment was
-  /// determined from a type, but that type was an explicitly-aligned
-  /// typedef.
+  // The l-value was considered opaque, so the alignment was
+  // determined from a type, but that type was an explicitly-aligned
+  // typedef.
   AttributedType,
 
-  /// The l-value was considered opaque, so the alignment was
-  /// determined from a type.
+  // The l-value was considered opaque, so the alignment was
+  // determined from a type.
   Type
 };
 
-/// Given that the base address has the given alignment source, what's
-/// our confidence in the alignment of the field?
+// Given that the base address has the given alignment source, what's
+// our confidence in the alignment of the field?
 static inline AlignmentSource getFieldAlignmentSource(AlignmentSource source) {
   // For now, we don't distinguish fields of opaque pointers from
   // top-level declarations, but maybe we should.
@@ -168,11 +168,11 @@ class LValue {
   // The alignment to use when accessing this lvalue. (For vector elements,
   // this is the alignment of the whole vector)
   unsigned alignment;
-  mlir::Value v;
-  mlir::Value vectorIdx;      // Index for vector subscript & MatrixElt row idx
-  mlir::Value matrixColIdx;   // Matrix column index for MatrixElt
-  mlir::Attribute vectorElts; // ExtVector element subset: V.xyx
-  mlir::Type elementType;
+  cir::Value v;
+  cir::Value vectorIdx;      // Index for vector subscript & MatrixElt row idx
+  cir::Value matrixColIdx;   // Matrix column index for MatrixElt
+  cir::Attribute vectorElts; // ExtVector element subset: V.xyx
+  cir::Type elementType;
   LValueBaseInfo baseInfo;
   TBAAAccessInfo tbaaInfo;
   const CIRGenBitFieldInfo *bitFieldInfo{nullptr};
@@ -219,7 +219,7 @@ public:
 
   clang::QualType getType() const { return type; }
 
-  mlir::Value getPointer() const { return v; }
+  cir::Value getPointer() const { return v; }
 
   clang::CharUnits getAlignment() const {
     return clang::CharUnits::fromQuantity(alignment);
@@ -266,12 +266,12 @@ public:
     return Address(getVectorPointer(), elementType, getAlignment());
   }
 
-  mlir::Value getVectorPointer() const {
+  cir::Value getVectorPointer() const {
     assert(isVectorElt());
     return v;
   }
 
-  mlir::Value getVectorIdx() const {
+  cir::Value getVectorIdx() const {
     assert(isVectorElt());
     return vectorIdx;
   }
@@ -282,17 +282,17 @@ public:
     return Address(getExtVectorPointer(), elementType, getAlignment());
   }
 
-  mlir::Value getExtVectorPointer() const {
+  cir::Value getExtVectorPointer() const {
     assert(isExtVectorElt());
     return v;
   }
 
-  mlir::ArrayAttr getExtVectorElts() const {
+  cir::ArrayAttr getExtVectorElts() const {
     assert(isExtVectorElt());
-    return mlir::cast<mlir::ArrayAttr>(vectorElts);
+    return cir::cast<cir::ArrayAttr>(vectorElts);
   }
 
-  static LValue makeVectorElt(Address vecAddress, mlir::Value index,
+  static LValue makeVectorElt(Address vecAddress, cir::Value index,
                               clang::QualType t, LValueBaseInfo baseInfo) {
     LValue r;
     r.lvType = VectorElt;
@@ -308,18 +308,18 @@ public:
     return Address(v, elementType, getAlignment());
   }
 
-  mlir::Value getMatrixRowIdx() const {
+  cir::Value getMatrixRowIdx() const {
     assert(isMatrixElt());
     return vectorIdx;
   }
 
-  mlir::Value getMatrixColumnIdx() const {
+  cir::Value getMatrixColumnIdx() const {
     assert(isMatrixElt());
     return matrixColIdx;
   }
 
-  static LValue makeMatrixElt(Address matAddress, mlir::Value rowIdx,
-                              mlir::Value colIdx, clang::QualType t,
+  static LValue makeMatrixElt(Address matAddress, cir::Value rowIdx,
+                              cir::Value colIdx, clang::QualType t,
                               LValueBaseInfo baseInfo) {
     LValue r;
     r.lvType = MatrixElt;
@@ -331,7 +331,7 @@ public:
     return r;
   }
 
-  static LValue makeExtVectorElt(Address vecAddress, mlir::ArrayAttr elts,
+  static LValue makeExtVectorElt(Address vecAddress, cir::ArrayAttr elts,
                                  clang::QualType type,
                                  LValueBaseInfo baseInfo) {
     LValue r;
@@ -349,7 +349,7 @@ public:
     return Address(getBitFieldPointer(), elementType, getAlignment());
   }
 
-  mlir::Value getBitFieldPointer() const {
+  cir::Value getBitFieldPointer() const {
     assert(isBitField());
     return v;
   }
@@ -359,12 +359,12 @@ public:
     return *bitFieldInfo;
   }
 
-  /// Create a new object to represent a bit-field access.
-  ///
-  /// \param Addr - The base address of the bit-field sequence this
-  /// bit-field refers to.
-  /// \param Info - The information describing how to perform the bit-field
-  /// access.
+  // Create a new object to represent a bit-field access.
+  //
+  // \param Addr - The base address of the bit-field sequence this
+  // bit-field refers to.
+  // \param Info - The information describing how to perform the bit-field
+  // access.
   static LValue makeBitfield(Address addr, const CIRGenBitFieldInfo &info,
                              clang::QualType type, LValueBaseInfo baseInfo) {
     LValue r;
@@ -381,42 +381,42 @@ public:
   }
 };
 
-/// An aggregate value slot.
+// An aggregate value slot.
 class AggValueSlot {
 
   Address addr;
   clang::Qualifiers quals;
 
-  /// This is set to true if some external code is responsible for setting up a
-  /// destructor for the slot.  Otherwise the code which constructs it should
-  /// push the appropriate cleanup.
+  // This is set to true if some external code is responsible for setting up a
+  // destructor for the slot.  Otherwise the code which constructs it should
+  // push the appropriate cleanup.
   [[maybe_unused]]
   LLVM_PREFERRED_TYPE(bool) unsigned destructedFlag : 1;
 
-  /// This is set to true if the memory in the slot is known to be zero before
-  /// the assignment into it.  This means that zero fields don't need to be set.
+  // This is set to true if the memory in the slot is known to be zero before
+  // the assignment into it.  This means that zero fields don't need to be set.
   LLVM_PREFERRED_TYPE(bool)
   unsigned zeroedFlag : 1;
 
-  /// This is set to true if the slot might be aliased and it's not undefined
-  /// behavior to access it through such an alias.  Note that it's always
-  /// undefined behavior to access a C++ object that's under construction
-  /// through an alias derived from outside the construction process.
-  ///
-  /// This flag controls whether calls that produce the aggregate
-  /// value may be evaluated directly into the slot, or whether they
-  /// must be evaluated into an unaliased temporary and then memcpy'ed
-  /// over.  Since it's invalid in general to memcpy a non-POD C++
-  /// object, it's important that this flag never be set when
-  /// evaluating an expression which constructs such an object.
+  // This is set to true if the slot might be aliased and it's not undefined
+  // behavior to access it through such an alias.  Note that it's always
+  // undefined behavior to access a C++ object that's under construction
+  // through an alias derived from outside the construction process.
+  //
+  // This flag controls whether calls that produce the aggregate
+  // value may be evaluated directly into the slot, or whether they
+  // must be evaluated into an unaliased temporary and then memcpy'ed
+  // over.  Since it's invalid in general to memcpy a non-POD C++
+  // object, it's important that this flag never be set when
+  // evaluating an expression which constructs such an object.
   [[maybe_unused]]
   LLVM_PREFERRED_TYPE(bool) unsigned aliasedFlag : 1;
 
-  /// This is set to true if the tail padding of this slot might overlap
-  /// another object that may have already been initialized (and whose
-  /// value must be preserved by this initialization). If so, we may only
-  /// store up to the dsize of the type. Otherwise we can widen stores to
-  /// the size of the type.
+  // This is set to true if the tail padding of this slot might overlap
+  // another object that may have already been initialized (and whose
+  // value must be preserved by this initialization). If so, we may only
+  // store up to the dsize of the type. Otherwise we can widen stores to
+  // the size of the type.
   [[maybe_unused]]
   LLVM_PREFERRED_TYPE(bool) unsigned overlapFlag : 1;
 
@@ -426,8 +426,8 @@ public:
   enum IsAliased_t { IsNotAliased, IsAliased };
   enum Overlap_t { DoesNotOverlap, MayOverlap };
 
-  /// Returns an aggregate value slot indicating that the aggregate
-  /// value is being ignored.
+  // Returns an aggregate value slot indicating that the aggregate
+  // value is being ignored.
   static AggValueSlot ignored() {
     return forAddr(Address::invalid(), clang::Qualifiers(), IsNotDestructed,
                    IsNotAliased, DoesNotOverlap);
@@ -476,7 +476,7 @@ public:
 
   bool isIgnored() const { return !addr.isValid(); }
 
-  mlir::Value getPointer() const { return addr.getPointer(); }
+  cir::Value getPointer() const { return addr.getPointer(); }
 
   Overlap_t mayOverlap() const { return Overlap_t(overlapFlag); }
 
@@ -492,9 +492,9 @@ public:
     return RValue::getAggregate(getAddress());
   }
 
-  /// Get the preferred size to use when storing a value to this slot. This
-  /// is the type size unless that might overlap another object, in which
-  /// case it's the dsize.
+  // Get the preferred size to use when storing a value to this slot. This
+  // is the type size unless that might overlap another object, in which
+  // case it's the dsize.
   clang::CharUnits getPreferredSize(clang::ASTContext &ctx,
                                     clang::QualType type) const {
     return mayOverlap() ? ctx.getTypeInfoDataSizeInChars(type).Width

@@ -16,11 +16,11 @@
 #include "CIRGenCleanup.h"
 #include "CIRGenFunction.h"
 #include "CIRGenFunctionInfo.h"
-#include "mlir/Dialect/LLVMIR/LLVMDialectDecl.h"
-#include "mlir/IR/Attributes.h"
 #include "clang/Basic/DiagnosticFrontend.h"
 #include "clang/CIR/ABIArgInfo.h"
 #include "clang/CIR/Dialect/Analysis/CIRConstantFolding.h"
+#include "clang/CIR/IR/Attrs.h"
+#include "clang/CIR/IR/ParamAttrs.h"
 #include "clang/CIR/MissingFeatures.h"
 #include "clang/CodeGenUtils/CallUtils.h"
 #include "llvm/ADT/FloatingPointMode.h"
@@ -72,8 +72,8 @@ cir::FuncType CIRGenTypes::getFunctionType(GlobalDecl gd) {
 }
 
 cir::FuncType CIRGenTypes::getFunctionType(const CIRGenFunctionInfo &info) {
-  mlir::Type resultType = convertType(info.getReturnType());
-  SmallVector<mlir::Type, 8> argTypes;
+  cir::Type resultType = convertType(info.getReturnType());
+  SmallVector<cir::Type, 8> argTypes;
   argTypes.reserve(info.getNumRequiredArgs());
 
   for (const CanQualType &argType : info.requiredArguments())
@@ -94,7 +94,7 @@ CIRGenCallee CIRGenCallee::prepareConcreteCallee(CIRGenFunction &cgf) const {
   return *this;
 }
 
-void CIRGenFunction::emitAggregateStore(mlir::Value value, Address dest) {
+void CIRGenFunction::emitAggregateStore(cir::Value value, Address dest) {
   // In classic codegen:
   // Function to store a first-class aggregate into memory. We prefer to
   // store the elements rather than the aggregate to be more friendly to
@@ -106,43 +106,43 @@ void CIRGenFunction::emitAggregateStore(mlir::Value value, Address dest) {
 
   // Stored result for the callers of this function expected to be in the same
   // scope as the value, don't make assumptions about current insertion point.
-  mlir::OpBuilder::InsertionGuard guard(builder);
-  builder.setInsertionPointAfter(value.getDefiningOp());
+  cir::OpBuilder::InsertionGuard guard(builder);
+  builder.setInsertionPointAfter(value.getDefiningOp(builder));
   builder.createStore(getLoc(*currSrcLoc), value, dest);
 }
 
 static void addAttributesFromFunctionProtoType(CIRGenBuilderTy &builder,
-                                               mlir::NamedAttrList &attrs,
+                                               cir::NamedAttrList &attrs,
                                                const FunctionProtoType *fpt) {
   if (!fpt)
     return;
 
   if (!isUnresolvedExceptionSpec(fpt->getExceptionSpecType()) &&
       fpt->isNothrow())
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::NoThrow);
+    builder.setUnitAttr(attrs, cir::AttrName::NoThrow);
 
   unsigned smeBits = fpt->getAArch64SMEAttributes();
   if (smeBits & FunctionType::SME_PStateSMEnabledMask)
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64PStateSMEnabled);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64PStateSMEnabled);
   if (smeBits & FunctionType::SME_PStateSMCompatibleMask)
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64PStateSMCompatible);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64PStateSMCompatible);
   if (smeBits & FunctionType::SME_AgnosticZAStateMask)
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64ZAStateAgnostic);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64ZAStateAgnostic);
 
   switch (FunctionType::getArmZAState(smeBits)) {
   case FunctionType::ARM_None:
     break;
   case FunctionType::ARM_Preserves:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64PreservesZA);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64PreservesZA);
     break;
   case FunctionType::ARM_In:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64InZA);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64InZA);
     break;
   case FunctionType::ARM_Out:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64OutZA);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64OutZA);
     break;
   case FunctionType::ARM_InOut:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64InOutZA);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64InOutZA);
     break;
   }
 
@@ -150,22 +150,21 @@ static void addAttributesFromFunctionProtoType(CIRGenBuilderTy &builder,
   case FunctionType::ARM_None:
     break;
   case FunctionType::ARM_Preserves:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64PreservesZT0);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64PreservesZT0);
     break;
   case FunctionType::ARM_In:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64InZT0);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64InZT0);
     break;
   case FunctionType::ARM_Out:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64OutZT0);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64OutZT0);
     break;
   case FunctionType::ARM_InOut:
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64InOutZT0);
+    builder.setUnitAttr(attrs, cir::AttrName::AArch64InOutZT0);
     break;
   }
 }
 
-static void addNoBuiltinAttributes(mlir::MLIRContext &ctx,
-                                   mlir::NamedAttrList &attrs,
+static void addNoBuiltinAttributes(cir::Context &ctx, cir::NamedAttrList &attrs,
                                    const LangOptions &langOpts,
                                    const NoBuiltinAttr *nba = nullptr) {
   // First, handle the language options passed through -fno-builtin.
@@ -175,14 +174,13 @@ static void addNoBuiltinAttributes(mlir::MLIRContext &ctx,
       (nba && llvm::is_contained(nba->builtinNames(), "*"))) {
     // -fno-builtin disables them all.
     // Empty attribute means 'all'.
-    attrs.set(cir::CIRDialect::getNoBuiltinsAttrName(),
-              mlir::ArrayAttr::get(&ctx, {}));
+    attrs.set(cir::AttrName::NoBuiltins, cir::ArrayAttr::get(&ctx, {}));
     return;
   }
 
-  llvm::SetVector<mlir::Attribute> nbFuncs;
+  llvm::SetVector<cir::Attribute> nbFuncs;
   auto addNoBuiltinAttr = [&ctx, &nbFuncs](StringRef builtinName) {
-    nbFuncs.insert(mlir::StringAttr::get(&ctx, builtinName));
+    nbFuncs.insert(cir::StringAttr::get(&ctx, builtinName));
   };
 
   // Then, add attributes for builtins specified through -fno-builtin-<name>.
@@ -194,28 +192,28 @@ static void addNoBuiltinAttributes(mlir::MLIRContext &ctx,
     llvm::for_each(nba->builtinNames(), addNoBuiltinAttr);
 
   if (!nbFuncs.empty())
-    attrs.set(cir::CIRDialect::getNoBuiltinsAttrName(),
-              mlir::ArrayAttr::get(&ctx, nbFuncs.getArrayRef()));
+    attrs.set(cir::AttrName::NoBuiltins,
+              cir::ArrayAttr::get(&ctx, nbFuncs.getArrayRef()));
 }
 
-/// Add denormal-fp-math and denormal-fp-math-f32 as appropriate for the
-/// requested denormal behavior, accounting for the overriding behavior of the
-/// -f32 case.
+// Add denormal-fp-math and denormal-fp-math-f32 as appropriate for the
+// requested denormal behavior, accounting for the overriding behavior of the
+// -f32 case.
 static void addDenormalModeAttrs(llvm::DenormalMode fpDenormalMode,
                                  llvm::DenormalMode fp32DenormalMode,
-                                 mlir::NamedAttrList &attrs) {
+                                 cir::NamedAttrList &attrs) {
   // TODO(cir): Classic-codegen sets the denormal modes here. There are two
   // values, both with a string, but it seems that perhaps we could combine
   // these into a single attribute?  It seems a little silly to have two so
   // similar named attributes that do the same thing.
 }
 
-/// Add default attributes to a function, which have merge semantics under
-/// -mlink-builtin-bitcode and should not simply overwrite any existing
-/// attributes in the linked library.
+// Add default attributes to a function, which have merge semantics under
+// -mlink-builtin-bitcode and should not simply overwrite any existing
+// attributes in the linked library.
 static void
 addMergeableDefaultFunctionAttributes(const CodeGenOptions &codeGenOpts,
-                                      mlir::NamedAttrList &attrs) {
+                                      cir::NamedAttrList &attrs) {
   addDenormalModeAttrs(codeGenOpts.FPDenormalMode, codeGenOpts.FP32DenormalMode,
                        attrs);
 }
@@ -263,22 +261,22 @@ CIRGenModule::getFramePointerKind(CodeGenOptions::FramePointerKind kind) {
   llvm_unreachable("Unknown frame pointer kind");
 }
 
-/// Add default attributes to a function, which have merge semantics under
-/// -mlink-builtin-bitcode and should not simply overwrite any existing
-/// attributes in the linked library.
+// Add default attributes to a function, which have merge semantics under
+// -mlink-builtin-bitcode and should not simply overwrite any existing
+// attributes in the linked library.
 static void addTrivialDefaultFunctionAttributes(
     CIRGenBuilderTy &builder, StringRef name, bool hasOptNoneAttr,
     const CodeGenOptions &codeGenOpts, const LangOptions &langOpts,
-    bool attrOnCallSite, mlir::NamedAttrList &attrs) {
-  mlir::MLIRContext *mlirCtx = builder.getContext();
+    bool attrOnCallSite, cir::NamedAttrList &attrs) {
+  cir::Context *cirCtx = builder.getContext();
 
   // TODO(cir): Handle optimize attribute flag here.
   // OptimizeNoneAttr takes precedence over -Os or -Oz. No warning needed.
   if (!hasOptNoneAttr) {
     if (codeGenOpts.OptimizeSize)
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::OptimizeForSize);
+      builder.setUnitAttr(attrs, cir::AttrName::OptimizeForSize);
     if (codeGenOpts.OptimizeSize == 2)
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::MinSize);
+      builder.setUnitAttr(attrs, cir::AttrName::MinSize);
   }
 
   // TODO(cir): Classic codegen adds 'DisableRedZone', 'indirect-tls-seg-refs'
@@ -287,16 +285,16 @@ static void addTrivialDefaultFunctionAttributes(
   if (attrOnCallSite) {
     // Add the 'nobuiltin' tag, which is different from 'no-builtins'.
     if (!codeGenOpts.SimplifyLibCalls || langOpts.isNoBuiltinFunc(name))
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoBuiltin);
+      builder.setUnitAttr(attrs, cir::AttrName::NoBuiltin);
 
     if (!codeGenOpts.TrapFuncName.empty())
-      attrs.set(cir::CIRDialect::getTrapFuncNameAttrName(),
-                mlir::StringAttr::get(mlirCtx, codeGenOpts.TrapFuncName));
+      attrs.set(cir::AttrName::TrapFuncName,
+                cir::StringAttr::get(cirCtx, codeGenOpts.TrapFuncName));
   } else {
     if (std::optional<cir::FramePointerKind> kind =
             CIRGenModule::getFramePointerKind(codeGenOpts.getFramePointer()))
-      attrs.set(cir::CIRDialect::getFramePointerAttrName(),
-                cir::FramePointerKindAttr::get(mlirCtx, *kind));
+      attrs.set(cir::AttrName::FramePointer,
+                cir::FramePointerKindAttr::get(cirCtx, *kind));
 
     // TODO(cir): a number of other attribute 1-offs based on codegen/lang opts
     // should be done here: null-pointer-is-valid
@@ -312,12 +310,12 @@ static void addTrivialDefaultFunctionAttributes(
 
     if (codeGenOpts.getZeroCallUsedRegs() ==
         llvm::ZeroCallUsedRegs::ZeroCallUsedRegsKind::Skip)
-      attrs.erase(cir::CIRDialect::getZeroCallUsedRegsAttrName());
+      attrs.erase(cir::AttrName::ZeroCallUsedRegs);
     else
-      attrs.set(cir::CIRDialect::getZeroCallUsedRegsAttrName(),
-                mlir::StringAttr::get(mlirCtx,
-                                      getZeroCallUsedRegsKindStr(
-                                          codeGenOpts.getZeroCallUsedRegs())));
+      attrs.set(
+          cir::AttrName::ZeroCallUsedRegs,
+          cir::StringAttr::get(cirCtx, getZeroCallUsedRegsKindStr(
+                                           codeGenOpts.getZeroCallUsedRegs())));
   }
 
   if (langOpts.assumeFunctionsAreConvergent()) {
@@ -326,7 +324,7 @@ static void addTrivialDefaultFunctionAttributes(
     // as __syncthreads() / barrier(), and so can't have certain optimizations
     // applied around them).  LLVM will remove this attribute where it safely
     // can.
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::Convergent);
+    builder.setUnitAttr(attrs, cir::AttrName::Convergent);
   }
 
   // Device code cannot unwind. 'nothrow' keeps calls from getting an unwind
@@ -334,44 +332,43 @@ static void addTrivialDefaultFunctionAttributes(
   // TODO: OpenMP offload is not covered.
   if ((langOpts.CUDA && langOpts.CUDAIsDevice) || langOpts.OpenCL ||
       langOpts.SYCLIsDevice) {
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::NoThrow);
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::NoUnwind);
+    builder.setUnitAttr(attrs, cir::AttrName::NoThrow);
+    builder.setUnitAttr(attrs, cir::AttrName::NoUnwind);
   }
 
   if (codeGenOpts.SaveRegParams && !attrOnCallSite)
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::SaveRegParams);
+    builder.setUnitAttr(attrs, cir::AttrName::SaveRegParams);
 
   // These come in the form of an optional equality sign, so make sure we pass
   // these on correctly. These will eventually just be passed through to
-  // LLVM-IR, but we want to put them all in 1 array to simplify the
-  // LLVM-MLIR dialect.
-  SmallVector<mlir::NamedAttribute> defaultFuncAttrs;
+  // LLVM IR.
+  SmallVector<cir::NamedAttribute> defaultFuncAttrs;
   llvm::transform(
       codeGenOpts.DefaultFunctionAttrs, std::back_inserter(defaultFuncAttrs),
-      [mlirCtx](llvm::StringRef arg) {
+      [cirCtx](llvm::StringRef arg) {
         auto [var, value] = arg.split('=');
         auto valueAttr =
             value.empty()
-                ? cast<mlir::Attribute>(mlir::UnitAttr::get(mlirCtx))
-                : cast<mlir::Attribute>(mlir::StringAttr::get(mlirCtx, value));
-        return mlir::NamedAttribute(var, valueAttr);
+                ? cast<cir::Attribute>(cir::UnitAttr::get(cirCtx))
+                : cast<cir::Attribute>(cir::StringAttr::get(cirCtx, value));
+        return cir::NamedAttribute(var, valueAttr);
       });
 
   if (!defaultFuncAttrs.empty())
-    attrs.set(cir::CIRDialect::getDefaultFuncAttrsAttrName(),
-              mlir::DictionaryAttr::get(mlirCtx, defaultFuncAttrs));
+    attrs.set(cir::AttrName::DefaultFuncAttrs,
+              cir::DictionaryAttr::get(cirCtx, defaultFuncAttrs));
 
   // TODO(cir): Do branch protection attributes here.
 }
 
-/// This function matches the behavior of 'getDefaultFunctionAttributes' from
-/// classic codegen, despite the similarity of its name to
-/// 'addDefaultFunctionDefinitionAttributes', which is a caller of this
-/// function.
+// This function matches the behavior of 'getDefaultFunctionAttributes' from
+// classic codegen, despite the similarity of its name to
+// 'addDefaultFunctionDefinitionAttributes', which is a caller of this
+// function.
 void CIRGenModule::addDefaultFunctionAttributes(StringRef name,
                                                 bool hasOptNoneAttr,
                                                 bool attrOnCallSite,
-                                                mlir::NamedAttrList &attrs) {
+                                                cir::NamedAttrList &attrs) {
 
   addTrivialDefaultFunctionAttributes(getBuilder(), name, hasOptNoneAttr,
                                       codeGenOpts, langOpts, attrOnCallSite,
@@ -385,17 +382,17 @@ void CIRGenModule::addDefaultFunctionAttributes(StringRef name,
   }
 }
 
-/// Construct the CIR attribute list of a function or call.
+// Construct the CIR attribute list of a function or call.
 void CIRGenModule::constructAttributeList(
     llvm::StringRef name, const CIRGenFunctionInfo &info,
-    CIRGenCalleeInfo calleeInfo, mlir::NamedAttrList &attrs,
-    llvm::MutableArrayRef<mlir::NamedAttrList> argAttrs,
-    mlir::NamedAttrList &retAttrs, cir::CallingConv &callingConv,
+    CIRGenCalleeInfo calleeInfo, cir::NamedAttrList &attrs,
+    llvm::MutableArrayRef<cir::NamedAttrList> argAttrs,
+    cir::NamedAttrList &retAttrs, cir::CallingConv &callingConv,
     bool attrOnCallSite, bool isThunk) {
   callingConv = info.getCallingConvention();
 
   if (info.isNoReturn())
-    builder.setUnitAttr(attrs, cir::UnitAttrKind::NoReturn);
+    builder.setUnitAttr(attrs, cir::AttrName::NoReturn);
 
   // TODO(cir): Implement/check the CSME Nonsecure call attribute here. This
   // requires being in CSME mode.
@@ -415,23 +412,23 @@ void CIRGenModule::constructAttributeList(
 
   if (targetDecl) {
     if (targetDecl->hasAttr<NoThrowAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoThrow);
+      builder.setUnitAttr(attrs, cir::AttrName::NoThrow);
     // TODO(cir): This is actually only possible if targetDecl isn't a
     // declarator, which ObjCMethodDecl seems to be the only way to get this to
     // happen.  We're including it here for completeness, but we should add a
     // test for this when we start generating ObjectiveC.
     if (targetDecl->hasAttr<NoReturnAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoReturn);
+      builder.setUnitAttr(attrs, cir::AttrName::NoReturn);
     if (targetDecl->hasAttr<ReturnsTwiceAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::ReturnsTwice);
+      builder.setUnitAttr(attrs, cir::AttrName::ReturnsTwice);
     if (targetDecl->hasAttr<ColdAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::Cold);
+      builder.setUnitAttr(attrs, cir::AttrName::Cold);
     if (targetDecl->hasAttr<HotAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::Hot);
+      builder.setUnitAttr(attrs, cir::AttrName::Hot);
     if (targetDecl->hasAttr<NoDuplicateAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoDuplicates);
+      builder.setUnitAttr(attrs, cir::AttrName::NoDuplicates);
     if (targetDecl->hasAttr<ConvergentAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::Convergent);
+      builder.setUnitAttr(attrs, cir::AttrName::Convergent);
 
     if (const FunctionDecl *func = dyn_cast<FunctionDecl>(targetDecl)) {
       addAttributesFromFunctionProtoType(
@@ -441,8 +438,8 @@ void CIRGenModule::constructAttributeList(
       if (attrOnCallSite && func->isReplaceableGlobalAllocationFunction() &&
           codeGenOpts.AssumeSaneOperatorNew &&
           func->getDeclName().isAnyOperatorNew()) {
-        retAttrs.set(mlir::LLVM::LLVMDialect::getNoAliasAttrName(),
-                     mlir::UnitAttr::get(&getMLIRContext()));
+        retAttrs.set(cir::ParamAttrName::NoAlias,
+                     cir::UnitAttr::get(&getCIRContext()));
       }
 
       assert(!cir::MissingFeatures::opCallAttrs());
@@ -454,7 +451,7 @@ void CIRGenModule::constructAttributeList(
       // virtual function. These attributes are not inherited by overloads.
       if (!(attrOnCallSite && isVirtualCall)) {
         if (func->isNoReturn())
-          builder.setUnitAttr(attrs, cir::UnitAttrKind::NoReturn);
+          builder.setUnitAttr(attrs, cir::AttrName::NoReturn);
         nba = func->getAttr<NoBuiltinAttr>();
       }
     }
@@ -462,46 +459,46 @@ void CIRGenModule::constructAttributeList(
     assert(!cir::MissingFeatures::opCallAttrs());
 
     auto setMemoryEffects = [&](cir::MemoryEffectsAttr effects) {
-      attrs.set(cir::CIRDialect::getMemoryEffectsAttrName(), effects);
+      attrs.set(cir::AttrName::MemoryEffects, effects);
     };
 
     // 'const', 'pure' and 'noalias' attributed functions are also nounwind.
     if (targetDecl->hasAttr<ConstAttr>() &&
         (attrOnCallSite ||
          !CodeGenUtils::isConstOnlyWithoutErrno(targetDecl, getLangOpts()))) {
-      setMemoryEffects(cir::MemoryEffectsAttr::none(&getMLIRContext()));
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoUnwind);
+      setMemoryEffects(cir::MemoryEffectsAttr::none(&getCIRContext()));
+      builder.setUnitAttr(attrs, cir::AttrName::NoUnwind);
       // gcc specifies that 'const' functions have greater restrictions than
       // 'pure' functions, so they also cannot have infinite loops.
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::WillReturn);
+      builder.setUnitAttr(attrs, cir::AttrName::WillReturn);
     } else if (targetDecl->hasAttr<PureAttr>()) {
-      setMemoryEffects(cir::MemoryEffectsAttr::readOnly(&getMLIRContext()));
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoUnwind);
+      setMemoryEffects(cir::MemoryEffectsAttr::readOnly(&getCIRContext()));
+      builder.setUnitAttr(attrs, cir::AttrName::NoUnwind);
       // gcc specifies that 'pure' functions cannot have infinite loops.
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::WillReturn);
+      builder.setUnitAttr(attrs, cir::AttrName::WillReturn);
     } else if (targetDecl->hasAttr<NoAliasAttr>()) {
       setMemoryEffects(
-          cir::MemoryEffectsAttr::inaccessibleOrArgMemOnly(&getMLIRContext()));
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoUnwind);
+          cir::MemoryEffectsAttr::inaccessibleOrArgMemOnly(&getCIRContext()));
+      builder.setUnitAttr(attrs, cir::AttrName::NoUnwind);
     }
 
     // Both __attribute__((malloc)) and __declspec(restrict) are represented by
     // RestrictAttr. Only forms without a deallocator imply a noalias return.
     if (const auto *restrictAttr = targetDecl->getAttr<RestrictAttr>();
         restrictAttr && restrictAttr->getDeallocator() == nullptr)
-      retAttrs.set(mlir::LLVM::LLVMDialect::getNoAliasAttrName(),
-                   mlir::UnitAttr::get(&getMLIRContext()));
+      retAttrs.set(cir::ParamAttrName::NoAlias,
+                   cir::UnitAttr::get(&getCIRContext()));
 
     if (targetDecl->hasAttr<ReturnsNonNullAttr>() &&
         !codeGenOpts.NullPointerIsValid)
-      retAttrs.set(mlir::LLVM::LLVMDialect::getNonNullAttrName(),
-                   mlir::UnitAttr::get(&getMLIRContext()));
+      retAttrs.set(cir::ParamAttrName::NonNull,
+                   cir::UnitAttr::get(&getCIRContext()));
     if (targetDecl->hasAttr<AnyX86NoCallerSavedRegistersAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoCallerSavedRegs);
+      builder.setUnitAttr(attrs, cir::AttrName::NoCallerSavedRegs);
     // TODO(cir): Implement 'NoCFCheck' attribute here.  This requires
     // fcf-protection mode.
     if (targetDecl->hasAttr<LeafAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::NoCallback);
+      builder.setUnitAttr(attrs, cir::AttrName::NoCallback);
     // TODO(cir): Implement 'BPFFastCall' attribute here.  This requires C, and
     // the BPF target.
 
@@ -510,11 +507,11 @@ void CIRGenModule::constructAttributeList(
 
       if (allocSizeAttr->getNumElemsParam().isValid()) {
         unsigned numElts = allocSizeAttr->getNumElemsParam().getLLVMIndex();
-        attrs.set(cir::CIRDialect::getAllocSizeAttrName(),
+        attrs.set(cir::AttrName::AllocSize,
                   builder.getDenseI32ArrayAttr(
                       {static_cast<int>(size), static_cast<int>(numElts)}));
       } else {
-        attrs.set(cir::CIRDialect::getAllocSizeAttrName(),
+        attrs.set(cir::AttrName::AllocSize,
                   builder.getDenseI32ArrayAttr({static_cast<int>(size)}));
       }
     }
@@ -524,10 +521,10 @@ void CIRGenModule::constructAttributeList(
     // -cl-uniform-work-group-size / -foffload-uniform-block: work groups are
     // uniform (global work-size is a multiple of work-group size).
     if (langOpts.OffloadUniformBlock)
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::UniformWorkGroupSize);
+      builder.setUnitAttr(attrs, cir::AttrName::UniformWorkGroupSize);
 
     if (targetDecl->hasAttr<ArmLocallyStreamingAttr>())
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::AArch64PStateSMBody);
+      builder.setUnitAttr(attrs, cir::AttrName::AArch64PStateSMBody);
 
     if (auto *modularFormat = targetDecl->getAttr<ModularFormatAttr>()) {
       FormatAttr *format = targetDecl->getAttr<FormatAttr>();
@@ -539,12 +536,12 @@ void CIRGenModule::constructAttributeList(
           modularFormat->getModularImplFn()->getName(),
           modularFormat->getImplName()};
       llvm::append_range(args, modularFormat->aspects());
-      attrs.set(cir::CIRDialect::getModularFormatAttrName(),
+      attrs.set(cir::AttrName::ModularFormat,
                 builder.getStringAttr(llvm::join(args, ",")));
     }
   }
 
-  addNoBuiltinAttributes(getMLIRContext(), attrs, getLangOpts(), nba);
+  addNoBuiltinAttributes(getCIRContext(), attrs, getLangOpts(), nba);
 
   bool hasOptNoneAttr = targetDecl && targetDecl->hasAttr<OptimizeNoneAttr>();
   addDefaultFunctionAttributes(name, hasOptNoneAttr, attrOnCallSite, attrs);
@@ -563,14 +560,14 @@ void CIRGenModule::constructAttributeList(
       auto kind =
           targetDecl->getAttr<ZeroCallUsedRegsAttr>()->getZeroCallUsedRegs();
       attrs.set(
-          cir::CIRDialect::getZeroCallUsedRegsAttrName(),
-          mlir::StringAttr::get(
-              &getMLIRContext(),
+          cir::AttrName::ZeroCallUsedRegs,
+          cir::StringAttr::get(
+              &getCIRContext(),
               ZeroCallUsedRegsAttr::ConvertZeroCallUsedRegsKindToStr(kind)));
     }
 
     if (targetDecl->hasAttr<NoConvergentAttr>())
-      cir::removeUnitAttr(attrs, cir::UnitAttrKind::Convergent);
+      attrs.erase(cir::AttrName::Convergent);
   }
 
   // Collect non-call-site function IR attributes from declaration-specific
@@ -583,12 +580,12 @@ void CIRGenModule::constructAttributeList(
         "_setjmpex", "setjmp",      "_setjmp", "vfork",
         "sigsetjmp", "__sigsetjmp", "savectx", "getcontext"};
     if (returnsTwiceFn.contains(name))
-      builder.setUnitAttr(attrs, cir::UnitAttrKind::ReturnsTwice);
+      builder.setUnitAttr(attrs, cir::AttrName::ReturnsTwice);
 
     llvm::StringMap<std::string> cpuAndFeatures;
     if (getCPUAndFeaturesAttributes(targetGlobalDecl, cpuAndFeatures)) {
       for (const auto &[key, val] : cpuAndFeatures)
-        attrs.set(key, builder.getStringAttr(val));
+        attrs.set(builder.getStringAttr(key), builder.getStringAttr(val));
     }
   }
 
@@ -647,9 +644,9 @@ bool CIRGenModule::mayDropFunctionReturn(const ASTContext &context,
 }
 
 static bool determineNoUndef(QualType clangTy, CIRGenTypes &types,
-                             const cir::CIRDataLayout &layout,
+                             const cir::DataLayout &layout,
                              const cir::ABIArgInfo &argInfo) {
-  mlir::Type ty = types.convertTypeForMem(clangTy);
+  cir::Type ty = types.convertTypeForMem(clangTy);
   assert(!cir::MissingFeatures::abiArgInfo());
   if (argInfo.isIndirect() || argInfo.isIndirectAliased())
     return true;
@@ -668,7 +665,7 @@ static bool determineNoUndef(QualType clangTy, CIRGenTypes &types,
   // power of two of at least a byte, which always passes that check, so test
   // the storage integer's width directly.
   if (clangTy->isPackedVectorBoolType(types.getASTContext()) &&
-      mlir::cast<cir::VectorType>(ty).getBoolStorageWidth() % 8)
+      cir::cast<cir::VectorType>(ty).getBoolStorageWidth() % 8)
     return false;
 
   assert(!cir::MissingFeatures::opCallCallConv());
@@ -704,22 +701,22 @@ static bool determineNoUndef(QualType clangTy, CIRGenTypes &types,
 
 void CIRGenModule::constructFunctionReturnAttributes(
     const CIRGenFunctionInfo &info, const Decl *targetDecl, bool isThunk,
-    mlir::NamedAttrList &retAttrs) {
+    cir::NamedAttrList &retAttrs) {
   // Collect attributes from arguments and return values.
   QualType retTy = info.getReturnType();
   const cir::ABIArgInfo retInfo = info.getReturnInfo();
-  const cir::CIRDataLayout &layout = getDataLayout();
+  const cir::DataLayout &layout = getDataLayout();
 
   if (codeGenOpts.EnableNoundefAttrs && hasStrictReturn(retTy, targetDecl) &&
       !retTy->isVoidType() &&
       determineNoUndef(retTy, getTypes(), layout, retInfo))
-    retAttrs.set(mlir::LLVM::LLVMDialect::getNoUndefAttrName(),
-                 mlir::UnitAttr::get(&getMLIRContext()));
+    retAttrs.set(cir::ParamAttrName::NoUndef,
+                 cir::UnitAttr::get(&getCIRContext()));
 
   if (retTy->hasFloatingRepresentation())
     if (llvm::FPClassTest mask =
             CodeGenUtils::getNoFPClassTestMask(getLangOpts()))
-      retAttrs.set(mlir::LLVM::LLVMDialect::getNoFPClassAttrName(),
+      retAttrs.set(cir::ParamAttrName::NoFPClass,
                    builder.getI64IntegerAttr(mask));
 
   if (!isThunk) {
@@ -729,17 +726,17 @@ void CIRGenModule::constructFunctionReturnAttributes(
     if (const auto *refTy = retTy->getAs<ReferenceType>()) {
       QualType pointeeTy = refTy->getPointeeType();
       if (!pointeeTy->isIncompleteType() && pointeeTy->isConstantSizeType())
-        retAttrs.set(mlir::LLVM::LLVMDialect::getDereferenceableAttrName(),
+        retAttrs.set(cir::ParamAttrName::Dereferenceable,
                      builder.getI64IntegerAttr(
                          getMinimumObjectSize(pointeeTy).getQuantity()));
 
       if (getTypes().getTargetAddressSpace(pointeeTy) == 0 &&
           !codeGenOpts.NullPointerIsValid)
-        retAttrs.set(mlir::LLVM::LLVMDialect::getNonNullAttrName(),
-                     mlir::UnitAttr::get(&getMLIRContext()));
+        retAttrs.set(cir::ParamAttrName::NonNull,
+                     cir::UnitAttr::get(&getCIRContext()));
 
       if (pointeeTy->isObjectType())
-        retAttrs.set(mlir::LLVM::LLVMDialect::getAlignAttrName(),
+        retAttrs.set(cir::ParamAttrName::Align,
                      builder.getI64IntegerAttr(
                          getNaturalPointeeTypeAlignment(retTy).getQuantity()));
     }
@@ -748,7 +745,7 @@ void CIRGenModule::constructFunctionReturnAttributes(
 
 void CIRGenModule::constructFunctionArgumentAttributes(
     const CIRGenFunctionInfo &info, GlobalDecl calleeDecl, bool isThunk,
-    bool attrOnCallSite, llvm::MutableArrayRef<mlir::NamedAttrList> argAttrs) {
+    bool attrOnCallSite, llvm::MutableArrayRef<cir::NamedAttrList> argAttrs) {
   assert(!cir::MissingFeatures::abiArgInfo());
   const Decl *targetDecl = calleeDecl.getDecl();
   // TODO(cir): classic codegen does a lot of work here based on the ABIArgInfo
@@ -763,22 +760,21 @@ void CIRGenModule::constructFunctionArgumentAttributes(
 
       if (!codeGenOpts.NullPointerIsValid &&
           getTypes().getTargetAddressSpace(thisPtrTy) == 0) {
-        argAttrs[0].set(mlir::LLVM::LLVMDialect::getDereferenceableAttrName(),
+        argAttrs[0].set(cir::ParamAttrName::Dereferenceable,
                         builder.getI64IntegerAttr(
                             getMinimumObjectSize(thisTy).getQuantity()));
-        argAttrs[0].set(mlir::LLVM::LLVMDialect::getNonNullAttrName(),
-                        mlir::UnitAttr::get(&getMLIRContext()));
+        argAttrs[0].set(cir::ParamAttrName::NonNull,
+                        cir::UnitAttr::get(&getCIRContext()));
       } else {
         uint64_t bytes = getMinimumObjectSize(thisTy).getQuantity();
 
         if (bytes != 0)
-          argAttrs[0].set(
-              mlir::LLVM::LLVMDialect::getDereferenceableOrNullAttrName(),
-              builder.getI64IntegerAttr(bytes));
+          argAttrs[0].set(cir::ParamAttrName::DereferenceableOrNull,
+                          builder.getI64IntegerAttr(bytes));
       }
 
       argAttrs[0].set(
-          mlir::LLVM::LLVMDialect::getAlignAttrName(),
+          cir::ParamAttrName::Align,
           builder.getI64IntegerAttr(
               getNaturalPointeeTypeAlignment(thisPtrTy).getQuantity()));
 
@@ -801,7 +797,7 @@ void CIRGenModule::constructFunctionArgumentAttributes(
         // they will generally still be live after the base object destructor.
 
         if (classDecl->getNumVBases() == 0 && dataSize != 0)
-          argAttrs[0].set(mlir::LLVM::LLVMDialect::getDeadOnReturnAttrName(),
+          argAttrs[0].set(cir::ParamAttrName::DeadOnReturn,
                           builder.getI64IntegerAttr(dataSize));
       }
     }
@@ -812,7 +808,7 @@ void CIRGenModule::constructFunctionArgumentAttributes(
   // different between each in classic codegen, so trying to do anything like
   // that seems risky at the moment. At one point we should evaluate if at least
   // dereferenceable, nonnull, and align can be combined.
-  const cir::CIRDataLayout &layout = getDataLayout();
+  const cir::DataLayout &layout = getDataLayout();
   const auto *fd = dyn_cast_or_null<FunctionDecl>(targetDecl);
 
   // The pointer passed to a replaceable global operator delete is the pointer
@@ -823,8 +819,8 @@ void CIRGenModule::constructFunctionArgumentAttributes(
            QualType(info.arguments().front())->isPointerType() &&
            "Expected the first argument of operator delete to be the pointer "
            "being deleted");
-    argAttrs[0].set(mlir::LLVM::LLVMDialect::getAllocatedPointerAttrName(),
-                    mlir::UnitAttr::get(&getMLIRContext()));
+    argAttrs[0].set(cir::ParamAttrName::AllocatedPointer,
+                    cir::UnitAttr::get(&getCIRContext()));
   }
 
   // Build a parallel array of ParmVarDecls aligned with argAttrs so we can
@@ -847,8 +843,8 @@ void CIRGenModule::constructFunctionArgumentAttributes(
 
     if (codeGenOpts.EnableNoundefAttrs &&
         determineNoUndef(argType, getTypes(), layout, argInfo))
-      argAttrList.set(mlir::LLVM::LLVMDialect::getNoUndefAttrName(),
-                      mlir::UnitAttr::get(&getMLIRContext()));
+      argAttrList.set(cir::ParamAttrName::NoUndef,
+                      cir::UnitAttr::get(&getCIRContext()));
 
     assert(!cir::MissingFeatures::abiArgInfo());
     // TODO(cir): there is plenty of other attributes here added due to ABI
@@ -858,16 +854,16 @@ void CIRGenModule::constructFunctionArgumentAttributes(
     if (const auto *refTy = argType->getAs<ReferenceType>()) {
       QualType pointeeTy = refTy->getPointeeType();
       if (!pointeeTy->isIncompleteType() && pointeeTy->isConstantSizeType())
-        argAttrList.set(mlir::LLVM::LLVMDialect::getDereferenceableAttrName(),
+        argAttrList.set(cir::ParamAttrName::Dereferenceable,
                         builder.getI64IntegerAttr(
                             getMinimumObjectSize(pointeeTy).getQuantity()));
       if (getTypes().getTargetAddressSpace(pointeeTy) == 0 &&
           !codeGenOpts.NullPointerIsValid)
-        argAttrList.set(mlir::LLVM::LLVMDialect::getNonNullAttrName(),
-                        mlir::UnitAttr::get(&getMLIRContext()));
+        argAttrList.set(cir::ParamAttrName::NonNull,
+                        cir::UnitAttr::get(&getCIRContext()));
       if (pointeeTy->isObjectType())
         argAttrList.set(
-            mlir::LLVM::LLVMDialect::getAlignAttrName(),
+            cir::ParamAttrName::Align,
             builder.getI64IntegerAttr(
                 getNaturalPointeeTypeAlignment(argType).getQuantity()));
     }
@@ -875,15 +871,15 @@ void CIRGenModule::constructFunctionArgumentAttributes(
     if (argType->hasFloatingRepresentation())
       if (llvm::FPClassTest mask =
               CodeGenUtils::getNoFPClassTestMask(getLangOpts()))
-        argAttrList.set(mlir::LLVM::LLVMDialect::getNoFPClassAttrName(),
+        argAttrList.set(cir::ParamAttrName::NoFPClass,
                         builder.getI64IntegerAttr(mask));
 
     // restrict -> noalias on definitions only (not call sites).  Skip
     // builtins: OGCG applies restrict->noalias in EmitFunctionProlog.
     if (!attrOnCallSite && pvd && pvd->getType()->isPointerType() &&
         pvd->getType().isRestrictQualified() && !fd->getBuiltinID())
-      argAttrList.set(mlir::LLVM::LLVMDialect::getNoAliasAttrName(),
-                      mlir::UnitAttr::get(&getMLIRContext()));
+      argAttrList.set(cir::ParamAttrName::NoAlias,
+                      cir::UnitAttr::get(&getCIRContext()));
 
     // __attribute__((nonnull)) on pointer parameters.  Checks both
     // per-parameter and function-level nonnull attributes.
@@ -892,15 +888,15 @@ void CIRGenModule::constructFunctionArgumentAttributes(
       if (pvd->hasAttr<NonNullAttr>() ||
           (fd->getAttr<NonNullAttr>() &&
            fd->getAttr<NonNullAttr>()->isNonNull(srcIdx)))
-        argAttrList.set(mlir::LLVM::LLVMDialect::getNonNullAttrName(),
-                        mlir::UnitAttr::get(&getMLIRContext()));
+        argAttrList.set(cir::ParamAttrName::NonNull,
+                        cir::UnitAttr::get(&getCIRContext()));
     }
   }
 }
 
-/// Adds the formal parameters in FPT to the given prefix.  If any parameter in
-/// FPT has pass_object_size attrs, then we'll add parameters for those, too.
-/// TODO(cir): this should be shared with LLVM codegen
+// Adds the formal parameters in FPT to the given prefix.  If any parameter in
+// FPT has pass_object_size attrs, then we'll add parameters for those, too.
+// TODO(cir): this should be shared with LLVM codegen
 static void appendParameterTypes(const CIRGenTypes &cgt,
                                  SmallVectorImpl<CanQualType> &prefix,
                                  CanQual<FunctionProtoType> fpt) {
@@ -968,10 +964,10 @@ CIRGenTypes::arrangeCXXStructorDeclaration(GlobalDecl gd) {
                                 fpt->getExtInfo(), required);
 }
 
-/// Derives the 'this' type for CIRGen purposes, i.e. ignoring method CVR
-/// qualification. Either or both of `rd` and `md` may be null. A null `rd`
-/// indicates that there is no meaningful 'this' type, and a null `md` can occur
-/// when calling a method pointer.
+// Derives the 'this' type for CIRGen purposes, i.e. ignoring method CVR
+// qualification. Either or both of `rd` and `md` may be null. A null `rd`
+// indicates that there is no meaningful 'this' type, and a null `md` can occur
+// when calling a method pointer.
 CanQualType CIRGenTypes::deriveThisType(const CXXRecordDecl *rd,
                                         const CXXMethodDecl *md) {
   CanQualType recTy;
@@ -991,8 +987,8 @@ CanQualType CIRGenTypes::deriveThisType(const CXXRecordDecl *rd,
   return getASTContext().getPointerType(recTy);
 }
 
-/// Arrange the CIR function layout for a value of the given function type, on
-/// top of any implicit parameters already stored.
+// Arrange the CIR function layout for a value of the given function type, on
+// top of any implicit parameters already stored.
 static const CIRGenFunctionInfo &
 arrangeCIRFunctionInfo(CIRGenTypes &cgt, bool instanceMethod,
                        SmallVectorImpl<CanQualType> &prefix,
@@ -1071,12 +1067,12 @@ arrangeFreeFunctionLikeCall(CIRGenTypes &cgt, CIRGenModule &cgm,
                                     argTypes, fnType->getExtInfo(), required);
 }
 
-/// Arrange a call to a C++ method, passing the given arguments.
-///
-/// extraPrefixArgs is the number of ABI-specific args passed after the `this`
-/// parameter.
-/// passProtoArgs indicates whether `args` has args for the parameters in the
-/// given CXXConstructorDecl.
+// Arrange a call to a C++ method, passing the given arguments.
+//
+// extraPrefixArgs is the number of ABI-specific args passed after the `this`
+// parameter.
+// passProtoArgs indicates whether `args` has args for the parameters in the
+// given CXXConstructorDecl.
 const CIRGenFunctionInfo &CIRGenTypes::arrangeCXXConstructorCall(
     const CallArgList &args, const CXXConstructorDecl *d, CXXCtorType ctorKind,
     unsigned extraPrefixArgs, unsigned extraSuffixArgs, bool passProtoArgs) {
@@ -1116,10 +1112,10 @@ const CIRGenFunctionInfo &CIRGenTypes::arrangeCXXConstructorCall(
                                 fpt->getExtInfo(), required);
 }
 
-/// Arrange a call to a C++ method, passing the given arguments.
-///
-/// numPrefixArgs is the number of the ABI-specific prefix arguments we have. It
-/// does not count `this`.
+// Arrange a call to a C++ method, passing the given arguments.
+//
+// numPrefixArgs is the number of the ABI-specific prefix arguments we have. It
+// does not count `this`.
 const CIRGenFunctionInfo &CIRGenTypes::arrangeCXXMethodCall(
     const CallArgList &args, const FunctionProtoType *proto,
     RequiredArgs required, unsigned numPrefixArgs) {
@@ -1156,7 +1152,7 @@ CIRGenTypes::arrangeBuiltinFunctionCall(QualType resultType,
                                 FunctionType::ExtInfo(), RequiredArgs::All);
 }
 
-/// Set calling convention for CUDA/HIP kernel.
+// Set calling convention for CUDA/HIP kernel.
 static void setCUDAKernelCallingConvention(CanQualType &funcTy,
                                            CIRGenModule &cgm,
                                            const FunctionDecl *fd) {
@@ -1167,9 +1163,9 @@ static void setCUDAKernelCallingConvention(CanQualType &funcTy,
   }
 }
 
-/// Arrange the argument and result information for a declaration or definition
-/// of the given C++ non-static member function. The member function must be an
-/// ordinary function, i.e. not a constructor or destructor.
+// Arrange the argument and result information for a declaration or definition
+// of the given C++ non-static member function. The member function must be an
+// ordinary function, i.e. not a constructor or destructor.
 const CIRGenFunctionInfo &
 CIRGenTypes::arrangeCXXMethodDeclaration(const CXXMethodDecl *md) {
   assert(!isa<CXXConstructorDecl>(md) && "wrong method for constructors!");
@@ -1196,11 +1192,11 @@ CIRGenTypes::arrangeCXXMethodDeclaration(const CXXMethodDecl *md) {
   return arrangeFreeFunctionType(prototype);
 }
 
-/// Arrange the argument and result information for a call to an unknown C++
-/// non-static member function of the given abstract type. (A null RD means we
-/// don't have any meaningful "this" argument type, so fall back to a generic
-/// pointer type). The member fucntion must be an ordinary function, i.e. not a
-/// constructor or destructor.
+// Arrange the argument and result information for a call to an unknown C++
+// non-static member function of the given abstract type. (A null RD means we
+// don't have any meaningful "this" argument type, so fall back to a generic
+// pointer type). The member fucntion must be an ordinary function, i.e. not a
+// constructor or destructor.
 const CIRGenFunctionInfo &
 CIRGenTypes::arrangeCXXMethodType(const CXXRecordDecl *rd,
                                   const FunctionProtoType *fpt,
@@ -1216,8 +1212,8 @@ CIRGenTypes::arrangeCXXMethodType(const CXXRecordDecl *rd,
       fpt->getCanonicalTypeUnqualified().getAs<FunctionProtoType>());
 }
 
-/// Arrange the argument and result information for the declaration or
-/// definition of the given function.
+// Arrange the argument and result information for the declaration or
+// definition of the given function.
 const CIRGenFunctionInfo &
 CIRGenTypes::arrangeFunctionDeclaration(const FunctionDecl *fd) {
   if (const auto *md = dyn_cast<CXXMethodDecl>(fd))
@@ -1243,7 +1239,7 @@ CIRGenTypes::arrangeFunctionDeclaration(const FunctionDecl *fd) {
   return arrangeFreeFunctionType(funcTy.castAs<FunctionProtoType>());
 }
 
-RValue CallArg::getRValue(CIRGenFunction &cgf, mlir::Location loc) const {
+RValue CallArg::getRValue(CIRGenFunction &cgf, cir::Location loc) const {
   if (!hasLV)
     return rv;
   LValue copy = cgf.makeAddrLValue(cgf.createMemTemp(ty, loc), ty);
@@ -1263,12 +1259,12 @@ void CIRGenFunction::emitNonNullArgCheck(RValue rv, QualType argType,
 }
 
 static cir::CIRCallOpInterface emitCallLikeOp(
-    CIRGenFunction &cgf, mlir::Location callLoc, cir::FuncType indirectFuncTy,
-    mlir::Value indirectFuncVal, cir::FuncOp directFuncOp,
-    const SmallVectorImpl<mlir::Value> &cirCallArgs, bool isInvoke,
-    const mlir::NamedAttrList &attrs,
-    llvm::ArrayRef<mlir::NamedAttrList> argAttrs,
-    const mlir::NamedAttrList &retAttrs, cir::CallingConv callingConv) {
+    CIRGenFunction &cgf, cir::Location callLoc, cir::FuncType indirectFuncTy,
+    cir::Value indirectFuncVal, cir::FuncOp directFuncOp,
+    const SmallVectorImpl<cir::Value> &cirCallArgs, bool isInvoke,
+    const cir::NamedAttrList &attrs,
+    llvm::ArrayRef<cir::NamedAttrList> argAttrs,
+    const cir::NamedAttrList &retAttrs, cir::CallingConv callingConv) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
 
   assert(!cir::MissingFeatures::opCallSurroundingTry());
@@ -1305,11 +1301,11 @@ CIRGenTypes::arrangeFreeFunctionType(CanQual<FunctionNoProtoType> fnpt) {
 }
 
 static std::optional<uint64_t>
-getConstantPowerOfTwoAlignment(mlir::Value alignArg) {
+getConstantPowerOfTwoAlignment(const cir::Tables &t, cir::Value alignArg) {
   // Classic sees the argument after IRBuilder folding, so fold the operations
   // that compute it (e.g. `32 * 2`) rather than only accepting a literal.
-  auto alignInt = mlir::dyn_cast_if_present<cir::IntAttr>(
-      cir::ConstantFolder().fold(alignArg));
+  auto alignInt = cir::dyn_cast_if_present<cir::IntAttr>(
+      cir::ConstantFolder(t).fold(alignArg));
   if (!alignInt || !alignInt.getValue().isPowerOf2())
     return std::nullopt;
   return alignInt.getValue().getLimitedValue(llvm::Value::MaximumAlignment);
@@ -1318,7 +1314,7 @@ getConstantPowerOfTwoAlignment(mlir::Value alignArg) {
 CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
     SourceRange clangLoc, const CIRGenFunctionInfo &funcInfo,
     const CIRGenCallee &callee, const CallArgList &args) {
-  mlir::Location loc = getLoc(clangLoc);
+  cir::Location loc = getLoc(clangLoc);
 
   CIRGenFunction::CallGenInfo info;
   info.operands.resize(args.size());
@@ -1351,24 +1347,25 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
     // Insert a padding argument to ensure proper alignment.
     assert(!cir::MissingFeatures::opCallPaddingArgs());
 
-    mlir::Type argType = convertType(canQualArgType);
-    if (!mlir::isa<cir::RecordType>(argType) &&
-        !mlir::isa<cir::ComplexType>(argType) &&
-        !mlir::isa<cir::CUDADeviceSurfaceType>(argType)) {
-      mlir::Value v;
+    cir::Type argType = convertType(canQualArgType);
+    if (!cir::isa<cir::RecordType>(argType) &&
+        !cir::isa<cir::ComplexType>(argType) &&
+        !cir::isa<cir::CUDADeviceSurfaceType>(argType)) {
+      cir::Value v;
       if (arg.isAggregate())
         cgm.errorNYI(loc, "emitCall: aggregate call argument");
       v = arg.getKnownRValue().getValue();
 
       // We might have to widen integers, but we should never truncate.
-      if (argType != v.getType() && mlir::isa<cir::IntType>(v.getType()))
+      if (argType != v.getType(builder) &&
+          cir::isa<cir::IntType>(v.getType(builder)))
         cgm.errorNYI(loc, "emitCall: widening integer call argument");
 
       // If we have a pointer argument and there's an address space mismatch,
       // insert an address_space cast to match the expected function signature.
-      if (argType != v.getType()) {
-        auto argPtrTy = mlir::dyn_cast<cir::PointerType>(argType);
-        auto vPtrTy = mlir::dyn_cast<cir::PointerType>(v.getType());
+      if (argType != v.getType(builder)) {
+        auto argPtrTy = cir::dyn_cast<cir::PointerType>(argType);
+        auto vPtrTy = cir::dyn_cast<cir::PointerType>(v.getType(builder));
         if (argPtrTy && vPtrTy &&
             argPtrTy.getPointee() == vPtrTy.getPointee() &&
             argPtrTy.getAddrSpace() != vPtrTy.getAddrSpace()) {
@@ -1394,9 +1391,9 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
 
       // Fast-isel and the optimizer generally like scalar values better than
       // FCAs, so we flatten them if this is safe to do for this argument.
-      mlir::Type srcTy = src.getElementType();
+      cir::Type srcTy = src.getElementType();
       // FIXME(cir): get proper location for each argument.
-      mlir::Location argLoc = loc;
+      cir::Location argLoc = loc;
 
       // If the source type is smaller than the destination type of the
       // coerce-to logic, copy the source value into a temp alloca the size
@@ -1457,9 +1454,8 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
       unsigned alignIdx = allocAlign->getParamIndex().getLLVMIndex();
       assert(alignIdx < info.operands.size() &&
              "alloc_align index out of range");
-      info.argAttrs[alignIdx].set(
-          mlir::LLVM::LLVMDialect::getAllocAlignAttrName(),
-          mlir::UnitAttr::get(&getMLIRContext()));
+      info.argAttrs[alignIdx].set(cir::ParamAttrName::AllocAlign,
+                                  cir::UnitAttr::get(&getCIRContext()));
 
       // Classic skips raising the return alignment when sanitizing for
       // alignment, using the calling function's sanitizer set (the module-wide
@@ -1470,14 +1466,11 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
       // would emit it.
       assert(!cir::MissingFeatures::sanitizers());
       if (!sanOpts.has(SanitizerKind::Alignment)) {
-        if (std::optional<uint64_t> align =
-                getConstantPowerOfTwoAlignment(info.operands[alignIdx])) {
-          mlir::StringRef alignName =
-              mlir::LLVM::LLVMDialect::getAlignAttrName();
-          if (auto oldAlign = info.retAttrs.getNamed(alignName))
-            align = std::max<uint64_t>(
-                *align,
-                mlir::cast<mlir::IntegerAttr>(oldAlign->getValue()).getInt());
+        if (std::optional<uint64_t> align = getConstantPowerOfTwoAlignment(
+                builder, info.operands[alignIdx])) {
+          constexpr auto alignName = cir::ParamAttrName::Align;
+          if (auto oldAlign = info.retAttrs.get(alignName))
+            align = std::max<uint64_t>(*align, oldAlign.getInt());
 
           if (*align > 1)
             info.retAttrs.set(alignName, builder.getI64IntegerAttr(*align));
@@ -1499,7 +1492,7 @@ CIRGenFunction::CallGenInfo CIRGenFunction::getCallGenInfo(
                    calleeDecl->isInAnonymousNamespace();
     if (needSrcLoc)
       info.attrs.set(
-          cir::CIRDialect::getSrcLocAttrName(),
+          cir::AttrName::SrcLoc,
           builder.getI64IntegerAttr(clangLoc.getBegin().getRawEncoding()));
   }
 
@@ -1525,7 +1518,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
                                 bool isMustTail, SourceRange clangLoc) {
   QualType retTy = funcInfo.getReturnType();
   cir::FuncType cirFuncTy = getTypes().getFunctionType(funcInfo);
-  mlir::Location loc = getLoc(clangLoc);
+  cir::Location loc = getLoc(clangLoc);
 
   auto [cirCallArgs, attrs, argAttrs, retAttrs, callingConv, calleePtr,
         inlineKind] = getCallGenInfo(clangLoc, funcInfo, callee, args);
@@ -1538,7 +1531,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
       callingConv == cir::CallingConv::PTXKernel)
     cgm.errorNYI(loc, "emitCall: call to kernel function");
 
-  auto resolvedFuncOpFromGlobal = [&](mlir::Operation *op) -> cir::FuncOp {
+  auto resolvedFuncOpFromGlobal = [&](cir::Operation op) -> cir::FuncOp {
     if (auto fnOp = dyn_cast<cir::FuncOp>(op))
       return fnOp;
     if (auto getGlobalOp = dyn_cast<cir::GetGlobalOp>(op)) {
@@ -1546,7 +1539,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
       // builtins. This should be fixed in the builtin declaration instead by
       // not emitting an unecessary get_global in the first place. However,
       // this is also used for no-prototype functions.
-      mlir::Operation *globalOp = cgm.getGlobalValue(getGlobalOp.getName());
+      cir::Operation globalOp = cgm.getGlobalValue(getGlobalOp.getName());
       assert(globalOp && "undefined global function");
       return cast<cir::FuncOp>(globalOp);
     }
@@ -1554,7 +1547,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
   };
 
   cir::FuncType indirectFuncTy;
-  mlir::Value indirectFuncVal;
+  cir::Value indirectFuncVal;
   cir::FuncOp directFuncOp;
 
   // If the callee resolves to a FuncOp whose stored signature differs from
@@ -1568,7 +1561,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
     if (candidate.getFunctionType() == cirFuncTy) {
       directFuncOp = candidate;
     } else {
-      mlir::Value addr = cir::GetGlobalOp::create(
+      cir::Value addr = cir::GetGlobalOp::create(
           builder, loc, cir::PointerType::get(candidate.getFunctionType()),
           candidate.getSymName());
       indirectFuncTy = cirFuncTy;
@@ -1576,25 +1569,25 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
           builder.createBitcast(addr, cir::PointerType::get(cirFuncTy));
     }
   } else {
-    [[maybe_unused]] mlir::ValueTypeRange<mlir::ResultRange> resultTypes =
-        calleePtr->getResultTypes();
+    [[maybe_unused]] cir::ValueTypeRange<cir::ResultRange> resultTypes =
+        calleePtr.getResultTypes();
     [[maybe_unused]] auto funcPtrTy =
-        mlir::dyn_cast<cir::PointerType>(resultTypes.front());
-    assert(funcPtrTy && mlir::isa<cir::FuncType>(funcPtrTy.getPointee()) &&
+        cir::dyn_cast<cir::PointerType>(resultTypes.front());
+    assert(funcPtrTy && cir::isa<cir::FuncType>(funcPtrTy.getPointee()) &&
            "expected pointer to function");
 
     indirectFuncTy = cirFuncTy;
-    indirectFuncVal = calleePtr->getResult(0);
+    indirectFuncVal = calleePtr.getResult(0);
   }
 
   assert(!cir::MissingFeatures::msvcCXXPersonality());
   assert(!cir::MissingFeatures::functionUsesSEHTry());
   assert(!cir::MissingFeatures::nothrowAttr());
 
-  bool cannotThrow = attrs.getNamed("nothrow").has_value();
+  bool cannotThrow = bool(attrs.get(cir::AttrName::NoThrow));
   bool isInvoke = !cannotThrow && isCatchOrCleanupRequired();
 
-  mlir::Location callLoc = loc;
+  cir::Location callLoc = loc;
   cir::CIRCallOpInterface theCall = emitCallLikeOp(
       *this, loc, indirectFuncTy, indirectFuncVal, directFuncOp, cirCallArgs,
       isInvoke, attrs, argAttrs, retAttrs, callingConv);
@@ -1649,9 +1642,8 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
       }
     }
 
-    theCall->setAttr(cir::CIRDialect::getTailCallKindAttrName(),
-                     cir::TailCallKindAttr::get(&getMLIRContext(),
-                                                cir::TailCallKind::MustTail));
+    cir::cast<cir::CallOp>(theCall).setTailCallKind(
+        cir::TailCallKind::MustTail);
 
     if (isa<cir::VoidType>(convertType(retTy)))
       cir::ReturnOp::create(builder, loc);
@@ -1661,18 +1653,18 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
     // Musttail must return immediately, so we just do that.  All of the below
     // stuff is effectively UB if this is a musttail, so just do a return
     // immediately.
-    builder.createBlock(builder.getBlock()->getParent());
+    builder.createBlock(builder.getBlock().getParent());
     return getUndefRValue(retTy);
   }
 
   // Code after a noreturn call goes into a new block without predecessors,
   // which the rest of CIRGen can still emit into.
-  if (attrs.getNamed(cir::CIRDialect::getNoReturnAttrName()))
+  if (attrs.get(cir::AttrName::NoReturn))
     emitUnreachable(clangLoc.getBegin(), /*createNewBlock=*/true);
 
   assert(!cir::MissingFeatures::opCallReturn());
 
-  mlir::Type retCIRTy = convertType(retTy);
+  cir::Type retCIRTy = convertType(retTy);
   if (isa<cir::VoidType>(retCIRTy))
     return getUndefRValue(retTy);
   switch (getEvaluationKind(retTy)) {
@@ -1682,7 +1674,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
     if (!destPtr.isValid())
       destPtr = createMemTemp(retTy, callLoc, getCounterAggTmpAsString());
 
-    mlir::ResultRange results = theCall->getOpResults();
+    cir::ResultRange results = theCall->getOpResults();
     assert(results.size() <= 1 && "multiple returns from a call");
 
     SourceLocRAIIObject loc{*this, clangLoc};
@@ -1690,22 +1682,22 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
     return RValue::getAggregate(destPtr);
   }
   case cir::TEK_Scalar: {
-    mlir::ResultRange results = theCall->getOpResults();
+    cir::ResultRange results = theCall->getOpResults();
     assert(results.size() == 1 && "unexpected number of returns");
 
     // If the argument doesn't match, perform a bitcast to coerce it. This
     // can happen due to trivial type mismatches.
-    if (results[0].getType() != retCIRTy)
+    if (results[0].getType(builder) != retCIRTy)
       cgm.errorNYI(loc, "bitcast on function return value");
 
-    mlir::Region *region = builder.getBlock()->getParent();
+    cir::Region region = builder.getBlock().getParent();
     if (region != theCall->getParentRegion())
       cgm.errorNYI(loc, "function calls with cleanup");
 
     return RValue::get(results[0]);
   }
   case cir::TEK_Complex: {
-    mlir::ResultRange results = theCall->getOpResults();
+    cir::ResultRange results = theCall->getOpResults();
     assert(!results.empty() &&
            "Expected at least one result for complex rvalue");
     return RValue::getComplex(results[0]);
@@ -1715,7 +1707,7 @@ RValue CIRGenFunction::emitCall(const CIRGenFunctionInfo &funcInfo,
 }
 
 void CallArg::copyInto(CIRGenFunction &cgf, Address addr,
-                       mlir::Location loc) const {
+                       cir::Location loc) const {
   LValue dst = cgf.makeAddrLValue(addr, ty);
   if (!hasLV && rv.isScalar())
     cgf.cgm.errorNYI(loc, "copyInto scalar value");
@@ -1726,10 +1718,10 @@ void CallArg::copyInto(CIRGenFunction &cgf, Address addr,
   isUsed = true;
 }
 
-mlir::Value CIRGenFunction::emitRuntimeCall(mlir::Location loc,
-                                            cir::FuncOp callee,
-                                            ArrayRef<mlir::Value> args,
-                                            mlir::NamedAttrList attrs) {
+cir::Value CIRGenFunction::emitRuntimeCall(cir::Location loc,
+                                           cir::FuncOp callee,
+                                           ArrayRef<cir::Value> args,
+                                           cir::NamedAttrList attrs) {
 
   // TODO(cir): set the calling convention to this runtime call.
   assert(!cir::MissingFeatures::opFuncCallingConv());
@@ -1738,8 +1730,8 @@ mlir::Value CIRGenFunction::emitRuntimeCall(mlir::Location loc,
   assert(call->getNumResults() <= 1 &&
          "runtime functions have at most 1 result");
 
-  if (!attrs.empty())
-    call->setAttrs(attrs);
+  for (cir::NamedAttribute attr : attrs)
+    call->setAttr(attr.getName(), attr.getValue());
 
   if (call->getNumResults() == 0)
     return nullptr;
@@ -1806,8 +1798,8 @@ QualType CIRGenFunction::getVarArgType(const Expr *arg) {
   return arg->getType();
 }
 
-/// Similar to emitAnyExpr(), however, the result will always be accessible
-/// even if no aggregate location is provided.
+// Similar to emitAnyExpr(), however, the result will always be accessible
+// even if no aggregate location is provided.
 RValue CIRGenFunction::emitAnyExprToTemp(const Expr *e) {
   AggValueSlot aggSlot = AggValueSlot::ignored();
 
@@ -1861,7 +1853,7 @@ void CIRGenFunction::emitCallArgs(
 
     QualType sizeTy = getContext().getSizeType();
     assert(emittedArg.getValue() && "We emitted nothing for the arg?");
-    mlir::Value v = evaluateOrEmitBuiltinObjectSize(
+    cir::Value v = evaluateOrEmitBuiltinObjectSize(
         arg, ps->getType(), cast<cir::IntType>(cgm.sizeTy),
         emittedArg.getValue(), ps->isDynamic());
     args.add(RValue::get(v), sizeTy);

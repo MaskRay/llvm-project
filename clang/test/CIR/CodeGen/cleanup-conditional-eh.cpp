@@ -36,6 +36,13 @@ void test_ternary_temporary(bool c, int x) {
 // CIR:   %[[ACTIVE:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[COND:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR:       cir.if %[[IS_ACTIVE]] {
+// CIR:         cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %{{.*}} = cir.ternary(%[[COND]], true {
@@ -47,14 +54,8 @@ void test_ternary_temporary(bool c, int x) {
 // CIR:     }, false {
 // CIR:       cir.yield
 // CIR:     cir.yield
-// With exceptions, the cleanup runs on both normal and EH paths.
-// CIR:   } cleanup all {
-// CIR:     %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR:     cir.if %[[IS_ACTIVE]] {
-// CIR:       cir.call @_ZN1SD1Ev(%[[TMP]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// With exceptions, the cleanup runs on both normal and EH paths.
 
 // LLVM-LABEL: define dso_local void @_Z22test_ternary_temporarybi(
 // LLVM-SAME: personality ptr @__gxx_personality_v0
@@ -76,7 +77,7 @@ void test_ternary_temporary(bool c, int x) {
 // LLVM:         %[[XVAL:.*]] = load i32, ptr %{{.*}}
 // LLVM:         br label %[[MERGE]]
 // LLVM:       [[MERGE]]:
-// LLVM:         %[[PHI:.*]] = phi i32 [ %[[XVAL]], %[[FALSE_BR]] ], [ %[[GET_RESULT]], %[[GET_CONT]] ]
+// LLVM:         %[[PHI:.*]] = phi i32 [ %[[GET_RESULT]], %[[GET_CONT]] ], [ %[[XVAL]], %[[FALSE_BR]] ]
 // Normal cleanup: check active flag, conditionally run destructor.
 // LLVM:         %{{.*}} = load i8, ptr %[[ACTIVE]]
 // LLVM:         br i1 %{{.*}}, label %[[DTOR:.*]], label %[[SKIP_DTOR:.*]]
@@ -141,6 +142,17 @@ void test_ternary_both_branches(bool c) {
 // CIR:   %[[ACTB:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[COND:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
+// CIR:       cir.if %[[FLAG_B]] {
+// CIR:         cir.call @_ZN1BD1Ev(%[[TMPB]])
+// CIR:       }
+// CIR:       %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
+// CIR:       cir.if %[[FLAG_A]] {
+// CIR:         cir.call @_ZN1AD1Ev(%[[TMPA]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE_A:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE_A]], %[[ACTA]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %[[FALSE_B:.*]] = cir.const #false
@@ -157,16 +169,6 @@ void test_ternary_both_branches(bool c) {
 // CIR:       cir.store %[[TRUE_B]], %[[ACTB]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       %[[GET_B:.*]] = cir.call @_ZN1B3getEv(%[[TMPB]])
 // CIR:       cir.yield %[[GET_B]] : !s32i
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
-// CIR:     cir.if %[[FLAG_B]] {
-// CIR:       cir.call @_ZN1BD1Ev(%[[TMPB]])
-// CIR:     }
-// CIR:     %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
-// CIR:     cir.if %[[FLAG_A]] {
-// CIR:       cir.call @_ZN1AD1Ev(%[[TMPA]])
-// CIR:     }
 // CIR:     cir.yield
 // CIR:   }
 
@@ -283,6 +285,17 @@ int test_return_ternary(bool c) {
 // CIR:   %[[ACTB:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[COND:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
+// CIR:       cir.if %[[FLAG_B]] {
+// CIR:         cir.call @_ZN1BD1Ev(%[[TMPB]])
+// CIR:       }
+// CIR:       %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
+// CIR:       cir.if %[[FLAG_A]] {
+// CIR:         cir.call @_ZN1AD1Ev(%[[TMPA]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE_A:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE_A]], %[[ACTA]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %[[FALSE_B:.*]] = cir.const #false
@@ -301,16 +314,6 @@ int test_return_ternary(bool c) {
 // CIR:       cir.yield %[[GET_B]] : !s32i
 // CIR:     })
 // CIR:     cir.store %{{.*}}, %{{.*}} : !s32i, !cir.ptr<!s32i>
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
-// CIR:     cir.if %[[FLAG_B]] {
-// CIR:       cir.call @_ZN1BD1Ev(%[[TMPB]])
-// CIR:     }
-// CIR:     %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
-// CIR:     cir.if %[[FLAG_A]] {
-// CIR:       cir.call @_ZN1AD1Ev(%[[TMPA]])
-// CIR:     }
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   %[[RET:.*]] = cir.load %{{.*}} : !cir.ptr<!s32i>, !s32i
@@ -433,15 +436,16 @@ int test_false_positive_conditional(bool c) {
 // CIR:   %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // CIR:   cir.call @_ZN1SC1Ev(%[[TMP]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[VAL:.*]] = cir.call @_ZN1S3getEv(%[[TMP]])
 // CIR:     %[[BOOL:.*]] = cir.cast int_to_bool %[[VAL]]
 // CIR:     %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR:     %[[TWO:.*]] = cir.const #cir.int<2> : !s32i
 // CIR:     %[[SEL:.*]] = cir.select if %[[BOOL]] then %[[ONE]] else %[[TWO]]
 // CIR:     cir.store %[[SEL]], %{{.*}} : !s32i, !cir.ptr<!s32i>
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:     cir.yield
 // CIR:   }
 
@@ -458,13 +462,13 @@ int test_false_positive_conditional(bool c) {
 // LLVM:         %[[SEL:.*]] = select i1 %[[CMP]], i32 1, i32 2
 // Normal path: unconditional destructor.
 // LLVM:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
+// LLVM:         ret i32 %[[SEL]]
 // EH path: landingpad + unconditional destructor + resume.
 // LLVM:       [[LPAD]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
 // LLVM:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
 // LLVM:         resume { ptr, i32 }
-// LLVM:         ret i32 %[[SEL]]
 
 // OGCG-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
 // OGCG-SAME: personality ptr @__gxx_personality_v0
@@ -527,15 +531,20 @@ void test_nested_ewc(bool c1, bool c2) {
 // CIR:     }
 // Copy s into ref.tmp; destroy s on all paths (normal + EH).
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup all {
+// CIR:         cir.call @_ZN1TD1Ev(%[[S]])
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.call @_ZN1TC1ERKS_(%[[REF_TMP]], %[[S]])
-// CIR:       cir.yield
-// CIR:     } cleanup all {
-// CIR:       cir.call @_ZN1TD1Ev(%[[S]])
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
 // Outer cleanup scope: operator bool() + outer ternary + destroys ref.tmp.
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN1TD1Ev(%[[REF_TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[BOOL:.*]] = cir.call @_ZN1TcvbEv(%[[REF_TMP]])
 // CIR:     cir.if %[[BOOL]] {
 // CIR:       %[[C2:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
@@ -551,15 +560,13 @@ void test_nested_ewc(bool c1, bool c2) {
 // CIR:       cir.call @_ZN1TC1Ei(%[[RESULT]], %[[FIVE]])
 // CIR:     }
 // CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN1TD1Ev(%[[REF_TMP]])
-// CIR:     cir.yield
 // CIR:   }
 // result destructor.
 // CIR:   cir.cleanup.scope {
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN1TD1Ev(%[[RESULT]])
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN1TD1Ev(%[[RESULT]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.yield
 // CIR:   }
 
@@ -579,6 +586,8 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM-NEXT:            to label %[[COPY_CONT:.*]] unwind label %[[LPAD_S:.*]]
 // LLVM:       [[COPY_CONT]]:
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[S]])
+// LLVM:         %[[BOOL:.*]] = invoke {{.*}} i1 @_ZN1TcvbEv({{.*}} %[[REF_TMP]])
+// LLVM-NEXT:            to label %[[BOOL_CONT:.*]] unwind label %[[LPAD_REF:.*]]
 // EH cleanup for s: appears here in block order, before outer ternary.
 // LLVM:       [[LPAD_S]]:
 // LLVM:         landingpad { ptr, i32 }
@@ -586,8 +595,6 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[S]])
 // LLVM:         resume { ptr, i32 }
 // Outer ternary: operator bool() is invoke (ref.tmp cleanup is active).
-// LLVM:         %[[BOOL:.*]] = invoke {{.*}} i1 @_ZN1TcvbEv({{.*}} %[[REF_TMP]])
-// LLVM-NEXT:            to label %[[BOOL_CONT:.*]] unwind label %[[LPAD_REF:.*]]
 // LLVM:       [[BOOL_CONT]]:
 // LLVM:         br i1 %[[BOOL]], label %[[TRUE:.*]], label %[[FALSE:.*]]
 // LLVM:       [[TRUE]]:
@@ -603,14 +610,14 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM-NEXT:            to label %{{.*}} unwind label %[[LPAD_REF]]
 // Normal cleanup: destroy ref.tmp.
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
+// Result destructor on normal path.
+// LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 // EH cleanup for ref.tmp: landingpad + destroy ref.tmp + resume.
 // LLVM:       [[LPAD_REF]]:
 // LLVM:         landingpad { ptr, i32 }
 // LLVM-NEXT:            cleanup
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
 // LLVM:         resume { ptr, i32 }
-// Result destructor on normal path.
-// LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 
 // OGCG-LABEL: define dso_local void @_Z15test_nested_ewcbb(
 // OGCG-SAME: personality ptr @__gxx_personality_v0
@@ -687,10 +694,17 @@ void test_flag_cleared_before_cond_cleanup() {
 // CIR:   cir.call @_ZN5GuardC1Ev(%[[REF_TMP]])
 // CIR:   cir.cleanup.scope {
 // CIR:     %[[AGG_TMP:.*]] = cir.alloca "agg.tmp0" {{.*}} : !cir.ptr<!rec_Payload>
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN5GuardD1Ev(%[[REF_TMP]])
+// CIR:     }
 // CIR:     %[[COND:.*]] = cir.call @_ZN5GuardcvbEv(%[[REF_TMP]])
 // CIR:     cir.cleanup.scope {
-// The clear precedes the conditional, so it runs whichever arm is taken and
-// also dominates the unwind paths out of the arms.
+// CIR:       cir.cleanup all {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]]
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZN7PayloadD1Ev(%[[AGG_TMP]])
+// CIR:         }
+// CIR:       }
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       cir.if %[[COND]] {
@@ -698,15 +712,10 @@ void test_flag_cleared_before_cond_cleanup() {
 // CIR:         %[[TRUE:.*]] = cir.const #true
 // CIR:         cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       }
-// CIR:     } cleanup all {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]]
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZN7PayloadD1Ev(%[[AGG_TMP]])
-// CIR:       }
 // CIR:     }
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN5GuardD1Ev(%[[REF_TMP]])
 // CIR:   }
+// The clear precedes the conditional, so it runs whichever arm is taken and
+// also dominates the unwind paths out of the arms.
 
 // LLVM-LABEL: define dso_local void @_Z37test_flag_cleared_before_cond_cleanupv(
 // LLVM:   %[[REF_TMP:.*]] = alloca %struct.Guard
@@ -806,6 +815,10 @@ void struct_ternary(bool b, bool c) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]]
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]])
 // CIR:           cir.if
 // CIR:             cir.if
 // CIR-NEXT:          cir.return
@@ -815,11 +828,8 @@ void struct_ternary(bool b, bool c) {
 // CIR-NEXT:      %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]])
-// CIR:         cir.call @_ZN4PairD1Ev(%[[P]])
+// CIR-NEXT:    }
+// CIR:           cir.call @_ZN4PairD1Ev(%[[P]])
 
 // A logical operator opens such a scope too.
 
@@ -837,16 +847,17 @@ void logical_and(bool b, bool c) {
 // CIR:         %[[A:.*]] = cir.get_member %[[P]][0] {name = "a"}
 // CIR:         cir.store %{{.*}}, %[[ACTIVE]]
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]])
 // CIR:           cir.ternary
 // CIR:             cir.return
 // CIR:           cir.call @_Z4makeb(
 // CIR-NEXT:      %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]])
+// CIR-NEXT:    }
 
 // The cleanup of an initialized member or init-capture, or the operator delete
 // or partial-array cleanup of a new-expression, is deactivated once the object
@@ -874,7 +885,18 @@ void aggregate(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]])
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup all {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.if %{{.*}} {
 // CIR:             } else {
 // CIR-NEXT:          %[[C:.*]] = cir.const #cir.int<99> : !s8i
@@ -883,26 +905,18 @@ void aggregate(bool b) {
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NEXT:          cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZN4PairD1Ev(%[[PAIR]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:          cir.call @_Z3useRK4Pairi(%[[PAIR]], %[[G]])
 // CIR-NEXT:          cir.yield
-// CIR-NEXT:        } cleanup all {
-// CIR-NEXT:          cir.call @_ZN4PairD1Ev(%[[PAIR]])
-// CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup all {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]])
+// CIR-NEXT:    }
 
 // LLVM-LABEL: define {{.*}} void @_Z9aggregateb(
 // LLVM:         call void @_ZN3ObjC1Ec(ptr {{.*}} %[[A:.*]], i8 {{.*}} 97)
@@ -947,7 +961,18 @@ void array_new(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup all {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.ternary
 // CIR:               cir.call @_ZN3ObjC1Ec(%[[TMP]], %{{.*}})
 // CIR:             %[[FALSE:.*]] = cir.const #false
@@ -958,18 +983,9 @@ void array_new(bool b) {
 // CIR-NEXT:        %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:        cir.call @_Z9use_arrayP3Aggi(%[[NEW_ARRAY]], %[[G]])
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup all {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
+// CIR-NEXT:    }
 
 // LLVM-LABEL: define {{.*}} void @_Z9array_newb(
 // LLVM:         invoke void @_ZN3ObjC1Ec(ptr {{.*}} %[[TMP:.*]], i8 {{.*}} 116)
@@ -1000,9 +1016,22 @@ void new_expr(bool b) { use_new(new Foo(b ? h(Obj{'x'}) : 0), g()); }
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.isactive" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:         %[[PTR:.*]] = cir.call @_Znwm(
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup eh {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZdlPvm(%[[PTR]], %{{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR:        cir.yield
+// CIR-NEXT:      }
 // CIR-NEXT:      %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:      cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup all {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.ternary
 // CIR:             cir.call @_ZN3FooC1Ei(
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
@@ -1011,18 +1040,9 @@ void new_expr(bool b) { use_new(new Foo(b ? h(Obj{'x'}) : 0), g()); }
 // CIR-NEXT:        %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:        cir.call @_Z7use_newP3Fooi(%[[FOO]], %[[G]])
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup all {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup eh {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZdlPvm(%[[PTR]], %{{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR-NEXT:    }
 
 // LLVM-LABEL: define {{.*}} void @_Z8new_exprb(
 // LLVM:         invoke void @_ZN3ObjC1Ec(ptr {{.*}} %[[TMP:.*]], i8 {{.*}} 120)
@@ -1053,37 +1073,40 @@ void init_capture(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup all {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[O]])
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup all {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.ternary
 // CIR:             cir.store {{.*}} : !s32i, !cir.ptr<!s32i>
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NEXT:          cir.cleanup all {
+// CIR-NEXT:            cir.call @_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev(%[[LAMBDA]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          %[[I:.*]] = cir.call @_ZZ12init_capturebENK3$_{{[0-9]+}}clEv(%[[LAMBDA]])
 // CIR-NEXT:          %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:          cir.call @_Z7use_intii(%[[I]], %[[G]])
 // CIR-NEXT:          cir.yield
-// CIR-NEXT:        } cleanup all {
-// CIR-NEXT:          cir.call @_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev(%[[LAMBDA]])
-// CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup all {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup all {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[O]])
+// CIR-NEXT:    }
 
 // LLVM-LABEL: define {{.*}} void @_Z12init_captureb(
 // LLVM:         invoke void @_ZN3ObjC1Ec(ptr {{.*}} %[[TMP:.*]], i8 {{.*}} 116)
-// LLVM:         invoke {{.*}} i32 @"_ZZ12init_capturebENK3$_{{[0-9]+}}clEv"(
+// LLVM:         call {{.*}} i32 @"_ZZ12init_capturebENK3$_{{[0-9]+}}clEv"(
 // LLVM:         invoke {{.*}} i32 @_Z1gv()
 // LLVM:         invoke void @_Z7use_intii(
 // LLVM:         call void @"_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev"(

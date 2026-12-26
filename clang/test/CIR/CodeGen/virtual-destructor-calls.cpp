@@ -33,8 +33,10 @@ B::~B() { }
 // Base (D2) dtor for B: calls A's base dtor.
 
 // CIR: cir.func{{.*}} @_ZN1BD2Ev
-// CIR:   cir.call @_ZN6MemberD1Ev
-// CIR:   cir.call @_ZN1AD2Ev
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN1AD2Ev
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN6MemberD1Ev
 
 // LLVM: define{{.*}} void @_ZN1BD2Ev
 // LLVM:   call void @_ZN6MemberD1Ev
@@ -48,10 +50,11 @@ B::~B() { }
 // Deleting (D0) dtor for B: defers to the complete dtor but also calls operator delete.
 
 // CIR: cir.func{{.*}} @_ZN1BD0Ev
-// CIR:   cir.call @_ZN1BD1Ev(%[[THIS:.*]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
-// CIR:   %[[THIS_VOID:.*]] = cir.cast bitcast %[[THIS]] : !cir.ptr<!rec_B> -> !cir.ptr<!void>
-// CIR:   %[[SIZE:.*]] = cir.const #cir.int<16>
-// CIR:   cir.call @_ZdlPvm(%[[THIS_VOID]], %[[SIZE]])
+// CIR:   cir.cleanup normal {
+// CIR:     %[[THIS_VOID:.*]] = cir.cast bitcast %[[THIS:.*]] : !cir.ptr<!rec_B> -> !cir.ptr<!void>
+// CIR:     %[[SIZE:.*]] = cir.const #cir.int<16>
+// CIR:     cir.call @_ZdlPvm(%[[THIS_VOID]], %[[SIZE]])
+// CIR:   cir.call @_ZN1BD1Ev(%[[THIS]]) nothrow : (!cir.ptr<!rec_B> {{.*}}) -> ()
 
 // LLVM: define{{.*}} void @_ZN1BD0Ev
 // LLVM:   call void @_ZN1BD1Ev(ptr {{.*}} %[[THIS:.*]])
@@ -81,10 +84,11 @@ C::~C() { }
 // Deleting (D0) dtor for C: defers to the complete dtor but also calls operator delete.
 
 // CIR: cir.func{{.*}} @_ZN1CD0Ev
-// CIR:   cir.call @_ZN1CD1Ev(%[[THIS:.*]]) nothrow : (!cir.ptr<!rec_C> {{.*}}) -> ()
-// CIR:   %[[THIS_VOID:.*]] = cir.cast bitcast %[[THIS]] : !cir.ptr<!rec_C> -> !cir.ptr<!void>
-// CIR:   %[[SIZE:.*]] = cir.const #cir.int<16>
-// CIR:   cir.call @_ZdlPvm(%[[THIS_VOID]], %[[SIZE]])
+// CIR:   cir.cleanup normal {
+// CIR:     %[[THIS_VOID:.*]] = cir.cast bitcast %[[THIS:.*]] : !cir.ptr<!rec_C> -> !cir.ptr<!void>
+// CIR:     %[[SIZE:.*]] = cir.const #cir.int<16>
+// CIR:     cir.call @_ZdlPvm(%[[THIS_VOID]], %[[SIZE]])
+// CIR:   cir.call @_ZN1CD1Ev(%[[THIS]]) nothrow : (!cir.ptr<!rec_C> {{.*}}) -> ()
 
 // LLVM: define{{.*}} void @_ZN1CD0Ev
 // LLVM:   call void @_ZN1CD1Ev(ptr {{.*}} %[[THIS:.*]])

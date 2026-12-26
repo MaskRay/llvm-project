@@ -8,11 +8,6 @@
 
 #include "clang/CIR/FrontendAction/CIRGenAction.h"
 #include "CIRDiagnosticHandler.h"
-#include "mlir/Bytecode/BytecodeWriter.h"
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/MLIRContext.h"
-#include "mlir/IR/OwningOpRef.h"
-#include "mlir/Parser/Parser.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/Basic/DiagnosticCodeGen.h"
@@ -22,7 +17,9 @@
 #include "clang/CIR/CIRToCIRPasses.h"
 #include "clang/CIR/Dialect/Analysis/CIRFunctionExitAnalysis.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
-#include "clang/CIR/InitAllDialects.h"
+#include "clang/CIR/IR/Context.h"
+#include "clang/CIR/IR/Hooks.h"
+#include "clang/CIR/IR/Module.h"
 #include "clang/CIR/LowerToLLVM.h"
 #include "clang/CodeGen/BackendUtil.h"
 #include "clang/CodeGen/ModuleLinker.h"
@@ -39,9 +36,11 @@
 #include "llvm/IR/GlobalValue.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/BuryPointer.h"
 #include "llvm/Support/LibraryOptionsContext.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
+#include "llvm/Support/SourceMgr.h"
 #include "llvm/Support/TimeProfiler.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -72,22 +71,12 @@ getBackendActionFromOutputType(CIRGenAction::OutputType Action) {
   llvm_unreachable("Unsupported output type!");
 }
 
-static std::unique_ptr<llvm::Module> lowerFromCIRToLLVMIR(
-    mlir::ModuleOp MLIRModule, llvm::LLVMContext &LLVMCtx, bool EnableOpenMP,
-    llvm::StringRef mlirSaveTempsOutFile = {},
-    llvm::vfs::FileSystem *fs = nullptr, bool enableOptimizations = false,
-    bool disableVerification = false) {
-  return direct::lowerDirectlyFromCIRToLLVMIR(
-      MLIRModule, LLVMCtx, EnableOpenMP, mlirSaveTempsOutFile, fs,
-      enableOptimizations, disableVerification);
-}
-
-// Print \p MLIRModule the way -emit-cir does, so that CIR emitted from source
+// Print \p CIRModule the way -emit-cir does, so that CIR emitted from source
 // and CIR printed back from ClangIR input use the same form.
-static void printCIRModule(mlir::ModuleOp MLIRModule, raw_ostream &OS) {
-  mlir::OpPrintingFlags Flags;
+static void printCIRModule(cir::Module CIRModule, raw_ostream &OS) {
+  cir::OpPrintingFlags Flags;
   Flags.enableDebugInfo(/*enable=*/true, /*prettyForm=*/false);
-  MLIRModule->print(OS, Flags);
+  CIRModule->print(OS, Flags);
 }
 
 // Reads the device binary named by -foffload-include-binary and embeds it
@@ -111,78 +100,79 @@ static void embedSYCLDeviceBinary(CompilerInstance &CI, llvm::Module &M) {
   }
 }
 
-// Runs the CIR-to-CIR pipeline on \p MlirModule unless -clangir-disable-passes
+// Whether to verify the CIR that CIRGen and the passes produce.
+static bool shouldVerifyCIR(const FrontendOptions &FEOpts,
+                            const CodeGenOptions &CGO) {
+  return CGO.VerifyModule && !FEOpts.ClangIRDisableCIRVerifier;
+}
+
+// Runs the CIR-to-CIR pipeline on \p CIRModule unless -clangir-disable-passes
 // is given.
-static mlir::LogicalResult runCIRPipeline(const FrontendOptions &FEOpts,
-                                          const CodeGenOptions &CGO,
-                                          mlir::ModuleOp MlirModule,
-                                          mlir::MLIRContext &MlirCtx) {
+static cir::LogicalResult runCIRPipeline(const FrontendOptions &FEOpts,
+                                         const LangOptions &LangOpts,
+                                         const CodeGenOptions &CGO,
+                                         CIRGenAction::OutputType Action,
+                                         cir::Module CIRModule) {
   if (FEOpts.ClangIRDisablePasses)
-    return mlir::success();
+    return cir::success();
   const bool EnableLibOpt =
       FEOpts.ClangIRLibOptEnabled && (CGO.OptimizationLevel > 0);
+  // Lowering to LLVM IR folds operations and merges blocks as well.
+  const bool EnableCanonicalize =
+      Action == CIRGenAction::OutputType::EmitCIR || CGO.OptimizationLevel > 0;
   return runCIRToCIRPasses(
-      MlirModule, MlirCtx, !FEOpts.ClangIRDisableCIRVerifier,
-      FEOpts.ClangIREnableIdiomRecognizer, CGO.OptimizationLevel > 0,
-      EnableLibOpt, FEOpts.ClangIRLibOptOptions,
+      CIRModule, shouldVerifyCIR(FEOpts, CGO),
+      LangOpts.getTrivialAutoVarInit() !=
+          LangOptions::TrivialAutoVarInitKind::Uninitialized,
+      EnableCanonicalize, FEOpts.ClangIREnableIdiomRecognizer,
+      CGO.OptimizationLevel > 0, EnableLibOpt, FEOpts.ClangIRLibOptOptions,
       FEOpts.ClangIRCallConvLowering);
 }
 
-// Emits the output requested by \p Action for \p MlirModule, a CIR module that
+// Emits the output requested by \p Action for \p CIRModule, a CIR module that
 // has been through the CIR-to-CIR pipeline. Language facts are read from the
 // module's #cir.lowering_options and target facts from \p CI, so this
 // does not need an ASTContext and can also run on CIR loaded from a file.
-// \p AddFunctionSourceLocations, if set, runs on the lowered LLVM module
-// before linking.
+// \p HandleLoweredModule, if set, runs on the lowered LLVM module before
+// linking. \p CIRModule is not used after that.
 static void emitCIRModuleOutput(
     CIRGenAction::OutputType Action, CompilerInstance &CI,
-    mlir::ModuleOp MlirModule, llvm::LLVMContext &LLVMCtx,
+    cir::Module CIRModule, llvm::LLVMContext &LLVMCtx,
     SmallVectorImpl<::clang::LinkModule> &LinkModules,
     BackendDiagnosticConsumer &DiagConsumer,
     std::unique_ptr<raw_pwrite_stream> OutputStream,
-    llvm::function_ref<void(llvm::Module &)> AddFunctionSourceLocations = {}) {
+    llvm::function_ref<void(llvm::Module &)> HandleLoweredModule = {}) {
   CodeGenOptions &CGO = CI.getCodeGenOpts();
   switch (Action) {
   case CIRGenAction::OutputType::EmitCIR:
-    if (OutputStream && MlirModule)
-      printCIRModule(MlirModule, *OutputStream);
+    if (OutputStream && CIRModule)
+      printCIRModule(CIRModule, *OutputStream);
     break;
   case CIRGenAction::OutputType::EmitCIRBC:
-    if (OutputStream && MlirModule &&
-        failed(mlir::writeBytecodeToFile(MlirModule, *OutputStream)) &&
-        !CI.getDiagnostics().hasErrorOccurred())
-      CI.getDiagnostics().Report(diag::err_cir_bc_write_failed);
+    CI.getDiagnostics().Report(diag::err_cir_bc_write_failed);
     break;
   case CIRGenAction::OutputType::EmitLLVM:
   case CIRGenAction::OutputType::EmitBC:
   case CIRGenAction::OutputType::EmitObj:
   case CIRGenAction::OutputType::EmitAssembly: {
     StringRef saveTempsPrefix = CGO.SaveTempsFilePrefix;
-    std::string cirSaveTempsOutFile, mlirSaveTempsOutFile;
+    std::string cirSaveTempsOutFile;
     if (!saveTempsPrefix.empty()) {
       SmallString<128> stem(saveTempsPrefix);
       llvm::sys::path::replace_extension(stem, "cir");
       cirSaveTempsOutFile = std::string(stem);
-      llvm::sys::path::replace_extension(stem, "mlir");
-      mlirSaveTempsOutFile = std::string(stem);
     }
 
     if (!cirSaveTempsOutFile.empty()) {
       std::error_code ec;
       llvm::raw_fd_ostream out(cirSaveTempsOutFile, ec);
       if (!ec)
-        MlirModule->print(out);
+        CIRModule->print(out);
     }
 
     // If errors occurred during codegen, stop before running the backend.
     if (CI.getDiagnostics().hasErrorOccurred())
       return;
-
-    // Read the lowering facts before lowering rewrites the module. Without the
-    // attribute (e.g. hand-written CIR) every fact defaults to off.
-    auto LangOptsAttr = MlirModule->getAttrOfType<cir::LoweringOptionsAttr>(
-        cir::CIRDialect::getLoweringOptionsAttrName());
-    const bool EnableOpenMP = LangOptsAttr && LangOptsAttr.getOpenmp();
 
     // Route LLVM backend diagnostics (optimization remarks, unsupported
     // features, inline-asm errors, etc.) through clang diagnostics for
@@ -199,16 +189,14 @@ static void emitCIRModuleOutput(
     // sandbox.
     LLVMCtx.setVirtualFileSystem(CI.getVirtualFileSystemPtr());
 
-    // Enable the llvm-simplify-cfg pass when optimizations are on
-    // (-O1 and up); at -O0 the lowered IR keeps its raw shape.
     std::unique_ptr<llvm::Module> LLVMModule =
-        lowerFromCIRToLLVMIR(MlirModule, LLVMCtx, EnableOpenMP,
-                             mlirSaveTempsOutFile, &CI.getVirtualFileSystem(),
-                             /*enableOptimizations=*/CGO.OptimizationLevel > 0,
-                             /*disableVerification=*/!CGO.VerifyModule);
+        direct::lowerDirectlyFromCIRToLLVMIR(
+            CIRModule, LLVMCtx, &CI.getVirtualFileSystem(),
+            /*disableVerification=*/!CGO.VerifyModule,
+            /*releaseBodies=*/bool(HandleLoweredModule));
     if (!LLVMModule) {
-      // Lowering errors are already routed through the MLIR diagnostic
-      // handler. Only emit the generic error if nothing was reported.
+      // Lowering errors are already routed through CIRDiagnosticHandler.
+      // Only emit the generic error if nothing was reported.
       if (!CI.getDiagnostics().hasErrorOccurred())
         CI.getDiagnostics().Report(diag::err_cir_to_llvm_lowering_failed);
       return;
@@ -216,8 +204,8 @@ static void emitCIRModuleOutput(
 
     LLVMModule->setDataLayout(CI.getTarget().getDataLayoutString());
 
-    if (AddFunctionSourceLocations)
-      AddFunctionSourceLocations(*LLVMModule);
+    if (HandleLoweredModule)
+      HandleLoweredModule(*LLVMModule);
 
     if (linkInModules(*LLVMModule, LinkModules, CGO, CI.getLangOpts(),
                       CI.getTargetOpts(), DiagConsumer))
@@ -251,14 +239,16 @@ static void emitCIRModuleOutput(
     BackendAction BEAction = getBackendActionFromOutputType(Action);
     emitBackendOutput(CI, CGO, LLVMModule.get(), BEAction,
                       CI.getVirtualFileSystemPtr(), std::move(OutputStream));
+    if (CI.getFrontendOpts().DisableFree)
+      llvm::BuryPointer(std::move(LLVMModule));
     break;
   }
   }
 }
 
-/// Whether the last statement of `fd` calls a function Sema inferred to always
-/// throw, which Sema exempts from -Wreturn-type. Like Sema, this does not look
-/// into coroutine bodies.
+// Whether the last statement of `fd` calls a function Sema inferred to always
+// throw, which Sema exempts from -Wreturn-type. Like Sema, this does not look
+// into coroutine bodies.
 // TODO: CIRGen does not carry InferredNoReturnAttr yet, so this reads the AST.
 // Once a FuncOp attribute records it, check the call on CIR in the analysis
 // and remove this helper.
@@ -274,16 +264,16 @@ static bool endsInThrowingCall(const FunctionDecl *fd) {
   return callee && callee->hasAttr<InferredNoReturnAttr>();
 }
 
-/// The diag::FalloffFunctionKind of `func`.
+// The diag::FalloffFunctionKind of `func`.
 static unsigned getFalloffKind(cir::FuncOp func) {
   if (func.getLambda())
     return diag::FalloffFunctionKind::Lambda;
-  if (func.getCoroutineKind())
+  if (func.getCoroutine())
     return diag::FalloffFunctionKind::Coroutine;
   return diag::FalloffFunctionKind::Function;
 }
 
-/// Issue -Wreturn-type from ClangIR's function exit analysis.
+// Issue -Wreturn-type from ClangIR's function exit analysis.
 static void issueReturnTypeWarnings(CompilerInstance &ci, CIRGenerator &gen) {
   llvm::TimeTraceScope scope("ClangIR return-type warnings");
   DiagnosticsEngine &diags = ci.getDiagnostics();
@@ -298,7 +288,7 @@ static void issueReturnTypeWarnings(CompilerInstance &ci, CIRGenerator &gen) {
   // Like Sema, analyze only the functions that can get the warning. A
   // constructor or destructor may have several CIR functions, so only the
   // first one is analyzed.
-  mlir::ModuleOp module = gen.getModule();
+  cir::Module module = gen.getModule();
   llvm::SmallVector<cir::FuncOp> funcs;
   llvm::SmallVector<const FunctionDecl *> decls;
   llvm::SmallPtrSet<const FunctionDecl *, 8> seen;
@@ -353,7 +343,7 @@ class CIRGenConsumer : public clang::SemaConsumer {
   llvm::LLVMContext &LLVMCtx;
   SmallVectorImpl<::clang::LinkModule> &LinkModules;
 
-  std::optional<CIRDiagnosticHandler> MLIRDiagHandler;
+  std::optional<CIRDiagnosticHandler> DiagHandler;
 
   // Translates LLVM backend diagnostics (raised while lowering CIR to LLVM
   // IR and while running emitBackendOutput) into clang diagnostics; shared
@@ -376,16 +366,21 @@ public:
         LinkModules(LinkModules),
         DiagConsumer(CI.getDiagnostics(), CI.getCodeGenOpts()) {}
 
+  ~CIRGenConsumer() override {
+    if (FEOptions.DisableFree)
+      llvm::BuryPointer(std::move(Gen));
+  }
+
   void Initialize(ASTContext &Ctx) override {
     assert(!Context && "initialized multiple times");
     Context = &Ctx;
     DiagConsumer.setSourceManager(&Ctx.getSourceManager());
     Gen->Initialize(Ctx);
-    // Install the MLIR diagnostic handler now that CIRGenerator owns its
-    // MLIRContext. Lifetime is tied to this consumer, which spans CIRGen,
+    // Install the CIR diagnostic handler now that CIRGenerator owns its
+    // Context. Lifetime is tied to this consumer, which spans CIRGen,
     // CIR-to-CIR passes, and CIR-to-LLVM lowering.
-    MLIRDiagHandler.emplace(&Gen->getMLIRContext(), CI.getDiagnostics(),
-                            CI.getSourceManager(), CI.getFileManager());
+    DiagHandler.emplace(&Gen->getCIRContext(), CI.getDiagnostics(),
+                        CI.getSourceManager(), CI.getFileManager());
   }
 
   void InitializeSema(Sema &S) override {
@@ -415,7 +410,7 @@ public:
   void HandleTranslationUnit(ASTContext &C) override {
     Gen->HandleTranslationUnit(C);
 
-    if (!FEOptions.ClangIRDisableCIRVerifier) {
+    if (shouldVerifyCIR(FEOptions, CGO)) {
       if (!Gen->verifyModule()) {
         // Verifier output already routed through ClangIRDiagnosticHandler.
         // Only emit the generic fatal if nothing more specific was reported.
@@ -437,10 +432,10 @@ public:
         return;
     }
 
-    mlir::ModuleOp MlirModule = Gen->getModule();
-    mlir::MLIRContext &MlirCtx = Gen->getMLIRContext();
+    cir::Module CIRModule = Gen->getModule();
 
-    if (runCIRPipeline(FEOptions, CGO, MlirModule, MlirCtx).failed()) {
+    if (runCIRPipeline(FEOptions, CI.getLangOpts(), CGO, Action, CIRModule)
+            .failed()) {
       // Pass-side errors already routed through ClangIRDiagnosticHandler.
       // Skip the generic catch-all if a specific diagnostic was emitted.
       if (!CI.getDiagnostics().hasErrorOccurred())
@@ -448,17 +443,21 @@ public:
       return;
     }
 
-    // CIRGen-only step: map the emitted LLVM functions back to their source
-    // declarations so backend diagnostics point at the original source.
-    auto AddFunctionSourceLocations = [&](llvm::Module &LLVMModule) {
+    auto HandleLoweredModule = [&](llvm::Module &LLVMModule) {
+      // Map the emitted LLVM functions back to their source declarations so
+      // backend diagnostics point at the original source.
       for (llvm::Function &F : LLVMModule.functions())
         if (const Decl *FD = Gen->getDeclForMangledName(F.getName()))
           DiagConsumer.addFunctionSourceLocation(
               F.getName(), FD->getASTContext().getFullLoc(FD->getLocation()));
+      // Free the CIR, so that it does not add to the peak memory use of the
+      // backend.
+      DiagHandler.reset();
+      Gen.reset();
     };
-    emitCIRModuleOutput(Action, CI, MlirModule, LLVMCtx, LinkModules,
+    emitCIRModuleOutput(Action, CI, CIRModule, LLVMCtx, LinkModules,
                         DiagConsumer, std::move(OutputStream),
-                        AddFunctionSourceLocations);
+                        HandleLoweredModule);
   }
 
   void HandleTagDeclDefinition(TagDecl *D) override {
@@ -484,7 +483,7 @@ void CIRGenConsumer::anchor() {}
 
 CIRGenAction::CIRGenAction(OutputType Act) : Action(Act) {}
 
-CIRGenAction::~CIRGenAction() { MLIRMod.release(); }
+CIRGenAction::~CIRGenAction() = default;
 
 bool CIRGenAction::BeginSourceFileAction(CompilerInstance &CI) {
   Ctx = std::make_unique<llvm::LLVMContext>(&CI.getLibraryOptions());
@@ -520,8 +519,7 @@ void CIRGenAction::ExecuteAction() {
   if (!MainFile)
     return;
 
-  mlir::MLIRContext MLIRContext;
-  cir::registerAllDialects(MLIRContext);
+  cir::Context Context;
 
   // Route parser and verifier errors through clang's diagnostics. Parse
   // errors point into the .cir input. Verifier errors use the location of
@@ -530,13 +528,14 @@ void CIRGenAction::ExecuteAction() {
   // the handler reports such errors with the original location as text.
   // TODO: Decide where errors in CIRGen-produced input should point: at the
   // .cir text, or at the original source.
-  CIRDiagnosticHandler DiagHandler(&MLIRContext, Diags, SM,
-                                   CI.getFileManager());
+  CIRDiagnosticHandler DiagHandler(&Context, Diags, SM, CI.getFileManager());
 
-  mlir::OwningOpRef<mlir::ModuleOp> Module =
-      mlir::parseSourceString<mlir::ModuleOp>(MainFile->getBuffer(),
-                                              mlir::ParserConfig(&MLIRContext),
-                                              MainFile->getBufferIdentifier());
+  llvm::SourceMgr ParserSM;
+  ParserSM.AddNewSourceBuffer(
+      llvm::MemoryBuffer::getMemBuffer(MainFile->getBuffer(),
+                                       MainFile->getBufferIdentifier()),
+      llvm::SMLoc());
+  cir::Owning<cir::Module> Module(cir::parseModule(ParserSM, &Context));
   if (!Module) {
     if (!Diags.hasErrorOccurred())
       Diags.Report(diag::err_invalid_cir);
@@ -545,8 +544,8 @@ void CIRGenAction::ExecuteAction() {
 
   // CIR is lowered for the target ABI of its own triple, so a module emitted
   // for a different target cannot be retargeted by overriding its triple.
-  auto ModuleTriple = mlir::dyn_cast_if_present<mlir::StringAttr>(
-      (*Module)->getAttr(cir::CIRDialect::getTripleAttrName()));
+  auto ModuleTriple = cir::dyn_cast_if_present<cir::StringAttr>(
+      (*Module)->getAttr(cir::AttrName::Triple));
   if (!ModuleTriple) {
     Diags.Report(diag::err_cir_input_missing_triple);
     return;
@@ -560,8 +559,8 @@ void CIRGenAction::ExecuteAction() {
 
   // ClangIR input may already have been through the pipeline in an earlier
   // invocation (e.g. -emit-cir). Its passes are safe to rerun, so run it whole.
-  if (runCIRPipeline(CI.getFrontendOpts(), CI.getCodeGenOpts(), *Module,
-                     MLIRContext)
+  if (runCIRPipeline(CI.getFrontendOpts(), CI.getLangOpts(),
+                     CI.getCodeGenOpts(), Action, *Module)
           .failed()) {
     if (!Diags.hasErrorOccurred())
       Diags.Report(diag::err_cir_to_cir_transform_failed);

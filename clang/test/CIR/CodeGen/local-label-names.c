@@ -33,18 +33,10 @@ int twice(int a, int b) {
 // CIR:         cir.label "skip.1"
 
 // LLVM-LABEL: define dso_local i32 @twice(
-// LLVM:         br i1 %{{.*}}, label %[[GOTO1:[a-z0-9.]+]], label %[[ADD1:[a-z0-9.]+]]
-// LLVM:       [[GOTO1]]:
-// LLVM-NEXT:    br label %[[SKIP1:[a-z0-9.]+]]
+// LLVM:         br i1 %{{.*}}, label %[[SKIP1:[a-z0-9.]+]], label %[[ADD1:[a-z0-9.]+]]
 // LLVM:       [[ADD1]]:
-// LLVM:         br label %[[SKIP1]]
-// LLVM:       [[SKIP1]]:
-// LLVM:         br i1 %{{.*}}, label %[[GOTO2:[a-z0-9.]+]], label %[[ADD2:[a-z0-9.]+]]
-// LLVM:       [[GOTO2]]:
-// LLVM-NEXT:    br label %[[SKIP2:[a-z0-9.]+]]
+// LLVM:         br i1 %{{.*}}, label %[[SKIP2:[a-z0-9.]+]], label %[[ADD2:[a-z0-9.]+]]
 // LLVM:       [[ADD2]]:
-// LLVM:         br label %[[SKIP2]]
-// LLVM:       [[SKIP2]]:
 
 // A function-scope label with the same name as a local label.
 int shadow(int a) {
@@ -64,19 +56,11 @@ skip:
 // CIR:         cir.label "skip.1"
 
 // LLVM-LABEL: define dso_local i32 @shadow(
-// LLVM:         br i1 %{{.*}}, label %[[GOTO1:[a-z0-9.]+]], label %[[ADD1:[a-z0-9.]+]]
-// LLVM:       [[GOTO1]]:
-// LLVM-NEXT:    br label %[[SKIP1:[a-z0-9.]+]]
+// LLVM:         br i1 %{{.*}}, label %[[SKIP1:[a-z0-9.]+]], label %[[ADD1:[a-z0-9.]+]]
 // LLVM:       [[ADD1]]:
-// LLVM:         br label %[[SKIP1]]
-// LLVM:       [[SKIP1]]:
-// LLVM:         br i1 %{{.*}}, label %[[GOTO2:[a-z0-9.]+]], label %[[SET7:[a-z0-9.]+]]
-// LLVM:       [[GOTO2]]:
-// LLVM-NEXT:    br label %[[SKIP2:[a-z0-9.]+]]
+// LLVM:         br i1 %{{.*}}, label %[[SKIP2:[a-z0-9.]+]], label %[[SET7:[a-z0-9.]+]]
 // LLVM:       [[SET7]]:
 // LLVM-NEXT:    store i32 7
-// LLVM-NEXT:    br label %[[SKIP2]]
-// LLVM:       [[SKIP2]]:
 // LLVM:         ret i32
 
 #define ADDR_OF_LOCAL(out)                                                     \

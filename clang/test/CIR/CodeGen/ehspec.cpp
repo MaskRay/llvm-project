@@ -32,7 +32,6 @@ void target() throw(int) {
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_Z8externalv()
 // LLVM-NEXT:            to label %[[CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
-// LLVM:       {{^}}[[CONT]]:
 // LLVM:       {{^}}[[LPAD]]:
 // LLVM-NEXT:    %{{.*}} = landingpad { ptr, i32 }
 // LLVM-NEXT:            filter [1 x ptr] [ptr @_ZTIi]
@@ -93,7 +92,6 @@ void target2() throw() {
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_Z8externalv()
 // LLVM-NEXT:            to label %[[CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
-// LLVM:       {{^}}[[CONT]]:
 // LLVM:       {{^}}[[LPAD]]:
 // LLVM-NEXT:    %{{.*}} = landingpad { ptr, i32 }
 // LLVM-NEXT:            filter [0 x ptr] zeroinitializer
@@ -131,9 +129,7 @@ void outer() throw() {
 // LLVM-LABEL: define{{.*}} void @_Z5outerv()
 // LLVM-SAME: personality ptr @__gxx_personality_v0
 // LLVM:         invoke void @_Z5innerv()
-// LLVM-NEXT:            to label %[[CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
-// LLVM:       {{^}}[[CONT]]:
-// LLVM-NEXT:    br label %[[TRY_CONT:[^ ,]+]]
+// LLVM-NEXT:            to label %[[TRY_CONT:[^ ,]+]] unwind label %[[LPAD:[^ ,]+]]
 
 // The inner catch and the enclosing exception specification share a single
 // landing pad, whose clauses are the catch clause followed by the filter.
@@ -159,17 +155,9 @@ void outer() throw() {
 //      The handled exception falls through to the join rather than being
 //      rethrown; `outer` is `throw()`, so it has no resume path.
 // LLVM-NOT:     resume
-// LLVM:         br label %[[TRY_CONT]]
-
 // The CIR pipeline routes the non-matching exception through the
 // specification's own dispatch block before reaching the unexpected handler.
 // LLVMCIR:    {{^}}[[NOMATCH]]:
-// LLVMCIR:      br label %[[FILTER_DISPATCH:[0-9]+]]
-// LLVMCIR:    {{^}}[[FILTER_DISPATCH]]:
-// LLVMCIR:      br label %[[UNEXPECTED:[0-9]+]]
-// LLVMCIR:    {{^}}[[UNEXPECTED]]:
 // LLVMCIR:      call void @__cxa_call_unexpected(ptr %{{.*}})
 // LLVMCIR-NEXT: unreachable
-
-// LLVM:       {{^}}[[TRY_CONT]]:
-// LLVM-NEXT:    ret void
+// LLVM:         ret void

@@ -1,3 +1,4 @@
+// REQUIRES: cir-openacc
 // RUN: cir-opt %s --split-input-file --pass-pipeline="builtin.module(test-acc-recipe-populate{recipe-type=firstprivate})" | FileCheck %s
 
 // Integer scalar.

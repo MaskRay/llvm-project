@@ -1,4 +1,4 @@
-// RUN: cir-opt %s --cir-to-llvm -o - | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 !s32i = !cir.int<s, 32>
 !rec_mixed = !cir.struct<{data !s32i, data !cir.ptr<!s32i>}>
@@ -20,11 +20,5 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
   }> : !rec_mixed
 }
 
-// CHECK-LABEL: llvm.mlir.global external constant @ptrs(
-// CHECK-NOT:   llvm.insertvalue
-
-// CHECK-LABEL: llvm.mlir.global external constant @mixed(
-// CHECK-SAME:    [7 : i32, @g0]
-// CHECK-SAME:    : !llvm.struct<(i32, ptr)>
-// CHECK-NOT:   llvm.insertvalue
-// CHECK-NOT:   llvm.return
+// CHECK: @ptrs = dso_local constant [3 x ptr] [ptr @g0, ptr @g1, ptr @g2]
+// CHECK: @mixed = dso_local constant { i32, ptr } { i32 7, ptr @g0 }

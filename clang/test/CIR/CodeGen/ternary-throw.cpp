@@ -42,8 +42,6 @@ const int& test_cond_throw_false(bool flag) {
 // LLVMCIR:   unreachable
 // LLVMCIR: [[TRUE_BB]]:{{.*}}; preds = %[[ENTRY:[0-9]+]]
 // LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[A_ALLOCA]], %[[ENTRY]] ]
-// LLVMCIR:   br label %[[CONT_BB:.*]]
-// LLVMCIR: [[CONT_BB]]:
 // LLVMCIR:   ret ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} ptr @_Z21test_cond_throw_falseb(
@@ -100,8 +98,6 @@ const int& test_cond_throw_true(bool flag) {
 // LLVMCIR:   unreachable
 // LLVMCIR: [[FALSE_BB]]:{{.*}}; preds = %[[ENTRY:[0-9]+]]
 // LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[A_ALLOCA]], %[[ENTRY]] ]
-// LLVMCIR:   br label %[[CONT_BB:.*]]
-// LLVMCIR: [[CONT_BB]]:
 // LLVMCIR:   ret ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} ptr @_Z20test_cond_throw_trueb(
@@ -195,8 +191,7 @@ const int &test_cond_const_true_throw_true() {
 // LLVMCIR:  store i32 0, ptr %[[EXCEPTION]], align 16
 // LLVMCIR:  call void @__cxa_throw(ptr %[[EXCEPTION]], ptr @_ZTIi, ptr null)
 // LLVMCIR:  unreachable
-// LLVMCIR: [[NO_PRED_LABEL:.*]]:
-// LLVMCIR:  ret ptr null
+// LLVMCIR-NEXT: }
 
 // OGCG-LABEL: define{{.*}} ptr @_Z31test_cond_const_true_throw_truev(
 // OGCG:  %[[A_ADDR:.*]] = alloca i32, align 4
@@ -247,8 +242,6 @@ int test_agg_cond_throw_false(bool flag, struct s6 a1, struct s6 a2) {
 // LLVMCIR:   unreachable
 // LLVMCIR: [[TRUE_BB]]:{{.*}}; preds = %[[ENTRY:[0-9]+]]
 // LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[A1_ALLOCA]], %[[ENTRY]] ]
-// LLVMCIR:   br label %[[CONT_BB:.*]]
-// LLVMCIR: [[CONT_BB]]:
 // LLVMCIR:   %[[F0_PTR:.*]] = getelementptr inbounds nuw i8, ptr %[[PHI]], i64 0
 // LLVMCIR:   %[[F0_VAL:.*]] = load i32, ptr %[[F0_PTR]]
 // LLVMCIR:   ret i32 %{{.*}}
@@ -310,8 +303,6 @@ int test_agg_cond_throw_true(bool flag, struct s6 a1, struct s6 a2) {
 // LLVMCIR:   unreachable
 // LLVMCIR: [[FALSE_BB]]:{{.*}}; preds = %[[ENTRY:[0-9]+]]
 // LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[A1_ALLOCA]], %[[ENTRY]] ]
-// LLVMCIR:   br label %[[CONT_BB:.*]]
-// LLVMCIR: [[CONT_BB]]:
 // LLVMCIR:   %[[F0_PTR:.*]] = getelementptr inbounds nuw i8, ptr %[[PHI]], i64 0
 // LLVMCIR:   %[[F0_VAL:.*]] = load i32, ptr %[[F0_PTR]]
 // LLVMCIR:   ret i32 %{{.*}}
@@ -396,9 +387,7 @@ const int test_agg_cond_const_true_throw_true(struct s6 a1, struct s6 a2) {
 // LLVMCIR: store i32 0, ptr %[[EXC]]
 // LLVMCIR: call void @__cxa_throw(ptr %[[EXC]], ptr @_ZTIi
 // LLVMCIR: unreachable
-// LLVMCIR: [[NO_PRED:.*]]:
-// LLVMCIR: %[[LOAD_UNDEF:.*]] = load i32, ptr null, align 1
-// LLVMCIR: ret i32 %{{.*}}
+// LLVMCIR-NEXT: }
 
 // OGCG-LABEL: define{{.*}} i32 @_Z35test_agg_cond_const_true_throw_true2s6S_(
 // OGCG: %[[A1:.*]] = alloca %struct.s6
@@ -436,9 +425,7 @@ const int test_agg_cond_const_false_throw_false(struct s6 a1, struct s6 a2) {
 // LLVMCIR: store i32 0, ptr %[[EXC]]
 // LLVMCIR: call void @__cxa_throw(ptr %[[EXC]], ptr @_ZTIi
 // LLVMCIR: unreachable
-// LLVMCIR: [[NO_PRED:.*]]:
-// LLVMCIR: %[[LOAD_UNDEF:.*]] = load i32, ptr null, align 1
-// LLVMCIR: ret i32 %{{.*}}
+// LLVMCIR-NEXT: }
 
 // OGCG-LABEL: define{{.*}} i32 @_Z37test_agg_cond_const_false_throw_false2s6S_(
 // OGCG: %[[A1:.*]] = alloca %struct.s6
@@ -531,8 +518,6 @@ void test_agg_throw_true(bool flag) {
 // LLVMCIR:   store i32 1, ptr %[[X]]
 // LLVMCIR:   %[[Y:.*]] = getelementptr inbounds nuw i8, ptr %[[A_ALLOCA]], i64 4
 // LLVMCIR:   store i32 2, ptr %[[Y]]
-// LLVMCIR:   br label %[[END:.*]]
-// LLVMCIR: [[END]]:
 // LLVMCIR:   ret void
 
 // OGCG-LABEL: define{{.*}} void @_Z19test_agg_throw_trueb(
@@ -588,14 +573,12 @@ void test_agg_throw_false(bool flag) {
 // LLVMCIR:   store i32 1, ptr %[[X]]
 // LLVMCIR:   %[[Y:.*]] = getelementptr inbounds nuw i8, ptr %[[A_ALLOCA]], i64 4
 // LLVMCIR:   store i32 2, ptr %[[Y]]
-// LLVMCIR:   br label %[[END:.*]]
+// LLVMCIR:   ret void
 // LLVMCIR: [[FALSE_BB]]:
 // LLVMCIR:   %[[EXC:.*]] = call{{.*}} ptr @__cxa_allocate_exception
 // LLVMCIR:   store i32 0, ptr %[[EXC]]
 // LLVMCIR:   call void @__cxa_throw(ptr %[[EXC]], ptr @_ZTIi
 // LLVMCIR:   unreachable
-// LLVMCIR: [[END]]:
-// LLVMCIR:   ret void
 
 // OGCG-LABEL: define{{.*}} void @_Z20test_agg_throw_falseb(
 // OGCG:   %[[A:.*]] = alloca %struct.Agg
@@ -722,13 +705,10 @@ int &test_ref_cond_throw(bool c, int &x) {
 // LLVMCIR:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
 // LLVMCIR: [[TRUE_BB]]:
 // LLVMCIR:   %[[X_PTR:.*]] = load ptr, ptr %{{.*}}
-// LLVMCIR:   br label %[[PHI_BB:.*]]
+// LLVMCIR:   ret ptr %[[X_PTR]]
 // LLVMCIR: [[FALSE_BB]]:
 // LLVMCIR:   call void @__cxa_throw(ptr %{{.*}}, ptr @_ZTIi
 // LLVMCIR:   unreachable
-// LLVMCIR: [[PHI_BB]]:
-// LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[X_PTR]], %[[TRUE_BB]] ]
-// LLVMCIR:   ret ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} ptr @_Z19test_ref_cond_throwbRi(
 // OGCG:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
@@ -762,14 +742,11 @@ void test_assign_through_cond(bool c, int &x) {
 // LLVMCIR:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
 // LLVMCIR: [[TRUE_BB]]:
 // LLVMCIR:   %[[X_PTR:.*]] = load ptr, ptr %{{.*}}
-// LLVMCIR:   br label %[[PHI_BB:.*]]
+// LLVMCIR:   store i32 5, ptr %[[X_PTR]], align 4
+// LLVMCIR:   ret void
 // LLVMCIR: [[FALSE_BB]]:
 // LLVMCIR:   call void @__cxa_throw(ptr %{{.*}}, ptr @_ZTIi
 // LLVMCIR:   unreachable
-// LLVMCIR: [[PHI_BB]]:
-// LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[X_PTR]], %[[TRUE_BB]] ]
-// LLVMCIR:   store i32 5, ptr %[[PHI]], align 4
-// LLVMCIR:   ret void
 
 // OGCG-LABEL: define{{.*}} void @_Z24test_assign_through_condbRi(
 // OGCG:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
@@ -804,13 +781,10 @@ int &test_member_cond_throw(bool c, struct s6 *p) {
 // LLVMCIR:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
 // LLVMCIR: [[TRUE_BB]]:
 // LLVMCIR:   %[[F0_PTR:.*]] = getelementptr{{.*}}i8, ptr %{{.*}}
-// LLVMCIR:   br label %[[PHI_BB:.*]]
+// LLVMCIR:   ret ptr %[[F0_PTR]]
 // LLVMCIR: [[FALSE_BB]]:
 // LLVMCIR:   call void @__cxa_throw(ptr %{{.*}}, ptr @_ZTIi
 // LLVMCIR:   unreachable
-// LLVMCIR: [[PHI_BB]]:
-// LLVMCIR:   %[[PHI:.*]] = phi ptr [ %[[F0_PTR]], %[[TRUE_BB]] ]
-// LLVMCIR:   ret ptr %[[PHI]]
 
 // OGCG-LABEL: define{{.*}} ptr @_Z22test_member_cond_throwbP2s6(
 // OGCG:   br i1 %{{.*}}, label %[[TRUE_BB:.*]], label %[[FALSE_BB:.*]]
@@ -900,8 +874,6 @@ void test_agg_assign_throw(bool c, Agg &a) {
 // LLVMCIR: [[FALSE_BB]]:
 // LLVMCIR:   store i32 1, ptr %{{.*}}
 // LLVMCIR:   store i32 2, ptr %{{.*}}
-// LLVMCIR:   br label %[[END:.*]]
-// LLVMCIR: [[END]]:
 // LLVMCIR:   call{{.*}} ptr @_ZN3AggaSEOS_(
 
 // OGCG-LABEL: define{{.*}} void @_Z21test_agg_assign_throwbR3Agg(
@@ -982,6 +954,4 @@ void test_agg_arg_throw(bool c) {
 // LLVM: [[FALSE_BB]]:
 // LLVM:   store i32 1, ptr %{{.*}}
 // LLVM:   store i32 2, ptr %{{.*}}
-// LLVM:   br label %[[END:.*]]
-// LLVM: [[END]]:
 // LLVM:   call void @_Z4take3Agg(

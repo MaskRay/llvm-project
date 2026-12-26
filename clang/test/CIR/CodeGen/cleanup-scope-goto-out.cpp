@@ -25,11 +25,12 @@ end:;
 // CIR:           cir.if {{.*}} {
 // CIR:             %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR:             cir.cleanup.scope {
+// CIR:               cir.cleanup normal {
+// CIR:                 cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR:                 cir.yield
+// CIR:               }
 // CIR:               cir.call @_Z3useR20StructWithDestructor(%[[A_ADDR]])
 // CIR:               cir.goto "end"
-// CIR:             } cleanup normal {
-// CIR:               cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
-// CIR:               cir.yield
 // CIR:             }
 // CIR:           }
 // CIR:         }
@@ -43,15 +44,11 @@ end:;
 // LLVM:         br i1 %{{.*}}, label %[[IF_THEN:.*]], label %[[IF_END:.*]]
 // LLVM:       [[IF_THEN]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[A_ADDR]])
-// LLVM:         br label %[[CLEANUP:.*]]
-// LLVM:       [[CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[A_ADDR]])
 // LLVM-NOT:     call void @_ZN20StructWithDestructorD1Ev
 // LLVM-NOT:     switch
 // LLVM:         br label %[[GOTO_DEST:.*]]
 // LLVM:       [[GOTO_DEST]]:
-// LLVM:         br label %[[END:.*]]
-// LLVM:       [[END]]:
 // LLVM:         ret void
 
 // OGCG-LABEL: define dso_local void @_Z19test_goto_only_exitb(i1 noundef %{{.*}})
@@ -81,15 +78,16 @@ end:;
 // CIR:         cir.scope {
 // CIR:           %[[A_ADDR:.*]] = cir.alloca "a" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR:           cir.cleanup.scope {
+// CIR:             cir.cleanup normal {
+// CIR:               cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
+// CIR:               cir.yield
+// CIR:             }
 // CIR:             cir.scope {
 // CIR:               cir.if {{.*}} {
 // CIR:                 cir.goto "end"
 // CIR:               }
 // CIR:             }
 // CIR:             cir.call @_Z3useR20StructWithDestructor(%[[A_ADDR]])
-// CIR:             cir.yield
-// CIR:           } cleanup normal {
-// CIR:             cir.call @_ZN20StructWithDestructorD1Ev(%[[A_ADDR]])
 // CIR:             cir.yield
 // CIR:           }
 // CIR:         }
@@ -111,13 +109,10 @@ end:;
 // LLVM:       [[CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[A_ADDR]])
 // LLVM-NOT:     call void @_ZN20StructWithDestructorD1Ev
-// LLVM:         switch i32 %{{.*}}, label %[[DEFAULT:.*]] [
+// LLVM:         switch i32 %{{.*}}, label %[[GOTO_DEST:.*]] [
 // LLVM:           i32 0, label %[[FALL_DEST:.*]]
-// LLVM:           i32 1, label %[[GOTO_DEST:.*]]
-// LLVM:         ]
+// LLVM-NEXT:    ]
 // LLVM:       [[FALL_DEST]]:
-// LLVM:         br label %[[END:.*]]
-// LLVM:       [[END]]:
 // LLVM:         ret void
 
 // OGCG-LABEL: define dso_local void @_Z27test_goto_among_other_exitsb(i1 noundef %{{.*}})
@@ -155,28 +150,27 @@ skip:
 // CIR-LABEL: cir.func {{.*}} @_Z24test_goto_inner_to_outerb
 // CIR:         %[[OUTER_ADDR:.*]] = cir.alloca "outer" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR:             cir.call @_ZN20StructWithDestructorD1Ev(%[[OUTER_ADDR]])
+// CIR:             cir.yield
+// CIR:           }
 // CIR:           cir.scope {
 // CIR:             %[[INNER_ADDR:.*]] = cir.alloca "inner" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
-// CIR:             cir.cleanup.scope {
-// CIR:               cir.scope {
-// CIR:                 cir.if {{.*}} {
-// CIR:                   cir.goto "skip"
-// CIR:                 }
-// CIR:               }
-// CIR:               cir.call @_Z3useR20StructWithDestructor(%[[INNER_ADDR]])
-// CIR:               cir.yield
-// CIR:             } cleanup normal {
+// CIR:             cir.cleanup normal {
 // CIR:               cir.call @_ZN20StructWithDestructorD1Ev(%[[INNER_ADDR]])
 // CIR:               cir.yield
 // CIR:             }
+// CIR:             cir.scope {
+// CIR:               cir.if {{.*}} {
+// CIR:                 cir.goto "skip"
+// CIR:               }
+// CIR:             }
+// CIR:             cir.call @_Z3useR20StructWithDestructor(%[[INNER_ADDR]])
 // CIR:           }
 // CIR:           cir.br ^[[SKIP_BB:bb[0-9]+]]
 // CIR:         ^[[SKIP_BB]]:
 // CIR:           cir.label "skip"
 // CIR:           cir.call @_Z3useR20StructWithDestructor(%[[OUTER_ADDR]])
-// CIR:           cir.yield
-// CIR:         } cleanup normal {
-// CIR:           cir.call @_ZN20StructWithDestructorD1Ev(%[[OUTER_ADDR]])
 // CIR:           cir.yield
 // CIR:         }
 // CIR:         cir.return
@@ -194,18 +188,11 @@ skip:
 // LLVM:         br label %[[INNER_CLEANUP]]
 // LLVM:       [[INNER_CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[INNER_ADDR]])
-// LLVM:         switch i32 %{{.*}}, label %[[DEFAULT:.*]] [
-// LLVM:           i32 0, label %[[FALL_DEST:.*]]
-// LLVM:           i32 1, label %[[GOTO_DEST:.*]]
-// LLVM:         ]
-// LLVM:       [[GOTO_DEST]]:
-// LLVM:         br label %[[USE_OUTER:.*]]
-// LLVM:       [[FALL_DEST]]:
-// LLVM:         br label %{{.*}}
+// LLVM:         switch i32 %{{.*}}, label %[[USE_OUTER:.*]] [
+// LLVM:           i32 0, label %[[USE_OUTER]]
+// LLVM-NEXT:    ]
 // LLVM:       [[USE_OUTER]]:
 // LLVM:         call void @_Z3useR20StructWithDestructor(ptr {{.*}} %[[OUTER_ADDR:.*]])
-// LLVM:         br label %[[OUTER_DTOR_BB:.*]]
-// LLVM:       [[OUTER_DTOR_BB]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[OUTER_ADDR]])
 // LLVM-NOT:     call void @_ZN20StructWithDestructorD1Ev
 // LLVM:         ret void
@@ -251,25 +238,24 @@ end:;
 // CIR:         cir.scope {
 // CIR:           %[[OUTER_ADDR:.*]] = cir.alloca "outer" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
 // CIR:           cir.cleanup.scope {
+// CIR:             cir.cleanup normal {
+// CIR:               cir.call @_ZN20StructWithDestructorD1Ev(%[[OUTER_ADDR]])
+// CIR:               cir.yield
+// CIR:             }
 // CIR:             cir.scope {
 // CIR:               %[[INNER_ADDR:.*]] = cir.alloca "inner" {{.*}} : !cir.ptr<!rec_StructWithDestructor>
-// CIR:               cir.cleanup.scope {
-// CIR:                 cir.scope {
-// CIR:                   cir.if {{.*}} {
-// CIR:                     cir.goto "end"
-// CIR:                   }
-// CIR:                 }
-// CIR:                 cir.call @_Z3useR20StructWithDestructor(%[[INNER_ADDR]])
-// CIR:                 cir.yield
-// CIR:               } cleanup normal {
+// CIR:               cir.cleanup normal {
 // CIR:                 cir.call @_ZN20StructWithDestructorD1Ev(%[[INNER_ADDR]])
 // CIR:                 cir.yield
 // CIR:               }
+// CIR:               cir.scope {
+// CIR:                 cir.if {{.*}} {
+// CIR:                   cir.goto "end"
+// CIR:                 }
+// CIR:               }
+// CIR:               cir.call @_Z3useR20StructWithDestructor(%[[INNER_ADDR]])
 // CIR:             }
 // CIR:             cir.call @_Z3useR20StructWithDestructor(%[[OUTER_ADDR]])
-// CIR:             cir.yield
-// CIR:           } cleanup normal {
-// CIR:             cir.call @_ZN20StructWithDestructorD1Ev(%[[OUTER_ADDR]])
 // CIR:             cir.yield
 // CIR:           }
 // CIR:         }
@@ -291,10 +277,9 @@ end:;
 // LLVM:         br label %[[INNER_CLEANUP]]
 // LLVM:       [[INNER_CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[INNER_ADDR]])
-// LLVM:         switch i32 %{{.*}}, label %[[INNER_DEFAULT:.*]] [
+// LLVM:         switch i32 %{{.*}}, label %[[INNER_GOTO:.*]] [
 // LLVM:           i32 0, label %[[USE_OUTER:.*]]
-// LLVM:           i32 1, label %[[INNER_GOTO:.*]]
-// LLVM:         ]
+// LLVM-NEXT:         ]
 // LLVM:       [[INNER_GOTO]]:
 // LLVM:         store i32 1, ptr %{{.*}}
 // LLVM:         br label %[[OUTER_CLEANUP:.*]]
@@ -305,12 +290,9 @@ end:;
 // LLVM:       [[OUTER_CLEANUP]]:
 // LLVM:         call void @_ZN20StructWithDestructorD1Ev(ptr {{.*}} %[[OUTER_ADDR]])
 // LLVM-NOT:     call void @_ZN20StructWithDestructorD1Ev
-// LLVM:         switch i32 %{{.*}}, label %[[OUTER_DEFAULT:.*]] [
-// LLVM:           i32 0, label %[[OUTER_FALL:.*]]
-// LLVM:           i32 1, label %[[OUTER_GOTO:.*]]
-// LLVM:         ]
-// LLVM:       [[OUTER_FALL]]:
-// LLVM:         br label %[[END:.*]]
+// LLVM:         switch i32 %{{.*}}, label %[[END:.*]] [
+// LLVM:           i32 0, label %[[END]]
+// LLVM-NEXT:         ]
 // LLVM:       [[END]]:
 // LLVM:         ret void
 

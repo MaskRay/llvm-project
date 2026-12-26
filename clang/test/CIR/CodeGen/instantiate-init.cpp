@@ -51,9 +51,10 @@ void init_vec_using_initalizer_list() {
 // CIR: %[[SIZE_ARG:.*]] = cir.load align(8) %[[SIZE_SLOT]] : !cir.ptr<!u64i>, !u64i
 // CIR: cir.call @_ZN6VectorC1ESt16initializer_listIiE(%[[VEC_ADDR]], %[[DATA_ARG]], %[[SIZE_ARG]]) : (!cir.ptr<!rec_Vector> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nonnull, llvm.noundef}, !cir.ptr<!void>, !u64i) -> ()
 // CIR: cir.cleanup.scope {
-// CIR:   cir.yield
-// CIR: } cleanup normal {
-// CIR:   cir.call @_ZN6VectorD1Ev(%[[VEC_ADDR]]) nothrow : (!cir.ptr<!rec_Vector> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nonnull, llvm.noundef}) -> ()
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @_ZN6VectorD1Ev(%[[VEC_ADDR]]) nothrow : (!cir.ptr<!rec_Vector> {llvm.align = 1 : i64, llvm.dereferenceable = 1 : i64, llvm.nonnull, llvm.noundef}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.yield
 // CIR: }
 
@@ -75,11 +76,7 @@ void init_vec_using_initalizer_list() {
 // LLVM:   %[[SIZE_SLOT:.*]] = getelementptr inbounds nuw i8, ptr %[[AGG_ADDR]], i64 8
 // LLVM:   %[[SIZE_ARG:.*]] = load i64, ptr %[[SIZE_SLOT]], align 8
 // LLVM:   call void @_ZN6VectorC1ESt16initializer_listIiE(ptr noundef nonnull align 1 dereferenceable(1) %[[VEC_ADDR]], ptr %[[DATA_ARG]], i64 %[[SIZE_ARG]])
-// LLVM:   br label %[[CLEANUP_START:.*]]
-// LLVM: [[CLEANUP_START]]:
 // LLVM:   call void @_ZN6VectorD1Ev(ptr noundef nonnull align 1 dereferenceable(1) %[[VEC_ADDR]])
-// LLVM:   br label %[[DONE:.*]]
-// LLVM: [[DONE]]:
 // LLVM:   ret void
 
 // OGCG: %[[VEC_ADDR:.*]] = alloca %struct.Vector, align 1

@@ -1,0 +1,42 @@
+add_clang_library(clangCIRIR
+  AsmLexer.cpp
+  AsmParser.cpp
+  AsmPrinter.cpp
+  Attrs.cpp
+  BodyMemory.cpp
+  Builder.cpp
+  Context.cpp
+  DataLayoutSpec.cpp
+  Diagnostics.cpp
+  Dominance.cpp
+  Format.cpp
+  Module.cpp
+  Node.cpp
+  OpDefinition.cpp
+  Operation.cpp
+  ReservedMemory.cpp
+  Remark.cpp
+  Rewriter.cpp
+  SideEffects.cpp
+  SourceMgrDiagnostics.cpp
+  Verifier.cpp
+  ../Dialect/IR/CIRAttrs.cpp
+  ../Dialect/IR/CIRDataLayout.cpp
+  ../Dialect/IR/CIRDialect.cpp
+  ../Dialect/IR/CIROpDefinitions.cpp
+  ../Dialect/IR/CIROpenCLAttrs.cpp
+  ../Dialect/IR/CIRTypes.cpp
+  ../Interfaces/ASTAttrInterfaces.cpp
+  ../Interfaces/CIRLoopOpInterface.cpp
+  ../Interfaces/CIROpInterfaces.cpp
+  ../Interfaces/CIRTypeInterfaces.cpp
+
+  LINK_COMPONENTS
+  Core
+  Support
+  TargetParser
+
+  LINK_LIBS
+  clangAST
+  clangBasic
+  )

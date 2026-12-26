@@ -2,7 +2,6 @@
 #include "ABIInfo.h"
 #include "CIRGenFunction.h"
 #include "CIRGenModule.h"
-#include "mlir/Dialect/Ptr/IR/MemorySpaceInterfaces.h"
 #include "clang/Basic/AddressSpaces.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
@@ -97,9 +96,9 @@ public:
         ft, ft->getExtInfo().withCallingConv(CC_DeviceKernel));
   }
 
-  void setTargetAttributes(const clang::Decl *decl, mlir::Operation *global,
+  void setTargetAttributes(const clang::Decl *decl, cir::Operation global,
                            CIRGenModule &cgm) const override {
-    if (auto func = mlir::dyn_cast<cir::FuncOp>(global)) {
+    if (auto func = cir::dyn_cast<cir::FuncOp>(global)) {
       if (CodeGenUtils::requiresAMDGPUProtectedVisibility(
               decl,
               func.getGlobalVisibility() == cir::VisibilityKind::Hidden)) {
@@ -107,7 +106,7 @@ public:
         func.setDSOLocal(true);
       }
       setAMDGPUTargetFunctionAttributes(decl, func, cgm);
-    } else if (auto gv = mlir::dyn_cast<cir::GlobalOp>(global)) {
+    } else if (auto gv = cir::dyn_cast<cir::GlobalOp>(global)) {
       if (CodeGenUtils::requiresAMDGPUProtectedVisibility(
               decl, gv.getGlobalVisibility() == cir::VisibilityKind::Hidden)) {
         gv.setGlobalVisibility(cir::VisibilityKind::Protected);
@@ -139,18 +138,17 @@ public:
     return defaultGlobalAS;
   }
 
-  mlir::ptr::MemorySpaceAttrInterface
-  getCIRAllocaAddressSpace() const override {
+  cir::ptr::MemorySpaceAttrInterface getCIRAllocaAddressSpace() const override {
     return cir::LangAddressSpaceAttr::get(
-        &getABIInfo().cgt.getMLIRContext(),
+        &getABIInfo().cgt.getCIRContext(),
         cir::LangAddressSpace::OffloadPrivate);
   }
 
   // In some addrspaces for AMDGPU, null isn't 0 (such as local and private),
   // thus we need an addrspacecast from Generic to emit correct null value for
   // these addrspaces.
-  mlir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
-                             QualType qt, mlir::Location loc) const override {
+  cir::Value getNullPointer(CIRGenModule &cgm, cir::PointerType ptrTy,
+                            QualType qt, cir::Location loc) const override {
     CIRGenBuilderTy &builder = cgm.getBuilder();
     if (cgm.getASTContext().getTargetNullPointerValue(qt) == 0)
       return builder.getNullPtr(ptrTy, loc);
@@ -207,10 +205,9 @@ cir::CallingConv TargetCIRGenInfo::getDeviceKernelCallingConv() const {
   return cir::CallingConv::C;
 }
 
-mlir::Value TargetCIRGenInfo::getNullPointer(CIRGenModule &cgm,
-                                             cir::PointerType ptrTy,
-                                             QualType qt,
-                                             mlir::Location loc) const {
+cir::Value TargetCIRGenInfo::getNullPointer(CIRGenModule &cgm,
+                                            cir::PointerType ptrTy, QualType qt,
+                                            cir::Location loc) const {
   return cgm.getBuilder().getNullPtr(ptrTy, loc);
 }
 

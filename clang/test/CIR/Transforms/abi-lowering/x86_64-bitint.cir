@@ -1,7 +1,5 @@
 // RUN: cir-opt %s -cir-call-conv-lowering=target=x86_64 | FileCheck %s
-// RUN: cir-opt %s -cir-call-conv-lowering=target=x86_64 -cir-to-llvm -o - 2>/dev/null \
-// RUN:   | cir-translate -mlir-to-llvmir --allow-unregistered-dialect \
-// RUN:   | FileCheck %s --check-prefix=LLVM
+// RUN: cir-opt %s -cir-call-conv-lowering=target=x86_64 | cir-translate -cir-to-llvmir --disable-cc-lowering --target x86_64-unknown-linux-gnu | FileCheck %s --check-prefix=LLVM
 
 !b17i = !cir.int<s, 17, bitint>
 !ub17i = !cir.int<u, 17, bitint>

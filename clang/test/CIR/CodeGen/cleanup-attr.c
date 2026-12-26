@@ -1,7 +1,7 @@
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-cir %s -o %t.cir
 // RUN: FileCheck --input-file=%t.cir %s --check-prefix=CIR
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fclangir -emit-llvm %s -o %t-cir.ll
-// RUN: FileCheck --input-file=%t-cir.ll %s --check-prefixes=LLVM,LLVMCIR
+// RUN: FileCheck --input-file=%t-cir.ll %s --check-prefix=LLVM
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -emit-llvm %s -o %t.ll
 // RUN: FileCheck --input-file=%t.ll %s --check-prefix=LLVM
 
@@ -18,19 +18,16 @@ void simple(void) {
 // CIR: %[[ONE:.*]] = cir.const #cir.int<1>
 // CIR: cir.store align(4) %[[ONE]], %[[X]]
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @cl(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   cir.inc nsw
-// CIR: } cleanup normal {
-// CIR:   cir.call @cl(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
-// CIR:   cir.yield
 // CIR: }
 
 // LLVM: define dso_local void @simple()
 // LLVM: %[[X:.*]] = alloca i32
-// LLVMCIR: br label %[[DO_INC:.*]]
-// LLVMCIR: [[DO_INC]]:
 // LLVM: add nsw i32
-// LLVMCIR: br label %[[CLEANUP:.*]]
-// LLVMCIR: [[CLEANUP]]:
 // LLVM: call void @cl(ptr noundef %[[X]])
 
 // The cleanup function takes a different pointer type than the variable, and
@@ -47,24 +44,23 @@ void multiple(int c) {
 // CIR: %[[X:.*]] = cir.alloca "x" align(4) init
 // CIR: %[[Y:.*]] = cir.alloca "y" align(8) init
 // CIR: cir.cleanup.scope {
+// CIR:   cir.cleanup normal {
+// CIR:     cir.call @cl(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
+// CIR:     cir.yield
+// CIR:   }
 // CIR:   %[[NULL:.*]] = cir.const #cir.ptr<null>
 // CIR:   cir.store align(8) %[[NULL]], %[[Y]]
-// CIR:   cir.cleanup.scope {
-// CIR:     cir.scope {
-// CIR:       cir.if %{{.*}} {
-// CIR:         cir.return
-// CIR:       }
-// CIR:     }
-// CIR:     cir.inc nsw
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
+// CIR:   cir.cleanup normal {
 // CIR:     %[[Y_CAST:.*]] = cir.cast bitcast %[[Y]] : !cir.ptr<!cir.ptr<!void>> -> !cir.ptr<!void>
 // CIR:     cir.call @vcl(%[[Y_CAST]]) : (!cir.ptr<!void> {llvm.noundef}) -> ()
 // CIR:     cir.yield
 // CIR:   }
-// CIR: } cleanup normal {
-// CIR:   cir.call @cl(%[[X]]) : (!cir.ptr<!s32i> {llvm.noundef}) -> ()
-// CIR:   cir.yield
+// CIR:   cir.scope {
+// CIR:     cir.if %{{.*}} {
+// CIR:       cir.return
+// CIR:     }
+// CIR:   }
+// CIR:   cir.inc nsw
 // CIR: }
 
 // LLVM: define dso_local void @multiple(i32 noundef %[[C_ARG:.*]])

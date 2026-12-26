@@ -66,10 +66,8 @@ int main(void) {
 // LLVM:         icmp ne
 // LLVM:         %[[G:.*]] = load i32, ptr @g
 // LLVM:         store i32 %[[G]], ptr %[[RET]]
-// LLVM:         %[[EXPL:.*]] = load i32, ptr %[[RET]]
-// LLVM:         ret i32 %[[EXPL]]
-// LLVM:         %[[IMPL:.*]] = load i32, ptr %[[RET]]
-// LLVM:         ret i32 %[[IMPL]]
+// LLVM:         %[[VAL:.*]] = load i32, ptr %[[RET]]
+// LLVM:         ret i32 %[[VAL]]
 
 // OGCG-LABEL: define{{.*}} i32 @main(
 // OGCG:         %[[RET:.*]] = alloca i32

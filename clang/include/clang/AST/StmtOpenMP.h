@@ -1100,7 +1100,8 @@ public:
     Stmt::StmtClass C = T->getStmtClass();
     return C == OMPTileDirectiveClass || C == OMPUnrollDirectiveClass ||
            C == OMPReverseDirectiveClass || C == OMPInterchangeDirectiveClass ||
-           C == OMPStripeDirectiveClass || C == OMPFlattenDirectiveClass;
+           C == OMPStripeDirectiveClass || C == OMPFlattenDirectiveClass ||
+           C == OMPSplitDirectiveClass;
   }
 };
 

@@ -10,21 +10,18 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/Diagnostics.h"
-#include "mlir/IR/MLIRContext.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "gtest/gtest.h"
+#include <functional>
 
-using namespace mlir;
 using namespace cir;
 
-/// Swallows verifier diagnostics, so a getChecked failure can be asserted
-/// without the error reaching stderr.
+// Swallows verifier diagnostics, so a getChecked failure can be asserted
+// without the error reaching stderr.
 struct ScopedDiagnosticCapture {
-  explicit ScopedDiagnosticCapture(MLIRContext &context)
-      : handler(&context, [this](mlir::Diagnostic &diag) {
+  explicit ScopedDiagnosticCapture(Context &context)
+      : handler(&context, [this](Diagnostic &diag) {
           ++count;
           lastMessage = diag.str();
         }) {}
@@ -33,45 +30,42 @@ struct ScopedDiagnosticCapture {
   std::string lastMessage;
 
 private:
-  mlir::ScopedDiagnosticHandler handler;
+  ScopedDiagnosticHandler handler;
 };
 
 class RecordMemberKindTest : public ::testing::Test {
 protected:
-  RecordMemberKindTest() { context.loadDialect<cir::CIRDialect>(); }
+  Context context;
 
-  MLIRContext context;
+  // Reports what getChecked rejects.
+  std::function<InFlightDiagnostic()> error = [this] {
+    return emitError(UnknownLoc::get(&context));
+  };
 
-  mlir::Location getLoc() { return mlir::UnknownLoc::get(&context); }
-
-  mlir::StringAttr getName(llvm::StringRef name) {
-    return mlir::StringAttr::get(&context, name);
-  }
+  StringAttr getName(StringRef name) { return StringAttr::get(&context, name); }
 
   IntType getU8() { return IntType::get(&context, 8, false); }
 
-  /// One bit-field as the source declared it.
-  BitFieldDeclAttr getDecl(mlir::Type declaredType, uint64_t width,
+  // One bit-field as the source declared it.
+  BitFieldDeclAttr getDecl(Type declaredType, uint64_t width,
                            bool isUnnamed = false) {
     return BitFieldDeclAttr::get(declaredType, width, isUnnamed);
   }
 
-  /// An access unit stored as \p storageType, holding \p fields.
-  BitFieldType getUnit(mlir::Type storageType,
-                       llvm::ArrayRef<BitFieldDeclAttr> fields) {
+  // An access unit stored as storageType, holding fields.
+  BitFieldType getUnit(Type storageType, ArrayRef<BitFieldDeclAttr> fields) {
     return BitFieldType::get(&context, storageType, fields);
   }
 
-  /// A zero-width bit-field declared with \p declaredType, which belongs to no
-  /// access unit.
-  BitFieldType getZeroWidth(mlir::Type declaredType) {
-    return BitFieldType::get(&context, /*storage_type=*/mlir::Type{},
+  // A zero-width bit-field declared with declaredType, which belongs to no
+  // access unit.
+  BitFieldType getZeroWidth(Type declaredType) {
+    return BitFieldType::get(&context, /*storage_type=*/Type{},
                              getDecl(declaredType, 0, /*isUnnamed=*/true));
   }
 
-  RecordType makeStruct(llvm::StringRef name,
-                        llvm::ArrayRef<mlir::Type> members,
-                        llvm::ArrayRef<RecordMemberKind> kinds) {
+  RecordType makeStruct(StringRef name, ArrayRef<Type> members,
+                        ArrayRef<RecordMemberKind> kinds) {
     auto ty = StructType::get(&context, getName(name), /*is_class=*/false);
     ty.complete(members, /*packed=*/false, kinds);
     return ty;
@@ -113,8 +107,8 @@ TEST_F(RecordMemberKindTest, AnAccessUnitHoldsTheFieldsTheSourceDeclared) {
   EXPECT_TRUE(unit.ownsBytes());
   EXPECT_FALSE(unit.isZeroWidth());
   EXPECT_TRUE(unit.holdsNamedField());
-  EXPECT_TRUE(cir::memberOwnsBytes(unit));
-  EXPECT_EQ(cir::memberStorageType(unit), u32);
+  EXPECT_TRUE(memberOwnsBytes(unit));
+  EXPECT_EQ(memberStorageType(unit), u32);
 
   EXPECT_EQ(unit.getFields().size(), 3u);
   EXPECT_EQ(unit.getFields()[1].getDeclaredType(), s64);
@@ -135,12 +129,12 @@ TEST_F(RecordMemberKindTest, AnAccessUnitHoldsTheFieldsTheSourceDeclared) {
   BitFieldType zeroWidth = getZeroWidth(s32);
   EXPECT_FALSE(zeroWidth.ownsBytes());
   EXPECT_TRUE(zeroWidth.isZeroWidth());
-  EXPECT_FALSE(cir::memberOwnsBytes(zeroWidth));
+  EXPECT_FALSE(memberOwnsBytes(zeroWidth));
   EXPECT_FALSE(zeroWidth.holdsNamedField());
 
   // Any other member owns its own bytes and is its own storage.
-  EXPECT_TRUE(cir::memberOwnsBytes(s32));
-  EXPECT_EQ(cir::memberStorageType(s32), s32);
+  EXPECT_TRUE(memberOwnsBytes(s32));
+  EXPECT_EQ(memberStorageType(s32), s32);
 }
 
 TEST_F(RecordMemberKindTest, RejectsAnAccessUnitThatHoldsNothingCoherent) {
@@ -150,50 +144,45 @@ TEST_F(RecordMemberKindTest, RejectsAnAccessUnitThatHoldsNothingCoherent) {
   ScopedDiagnosticCapture diags(context);
 
   // A unit exists to hold bit-fields.
-  EXPECT_FALSE(BitFieldType::getChecked(getLoc(), &context, mlir::Type(u32),
-                                        llvm::ArrayRef<BitFieldDeclAttr>{}));
+  EXPECT_FALSE(BitFieldType::getChecked(error, &context, Type(u32),
+                                        ArrayRef<BitFieldDeclAttr>{}));
   EXPECT_EQ(diags.count, 1u);
   EXPECT_EQ(diags.lastMessage,
             "bit-field member must hold at least one bit-field");
 
   // Storage is an access unit, never another bit-field.
   BitFieldType unit = getUnit(u32, getDecl(s32, 4));
-  llvm::SmallVector<BitFieldDeclAttr> oneField{getDecl(s32, 4)};
-  EXPECT_FALSE(
-      BitFieldType::getChecked(getLoc(), &context, mlir::Type(unit),
-                               llvm::ArrayRef<BitFieldDeclAttr>(oneField)));
+  SmallVector<BitFieldDeclAttr> oneField{getDecl(s32, 4)};
+  EXPECT_FALSE(BitFieldType::getChecked(error, &context, Type(unit),
+                                        ArrayRef<BitFieldDeclAttr>(oneField)));
   EXPECT_EQ(diags.count, 2u);
   EXPECT_EQ(diags.lastMessage, "bit-field access unit storage cannot itself "
                                "be a bit-field type");
 
   // A zero-width bit-field ends the run before it rather than joining a unit.
-  llvm::SmallVector<BitFieldDeclAttr> withZeroWidth{
+  SmallVector<BitFieldDeclAttr> withZeroWidth{
       getDecl(s32, 4), getDecl(s32, 0, /*isUnnamed=*/true)};
   EXPECT_FALSE(BitFieldType::getChecked(
-      getLoc(), &context, mlir::Type(u32),
-      llvm::ArrayRef<BitFieldDeclAttr>(withZeroWidth)));
+      error, &context, Type(u32), ArrayRef<BitFieldDeclAttr>(withZeroWidth)));
   EXPECT_EQ(diags.count, 3u);
   EXPECT_EQ(diags.lastMessage,
             "a zero-width bit-field cannot occupy an access unit");
 
   // And a member with no storage is that zero-width bit-field, nothing else.
-  llvm::SmallVector<BitFieldDeclAttr> holdsBits{
-      getDecl(s32, 3, /*isUnnamed=*/true)};
-  EXPECT_FALSE(
-      BitFieldType::getChecked(getLoc(), &context, mlir::Type{},
-                               llvm::ArrayRef<BitFieldDeclAttr>(holdsBits)));
+  SmallVector<BitFieldDeclAttr> holdsBits{getDecl(s32, 3, /*isUnnamed=*/true)};
+  EXPECT_FALSE(BitFieldType::getChecked(error, &context, Type{},
+                                        ArrayRef<BitFieldDeclAttr>(holdsBits)));
   EXPECT_EQ(diags.count, 4u);
   EXPECT_EQ(diags.lastMessage, "a bit-field member without storage must hold "
                                "a single zero-width bit-field");
 
   // A unit and a zero-width bit-field after it is what a run looks like.
-  llvm::SmallVector<mlir::Type> run{unit, getZeroWidth(s32)};
-  llvm::SmallVector<RecordMemberKind> runKinds{RecordMemberKind::BitField,
-                                               RecordMemberKind::Empty};
-  EXPECT_TRUE(StructType::getChecked(
-      getLoc(), &context, llvm::ArrayRef<mlir::Type>(run),
-      /*packed=*/false, /*is_class=*/false,
-      llvm::ArrayRef<RecordMemberKind>(runKinds)));
+  SmallVector<Type> run{unit, getZeroWidth(s32)};
+  SmallVector<RecordMemberKind> runKinds{RecordMemberKind::BitField,
+                                         RecordMemberKind::Empty};
+  EXPECT_TRUE(StructType::getChecked(error, &context, ArrayRef<Type>(run),
+                                     /*packed=*/false, /*is_class=*/false,
+                                     ArrayRef<RecordMemberKind>(runKinds)));
   EXPECT_EQ(diags.count, 4u);
 }
 
@@ -202,14 +191,14 @@ TEST_F(RecordMemberKindTest, OnlyAZeroWidthBitFieldHoldsNoDataForTheABI) {
   IntType s32 = IntType::get(&context, 32, true);
   IntType u32 = IntType::get(&context, 32, false);
   BitFieldType zeroWidth = getZeroWidth(s32);
-  auto zeroLen = cir::ArrayType::get(s32, 0);
+  auto zeroLen = ArrayType::get(s32, 0);
 
   // The mark tells a unit that some field of the source names from one that
   // none does, and only the latter can be empty for the ABI.
-  EXPECT_TRUE(cir::holdsDataForABI(RecordMemberKind::BitField));
-  EXPECT_TRUE(cir::holdsDataForABI(RecordMemberKind::Data));
-  EXPECT_FALSE(cir::holdsDataForABI(RecordMemberKind::Pad));
-  EXPECT_FALSE(cir::holdsDataForABI(RecordMemberKind::Empty));
+  EXPECT_TRUE(holdsDataForABI(RecordMemberKind::BitField));
+  EXPECT_TRUE(holdsDataForABI(RecordMemberKind::Data));
+  EXPECT_FALSE(holdsDataForABI(RecordMemberKind::Pad));
+  EXPECT_FALSE(holdsDataForABI(RecordMemberKind::Empty));
 
   // A record of nothing but zero-width bit-fields declares no storage.
   EXPECT_TRUE(
@@ -245,20 +234,18 @@ TEST_F(RecordMemberKindTest, AZeroWidthBitFieldLendsNoSizeOrAlignment) {
   IntType s64 = IntType::get(&context, 64, true);
   IntType u8 = getU8();
   BitFieldType zeroWidth = getZeroWidth(s64);
-  auto pad7 = cir::ArrayType::get(u8, 7);
+  auto pad7 = ArrayType::get(u8, 7);
 
   // Without the member the record is two bytes at alignment one.  The declared
   // type would take it to sixteen bytes at alignment eight.
-  mlir::Type members[] = {s8, pad7, zeroWidth, s8};
-  cir::RecordMemberKind kinds[] = {
-      RecordMemberKind::Data, RecordMemberKind::Pad, RecordMemberKind::Empty,
-      RecordMemberKind::Data};
+  Type members[] = {s8, pad7, zeroWidth, s8};
+  RecordMemberKind kinds[] = {RecordMemberKind::Data, RecordMemberKind::Pad,
+                              RecordMemberKind::Empty, RecordMemberKind::Data};
   auto ty = StructType::get(&context, getName("ZwLayout"), /*is_class=*/false);
   ty.complete(members, /*packed=*/false, kinds);
 
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  mlir::DataLayout dl(module);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
 
   EXPECT_EQ(dl.getTypeSizeInBits(ty).getFixedValue(), 72u);
   EXPECT_EQ(dl.getTypeABIAlignment(ty), 1u);
@@ -275,19 +262,18 @@ TEST_F(RecordMemberKindTest, ATrailingZeroWidthBitFieldLeavesTailPadding) {
   IntType s32 = IntType::get(&context, 32, true);
   IntType u8 = getU8();
   BitFieldType zeroWidth = getZeroWidth(s32);
-  auto pad3 = cir::ArrayType::get(u8, 3);
+  auto pad3 = ArrayType::get(u8, 3);
 
   // The trailing run is the pad plus the zero-width bit-field, so a derived
   // class may reuse every byte after the first.
-  mlir::Type members[] = {s8, pad3, zeroWidth};
-  cir::RecordMemberKind kinds[] = {
-      RecordMemberKind::Data, RecordMemberKind::Pad, RecordMemberKind::Empty};
+  Type members[] = {s8, pad3, zeroWidth};
+  RecordMemberKind kinds[] = {RecordMemberKind::Data, RecordMemberKind::Pad,
+                              RecordMemberKind::Empty};
   auto ty = StructType::get(&context, getName("ZwTail"), /*is_class=*/false);
   ty.complete(members, /*packed=*/false, kinds);
 
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  mlir::DataLayout dl(module);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
 
   EXPECT_EQ(ty.computeStructDataSize(dl), 1u);
 
@@ -298,24 +284,23 @@ TEST_F(RecordMemberKindTest, ARunOfBitFieldsIsOneMemberOfTheRecord) {
   IntType s32 = IntType::get(&context, 32, true);
   IntType u16 = IntType::get(&context, 16, false);
   IntType u8 = getU8();
-  auto pad2 = cir::ArrayType::get(u8, 2);
+  auto pad2 = ArrayType::get(u8, 2);
 
   // struct { int a; int b : 3; int : 5; int c : 8; int : 0; };  The three
   // bit-fields share one two-byte unit, the zero-width one holds no storage,
   // and the pad fills the record out to eight bytes.
-  mlir::Type members[] = {
+  Type members[] = {
       s32,
       getUnit(u16, {getDecl(s32, 3), getDecl(s32, 5, true), getDecl(s32, 8)}),
       getZeroWidth(s32), pad2};
-  cir::RecordMemberKind kinds[] = {
-      RecordMemberKind::Data, RecordMemberKind::BitField,
-      RecordMemberKind::Empty, RecordMemberKind::Pad};
+  RecordMemberKind kinds[] = {RecordMemberKind::Data,
+                              RecordMemberKind::BitField,
+                              RecordMemberKind::Empty, RecordMemberKind::Pad};
   auto ty = StructType::get(&context, getName("Run"), /*is_class=*/false);
   ty.complete(members, /*packed=*/false, kinds);
 
-  OpBuilder builder(&context);
-  auto module = ModuleOp::create(builder.getUnknownLoc());
-  mlir::DataLayout dl(module);
+  auto module = Module::create(UnknownLoc::get(&context));
+  DataLayout dl(module);
 
   // The unit lends the record the size of its storage, and the zero-width
   // bit-field lends it nothing.
@@ -354,12 +339,12 @@ TEST_F(RecordMemberKindTest, PaddedFollowsThePadKinds) {
 
 TEST_F(RecordMemberKindTest, AUnionsPaddingComesFromItsPaddingSlot) {
   IntType u8 = getU8();
-  llvm::SmallVector<mlir::Type> members{u8};
-  llvm::SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
-  llvm::ArrayRef<mlir::Type> membersRef(members);
+  SmallVector<Type> members{u8};
+  SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
+  ArrayRef<Type> membersRef(members);
 
   EXPECT_FALSE(UnionType::get(&context, membersRef, getName("ub"),
-                              /*packed=*/false, /*padding=*/mlir::Type{},
+                              /*packed=*/false, /*padding=*/Type{},
                               RecordType::getAllDataKinds(membersRef))
                    .getPadded());
   EXPECT_TRUE(UnionType::get(&context, membersRef, getName("up"),
@@ -368,62 +353,61 @@ TEST_F(RecordMemberKindTest, AUnionsPaddingComesFromItsPaddingSlot) {
                   .getPadded());
   // An empty kind on a member is not padding.
   EXPECT_FALSE(UnionType::get(&context, membersRef, getName("ue"),
-                              /*packed=*/false, /*padding=*/mlir::Type{},
-                              llvm::ArrayRef<RecordMemberKind>(empty))
+                              /*packed=*/false, /*padding=*/Type{},
+                              ArrayRef<RecordMemberKind>(empty))
                    .getPadded());
 }
 
 TEST_F(RecordMemberKindTest, RejectsAKindListThatDoesNotNameEveryMember) {
   // The assembly syntax cannot express either of these, since it builds one
   // kind per member, but a C++ caller can.
-  llvm::SmallVector<mlir::Type> members{getU8(), getU8()};
-  llvm::SmallVector<RecordMemberKind> tooFew{RecordMemberKind::Pad};
+  SmallVector<Type> members{getU8(), getU8()};
+  SmallVector<RecordMemberKind> tooFew{RecordMemberKind::Pad};
 
   ScopedDiagnosticCapture diags(context);
-  llvm::ArrayRef<mlir::Type> membersRef(members);
-  llvm::ArrayRef<RecordMemberKind> kindsRef(tooFew);
-  EXPECT_FALSE(StructType::getChecked(getLoc(), &context, membersRef,
+  ArrayRef<Type> membersRef(members);
+  ArrayRef<RecordMemberKind> kindsRef(tooFew);
+  EXPECT_FALSE(StructType::getChecked(error, &context, membersRef,
                                       /*packed=*/false, /*is_class=*/false,
                                       kindsRef));
   EXPECT_EQ(diags.count, 1u);
   EXPECT_EQ(diags.lastMessage, "expected 2 member kinds, got 1");
 
   // An omitted list is not shorthand for all-data.
-  EXPECT_FALSE(StructType::getChecked(getLoc(), &context, membersRef,
+  EXPECT_FALSE(StructType::getChecked(error, &context, membersRef,
                                       /*packed=*/false, /*is_class=*/false,
-                                      llvm::ArrayRef<RecordMemberKind>{}));
+                                      ArrayRef<RecordMemberKind>{}));
   EXPECT_EQ(diags.count, 2u);
   EXPECT_EQ(diags.lastMessage, "expected 2 member kinds, got 0");
 
   // A union answers to the same check.
-  EXPECT_FALSE(UnionType::getChecked(getLoc(), &context, membersRef,
-                                     /*packed=*/false, /*padding=*/mlir::Type{},
-                                     llvm::ArrayRef<RecordMemberKind>{}));
+  EXPECT_FALSE(UnionType::getChecked(error, &context, membersRef,
+                                     /*packed=*/false, /*padding=*/Type{},
+                                     ArrayRef<RecordMemberKind>{}));
   EXPECT_EQ(diags.count, 3u);
   EXPECT_EQ(diags.lastMessage, "expected 2 member kinds, got 0");
 }
 
 TEST_F(RecordMemberKindTest, RejectsPadOnAUnionMember) {
-  llvm::SmallVector<mlir::Type> members{getU8()};
-  llvm::SmallVector<RecordMemberKind> pad{RecordMemberKind::Pad};
-  llvm::SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
+  SmallVector<Type> members{getU8()};
+  SmallVector<RecordMemberKind> pad{RecordMemberKind::Pad};
+  SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
 
   ScopedDiagnosticCapture diags(context);
-  llvm::ArrayRef<mlir::Type> membersRef(members);
-  EXPECT_FALSE(UnionType::getChecked(getLoc(), &context, membersRef,
-                                     /*packed=*/false, /*padding=*/mlir::Type{},
-                                     llvm::ArrayRef<RecordMemberKind>(pad)));
+  ArrayRef<Type> membersRef(members);
+  EXPECT_FALSE(UnionType::getChecked(error, &context, membersRef,
+                                     /*packed=*/false, /*padding=*/Type{},
+                                     ArrayRef<RecordMemberKind>(pad)));
   EXPECT_EQ(diags.count, 1u);
-  EXPECT_TRUE(UnionType::getChecked(getLoc(), &context, membersRef,
-                                    /*packed=*/false, /*padding=*/mlir::Type{},
-                                    llvm::ArrayRef<RecordMemberKind>(empty)));
+  EXPECT_TRUE(UnionType::getChecked(error, &context, membersRef,
+                                    /*packed=*/false, /*padding=*/Type{},
+                                    ArrayRef<RecordMemberKind>(empty)));
   EXPECT_EQ(diags.count, 1u);
   // A union variant can be a bit-field, which is not padding.
-  llvm::SmallVector<RecordMemberKind> bitField{RecordMemberKind::BitField};
-  EXPECT_TRUE(
-      UnionType::getChecked(getLoc(), &context, membersRef,
-                            /*packed=*/false, /*padding=*/mlir::Type{},
-                            llvm::ArrayRef<RecordMemberKind>(bitField)));
+  SmallVector<RecordMemberKind> bitField{RecordMemberKind::BitField};
+  EXPECT_TRUE(UnionType::getChecked(error, &context, membersRef,
+                                    /*packed=*/false, /*padding=*/Type{},
+                                    ArrayRef<RecordMemberKind>(bitField)));
   EXPECT_EQ(diags.count, 1u);
 }
 
@@ -434,13 +418,13 @@ TEST_F(RecordMemberKindTest, AnIncompleteRecordIsNotEmptyForTheABI) {
 
 TEST_F(RecordMemberKindTest, AUnionsTailPaddingSlotIsNotAMember) {
   IntType u8 = getU8();
-  llvm::SmallVector<mlir::Type> members{u8};
-  llvm::SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
-  llvm::ArrayRef<mlir::Type> membersRef(members);
+  SmallVector<Type> members{u8};
+  SmallVector<RecordMemberKind> empty{RecordMemberKind::Empty};
+  ArrayRef<Type> membersRef(members);
 
   RecordType allEmpty =
       UnionType::get(&context, membersRef, getName("ue"), /*packed=*/false,
-                     /*padding=*/u8, llvm::ArrayRef<RecordMemberKind>(empty));
+                     /*padding=*/u8, ArrayRef<RecordMemberKind>(empty));
   EXPECT_TRUE(allEmpty.isEmptyForABI());
   RecordType holdsData =
       UnionType::get(&context, membersRef, getName("ud"), /*packed=*/false,
@@ -467,16 +451,16 @@ TEST_F(RecordMemberKindTest, KindsTakePartInAnonymousTypeIdentity) {
   EXPECT_NE(kindsPad, kindsBitField);
   EXPECT_TRUE(kindsPad.isLayoutIdentical(kindsBitField));
 
-  llvm::SmallVector<mlir::Type> unionMembers{u8, u8};
-  llvm::SmallVector<RecordMemberKind> unionEmpty{RecordMemberKind::Data,
-                                                 RecordMemberKind::Empty};
-  llvm::ArrayRef<mlir::Type> unionMembersRef(unionMembers);
-  auto unionMarked = UnionType::get(
-      &context, unionMembersRef, /*packed=*/false, /*padding=*/mlir::Type{},
-      llvm::ArrayRef<RecordMemberKind>(unionEmpty));
+  SmallVector<Type> unionMembers{u8, u8};
+  SmallVector<RecordMemberKind> unionEmpty{RecordMemberKind::Data,
+                                           RecordMemberKind::Empty};
+  ArrayRef<Type> unionMembersRef(unionMembers);
+  auto unionMarked = UnionType::get(&context, unionMembersRef, /*packed=*/false,
+                                    /*padding=*/Type{},
+                                    ArrayRef<RecordMemberKind>(unionEmpty));
   auto unionAllData = UnionType::get(
       &context, unionMembersRef, /*packed=*/false,
-      /*padding=*/mlir::Type{}, RecordType::getAllDataKinds(unionMembersRef));
+      /*padding=*/Type{}, RecordType::getAllDataKinds(unionMembersRef));
   EXPECT_NE(unionMarked, unionAllData);
   EXPECT_TRUE(unionMarked.isLayoutIdentical(unionAllData));
 }

@@ -1,5 +1,4 @@
-// RUN: cir-opt %s --cir-to-llvm -o %t.mlir
-// RUN: FileCheck --input-file=%t.mlir %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 !s8i = !cir.int<s, 8>
 !u8i = !cir.int<u, 8>
@@ -42,26 +41,23 @@
 module attributes {cir.triple = "x86_64-unknown-linux-gnu",
                    dlti.dl_spec = #dlti.dl_spec<>} {
   // A record with no pad member has no tail padding to skip.
-  // CHECK-LABEL: llvm.func @plain
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(8 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @plain(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 8, i1 false)
   cir.func @plain(%arg0: !cir.ptr<!rec_Plain>, %arg1: !cir.ptr<!rec_Plain>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_Plain>
     cir.return
   }
 
-  // CHECK-LABEL: llvm.func @trail
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(5 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @trail(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 5, i1 false)
   cir.func @trail(%arg0: !cir.ptr<!rec_Trail>, %arg1: !cir.ptr<!rec_Trail>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_Trail>
     cir.return
   }
 
   // Every member of the trailing run drops, not only the last one.
-  // CHECK-LABEL: llvm.func @multi_pad
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(2 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @multi_pad(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 2, i1 false)
   cir.func @multi_pad(%arg0: !cir.ptr<!rec_MultiPad>,
                       %arg1: !cir.ptr<!rec_MultiPad>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_MultiPad>
@@ -69,9 +65,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
   }
 
   // Padding before a data member is not tail padding, so nothing drops.
-  // CHECK-LABEL: llvm.func @interior_pad
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(8 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @interior_pad(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 8, i1 false)
   cir.func @interior_pad(%arg0: !cir.ptr<!rec_Interior>,
                          %arg1: !cir.ptr<!rec_Interior>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_Interior>
@@ -80,9 +75,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // An empty member is declared storage a derived class may not reuse, so it
   // stays inside the data size.
-  // CHECK-LABEL: llvm.func @tail_empty
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(2 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @tail_empty(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 2, i1 false)
   cir.func @tail_empty(%arg0: !cir.ptr<!rec_TailEmpty>,
                        %arg1: !cir.ptr<!rec_TailEmpty>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_TailEmpty>
@@ -90,18 +84,16 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
   }
 
   // A packed record sums its members at alignment one.
-  // CHECK-LABEL: llvm.func @packed
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(5 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @packed(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 5, i1 false)
   cir.func @packed(%arg0: !cir.ptr<!rec_Packed>, %arg1: !cir.ptr<!rec_Packed>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_Packed>
     cir.return
   }
 
   // An empty C++ class lays out as one padding byte and has no data at all.
-  // CHECK-LABEL: llvm.func @all_pad
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(0 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @all_pad(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 0, i1 false)
   cir.func @all_pad(%arg0: !cir.ptr<!rec_AllPad>,
                     %arg1: !cir.ptr<!rec_AllPad>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_AllPad>
@@ -110,9 +102,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // Interior padding again, packed so that no realignment refills the hole.
   // Dropping the pad here would change the answer.
-  // CHECK-LABEL: llvm.func @interior_pad_packed
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(8 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @interior_pad_packed(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 8, i1 false)
   cir.func @interior_pad_packed(%arg0: !cir.ptr<!rec_InteriorPacked>,
                                 %arg1: !cir.ptr<!rec_InteriorPacked>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_InteriorPacked>
@@ -121,18 +112,16 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // Only the outermost object's tail padding is skippable, so a record member
   // contributes its full size.
-  // CHECK-LABEL: llvm.func @nested
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(9 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @nested(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 9, i1 false)
   cir.func @nested(%arg0: !cir.ptr<!rec_Nest>, %arg1: !cir.ptr<!rec_Nest>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_Nest>
     cir.return
   }
 
   // Interior and trailing padding together: the run stops at the data member.
-  // CHECK-LABEL: llvm.func @alignas_tail
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(12 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @alignas_tail(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 12, i1 false)
   cir.func @alignas_tail(%arg0: !cir.ptr<!rec_AlignasTail>,
                          %arg1: !cir.ptr<!rec_AlignasTail>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_AlignasTail>
@@ -141,9 +130,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // A zero-width bit-field holds no storage, so it neither ends the trailing
   // run nor keeps the padding ahead of it inside the data size.
-  // CHECK-LABEL: llvm.func @tail_zero_width
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(1 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @tail_zero_width(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 1, i1 false)
   cir.func @tail_zero_width(%arg0: !cir.ptr<!rec_TailZw>,
                             %arg1: !cir.ptr<!rec_TailZw>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_TailZw>
@@ -152,9 +140,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // Nor does it lend the record its declared type's alignment, which would
   // otherwise push the member after it up to offset eight.
-  // CHECK-LABEL: llvm.func @zero_width_align
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(2 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @zero_width_align(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 2, i1 false)
   cir.func @zero_width_align(%arg0: !cir.ptr<!rec_ZwAlign>,
                              %arg1: !cir.ptr<!rec_ZwAlign>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_ZwAlign>
@@ -163,9 +150,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
 
   // The run stops at the empty member: the pad after it drops, the pad
   // before it does not.
-  // CHECK-LABEL: llvm.func @span_mixed
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(5 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @span_mixed(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 5, i1 false)
   cir.func @span_mixed(%arg0: !cir.ptr<!rec_SpanMixed>,
                        %arg1: !cir.ptr<!rec_SpanMixed>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_SpanMixed>
@@ -173,9 +159,8 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu",
   }
 
   // A three-float vector is data through all 16 bytes of its alloc size.
-  // CHECK-LABEL: llvm.func @vec_last
-  // CHECK:         %[[N:.*]] = llvm.mlir.constant(32 : i64) : i64
-  // CHECK:         "llvm.intr.memcpy"(%{{.+}}, %{{.+}}, %[[N]])
+  // CHECK-LABEL: define void @vec_last(
+  // CHECK:         call void @llvm.memcpy.p0.p0.i64(ptr {{.*}}%1, ptr {{.*}}%0, i64 32, i1 false)
   cir.func @vec_last(%arg0: !cir.ptr<!rec_VecLast>,
                      %arg1: !cir.ptr<!rec_VecLast>) {
     cir.copy %arg0 to %arg1 skip_tail_padding : !cir.ptr<!rec_VecLast>

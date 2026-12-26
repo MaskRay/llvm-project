@@ -1,4 +1,4 @@
-// RUN: cir-opt %s -cir-to-llvm -o - | FileCheck %s
+// RUN: cir-translate %s -cir-to-llvmir --disable-cc-lowering | FileCheck %s
 
 !s32i = !cir.int<s, 32>
 !u32i = !cir.int<u, 32>
@@ -8,24 +8,24 @@
 !v4f32 = !cir.vector<4 x !f32>
 
 module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
-  // CHECK-LABEL: llvm.func @vector_reduce
-  // CHECK: "llvm.intr.vector.reduce.add"
-  // CHECK: "llvm.intr.vector.reduce.mul"
-  // CHECK: "llvm.intr.vector.reduce.and"
-  // CHECK: "llvm.intr.vector.reduce.or"
-  // CHECK: "llvm.intr.vector.reduce.xor"
-  // CHECK: "llvm.intr.vector.reduce.smax"
-  // CHECK: "llvm.intr.vector.reduce.smin"
-  // CHECK: "llvm.intr.vector.reduce.umax"
-  // CHECK: "llvm.intr.vector.reduce.umin"
-  // CHECK: llvm.intr.vector.reduce.fadd(%{{.*}}, %{{.*}}) fastmath<reassoc> : (f32, vector<4xf32>) -> f32
-  // CHECK: llvm.intr.vector.reduce.fmul(%{{.*}}, %{{.*}}) fastmath<reassoc> : (f32, vector<4xf32>) -> f32
-  // CHECK: llvm.intr.vector.reduce.fmax(%{{.*}}) fastmath<nnan> : (vector<4xf32>) -> f32
-  // CHECK: llvm.intr.vector.reduce.fmin(%{{.*}}) fastmath<nnan> : (vector<4xf32>) -> f32
-  // CHECK: "llvm.intr.vector.reduce.add"(%{{.*}}) : (vector<4xi1>) -> i1
-  // CHECK: "llvm.intr.vector.reduce.umax"(%{{.*}}) : (vector<4xi1>) -> i1
-  // CHECK: "llvm.intr.vector.reduce.and"(%{{.*}}) : (vector<4xi1>) -> i1
-  // CHECK: llvm.return
+  // CHECK-LABEL: define void @vector_reduce(
+  // CHECK: call i32 @llvm.vector.reduce.add.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.mul.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.and.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.or.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.xor.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.smax.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.smin.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.umax.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call i32 @llvm.vector.reduce.umin.v4i32(<4 x i32> %{{.*}})
+  // CHECK: call reassoc float @llvm.vector.reduce.fadd.v4f32(float %{{.*}}, <4 x float> %{{.*}})
+  // CHECK: call reassoc float @llvm.vector.reduce.fmul.v4f32(float %{{.*}}, <4 x float> %{{.*}})
+  // CHECK: call nnan float @llvm.vector.reduce.fmax.v4f32(<4 x float> %{{.*}})
+  // CHECK: call nnan float @llvm.vector.reduce.fmin.v4f32(<4 x float> %{{.*}})
+  // CHECK: call i1 @llvm.vector.reduce.add.v4i1(<4 x i1> %{{.*}})
+  // CHECK: call i1 @llvm.vector.reduce.umax.v4i1(<4 x i1> %{{.*}})
+  // CHECK: call i1 @llvm.vector.reduce.and.v4i1(<4 x i1> %{{.*}})
+  // CHECK: ret void
   cir.func @vector_reduce(%svec: !v4s32, %uvec: !v4u32,
                           %fvec: !v4f32,
                           %bvec: !cir.vector<4 x !cir.bool>, %start: !f32) {

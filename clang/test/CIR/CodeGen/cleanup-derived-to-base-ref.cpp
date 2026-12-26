@@ -20,19 +20,21 @@ void bind_base_ref_to_derived_temp() {
 // CIR:   %[[SPILL:.*]] = cir.alloca "tmp.exprcleanup" {{.*}} : !cir.ptr<!cir.ptr<!rec_Base>>
 // CIR:   cir.call @_Z12make_derivedv(%[[REF_TMP]]) : (!cir.ptr<!rec_Derived> {{.*}}llvm.sret = !rec_Derived{{.*}}) -> ()
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup eh {
+// CIR:       cir.call @_ZN7DerivedD1Ev(%[[REF_TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[BASE:.*]] = cir.base_class_addr nonnull %[[REF_TMP]] [0] : !cir.ptr<!rec_Derived> -> !cir.ptr<!rec_Base>
 // CIR:     cir.store {{.*}} %[[BASE]], %[[SPILL]]
 // CIR:     cir.yield
-// CIR:   } cleanup eh {
-// CIR:     cir.call @_ZN7DerivedD1Ev(%[[REF_TMP]])
-// CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup all {
+// CIR:       cir.call @_ZN7DerivedD1Ev(%[[REF_TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[RELOAD:.*]] = cir.load {{.*}} %[[SPILL]] : !cir.ptr<!cir.ptr<!rec_Base>>, !cir.ptr<!rec_Base>
 // CIR:     cir.store {{.*}} %[[RELOAD]], %[[R]]
-// CIR:     cir.yield
-// CIR:   } cleanup all {
-// CIR:     cir.call @_ZN7DerivedD1Ev(%[[REF_TMP]])
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return

@@ -107,12 +107,14 @@ LABEL_B:
 // LLVM:   [[BLOCKADD:%.*]] = load ptr, ptr [[PTR]], align 8
 // LLVM:   br label %[[INDIRECT_GOTO:.*]]
 // LLVM: [[LABEL_A]]:
-// LLVM:   ret void
+// LLVM:   br label %[[RETURN:.*]]
 // LLVM: [[LABEL_B]]:
-// LLVM:   ret void
+// LLVM:   br label %[[RETURN]]
 // LLVM: [[INDIRECT_GOTO]]:
 // LLVM:   [[PHI:%.*]] = phi ptr [ [[BLOCKADD]], %[[ENTRY:.*]] ]
 // LLVM:   indirectbr ptr [[PHI]], [label %[[LABEL_A]], label %[[LABEL_B]]]
+// LLVM: [[RETURN]]:
+// LLVM:   ret void
 
 // OGCG: define dso_local void @C
 // OGCG:   [[COND:%.*]] = select i1 [[CMP:%.*]], ptr blockaddress(@C, %LABEL_A), ptr blockaddress(@C, %LABEL_B)

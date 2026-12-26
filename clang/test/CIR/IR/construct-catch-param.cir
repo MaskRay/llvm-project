@@ -39,9 +39,10 @@ cir.func @construct_catch_param_basic() {
       %catch_token, %exn_ptr = cir.begin_catch %eh_token
         : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
       cir.cleanup.scope {
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.yield
       }
       cir.yield
@@ -73,11 +74,12 @@ cir.func @construct_catch_param_ref_to_ptr() {
       %catch_token, %exn_ptr = cir.begin_catch %eh_token
         : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
       cir.cleanup.scope {
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.init_catch_param reference_to_pointer %exn_ptr to %param
           : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
         cir.yield
       }
       cir.yield
@@ -105,11 +107,12 @@ cir.func @init_catch_param_ref_to_record_ptr() {
       %catch_token, %exn_ptr = cir.begin_catch %eh_token
         : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
       cir.cleanup.scope {
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.init_catch_param reference_to_record_pointer %exn_ptr to %param
           : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!cir.ptr<!rec_E>>>
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
         cir.yield
       }
       cir.yield
@@ -135,6 +138,10 @@ cir.func @construct_catch_param_nested_try() {
       %catch_token, %exn_ptr = cir.begin_catch %eh_token
         : !cir.eh_token -> (!cir.catch_token, !cir.ptr<!void>)
       cir.cleanup.scope {
+        cir.cleanup eh {
+          cir.end_catch %catch_token : !cir.catch_token
+          cir.yield
+        }
         cir.init_catch_param reference %exn_ptr to %r
           : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!rec_E>>
         cir.try {
@@ -150,9 +157,6 @@ cir.func @construct_catch_param_nested_try() {
           cir.end_catch %inner_catch : !cir.catch_token
           cir.yield
         }
-        cir.yield
-      } cleanup eh {
-        cir.end_catch %catch_token : !cir.catch_token
         cir.yield
       }
       cir.yield
@@ -208,6 +212,10 @@ cir.func @construct_catch_param_in_lifetime_scope() {
         (%eh_token: !cir.eh_token) {
       cir.lifetime.start %p : !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
       cir.cleanup.scope {
+        cir.cleanup all {
+          cir.lifetime.end %p : !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
+          cir.yield
+        }
         cir.construct_catch_param reference_to_pointer %eh_token to %p
           using : !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
         %catch_token, %exn_ptr = cir.begin_catch %eh_token
@@ -215,9 +223,6 @@ cir.func @construct_catch_param_in_lifetime_scope() {
         cir.init_catch_param reference_to_pointer %exn_ptr to %p
           : !cir.ptr<!void>, !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
         cir.end_catch %catch_token : !cir.catch_token
-        cir.yield
-      } cleanup all {
-        cir.lifetime.end %p : !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
         cir.yield
       }
       cir.yield
@@ -230,7 +235,7 @@ cir.func @construct_catch_param_in_lifetime_scope() {
 // CHECK:         %[[P:.*]] = cir.alloca "p" {{.*}} : !cir.ptr<!cir.ptr<!cir.ptr<!s8i>>>
 // CHECK:           cir.lifetime.start %[[P]]
 // CHECK:           cir.cleanup.scope {
-// CHECK-NEXT:        cir.construct_catch_param reference_to_pointer %{{.*}} to %[[P]] using
+// CHECK:             cir.construct_catch_param reference_to_pointer %{{.*}} to %[[P]] using
 // CHECK:             cir.init_catch_param reference_to_pointer %{{.*}} to %[[P]]
 
 }

@@ -43,10 +43,10 @@ void CIRGenFunction::emitCXXGuardedInit(const VarDecl &varDecl,
   // Mark the global as requiring guarded dynamic initialization, with the
   // guard name. The emission of the guard/acquire is done during
   // LoweringPrepare.
-  auto guardAttr = mlir::StringAttr::get(&cgm.getMLIRContext(), guardName);
+  auto guardAttr = cir::StringAttr::get(&cgm.getCIRContext(), guardName);
 
   globalOp.setDynamicInitGuardAttr(
-      cir::DynamicInitGuardAttr::get(&cgm.getMLIRContext(), guardAttr));
+      cir::DynamicInitGuardAttr::get(&cgm.getCIRContext(), guardAttr));
 
   if (varDecl.isStaticLocal())
     cgm.emitCXXStaticLocalVarDeclInit(&varDecl, globalOp, performInit);
@@ -91,7 +91,7 @@ void CIRGenModule::setGlobalTlsReferences(const VarDecl &vd,
     return;
   }
   globalOp.setTlsRefsAttr(cir::ThreadLocalGlobalWrapperInitAttr::get(
-      &getMLIRContext(), wrapperFuncName, initFuncName, guardName));
+      &getCIRContext(), wrapperFuncName, initFuncName, guardName));
 }
 
 void CIRGenModule::emitCXXGlobalVarDeclInitFunc(const VarDecl *vd,

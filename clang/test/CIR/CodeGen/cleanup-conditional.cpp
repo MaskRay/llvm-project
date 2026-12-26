@@ -21,11 +21,16 @@ void test_ternary_temporary(bool c, int x) {
 // The cleanup scope opens at the conditional and stays open to the end of the
 // full expression, so cleanups run on all exits.
 // CIR:   cir.cleanup.scope {
-// Active flag false before the ternary (destructor guard).
+// CIR:     cir.cleanup normal {
+// CIR:       %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR:       cir.if %[[IS_ACTIVE]] {
+// CIR:         cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %{{.*}} = cir.ternary(%[[COND]], true {
-// True branch: mark active before calling get() so cleanup runs.
 // CIR:       cir.call @_ZN1SC1Ev(%[[TMP]])
 // CIR:       %[[SET_TRUE:.*]] = cir.const #true
 // CIR:       cir.store %[[SET_TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
@@ -34,13 +39,9 @@ void test_ternary_temporary(bool c, int x) {
 // CIR:     }, false {
 // CIR:       cir.yield
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR:     cir.if %[[IS_ACTIVE]] {
-// CIR:       cir.call @_ZN1SD1Ev(%[[TMP]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// Active flag false before the ternary (destructor guard).
+// True branch: mark active before calling get() so cleanup runs.
 
 // LLVMCIR-LABEL: define dso_local void @_Z22test_ternary_temporarybi(
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.S
@@ -48,8 +49,6 @@ void test_ternary_temporary(bool c, int x) {
 // LLVMCIR:         %[[RESULT_TMP:.*]] = alloca i32
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTIVE]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[TRUE_BR:.*]], label %[[FALSE_BR:.*]]
 // LLVMCIR:       [[TRUE_BR]]:
@@ -61,12 +60,8 @@ void test_ternary_temporary(bool c, int x) {
 // LLVMCIR:         %[[XVAL:.*]] = load i32, ptr %{{.*}}
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[XVAL]], %[[FALSE_BR]] ], [ %[[GET_RESULT]], %[[TRUE_BR]] ]
-// LLVMCIR:         br label %[[STORE:.*]]
-// LLVMCIR:       [[STORE]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[GET_RESULT]], %[[TRUE_BR]] ], [ %[[XVAL]], %[[FALSE_BR]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RESULT_TMP]]
-// LLVMCIR:         br label %[[CLEANUP:.*]]
-// LLVMCIR:       [[CLEANUP]]:
 // LLVMCIR:         %[[ACTIVE_BYTE:.*]] = load i8, ptr %[[ACTIVE]]
 // LLVMCIR:         %[[ACTIVE_BOOL:.*]] = trunc i8 %[[ACTIVE_BYTE]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL]], label %[[DTOR:.*]], label %[[SKIP_DTOR:.*]]
@@ -122,7 +117,17 @@ void test_ternary_both_branches(bool c) {
 // CIR:   %[[ACTB:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[COND:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
 // CIR:   cir.cleanup.scope {
-// Both active flags start false; each branch sets its own to true when it runs.
+// CIR:     cir.cleanup normal {
+// CIR:       %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
+// CIR:       cir.if %[[FLAG_B]] {
+// CIR:         cir.call @_ZN1BD1Ev(%[[TMPB]])
+// CIR:       }
+// CIR:       %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
+// CIR:       cir.if %[[FLAG_A]] {
+// CIR:         cir.call @_ZN1AD1Ev(%[[TMPA]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE_A:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE_A]], %[[ACTA]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %[[FALSE_B:.*]] = cir.const #false
@@ -140,17 +145,8 @@ void test_ternary_both_branches(bool c) {
 // CIR:       %[[GET_B:.*]] = cir.call @_ZN1B3getEv(%[[TMPB]])
 // CIR:       cir.yield %[[GET_B]] : !s32i
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
-// CIR:     cir.if %[[FLAG_B]] {
-// CIR:       cir.call @_ZN1BD1Ev(%[[TMPB]])
-// CIR:     }
-// CIR:     %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
-// CIR:     cir.if %[[FLAG_A]] {
-// CIR:       cir.call @_ZN1AD1Ev(%[[TMPA]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// Both active flags start false; each branch sets its own to true when it runs.
 
 // LLVMCIR-LABEL: define dso_local void @_Z26test_ternary_both_branchesb(
 // LLVMCIR:         %{{.*}} = alloca i8
@@ -162,8 +158,6 @@ void test_ternary_both_branches(bool c) {
 // LLVMCIR:         %[[RESULT_TMP:.*]] = alloca i32
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTA]]
 // LLVMCIR:         store i8 0, ptr %[[ACTB]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[CONSTRUCT_A:.*]], label %[[CONSTRUCT_B:.*]]
@@ -178,12 +172,8 @@ void test_ternary_both_branches(bool c) {
 // LLVMCIR:         %[[CALLB:.*]] = call {{.*}} i32 @_ZN1B3getEv({{.*}} %[[TMPB]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLB]], %[[CONSTRUCT_B]] ], [ %[[CALLA]], %[[CONSTRUCT_A]] ]
-// LLVMCIR:         br label %[[STORE:.*]]
-// LLVMCIR:       [[STORE]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLA]], %[[CONSTRUCT_A]] ], [ %[[CALLB]], %[[CONSTRUCT_B]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RESULT_TMP]]
-// LLVMCIR:         br label %[[CLEANUP_B:.*]]
-// LLVMCIR:       [[CLEANUP_B]]:
 // LLVMCIR:         %[[ACTIVE_BYTE_B:.*]] = load i8, ptr %[[ACTB]]
 // LLVMCIR:         %[[ACTIVE_BOOL_B:.*]] = trunc i8 %[[ACTIVE_BYTE_B]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL_B]], label %[[DTOR_B:.*]], label %[[SKIP_DTOR_B:.*]]
@@ -238,6 +228,17 @@ int test_return_ternary(bool c) {
 // CIR:   %[[ACTB:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[COND:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
+// CIR:       cir.if %[[FLAG_B]] {
+// CIR:         cir.call @_ZN1BD1Ev(%[[TMPB]])
+// CIR:       }
+// CIR:       %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
+// CIR:       cir.if %[[FLAG_A]] {
+// CIR:         cir.call @_ZN1AD1Ev(%[[TMPA]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE_A:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE_A]], %[[ACTA]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %[[FALSE_B:.*]] = cir.const #false
@@ -255,20 +256,10 @@ int test_return_ternary(bool c) {
 // CIR:       %[[GET_B:.*]] = cir.call @_ZN1B3getEv(%[[TMPB]])
 // CIR:       cir.yield %[[GET_B]] : !s32i
 // CIR:     })
-// The result is stored to the return slot inside the cleanup scope body.
 // CIR:     cir.store %{{.*}}, %{{.*}} : !s32i, !cir.ptr<!s32i>
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[FLAG_B:.*]] = cir.load {{.*}} %[[ACTB]]
-// CIR:     cir.if %[[FLAG_B]] {
-// CIR:       cir.call @_ZN1BD1Ev(%[[TMPB]])
-// CIR:     }
-// CIR:     %[[FLAG_A:.*]] = cir.load {{.*}} %[[ACTA]]
-// CIR:     cir.if %[[FLAG_A]] {
-// CIR:       cir.call @_ZN1AD1Ev(%[[TMPA]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// The result is stored to the return slot inside the cleanup scope body.
 // Value loaded from the return slot and returned.
 // CIR:   %[[RET:.*]] = cir.load %{{.*}} : !cir.ptr<!s32i>, !s32i
 // CIR:   cir.return %[[RET]] : !s32i
@@ -282,8 +273,6 @@ int test_return_ternary(bool c) {
 // LLVMCIR:         %[[ACTB:.*]] = alloca i8
 // LLVMCIR:         %[[COND_BYTE:.*]] = load i8, ptr %{{.*}}
 // LLVMCIR:         %[[COND_BOOL:.*]] = trunc i8 %[[COND_BYTE]] to i1
-// LLVMCIR:         br label %[[INIT:.*]]
-// LLVMCIR:       [[INIT]]:
 // LLVMCIR:         store i8 0, ptr %[[ACTA]]
 // LLVMCIR:         store i8 0, ptr %[[ACTB]]
 // LLVMCIR:         br i1 %[[COND_BOOL]], label %[[CONSTRUCT_A:.*]], label %[[CONSTRUCT_B:.*]]
@@ -298,12 +287,8 @@ int test_return_ternary(bool c) {
 // LLVMCIR:         %[[CALLB:.*]] = call noundef i32 @_ZN1B3getEv({{.*}} %[[TMPB]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLB]], %[[CONSTRUCT_B]] ], [ %[[CALLA]], %[[CONSTRUCT_A]] ]
-// LLVMCIR:         br label %[[STORE_RET:.*]]
-// LLVMCIR:       [[STORE_RET]]:
+// LLVMCIR:         %[[PHI:.*]] = phi i32 [ %[[CALLA]], %[[CONSTRUCT_A]] ], [ %[[CALLB]], %[[CONSTRUCT_B]] ]
 // LLVMCIR:         store i32 %[[PHI]], ptr %[[RETVAL]]
-// LLVMCIR:         br label %[[CLEANUP_B:.*]]
-// LLVMCIR:       [[CLEANUP_B]]:
 // LLVMCIR:         %[[ACTIVE_BYTE_B:.*]] = load i8, ptr %[[ACTB]]
 // LLVMCIR:         %[[ACTIVE_BOOL_B:.*]] = trunc i8 %[[ACTIVE_BYTE_B]] to i1
 // LLVMCIR:         br i1 %[[ACTIVE_BOOL_B]], label %[[DTOR_B:.*]], label %[[SKIP_DTOR_B:.*]]
@@ -366,33 +351,28 @@ int test_false_positive_conditional(bool c) {
 // CIR:   cir.call @_ZN1SC1Ev(%[[TMP]])
 // The cleanup scope wraps the get() + select + store.
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[VAL:.*]] = cir.call @_ZN1S3getEv(%[[TMP]])
 // CIR:     %[[BOOL:.*]] = cir.cast int_to_bool %[[VAL]]
-// No cir.ternary — both arms are constants, so this lowers to cir.select.
 // CIR:     %[[ONE:.*]] = cir.const #cir.int<1> : !s32i
 // CIR:     %[[TWO:.*]] = cir.const #cir.int<2> : !s32i
 // CIR:     %[[SEL:.*]] = cir.select if %[[BOOL]] then %[[ONE]] else %[[TWO]]
 // CIR:     cir.store %[[SEL]], %{{.*}} : !s32i, !cir.ptr<!s32i>
 // CIR:     cir.yield
-// S destructor runs unconditionally — no active-flag guard.
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1SD1Ev(%[[TMP]])
-// CIR:     cir.yield
 // CIR:   }
+// No cir.ternary — both arms are constants, so this lowers to cir.select.
+// S destructor runs unconditionally — no active-flag guard.
 
 // LLVMCIR-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.S
 // LLVMCIR:         call void @_ZN1SC1Ev({{.*}} %[[TMP]])
-// LLVMCIR:         br label %[[BODY:.*]]
-// LLVMCIR:       [[BODY]]:
 // LLVMCIR:         %[[VAL:.*]] = call {{.*}} i32 @_ZN1S3getEv({{.*}} %[[TMP]])
 // LLVMCIR:         %[[CMP:.*]] = icmp ne i32 %[[VAL]], 0
 // LLVMCIR:         %[[SEL:.*]] = select i1 %[[CMP]], i32 1, i32 2
-// LLVMCIR:         br label %[[DTOR:.*]]
-// LLVMCIR:       [[DTOR]]:
 // LLVMCIR:         call void @_ZN1SD1Ev({{.*}} %[[TMP]])
-// LLVMCIR:         br label %[[EXIT:.*]]
-// LLVMCIR:       [[EXIT]]:
 // LLVMCIR:         ret i32 %[[SEL]]
 
 // OGCG-LABEL: define dso_local noundef i32 @_Z31test_false_positive_conditionalb(
@@ -444,15 +424,20 @@ void test_nested_ewc(bool c1, bool c2) {
 // CIR:     }
 // Statement expression result: copy s into ref.tmp, then destroy s.
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN1TD1Ev(%[[S]])
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.call @_ZN1TC1ERKS_(%[[REF_TMP]], %[[S]])
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN1TD1Ev(%[[S]])
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
 // Cleanup scope: wraps operator bool() + outer ternary + destroys ref.tmp.
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1TD1Ev(%[[REF_TMP]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[BOOL:.*]] = cir.call @_ZN1TcvbEv(%[[REF_TMP]])
 // CIR:     cir.if %[[BOOL]] {
 // CIR:       %[[C2:.*]] = cir.load {{.*}} : !cir.ptr<!cir.bool>, !cir.bool
@@ -468,15 +453,13 @@ void test_nested_ewc(bool c1, bool c2) {
 // CIR:       cir.call @_ZN1TC1Ei(%[[RESULT]], %[[FIVE]])
 // CIR:     }
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1TD1Ev(%[[REF_TMP]])
-// CIR:     cir.yield
 // CIR:   }
 // result destructor runs unconditionally after the outer scope.
 // CIR:   cir.cleanup.scope {
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1TD1Ev(%[[RESULT]])
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1TD1Ev(%[[RESULT]])
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.yield
 // CIR:   }
 
@@ -503,14 +486,10 @@ void test_nested_ewc(bool c1, bool c2) {
 // LLVM:         br label %[[OUTER_MERGE1:.*]]
 // LLVM:       [[T4]]:
 // LLVM:         call void @_ZN1TC1Ei({{.*}} %[[RESULT]], i32 {{.*}} 4)
-// LLVM:         br label %[[OUTER_MERGE1]]
-// LLVM:       [[OUTER_MERGE1]]:
 // LLVM:         br label %[[OUTER_MERGE2:.*]]
 // LLVM:       [[FALSE]]:
 // LLVM:         call void @_ZN1TC1Ei({{.*}} %[[RESULT]], i32 {{.*}} 5)
-// LLVM:         br label %[[OUTER_MERGE2]]
 // Cleanup: destroy ref.tmp, then result.
-// LLVM:       [[OUTER_MERGE2]]:
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[REF_TMP]])
 // LLVM:         call void @_ZN1TD1Ev({{.*}} %[[RESULT]])
 
@@ -543,7 +522,17 @@ void test_lvalue_ternary_cleanup(bool c, V &y) {
 // The outer cleanup scope wraps the full expression containing the ternary
 // and the operator= call.
 // CIR:   cir.cleanup.scope {
-// Both cleanup flags initialized to false before the ternary.
+// CIR:     cir.cleanup normal {
+// CIR:       %[[F2:.*]] = cir.load {{.*}} %[[ACTFALSE]]
+// CIR:       cir.if %[[F2]] {
+// CIR:         cir.call @_ZN1UD1Ev(%[[UFALSE]])
+// CIR:       }
+// CIR:       %[[F1:.*]] = cir.load {{.*}} %[[ACTTRUE]]
+// CIR:       cir.if %[[F1]] {
+// CIR:         cir.call @_ZN1UD1Ev(%[[UTRUE]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.store {{.*}}, %[[ACTTRUE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     cir.store {{.*}}, %[[ACTFALSE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     cir.if %{{.*}} {
@@ -555,27 +544,19 @@ void test_lvalue_ternary_cleanup(bool c, V &y) {
 // CIR:       cir.store {{.*}}, %[[ACTFALSE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       cir.call @_ZN1VC1EiRK1U(%[[REFTMP]], %{{.*}}, %[[UFALSE]])
 // CIR:     }
-// Inner cleanup scope for the operator= call destroys the ref.tmp.
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         cir.call @_ZN1VD1Ev(%[[REFTMP]])
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.call @_ZN1VaSERKS_(%{{.*}}, %[[REFTMP]])
 // CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       cir.call @_ZN1VD1Ev(%[[REFTMP]])
-// CIR:       cir.yield
-// CIR:     }
-// CIR:     cir.yield
-// Outer cleanup region: conditionally destroy U temporaries by active flag.
-// CIR:   } cleanup normal {
-// CIR:     %[[F2:.*]] = cir.load {{.*}} %[[ACTFALSE]]
-// CIR:     cir.if %[[F2]] {
-// CIR:       cir.call @_ZN1UD1Ev(%[[UFALSE]])
-// CIR:     }
-// CIR:     %[[F1:.*]] = cir.load {{.*}} %[[ACTTRUE]]
-// CIR:     cir.if %[[F1]] {
-// CIR:       cir.call @_ZN1UD1Ev(%[[UTRUE]])
 // CIR:     }
 // CIR:     cir.yield
 // CIR:   }
+// Both cleanup flags initialized to false before the ternary.
+// Inner cleanup scope for the operator= call destroys the ref.tmp.
+// Outer cleanup region: conditionally destroy U temporaries by active flag.
 
 // LLVMCIR-LABEL: define dso_local void @_Z27test_lvalue_ternary_cleanupbR1V(
 // LLVMCIR:         %[[REFTMP:.*]] = alloca %struct.V
@@ -669,9 +650,19 @@ void test_lvalue_reload(bool c) {
 // The spill slot for the lvalue's base pointer.
 // CIR:   %[[SPILL:.*]] = cir.alloca "tmp.exprcleanup" {{.*}} : !cir.ptr<!cir.ptr<!s32i>>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       %[[F1:.*]] = cir.load {{.*}} %[[ACT1]]
+// CIR:       cir.if %[[F1]] {
+// CIR:         cir.call @_ZN1RD1Ev(%[[TMP1]])
+// CIR:       }
+// CIR:       %[[F0:.*]] = cir.load {{.*}} %[[ACT0]]
+// CIR:       cir.if %[[F0]] {
+// CIR:         cir.call @_ZN1RD1Ev(%[[TMP0]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.store {{.*}}, %[[ACT0]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     cir.store {{.*}}, %[[ACT1]] : !cir.bool, !cir.ptr<!cir.bool>
-// The ternary returns an !cir.ptr<!rec_R> lvalue from pickR().
 // CIR:     %[[TERN:.*]] = cir.ternary({{.*}}, true {
 // CIR:       cir.call @_ZN1RC1Ei(%[[TMP0]], %{{.*}})
 // CIR:       cir.store {{.*}}, %[[ACT0]]
@@ -683,21 +674,12 @@ void test_lvalue_reload(bool c) {
 // CIR:       %[[CALL_F:.*]] = cir.call @_Z5pickRRK1R(%[[TMP1]])
 // CIR:       cir.yield %[[CALL_F]] : !cir.ptr<!rec_R>
 // CIR:     }) : (!cir.bool) -> !cir.ptr<!rec_R>
-// `.field` GEP and its spill happen inside the cleanup scope body.
 // CIR:     %[[GEP:.*]] = cir.get_member %[[TERN]][0] {name = "field"} : !cir.ptr<!rec_R> -> !cir.ptr<!s32i>
 // CIR:     cir.store {{.*}} %[[GEP]], %[[SPILL]]
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[F1:.*]] = cir.load {{.*}} %[[ACT1]]
-// CIR:     cir.if %[[F1]] {
-// CIR:       cir.call @_ZN1RD1Ev(%[[TMP1]])
-// CIR:     }
-// CIR:     %[[F0:.*]] = cir.load {{.*}} %[[ACT0]]
-// CIR:     cir.if %[[F0]] {
-// CIR:       cir.call @_ZN1RD1Ev(%[[TMP0]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// The ternary returns an !cir.ptr<!rec_R> lvalue from pickR().
+// `.field` GEP and its spill happen inside the cleanup scope body.
 // Reload happens after the cleanup scope; the reloaded pointer initializes r.
 // CIR:   %[[RELOAD:.*]] = cir.load {{.*}} %[[SPILL]] : !cir.ptr<!cir.ptr<!s32i>>, !cir.ptr<!s32i>
 // CIR:   cir.store {{.*}} %[[RELOAD]], %[[R_REF]] : !cir.ptr<!s32i>, !cir.ptr<!cir.ptr<!s32i>>
@@ -721,7 +703,7 @@ void test_lvalue_reload(bool c) {
 // LLVMCIR:         %[[CALL_F:.*]] = call {{.*}} ptr @_Z5pickRRK1R({{.*}} %[[TMP1]])
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %[[PHI:.*]] = phi ptr [ %[[CALL_F]], %[[BR_F]] ], [ %[[CALL_T]], %[[BR_T]] ]
+// LLVMCIR:         %[[PHI:.*]] = phi ptr [ %[[CALL_T]], %[[BR_T]] ], [ %[[CALL_F]], %[[BR_F]] ]
 // LLVMCIR:         %[[GEP:.*]] = getelementptr {{.*}} i8, ptr %[[PHI]]
 // LLVMCIR:         store ptr %[[GEP]], ptr %[[SPILL]]
 // Cleanup checks happen between the spill and the reload.
@@ -772,8 +754,13 @@ _Complex float test_complex_cond_cleanup(bool b, _Complex float x) {
 // The conditional's cleanup scope stays open to the end of the full
 // expression.
 // CIR:   cir.cleanup.scope {
-// Active flag is initialized to false before the ternary so the dtor only runs
-// when the true branch was actually taken.
+// CIR:     cir.cleanup normal {
+// CIR:       %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR:       cir.if %[[IS_ACTIVE]] {
+// CIR:         cir.call @_ZN5CplxDD1Ev(%[[TMP]])
+// CIR:       }
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[FALSE:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %{{.*}} = cir.ternary(%[[COND]], true {
@@ -790,13 +777,9 @@ _Complex float test_complex_cond_cleanup(bool b, _Complex float x) {
 // CIR:       cir.yield %[[XV]] : !cir.complex<!cir.float>
 // CIR:     }) : (!cir.bool) -> !cir.complex<!cir.float>
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR:     cir.if %[[IS_ACTIVE]] {
-// CIR:       cir.call @_ZN5CplxDD1Ev(%[[TMP]])
-// CIR:     }
-// CIR:     cir.yield
 // CIR:   }
+// Active flag is initialized to false before the ternary so the dtor only runs
+// when the true branch was actually taken.
 
 // LLVMCIR-LABEL: define dso_local {{.*}} <2 x float> @_Z25test_complex_cond_cleanupbCf(i1 noundef %{{.*}}, <2 x float> noundef %{{.*}})
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.CplxD
@@ -813,7 +796,7 @@ _Complex float test_complex_cond_cleanup(bool b, _Complex float x) {
 // LLVMCIR:         %[[XV:.*]] = load { float, float }, ptr %{{.*}}
 // LLVMCIR:         br label %[[MERGE]]
 // LLVMCIR:       [[MERGE]]:
-// LLVMCIR:         %{{.*}} = phi { float, float } [ %[[XV]], %[[FALSE_BR]] ], [ %[[CCPLX]], %[[TRUE_BR]] ]
+// LLVMCIR:         %{{.*}} = phi { float, float } [ %[[CCPLX]], %[[TRUE_BR]] ], [ %[[XV]], %[[FALSE_BR]] ]
 // LLVMCIR:         %[[ACT:.*]] = load i8, ptr %[[ACTIVE]]
 // LLVMCIR:         %[[ACT_B:.*]] = trunc i8 %[[ACT]] to i1
 // LLVMCIR:         br i1 %[[ACT_B]], label %[[DTOR:.*]], label %[[SKIP:.*]]
@@ -859,11 +842,12 @@ void test_lifetime_ext_cond_ref(bool c) {
 // CIR:   }
 // CIR:   cir.store {{.*}} %[[TMP]], %[[SPILL]]
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN2LED1Ev(%[[TMP]]) nothrow
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[RELOAD:.*]] = cir.load {{.*}} %[[SPILL]] : !cir.ptr<!cir.ptr<!rec_LE>>, !cir.ptr<!rec_LE>
 // CIR:     cir.store {{.*}} %[[RELOAD]], %[[R]]
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN2LED1Ev(%[[TMP]]) nothrow
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return
@@ -907,8 +891,19 @@ void test_combined_cleanups(bool c) {
 // CIR:   %[[SPILL:.*]] = cir.alloca "tmp.exprcleanup" {{.*}} : !cir.ptr<!cir.ptr<!rec_LE>>
 // CIR:   cir.call @_ZN1SC1Ev(%[[TMP_S]])
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN1SD1Ev(%[[TMP_S]]) nothrow
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     cir.call @_ZN1S3getEv(%[[TMP_S]])
 // CIR:     cir.cleanup.scope {
+// CIR:       cir.cleanup normal {
+// CIR:         %[[FLAG:.*]] = cir.load {{.*}} %[[ACT_B]]
+// CIR:         cir.if %[[FLAG]] {
+// CIR:           cir.call @_ZN1BD1Ev(%[[TMP_B]]) nothrow
+// CIR:         }
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.store {{.*}}, %[[ACT_B]]
 // CIR:       %{{.*}} = cir.ternary({{.*}}, true {
 // CIR:         cir.call @_ZN1BC1Ev(%[[TMP_B]])
@@ -919,25 +914,17 @@ void test_combined_cleanups(bool c) {
 // CIR:       cir.call @_ZN2LEC1Ei(%[[TMP_LE]], %{{.*}})
 // CIR:       cir.store {{.*}} %[[TMP_LE]], %[[SPILL]]
 // CIR:       cir.yield
-// B is constructed after S, so the conditional ~B runs before ~S.
-// CIR:     } cleanup normal {
-// CIR:       %[[FLAG:.*]] = cir.load {{.*}} %[[ACT_B]]
-// CIR:       cir.if %[[FLAG]] {
-// CIR:         cir.call @_ZN1BD1Ev(%[[TMP_B]]) nothrow
-// CIR:       }
-// CIR:       cir.yield
 // CIR:     }
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN1SD1Ev(%[[TMP_S]]) nothrow
-// CIR:     cir.yield
 // CIR:   }
+// B is constructed after S, so the conditional ~B runs before ~S.
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN2LED1Ev(%[[TMP_LE]]) nothrow
+// CIR:       cir.yield
+// CIR:     }
 // CIR:     %[[RELOAD:.*]] = cir.load {{.*}} %[[SPILL]]
 // CIR:     cir.store {{.*}} %[[RELOAD]], %[[R]]
-// CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN2LED1Ev(%[[TMP_LE]]) nothrow
 // CIR:     cir.yield
 // CIR:   }
 // CIR:   cir.return
@@ -958,7 +945,7 @@ void test_combined_cleanups(bool c) {
 // LLVMCIR:   store i8 1, ptr %[[ACT_B]]
 // LLVMCIR:   call {{.*}} i32 @_ZN1B3getEv(ptr {{.*}} %[[TMP_B]])
 // LLVMCIR: [[F]]:
-// LLVMCIR:   phi i32 [ 0, %[[F]] ], [ %{{.*}}, %[[T]] ]
+// LLVMCIR:   phi i32 [ %{{.*}}, %[[T]] ], [ 0, %[[F]] ]
 // LLVMCIR:   call void @_ZN2LEC1Ei(ptr {{.*}} %[[TMP_LE]], i32 {{.*}})
 // LLVMCIR:   store ptr %[[TMP_LE]], ptr %[[SPILL]]
 // B is constructed after S, so the conditional ~B runs before ~S.
@@ -1026,9 +1013,17 @@ void test_flag_cleared_before_cond_cleanup() {
 // CIR:   cir.call @_ZN5GuardC1Ev(%[[REF_TMP]])
 // CIR:   cir.cleanup.scope {
 // CIR:     %[[AGG_TMP:.*]] = cir.alloca "agg.tmp0" {{.*}} : !cir.ptr<!rec_Payload>
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZN5GuardD1Ev(%[[REF_TMP]])
+// CIR:     }
 // CIR:     %[[COND:.*]] = cir.call @_ZN5GuardcvbEv(%[[REF_TMP]])
 // CIR:     cir.cleanup.scope {
-// The clear precedes the conditional, so it runs whichever arm is taken.
+// CIR:       cir.cleanup normal {
+// CIR:         %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]]
+// CIR:         cir.if %[[IS_ACTIVE]] {
+// CIR:           cir.call @_ZN7PayloadD1Ev(%[[AGG_TMP]])
+// CIR:         }
+// CIR:       }
 // CIR:       %[[FALSE:.*]] = cir.const #false
 // CIR:       cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       cir.if %[[COND]] {
@@ -1038,15 +1033,9 @@ void test_flag_cleared_before_cond_cleanup() {
 // CIR:         cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:         cir.call @_ZN6HolderC1E7Payload(%{{.*}}, %[[AGG_TMP]])
 // CIR:       }
-// CIR:     } cleanup normal {
-// CIR:       %[[IS_ACTIVE:.*]] = cir.load{{.*}} %[[ACTIVE]]
-// CIR:       cir.if %[[IS_ACTIVE]] {
-// CIR:         cir.call @_ZN7PayloadD1Ev(%[[AGG_TMP]])
-// CIR:       }
 // CIR:     }
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZN5GuardD1Ev(%[[REF_TMP]])
 // CIR:   }
+// The clear precedes the conditional, so it runs whichever arm is taken.
 
 // LLVM-LABEL: define dso_local void @_Z37test_flag_cleared_before_cond_cleanupv(
 // LLVMCIR:      %[[REF_TMP:.*]] = alloca %struct.Guard
@@ -1096,7 +1085,16 @@ void test_short_circuit_cond_temp(bool always, bool c, int n) {
 // CIR:   %[[ACTIVE1:.*]] = cir.alloca "cleanup.cond" {{.*}} : !cir.ptr<!cir.bool>
 // CIR:   %[[ALWAYS:.*]] = cir.load{{.*}} %{{.*}}
 // CIR:   cir.cleanup.scope {
-// Both clears are emitted before the || ternary, not inside its false region.
+// CIR:     cir.cleanup normal {
+// CIR:       %[[IS_ACTIVE1:.*]] = cir.load{{.*}} %[[ACTIVE1]]
+// CIR:       cir.if %[[IS_ACTIVE1]] {
+// CIR:         cir.call @_ZN1QD1Ev(%[[REF_TMP1]])
+// CIR:       }
+// CIR:       %[[IS_ACTIVE0:.*]] = cir.load{{.*}} %[[ACTIVE0]]
+// CIR:       cir.if %[[IS_ACTIVE0]] {
+// CIR:         cir.call @_ZN1QD1Ev(%[[REF_TMP0]])
+// CIR:       }
+// CIR:     }
 // CIR:     %[[FALSE0:.*]] = cir.const #false
 // CIR:     cir.store %[[FALSE0]], %[[ACTIVE0]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:     %[[FALSE1:.*]] = cir.const #false
@@ -1115,16 +1113,8 @@ void test_short_circuit_cond_temp(bool always, bool c, int n) {
 // CIR:         cir.store %[[SET1]], %[[ACTIVE1]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR:       })
 // CIR:     })
-// CIR:   } cleanup normal {
-// CIR:     %[[IS_ACTIVE1:.*]] = cir.load{{.*}} %[[ACTIVE1]]
-// CIR:     cir.if %[[IS_ACTIVE1]] {
-// CIR:       cir.call @_ZN1QD1Ev(%[[REF_TMP1]])
-// CIR:     }
-// CIR:     %[[IS_ACTIVE0:.*]] = cir.load{{.*}} %[[ACTIVE0]]
-// CIR:     cir.if %[[IS_ACTIVE0]] {
-// CIR:       cir.call @_ZN1QD1Ev(%[[REF_TMP0]])
-// CIR:     }
 // CIR:   }
+// Both clears are emitted before the || ternary, not inside its false region.
 
 // LLVMCIR-LABEL: define dso_local void @_Z28test_short_circuit_cond_tempbbi(
 // LLVMCIR:         %[[REF_TMP0:.*]] = alloca %struct.Q
@@ -1175,12 +1165,13 @@ void default_argument() { f(); }
 // CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1SC1Ev(%[[TMP]])
 // CIR:           cir.call @_Z1fb(
-// CIR:         } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:         }
 
 // LLVMCIR-LABEL: define {{.*}} void @_Z16default_argumentv(
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.S
@@ -1212,12 +1203,13 @@ void default_ctor_argument() { D d; }
 // CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1SC1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1DC1Eb(
-// CIR:         } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:         }
 
 // LLVMCIR-LABEL: define {{.*}} void @_Z21default_ctor_argumentv(
 // LLVMCIR:         %[[TMP:.*]] = alloca %struct.S
@@ -1257,12 +1249,13 @@ void aggregate_default_member_init() {
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         %[[B:.*]] = cir.get_member %[[S]][1] {name = "b"}
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1SC1Ev(%[[TMP]])
 // CIR:           cir.store {{.*}}, %[[B]]
-// CIR:         } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:         }
 // CIR:         cir.call @_Z3use11DefaultInit(
 
 // LLVMCIR-LABEL: define {{.*}} void @_Z29aggregate_default_member_initv(
@@ -1294,11 +1287,12 @@ void empty_aggregate_default_member_init() {
 // CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1SC1Ev(%[[TMP]])
-// CIR:         } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:         }
 // CIR:         cir.call @_Z3use11DefaultInit(
 
 // LLVMCIR-LABEL: define {{.*}} void @_Z35empty_aggregate_default_member_initv(
@@ -1327,11 +1321,12 @@ void lambda_init_capture() {
 // CIR:         %[[TMP:.*]] = cir.alloca "ref.tmp0" {{.*}} : !cir.ptr<!rec_S>
 // CIR:         %[[ACTIVE:.*]] = cir.alloca "cleanup.cond"
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN1SD1Ev(%[[TMP]])
 // CIR:           cir.call @_ZN1SC1Ev(%[[TMP]])
-// CIR:         } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN1SD1Ev(%[[TMP]])
+// CIR:         }
 // CIR:         cir.call @_ZZ19lambda_init_capturevENK3$_0clEv(
 
 // LLVMCIR-LABEL: define {{.*}} void @_Z19lambda_init_capturev(
@@ -1391,6 +1386,10 @@ void struct_ternary(bool b, bool c) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]]
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]])
 // CIR:           cir.if
 // CIR:             cir.if
 // CIR-NEXT:          cir.return
@@ -1400,11 +1399,8 @@ void struct_ternary(bool b, bool c) {
 // CIR-NEXT:      %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]])
-// CIR:         cir.call @_ZN4PairD1Ev(%[[P]])
+// CIR-NEXT:    }
+// CIR:           cir.call @_ZN4PairD1Ev(%[[P]])
 
 // The return leaves through the cleanup, which destroys the first member.
 // Completing the initialization clears the flag.
@@ -1455,16 +1451,17 @@ void logical_and(bool b, bool c) {
 // CIR:         %[[A:.*]] = cir.get_member %[[P]][0] {name = "a"}
 // CIR:         cir.store %{{.*}}, %[[ACTIVE]]
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]])
 // CIR:           cir.ternary
 // CIR:             cir.return
 // CIR:           cir.call @_Z4makeb(
 // CIR-NEXT:      %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:      cir.store %[[FALSE]], %[[ACTIVE]]
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]]
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]])
+// CIR-NEXT:    }
 
 // LLVMCIR-LABEL: define dso_local void @_Z11logical_andbb(
 // LLVMCIR:         call void @_Z4makeb(
@@ -1503,7 +1500,21 @@ void aggregate(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
+// CIR-NEXT:        }
+// CIR-NEXT:        cir.yield
+// CIR-NEXT:      }
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup normal {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.if %{{.*}} {
 // CIR:               cir.call @_ZN3ObjC1Ec(%[[TMP]], %{{.*}})
 // CIR:               cir.call @_Z4copyRK3Obj(%{{.*}}, %[[TMP]])
@@ -1514,27 +1525,16 @@ void aggregate(bool b) {
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NEXT:          cir.cleanup normal {
+// CIR-NEXT:            cir.call @_ZN4PairD1Ev(%[[PAIR]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:          cir.call @_Z3useRK4Pairi(%[[PAIR]], %[[G]])
 // CIR-NEXT:          cir.yield
-// CIR-NEXT:        } cleanup normal {
-// CIR-NEXT:          cir.call @_ZN4PairD1Ev(%[[PAIR]])
-// CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup normal {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
-// CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
 // CIR-NEXT:    }
 // CIR-NEXT:    cir.return
@@ -1564,7 +1564,18 @@ void array_new(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup normal {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.ternary
 // CIR:               cir.call @_ZN3ObjC1Ec(%[[TMP]], %{{.*}})
 // CIR:             %[[FALSE:.*]] = cir.const #false
@@ -1574,18 +1585,9 @@ void array_new(bool b) {
 // CIR:             %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:        cir.call @_Z9use_arrayP3Aggi(%[[ARRAY]], %[[G]])
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup normal {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load {{.*}} %[[COND]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[A]]){{.*}}
+// CIR-NEXT:    }
 
 void use_int(int, int);
 
@@ -1602,30 +1604,33 @@ void init_capture(bool b) {
 // CIR-NEXT:    %[[TRUE:.*]] = cir.const #true
 // CIR-NEXT:    cir.store %[[TRUE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:    cir.cleanup.scope {
+// CIR-NEXT:      cir.cleanup normal {
+// CIR-NEXT:        %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
+// CIR-NEXT:        cir.if %[[IS_ACTIVE]] {
+// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[O]])
 // CIR:           cir.cleanup.scope {
+// CIR-NEXT:             cir.cleanup normal {
+// CIR-NEXT:          %[[IS_COND:.*]] = cir.load
+// CIR-NEXT:          cir.if %[[IS_COND]] {
+// CIR-NEXT:            cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
+// CIR-NEXT:          }
+// CIR-NEXT:          cir.yield
+// CIR-NEXT:             }
 // CIR:             cir.ternary
 // CIR:             cir.store {{.*}} : !s32i, !cir.ptr<!s32i>
 // CIR-NEXT:        %[[FALSE:.*]] = cir.const #false
 // CIR-NEXT:        cir.store %[[FALSE]], %[[ACTIVE]] : !cir.bool, !cir.ptr<!cir.bool>
 // CIR-NEXT:        cir.cleanup.scope {
+// CIR-NEXT:          cir.cleanup normal {
+// CIR-NEXT:            cir.call @_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev(%[[LAMBDA]])
+// CIR-NEXT:            cir.yield
+// CIR-NEXT:          }
 // CIR-NEXT:          %[[I:.*]] = cir.call @_ZZ12init_capturebENK3$_{{[0-9]+}}clEv(%[[LAMBDA]])
 // CIR-NEXT:          %[[G:.*]] = cir.call @_Z1gv()
 // CIR-NEXT:          cir.call @_Z7use_intii(%[[I]], %[[G]])
 // CIR-NEXT:          cir.yield
-// CIR-NEXT:        } cleanup normal {
-// CIR-NEXT:          cir.call @_ZZ12init_capturebEN3$_{{[0-9]+}}D1Ev(%[[LAMBDA]])
-// CIR-NEXT:          cir.yield
 // CIR-NEXT:        }
 // CIR-NEXT:        cir.yield
-// CIR-NEXT:      } cleanup normal {
-// CIR-NEXT:        %[[IS_COND:.*]] = cir.load
-// CIR-NEXT:        cir.if %[[IS_COND]] {
-// CIR-NEXT:          cir.call @_ZN3ObjD1Ev(%[[TMP]]){{.*}}
-// CIR-NEXT:        }
-// CIR-NEXT:        cir.yield
-// CIR-NEXT:      }
+// CIR-NEXT:           }
 // CIR-NEXT:      cir.yield
-// CIR-NEXT:    } cleanup normal {
-// CIR-NEXT:      %[[IS_ACTIVE:.*]] = cir.load {{.*}} %[[ACTIVE]] : !cir.ptr<!cir.bool>, !cir.bool
-// CIR-NEXT:      cir.if %[[IS_ACTIVE]] {
-// CIR-NEXT:        cir.call @_ZN3ObjD1Ev(%[[O]])
+// CIR-NEXT:    }

@@ -6,14 +6,15 @@
 //
 //===----------------------------------------------------------------------===//
 
-#ifndef MLIR_CIR_INTERFACES_ASTATTRINTERFACES_TD
-#define MLIR_CIR_INTERFACES_ASTATTRINTERFACES_TD
+#ifndef CLANG_CIR_INTERFACES_ASTATTRINTERFACES_TD
+#define CLANG_CIR_INTERFACES_ASTATTRINTERFACES_TD
 
-include "mlir/IR/OpBase.td"
+include "clang/CIR/IR/Base.td"
 
 let cppNamespace = "::cir" in {
   def ASTVarDeclInterface : AttrInterface<"ASTVarDeclInterface"> {
     let methods = [
+      InterfaceMethod<"", "const clang::VarDecl *", "getAst">,
       InterfaceMethod<"", "bool", "isLocalVarDecl", (ins), [{}],
                       /*defaultImplementation=*/[{
         return $_attr.getAst()->isLocalVarDecl();
@@ -36,4 +37,4 @@ let cppNamespace = "::cir" in {
   }
 } // namespace cir
 
-#endif // MLIR_CIR_INTERFACES_ASTATTRINTERFACES_TD
+#endif // CLANG_CIR_INTERFACES_ASTATTRINTERFACES_TD

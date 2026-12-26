@@ -29,6 +29,7 @@ void g(intptr_t n) {
 // CIR: %[[N_LOAD:.+]] = cir.load align(8) %[[N_TEMP]] : !cir.ptr<!s64i>, !s64i
 // CIR: %[[N_CAST:.+]] = cir.cast integral %[[N_LOAD]] : !s64i -> !u64i
 // CIR: cir.stacksave
+// CIR: cir.stackrestore
 // CIR: %[[BUF_TEMP:.+]] = cir.alloca "buffer" {{.*}} size(%[[N_CAST]])
 // CIR: %[[VLA_SIZE:.+]] = cir.get_member %[[LAMBDA_TEMP]][0] {name = "vla-size"} : !cir.ptr<![[CAP_TYPE1]]> -> !cir.ptr<!u64i>
 // CIR: cir.store align(8) %[[N_CAST]], %[[VLA_SIZE]] : !u64i, !cir.ptr<!u64i>
@@ -37,7 +38,6 @@ void g(intptr_t n) {
 // CIR: %[[N_CAP:.+]] = cir.get_member %[[LAMBDA_TEMP]][2] {name = "n"} : !cir.ptr<![[CAP_TYPE1]]> -> !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.store align(8) %[[N_TEMP]], %[[N_CAP]] : !cir.ptr<!s64i>, !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.call @[[G_LAMBDA:.+]](%[[LAMBDA_TEMP]]) : (!cir.ptr<![[CAP_TYPE1]]> {llvm.align = 8 : i64, llvm.dereferenceable = 24 : i64, llvm.nonnull, llvm.noundef}) -> ()
-// CIR: cir.stackrestore
 
 // CIR: cir.func {{.*}} @[[G_LAMBDA]]
 // CIR: %[[THIS:.+]] = cir.alloca "this" align(8) init : !cir.ptr<!cir.ptr<![[CAP_TYPE1]]>>
@@ -45,8 +45,8 @@ void g(intptr_t n) {
 // CIR: %[[L_VLA_SIZE:.+]] = cir.get_member %[[THIS_LOAD]][0] {name = "vla-size"} : !cir.ptr<![[CAP_TYPE1]]> -> !cir.ptr<!u64i>
 // CIR: %[[L_N:.+]] = cir.load align(8) %[[L_VLA_SIZE]] : !cir.ptr<!u64i>, !u64i
 // CIR: cir.stacksave
-// CIR: cir.alloca "x" {{.*}} size(%[[L_N]])
 // CIR: cir.stackrestore
+// CIR: cir.alloca "x" {{.*}} size(%[[L_N]])
 
 // LLVM: define {{.*}} void @[[G:.+]](
 // LLVM: %[[N_TEMP:.+]] = alloca i64, align 8
@@ -122,13 +122,13 @@ int main() {
 // CIR: %[[F_SUM:.+]] = cir.add nsw %[[F_N_LOAD]], %[[F_M_LOAD]] : !s64i
 // CIR: %[[F_CAST:.+]] = cir.cast integral %[[F_SUM]] : !s64i -> !u64i
 // CIR: cir.stacksave
+// CIR: cir.stackrestore
 // CIR: %[[F_BUF_TEMP:.+]] = cir.alloca "buffer" {{.*}} size(%[[F_CAST]])
 // CIR: %[[F_VLA_SIZE:.+]] = cir.get_member %[[F_LAMBDA_TEMP]][0] {name = "vla-size"} : !cir.ptr<![[CAP_TYPE2]]> -> !cir.ptr<!u64i>
 // CIR: cir.store align(8) %[[F_CAST]], %[[F_VLA_SIZE]] : !u64i, !cir.ptr<!u64i>
 // CIR: %[[F_BUF_CAP:.+]] = cir.get_member %[[F_LAMBDA_TEMP]][1] {name = "buffer"} : !cir.ptr<![[CAP_TYPE2]]> -> !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.store align(8) %[[F_BUF_TEMP]], %[[F_BUF_CAP]] : !cir.ptr<!s64i>, !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.call [[F_LAMBDA:@.+]](%[[F_LAMBDA_TEMP]]) : (!cir.ptr<![[CAP_TYPE2]]> {llvm.align = 8 : i64, llvm.dereferenceable = 16 : i64, llvm.nonnull, llvm.noundef}) -> ()
-// CIR: cir.stackrestore
 
 // CIR: cir.func {{.*}} @[[B_INT]]
 // CIR: %[[B_N_TEMP:.+]] = cir.alloca "n" align(8) init : !cir.ptr<!s64i>
@@ -138,6 +138,7 @@ int main() {
 // CIR: %[[B_GET_SIZE:.+]] = cir.call @_Z7getSizeIlElT_(%[[B_ARG_LOAD]]) : (!s64i {llvm.noundef}) -> (!s64i {llvm.noundef})
 // CIR: %[[B_SIZE1:.+]] = cir.cast integral %[[B_GET_SIZE]] : !s64i -> !u64i
 // CIR: cir.stacksave
+// CIR: cir.stackrestore
 // CIR: %[[B_BUF2_TEMP:.+]] = cir.alloca "buffer2" {{.*}} size(%[[B_SIZE1]])
 // CIR: %[[B_N_LOAD:.+]] = cir.load align(8) %[[B_N_TEMP]] : !cir.ptr<!s64i>, !s64i
 // CIR: %[[B_ARG_LOAD2:.+]] = cir.load align(8) %[[B_ARG_TEMP]] : !cir.ptr<!s64i>, !s64i
@@ -156,7 +157,6 @@ int main() {
 // CIR: %[[B_BUF2_CAP:.+]] = cir.get_member %[[B_LAMBDA_TEMP]][4] {name = "buffer2"} : !cir.ptr<![[CAP_TYPE3]]> -> !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.store align(8) %[[B_BUF2_TEMP]], %[[B_BUF2_CAP]] : !cir.ptr<!s64i>, !cir.ptr<!cir.ptr<!s64i>>
 // CIR: cir.call [[B_LAMBDA:@[^(]+]](%[[B_LAMBDA_TEMP]]) : (!cir.ptr<![[CAP_TYPE3]]> {llvm.align = 8 : i64, llvm.dereferenceable = 40 : i64, llvm.nonnull, llvm.noundef}) -> ()
-// CIR: cir.stackrestore
 
 // CIR: cir.func {{.*}} [[F_LAMBDA]]
 // CIR: %[[F_THIS:.+]] = cir.alloca "this" align(8) init : !cir.ptr<!cir.ptr<![[CAP_TYPE2]]>>
@@ -164,8 +164,8 @@ int main() {
 // CIR: %[[F_L_VLA_SIZE:.+]] = cir.get_member %[[F_THIS_LOAD]][0] {name = "vla-size"} : !cir.ptr<![[CAP_TYPE2]]> -> !cir.ptr<!u64i>
 // CIR: %[[F_L_N:.+]] = cir.load align(8) %[[F_L_VLA_SIZE]] : !cir.ptr<!u64i>, !u64i
 // CIR: cir.stacksave
-// CIR: cir.alloca "x" {{.*}} size(%[[F_L_N]])
 // CIR: cir.stackrestore
+// CIR: cir.alloca "x" {{.*}} size(%[[F_L_N]])
 
 // CIR: cir.func {{.*}} [[B_LAMBDA]]
 // CIR: %[[BL_THIS:.+]] = cir.alloca "this" align(8) init : !cir.ptr<!cir.ptr<![[CAP_TYPE3]]>>

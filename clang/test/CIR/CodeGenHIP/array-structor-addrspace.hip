@@ -73,8 +73,8 @@ __device__ void delete_array(S *p) { delete[] p; }
 // CIR: %[[VOID:.*]] = cir.cast bitcast %[[ALLOC]] : !cir.ptr<!u8i, target_address_space(4)> -> !cir.ptr<!void, target_address_space(4)>
 // CIR: %[[COOKIE:.*]] = cir.cast bitcast %[[ALLOC]] : !cir.ptr<!u8i, target_address_space(4)> -> !cir.ptr<!u64i, target_address_space(4)>
 // CIR: cir.load align(4) %[[COOKIE]] : !cir.ptr<!u64i, target_address_space(4)>, !u64i
-// CIR: cir.call @_ZN1SD1Ev(%{{.*}}) {{.*}} : (!cir.ptr<!rec_S, target_address_space(4)>) -> ()
 // CIR: cir.call @_ZdaPvm(%[[VOID]], %{{.*}}) {{.*}} : (!cir.ptr<!void, target_address_space(4)> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR: cir.call @_ZN1SD1Ev(%{{.*}}) {{.*}} : (!cir.ptr<!rec_S, target_address_space(4)>) -> ()
 
 // LLVMCIR-LABEL: define {{.*}}@_Z12delete_arrayP1S
 // LLVMCIR: %[[ALLOC:.*]] = getelementptr inbounds i8, ptr addrspace(4) %{{.*}}, i64 -8
@@ -94,7 +94,7 @@ __device__ void partial_init() { S arr[4] = {1}; }
 
 // CIR-EH-LABEL: cir.func {{.*}}@_Z12partial_initv
 // CIR-EH: %[[BEGIN:.*]] = cir.cast array_to_ptrdecay %{{.*}} : !cir.ptr<!cir.array<!rec_S x 4>, target_address_space(4)> -> !cir.ptr<!rec_S, target_address_space(4)>
-// CIR-EH: } cleanup eh {
+// CIR-EH: cir.cleanup eh {
 // CIR-EH:   %[[END:.*]] = cir.load align(8) %{{.*}} : !cir.ptr<!cir.ptr<!rec_S, target_address_space(4)>, target_address_space(4)>, !cir.ptr<!rec_S, target_address_space(4)>
 // CIR-EH:   cir.cmp ne %[[END]], %[[BEGIN]] : !cir.ptr<!rec_S, target_address_space(4)>
 // CIR-EH:     cir.ptr_stride inbounds %{{.*}}, %{{.*}} : (!cir.ptr<!rec_S, target_address_space(4)>, !s64i) -> !cir.ptr<!rec_S, target_address_space(4)>

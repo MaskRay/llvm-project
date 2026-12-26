@@ -13,9 +13,9 @@
 #ifndef CLANG_CIR_DIALECT_IR_CIRATTRCONSTRAINTS_TD
 #define CLANG_CIR_DIALECT_IR_CIRATTRCONSTRAINTS_TD
 
-include "mlir/IR/CommonAttrConstraints.td"
+include "clang/CIR/IR/Base.td"
 
-class CIR_IsAttrPred<code attr> : CPred<"::mlir::isa<" # attr # ">($_self)">;
+class CIR_IsAttrPred<code attr> : CPred<"::cir::isa<" # attr # ">($_self)">;
 
 class CIR_AttrConstraint<code attr, string summary = "">
     : Attr<CIR_IsAttrPred<attr>, summary>;
@@ -35,7 +35,7 @@ def CIR_AnyFPAttr : CIR_AttrConstraint<"::cir::FPAttr",
 
 def CIR_AnyIntOrFloatAttr : AnyAttrOf<[CIR_AnyIntAttr, CIR_AnyFPAttr],
     "integer or floating point type"> {
-  string cppType = "::mlir::TypedAttr";
+  string cppType = "::cir::TypedAttr";
 }
 
 //===----------------------------------------------------------------------===//
@@ -68,7 +68,7 @@ def CIR_AnyIntOrGlobalAddressAttr
     : AnyAttrOf<[CIR_AnyIntAttr, CIR_AnyGlobalViewAttr,
                  CIR_AnyGlobalOffsetAttr],
                 "integer, global view or global offset attribute"> {
-  string cppType = "::mlir::TypedAttr";
+  string cppType = "::cir::TypedAttr";
 }
 
 def CIR_TryHandlerAttr
@@ -76,7 +76,7 @@ def CIR_TryHandlerAttr
                  CIR_AnyEhFilterAttr, CIR_AnyEhUnexpectedAttr],
                 "catch all, unwind, eh filter, eh unexpected or global view "
                 "attribute"> {
-  string cppType = "::mlir::TypedAttr";
+  string cppType = "::cir::TypedAttr";
 }
 
 //===----------------------------------------------------------------------===//
@@ -85,7 +85,7 @@ def CIR_TryHandlerAttr
 
 class CIR_TypedArrayAttrBase<Attr element, string summary>
     : TypedArrayAttrBase<element, summary> {
-  string cppType = "::mlir::ArrayAttr";
+  string cppType = "::cir::ArrayAttr";
 }
 
 class CIR_TypedArrayAttrOrNullBase<Attr element, string summary>
@@ -94,7 +94,7 @@ class CIR_TypedArrayAttrOrNullBase<Attr element, string summary>
     CPred<"!$_self">,
     CIR_TypedArrayAttrBase<element, summary>.predicate
   ]>;
-  string defaultValue = "::mlir::ArrayAttr()";
+  string defaultValue = "::cir::ArrayAttr()";
 }
 
 def CIR_IntArrayAttr : CIR_TypedArrayAttrBase<CIR_AnyIntAttr,

@@ -1,4 +1,4 @@
-//===- CIRABIClassifierAArch64.cpp - AArch64 classification ---------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -15,22 +15,17 @@
 
 #include "clang/Basic/LangOptions.h"
 #include "clang/Basic/TargetCXXABI.h"
-#include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "llvm/TargetParser/Triple.h"
 
-using namespace mlir;
-using namespace mlir::abi;
 using namespace cir;
 
-llvm::abi::AArch64ABIOptions cir::getAArch64ABIOptions(mlir::ModuleOp modOp) {
+llvm::abi::AArch64ABIOptions cir::getAArch64ABIOptions(Module modOp) {
   llvm::Triple triple("aarch64-unknown-linux-gnu");
-  if (auto tripleAttr = modOp->getAttrOfType<mlir::StringAttr>(
-          cir::CIRDialect::getTripleAttrName()))
+  if (auto tripleAttr = modOp->getAttr(AttrName::Triple))
     triple = llvm::Triple(tripleAttr.getValue());
 
   llvm::StringRef abi;
-  if (auto abiAttr = modOp->getAttrOfType<mlir::StringAttr>(
-          cir::CIRDialect::getTargetABIAttrName()))
+  if (auto abiAttr = modOp->getAttr(AttrName::TargetABI))
     abi = abiAttr.getValue();
 
   llvm::abi::AArch64ABIOptions opts;
@@ -43,16 +38,14 @@ llvm::abi::AArch64ABIOptions cir::getAArch64ABIOptions(mlir::ModuleOp modOp) {
   else
     opts.Kind = llvm::abi::AArch64ABIKind::AAPCS;
 
-  auto lang = modOp->getAttrOfType<cir::SourceLanguageAttr>(
-      cir::CIRDialect::getSourceLanguageAttrName());
+  auto lang = modOp->getAttr(AttrName::SourceLanguage);
   opts.IsCXX = lang && (lang.isCXX() || lang.isOpenCLCXX());
 
   opts.IsILP32 = triple.getArch() == llvm::Triple::aarch64_32;
   opts.IsMachO = triple.isOSBinFormatMachO();
   opts.IsAndroidOrOHOS = triple.isAndroid() || triple.isOHOSFamily();
   opts.IsWindowsArm64EC = triple.isWindowsArm64EC();
-  if (auto cxxABIAttr = modOp->getAttrOfType<mlir::StringAttr>(
-          cir::CIRDialect::getCXXABIAttrName()))
+  if (auto cxxABIAttr = modOp->getAttr(AttrName::CXXABI))
     opts.IsMicrosoftCXXABI =
         clang::TargetCXXABI::getKind(cxxABIAttr.getValue()) ==
         clang::TargetCXXABI::Microsoft;
@@ -61,8 +54,7 @@ llvm::abi::AArch64ABIOptions cir::getAArch64ABIOptions(mlir::ModuleOp modOp) {
   opts.IsBigEndian = !triple.isLittleEndian();
 
   auto compat = clang::LangOptions::ClangABI::Latest;
-  if (auto loweringOpts = modOp->getAttrOfType<cir::LoweringOptionsAttr>(
-          cir::CIRDialect::getLoweringOptionsAttrName()))
+  if (auto loweringOpts = modOp->getAttr(AttrName::LoweringOptions))
     compat = static_cast<clang::LangOptions::ClangABI>(
         loweringOpts.getClangAbiCompat());
   opts.CompatInfo.IsMatrixHA = compat > clang::LangOptions::ClangABI::Ver23;
@@ -73,44 +65,39 @@ namespace {
 
 class AArch64ABIClassifier final : public CIRABIClassifierCommon {
 public:
-  AArch64ABIClassifier(const mlir::DataLayout &dl, mlir::ModuleOp modOp,
+  AArch64ABIClassifier(const DataLayout &dl, Module modOp,
                        const llvm::abi::AArch64ABIOptions &opts)
       : CIRABIClassifierCommon(dl, modOp), abiKind(opts.Kind),
-        targetInfo(llvm::abi::createAArch64TargetInfo(
-            typeMapper.getTypeBuilder(), opts)) {}
+        targetInfo(llvm::abi::createAArch64TargetInfo(typeBuilder, opts)) {}
 
-  /// Classify the type fetched by \p vaArg as an unnamed argument with a full
-  /// register budget.
-  mlir::FailureOr<ArgClassification>
-  classifyVAArg(cir::VAArgOp vaArg) override {
+  // Classify the type fetched by \p vaArg as an unnamed argument with a full
+  // register budget.
+  FailureOr<ArgClassification> classifyVAArg(VAArgOp vaArg) override {
     switch (abiKind) {
     case llvm::abi::AArch64ABIKind::DarwinPCS:
-      vaArg->emitOpError()
-          << "not yet implemented in CallConvLowering for Darwin AArch64";
-      return mlir::failure();
+      return vaArg->emitOpError()
+             << "not yet implemented in CallConvLowering for Darwin AArch64";
     case llvm::abi::AArch64ABIKind::Win64:
-      vaArg->emitOpError()
-          << "not yet implemented in CallConvLowering for Windows AArch64";
-      return mlir::failure();
+      return vaArg->emitOpError()
+             << "not yet implemented in CallConvLowering for Windows AArch64";
     case llvm::abi::AArch64ABIKind::AAPCS:
     case llvm::abi::AArch64ABIKind::AAPCSSoft:
       break;
     }
-    auto vecTy = mlir::dyn_cast<cir::VectorType>(vaArg.getType());
+    auto vecTy = dyn_cast<VectorType>(vaArg.getType());
     if ((vecTy && vecTy.isScalable()) ||
-        mlir::isa<cir::SveCountType, cir::SveTupleType>(vaArg.getType())) {
-      vaArg->emitOpError()
-          << "passing SVE types to variadic functions is not supported";
-      return mlir::failure();
+        isa<SveCountType, SveTupleType>(vaArg.getType())) {
+      return vaArg->emitOpError()
+             << "passing SVE types to variadic functions is not supported";
     }
     return classifyVarArgType(vaArg.getType(), *targetInfo,
                               [&]() { return vaArg->emitOpError(); });
   }
 
 protected:
-  /// AArch64 has no per-function features that change the classification,
-  /// so every function shares the module's classifier.
-  const llvm::abi::TargetInfo &getTargetInfo(cir::FuncOp) override {
+  // AArch64 has no per-function features that change the classification,
+  // so every function shares the module's classifier.
+  const llvm::abi::TargetInfo &getTargetInfo(FuncOp) override {
     return *targetInfo;
   }
 
@@ -124,8 +111,7 @@ private:
 } // namespace
 
 std::unique_ptr<CIRABIClassifier>
-cir::createAArch64ABIClassifier(const mlir::DataLayout &dl,
-                                mlir::ModuleOp modOp,
+cir::createAArch64ABIClassifier(const DataLayout &dl, Module modOp,
                                 const llvm::abi::AArch64ABIOptions &opts) {
   return std::make_unique<AArch64ABIClassifier>(dl, modOp, opts);
 }

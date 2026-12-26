@@ -25,5 +25,5 @@ void CIRGenModule::disableSanitizerForGlobal(cir::GlobalOp gv) {
   bool noHWAddress = sanitize.has(SanitizerKind::HWAddress);
   if (noAddress || noHWAddress)
     gv.setSanitizerMetadataAttr(cir::SanitizerMetadataAttr::get(
-        &getMLIRContext(), noAddress, noHWAddress));
+        &getCIRContext(), noAddress, noHWAddress));
 }

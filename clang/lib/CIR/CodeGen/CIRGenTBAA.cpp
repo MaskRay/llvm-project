@@ -32,11 +32,11 @@
 using namespace clang;
 using namespace clang::CIRGen;
 
-CIRGenTBAA::CIRGenTBAA(mlir::MLIRContext &mlirContext, ASTContext &astContext,
+CIRGenTBAA::CIRGenTBAA(cir::Context &cirContext, ASTContext &astContext,
                        CIRGenCXXABI &cxxABI, CIRGenTypes &types,
                        const CodeGenOptions &codeGenOpts,
                        const LangOptions &features)
-    : mlirContext(mlirContext), astContext(astContext), cxxABI(cxxABI),
+    : cirContext(cirContext), astContext(astContext), cxxABI(cxxABI),
       types(types), codeGenOpts(codeGenOpts), features(features),
       mangleCtx(ItaniumMangleContext::create(astContext,
                                              astContext.getDiagnostics())) {}
@@ -47,11 +47,11 @@ cir::TBAAScalarAttr
 CIRGenTBAA::createScalarTypeNode(StringRef name, cir::TBAAScalarAttr parent) {
   // The new struct-path format would also record the size of the type.
   assert(!cir::MissingFeatures::tbaaNewStructPath());
-  return cir::TBAAScalarAttr::get(&mlirContext, name, parent);
+  return cir::TBAAScalarAttr::get(&cirContext, name, parent);
 }
 
 cir::TBAAOmnipotentCharAttr CIRGenTBAA::getChar() {
-  return cir::TBAAOmnipotentCharAttr::get(&mlirContext);
+  return cir::TBAAOmnipotentCharAttr::get(&cirContext);
 }
 
 cir::TBAAScalarAttr CIRGenTBAA::getAnyPtr(unsigned ptrDepth) {
@@ -73,11 +73,11 @@ cir::TBAAScalarAttr CIRGenTBAA::getAnyPtr(unsigned ptrDepth) {
   return anyPtrs[ptrDepth - 1];
 }
 
-/// Returns the name of a scalar type descriptor.
+// Returns the name of a scalar type descriptor.
 static StringRef getTypeDescriptorName(cir::TBAATypeDescriptorAttr typeDesc) {
-  if (auto scalar = mlir::dyn_cast<cir::TBAAScalarAttr>(typeDesc))
+  if (auto scalar = cir::dyn_cast<cir::TBAAScalarAttr>(typeDesc))
     return scalar.getId();
-  assert(mlir::isa<cir::TBAAOmnipotentCharAttr>(typeDesc) &&
+  assert(cir::isa<cir::TBAAOmnipotentCharAttr>(typeDesc) &&
          "expected a scalar type descriptor");
   return "omnipotent char";
 }
@@ -259,7 +259,7 @@ TBAAAccessInfo CIRGenTBAA::getVTablePtrAccessInfo() {
           .toCharUnitsFromBits(
               astContext.getTargetInfo().getPointerWidth(LangAS::Default))
           .getQuantity();
-  return TBAAAccessInfo(cir::TBAAVTablePointerAttr::get(&mlirContext), size);
+  return TBAAAccessInfo(cir::TBAAVTablePointerAttr::get(&cirContext), size);
 }
 
 cir::TBAATagAttr CIRGenTBAA::getErrnoAccessTag() {
@@ -268,15 +268,15 @@ cir::TBAATagAttr CIRGenTBAA::getErrnoAccessTag() {
   // structs.
   cir::TBAATypeDescriptorAttr intDesc = getTypeInfo(astContext.IntTy);
   auto errnoStruct = cir::TBAAStructAttr::get(
-      &mlirContext, "__libc_errno",
-      cir::TBAAMemberAttr::get(&mlirContext, intDesc, /*offset=*/0));
+      &cirContext, "__libc_errno",
+      cir::TBAAMemberAttr::get(&cirContext, intDesc, /*offset=*/0));
   uint64_t size = astContext.getTypeSizeInChars(astContext.IntTy).getQuantity();
   return getAccessTagInfo(
       TBAAAccessInfo(errnoStruct, intDesc, /*offset=*/0, size));
 }
 
 bool CIRGenTBAA::collectFields(uint64_t baseOffset, QualType qty,
-                               SmallVectorImpl<mlir::Attribute> &fields,
+                               SmallVectorImpl<cir::Attribute> &fields,
                                bool mayAlias) {
   auto addField = [&](uint64_t offset, uint64_t size,
                       cir::TBAATypeDescriptorAttr typeDesc) {
@@ -284,7 +284,7 @@ bool CIRGenTBAA::collectFields(uint64_t baseOffset, QualType qty,
     if (!tag)
       return false;
     fields.push_back(
-        cir::TBAAStructFieldAttr::get(&mlirContext, offset, size, tag));
+        cir::TBAAStructFieldAttr::get(&cirContext, offset, size, tag));
     return true;
   };
 
@@ -355,14 +355,14 @@ bool CIRGenTBAA::collectFields(uint64_t baseOffset, QualType qty,
   return addField(baseOffset, size, mayAlias ? getChar() : getTypeInfo(qty));
 }
 
-mlir::ArrayAttr CIRGenTBAA::getTBAAStructInfo(QualType qty) {
+cir::ArrayAttr CIRGenTBAA::getTBAAStructInfo(QualType qty) {
   const clang::Type *ty = astContext.getCanonicalType(qty).getTypePtr();
   if (undescribedStructTypes.contains(ty))
     return {};
 
-  SmallVector<mlir::Attribute, 4> fields;
+  SmallVector<cir::Attribute, 4> fields;
   if (collectFields(0, qty, fields, CodeGenUtils::typeHasMayAlias(qty)))
-    return mlir::ArrayAttr::get(&mlirContext, fields);
+    return cir::ArrayAttr::get(&cirContext, fields);
 
   // For now, handle any other kind of type conservatively.
   undescribedStructTypes.insert(ty);
@@ -395,8 +395,7 @@ CIRGenTBAA::getBaseTypeInfoHelper(const clang::Type *ty) {
       if (!typeDesc)
         return {};
       uint64_t offset = layout.getBaseClassOffset(baseRD).getQuantity();
-      fields.push_back(
-          cir::TBAAMemberAttr::get(&mlirContext, typeDesc, offset));
+      fields.push_back(cir::TBAAMemberAttr::get(&cirContext, typeDesc, offset));
     }
     // The order in which base class subobjects are allocated is unspecified,
     // so may differ from declaration order. In particular, Itanium ABI will
@@ -420,7 +419,7 @@ CIRGenTBAA::getBaseTypeInfoHelper(const clang::Type *ty) {
 
     uint64_t bitOffset = layout.getFieldOffset(field->getFieldIndex());
     uint64_t offset = astContext.toCharUnitsFromBits(bitOffset).getQuantity();
-    fields.push_back(cir::TBAAMemberAttr::get(&mlirContext, typeDesc, offset));
+    fields.push_back(cir::TBAAMemberAttr::get(&cirContext, typeDesc, offset));
   }
 
   SmallString<256> outName;
@@ -433,7 +432,7 @@ CIRGenTBAA::getBaseTypeInfoHelper(const clang::Type *ty) {
   }
 
   assert(!cir::MissingFeatures::tbaaNewStructPath());
-  return cir::TBAAStructAttr::get(&mlirContext, outName, fields);
+  return cir::TBAAStructAttr::get(&cirContext, outName, fields);
 }
 
 cir::TBAATypeDescriptorAttr CIRGenTBAA::getValidBaseTypeInfo(QualType qty) {
@@ -468,7 +467,7 @@ cir::TBAATagAttr CIRGenTBAA::getAccessTagInfo(TBAAAccessInfo info) {
     info = TBAAAccessInfo(getChar(), info.size);
 
   // Only scalar accesses carry access tags.
-  if (!info.accessType || mlir::isa<cir::TBAAStructAttr>(info.accessType))
+  if (!info.accessType || cir::isa<cir::TBAAStructAttr>(info.accessType))
     return {};
 
   if (!codeGenOpts.StructPathTBAA)
@@ -480,7 +479,7 @@ cir::TBAATagAttr CIRGenTBAA::getAccessTagInfo(TBAAAccessInfo info) {
   }
 
   assert(!cir::MissingFeatures::tbaaNewStructPath());
-  return cir::TBAATagAttr::get(&mlirContext, info.baseType, info.accessType,
+  return cir::TBAATagAttr::get(&cirContext, info.baseType, info.accessType,
                                info.offset);
 }
 

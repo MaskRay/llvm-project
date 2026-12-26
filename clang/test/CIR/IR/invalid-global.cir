@@ -101,3 +101,29 @@ cir.global external @target = #cir.int<42> : !s32i
 cir.global external @bad_alias_with_vcall_vis alias(@target) : !s32i vcall_visibility<linkage_unit>
 
 }
+
+// -----
+
+// Operations in a module do not share values.
+
+!s64i = !cir.int<s, 64>
+
+module {
+  %0 = cir.const #cir.int<1> : !s64i
+  // expected-note @below {{required by region isolation constraints}}
+  cir.global external @g = #cir.int<0> : !s64i ctor {
+    %1 = cir.get_global @g : !cir.ptr<!s64i>
+    // expected-error @below {{using value defined outside the region}}
+    cir.store %0, %1 : !s64i, !cir.ptr<!s64i>
+  }
+}
+
+// -----
+
+!s64i = !cir.int<s, 64>
+
+module {
+  %0 = cir.const #cir.int<1> : !s64i
+  // expected-error @below {{cannot have operands in a module}}
+  %1 = cir.minus %0 : !s64i
+}

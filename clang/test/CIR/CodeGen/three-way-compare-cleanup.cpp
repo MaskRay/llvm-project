@@ -28,6 +28,10 @@ auto three_way_cmp_with_temp(int a) {
 // CIR-LABEL: cir.func {{.*}}three_way_cmp_with_temp
 // CIR:         cir.call @_ZN6HolderC1Ei
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR:             cir.call @_ZN6HolderD1Ev
+// CIR:             cir.yield
+// CIR:           }
 // CIR:           %[[CONV:.*]] = cir.call @_ZNK6HoldercviEv
 // CIR:           %[[ZERO:.*]] = cir.const #cir.int<0> : !s32i
 // CIR:           %[[LT:.*]] = cir.const #cir.int<-1> : !s32i
@@ -39,9 +43,6 @@ auto three_way_cmp_with_temp(int a) {
 // CIR:           %[[RESULT:.*]] = cir.select if %[[CMP_EQ]] then %[[EQ]] else %[[SEL1]]
 // CIR:           %[[FIELD:.*]] = cir.get_member {{.*}}[0] {name = "v"}
 // CIR:           cir.store {{.*}} %[[RESULT]], %[[FIELD]]
-// CIR:           cir.yield
-// CIR:         } cleanup normal {
-// CIR:           cir.call @_ZN6HolderD1Ev
 // CIR:           cir.yield
 // CIR:         }
 // CIR:         cir.return

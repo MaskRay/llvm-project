@@ -11,14 +11,15 @@ cir.func private @Bar(!s32i) -> !s32i
 // skipped; a destructor call is not one of them.
 cir.func @dtor_cleanup(%arg0: !s32i) -> !s32i {
   %0 = cir.alloca "c" align(4) init : !cir.ptr<!rec_SomeClass>
-  // expected-error @below {{'cir.cleanup.scope' op cleanup is not redundant before a return, so it cannot be skipped by a musttail call}}
   cir.cleanup.scope {
+    // expected-error @below {{'cir.cleanup' op is not redundant before a return, so it cannot be skipped by a musttail call}}
+    cir.cleanup normal {
+      cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
+      cir.yield
+    }
     // expected-note @below {{musttail call is here}}
     %1 = cir.call @Bar(%arg0) musttail : (!s32i) -> !s32i
     cir.return %1 : !s32i
-  } cleanup normal {
-    cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
-    cir.yield
   }
   cir.unreachable
 }
@@ -36,20 +37,22 @@ cir.func private @Bar(!s32i) -> !s32i
 cir.func @nested_dtor_cleanup(%arg0: !s32i) -> !s32i {
   %0 = cir.alloca "c" align(4) init : !cir.ptr<!rec_SomeClass>
   %1 = cir.alloca "saved_stack" align(8) : !cir.ptr<!cir.ptr<!cir.int<u, 8>>>
-  // expected-error @below {{'cir.cleanup.scope' op cleanup is not redundant before a return, so it cannot be skipped by a musttail call}}
   cir.cleanup.scope {
+    // expected-error @below {{'cir.cleanup' op is not redundant before a return, so it cannot be skipped by a musttail call}}
+    cir.cleanup normal {
+      cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
+      cir.yield
+    }
     cir.cleanup.scope {
+      cir.cleanup normal {
+        %2 = cir.load %1 : !cir.ptr<!cir.ptr<!cir.int<u, 8>>>, !cir.ptr<!cir.int<u, 8>>
+        cir.stackrestore %2 : !cir.ptr<!cir.int<u, 8>>
+        cir.yield
+      }
       // expected-note @below {{musttail call is here}}
       %2 = cir.call @Bar(%arg0) musttail : (!s32i) -> !s32i
       cir.return %2 : !s32i
-    } cleanup normal {
-      %2 = cir.load %1 : !cir.ptr<!cir.ptr<!cir.int<u, 8>>>, !cir.ptr<!cir.int<u, 8>>
-      cir.stackrestore %2 : !cir.ptr<!cir.int<u, 8>>
-      cir.yield
     }
-    cir.yield
-  } cleanup normal {
-    cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
     cir.yield
   }
   cir.unreachable
@@ -67,14 +70,15 @@ cir.func private @Bar(!s32i) -> !s32i
 // frame that the cleanup would have unwound through.
 cir.func @eh_dtor_cleanup(%arg0: !s32i) -> !s32i {
   %0 = cir.alloca "c" align(4) init : !cir.ptr<!rec_SomeClass>
-  // expected-error @below {{'cir.cleanup.scope' op cleanup is not redundant before a return, so it cannot be skipped by a musttail call}}
   cir.cleanup.scope {
+    // expected-error @below {{'cir.cleanup' op is not redundant before a return, so it cannot be skipped by a musttail call}}
+    cir.cleanup eh {
+      cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
+      cir.yield
+    }
     // expected-note @below {{musttail call is here}}
     %1 = cir.call @Bar(%arg0) musttail : (!s32i) -> !s32i
     cir.return %1 : !s32i
-  } cleanup eh {
-    cir.call @dtor(%0) : (!cir.ptr<!rec_SomeClass>) -> ()
-    cir.yield
   }
   cir.unreachable
 }

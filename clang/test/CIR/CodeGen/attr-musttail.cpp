@@ -205,20 +205,21 @@ int VlaConditional(int x) {
 // CIR:         %[[STACK:.+]] = cir.stacksave
 // CIR:         cir.store{{.*}} %[[STACK]], %[[SAVED]]
 // CIR:         cir.cleanup.scope {
+// CIR:           cir.cleanup normal {
+// CIR:             %[[RELOAD:.+]] = cir.load{{.*}} %[[SAVED]]
+// CIR-NEXT:        cir.stackrestore %[[RELOAD]]
 // CIR:           cir.alloca "vla"
 // CIR:           cir.if %{{.+}} {
 // CIR-NOT:         cir.stackrestore
 // CIR:             %[[R:.+]] = cir.call @_Z3Bari(%{{.+}}) musttail : (!s32i{{.*}}) -> (!s32i{{.*}})
 // CIR-NEXT:        cir.return %[[R]] : !s32i
 // CIR:           }
-// The ordinary `return 0` leaves the scope normally and does run the cleanup.
 // CIR:           %[[ZERO:.+]] = cir.const #cir.int<0> : !s32i
 // CIR-NEXT:      cir.store %[[ZERO]], %[[RETVAL:.+]] :
 // CIR-NEXT:      %[[RET:.+]] = cir.load %[[RETVAL]] :
 // CIR-NEXT:      cir.return %[[RET]] : !s32i
-// CIR:         } cleanup normal {
-// CIR:           %[[RELOAD:.+]] = cir.load{{.*}} %[[SAVED]]
-// CIR-NEXT:      cir.stackrestore %[[RELOAD]]
+// CIR:         }
+// The ordinary `return 0` leaves the scope normally and does run the cleanup.
 
 // LLVM-LABEL: define{{.*}} i32 @_Z14VlaConditionali
 // LLVM:         %[[STACK:.+]] = call ptr @llvm.stacksave.p0()

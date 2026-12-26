@@ -1,4 +1,4 @@
-//===- CIRABIClassifierAMDGPU.cpp - AMDGPU classification -----------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -14,38 +14,34 @@
 #include "CIRABIClassifier.h"
 #include "TargetLowering/LowerModule.h"
 
-#include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "llvm/TargetParser/Triple.h"
 
-using namespace mlir;
-using namespace mlir::abi;
 using namespace cir;
 
 namespace {
 
 class AMDGPUABIClassifier final : public CIRABIClassifierCommon {
 public:
-  AMDGPUABIClassifier(const mlir::DataLayout &dl, mlir::ModuleOp modOp)
+  AMDGPUABIClassifier(const DataLayout &dl, Module modOp)
       : CIRABIClassifierCommon(dl, modOp) {}
 
-  /// Each variadic argument is read in place from its own 4-byte slot.
-  mlir::FailureOr<ArgClassification> classifyVAArg(cir::VAArgOp) override {
+  // Each variadic argument is read in place from its own 4-byte slot.
+  FailureOr<ArgClassification> classifyVAArg(VAArgOp) override {
     return ArgClassification::getDirect(/*coerced=*/nullptr, /*offset=*/0,
                                         llvm::Align(4));
   }
 
 protected:
-  /// AMDGPU has no per-function feature that changes its ABI rules.
-  const llvm::abi::TargetInfo &getTargetInfo(cir::FuncOp) override;
+  // AMDGPU has no per-function feature that changes its ABI rules.
+  const llvm::abi::TargetInfo &getTargetInfo(FuncOp) override;
 
 private:
   std::unique_ptr<llvm::abi::TargetInfo> target;
 };
 
-const llvm::abi::TargetInfo &AMDGPUABIClassifier::getTargetInfo(cir::FuncOp) {
+const llvm::abi::TargetInfo &AMDGPUABIClassifier::getTargetInfo(FuncOp) {
   if (!target) {
-    std::unique_ptr<cir::LowerModule> lowerModule =
-        cir::createLowerModule(modOp);
+    std::unique_ptr<LowerModule> lowerModule = createLowerModule(modOp);
     const clang::LangOptions &langOpts = lowerModule->getLangOpts();
     llvm::abi::AMDGPUABIOptions opts;
     bool isSPIRV = false;
@@ -62,8 +58,7 @@ const llvm::abi::TargetInfo &AMDGPUABIClassifier::getTargetInfo(cir::FuncOp) {
     // in any device compile for SPIR-V.
     opts.CoerceGenericPtrArgToGlobal =
         isSPIRV ? langOpts.isTargetDevice() : langOpts.HIP;
-    target =
-        llvm::abi::createAMDGPUTargetInfo(typeMapper.getTypeBuilder(), opts);
+    target = llvm::abi::createAMDGPUTargetInfo(typeBuilder, opts);
   }
   return *target;
 }
@@ -71,7 +66,6 @@ const llvm::abi::TargetInfo &AMDGPUABIClassifier::getTargetInfo(cir::FuncOp) {
 } // namespace
 
 std::unique_ptr<CIRABIClassifier>
-cir::createAMDGPUABIClassifier(const mlir::DataLayout &dl,
-                               mlir::ModuleOp modOp) {
+cir::createAMDGPUABIClassifier(const DataLayout &dl, Module modOp) {
   return std::make_unique<AMDGPUABIClassifier>(dl, modOp);
 }

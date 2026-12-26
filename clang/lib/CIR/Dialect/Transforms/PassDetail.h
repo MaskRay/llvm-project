@@ -9,8 +9,6 @@
 #ifndef CIR_DIALECT_TRANSFORMS_PASSDETAIL_H
 #define CIR_DIALECT_TRANSFORMS_PASSDETAIL_H
 
-#include "mlir/IR/Dialect.h"
-#include "mlir/Pass/Pass.h"
 #include "clang/CIR/Dialect/Passes.h"
 #include "llvm/ABI/TargetInfo.h"
 
@@ -18,12 +16,12 @@ namespace cir {
 class CIRDialect;
 } // namespace cir
 
-namespace mlir {
+namespace cir {
 // Forward declaration from Dialect.h
 template <typename ConcreteDialect>
 void registerDialect(DialectRegistry &registry);
 
-} // namespace mlir
+} // namespace cir
 
 #define GEN_PASS_DECL
 #include "clang/CIR/Dialect/Passes.h.inc"

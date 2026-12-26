@@ -13,10 +13,11 @@ void delete_incomplete(Incomplete *p) { delete p; }
 // CIR-BEFORE: cir.func {{.*}} @_Z17delete_incompleteP10Incomplete
 // CIR-BEFORE:   cir.if
 // CIR-BEFORE:     cir.cleanup.scope {
+// CIR-BEFORE:       cir.cleanup normal {
+// CIR-BEFORE:         %[[VP:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!rec_Incomplete> -> !cir.ptr<!void>
+// CIR-BEFORE:         cir.call @_ZdlPv(%[[VP]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 // CIR-BEFORE:       cir.yield
-// CIR-BEFORE:     } cleanup normal {
-// CIR-BEFORE:       %[[VP:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!rec_Incomplete> -> !cir.ptr<!void>
-// CIR-BEFORE:       cir.call @_ZdlPv(%[[VP]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
+// CIR-BEFORE:     }
 
 // CIR: cir.func {{.*}} @_Z17delete_incompleteP10Incomplete
 // CIR:   cir.call @_ZdlPv(%{{.*}}) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
@@ -33,9 +34,10 @@ void delete_array_incomplete(Incomplete *p) { delete[] p; }
 // CIR: cir.func {{.*}} @_Z23delete_array_incompleteP10Incomplete
 // CIR:   %[[VP:.*]] = cir.cast bitcast %{{.*}} : !cir.ptr<!rec_Incomplete> -> !cir.ptr<!void>
 // CIR:   cir.cleanup.scope {
+// CIR:     cir.cleanup normal {
+// CIR:       cir.call @_ZdaPv(%[[VP]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
 // CIR:     cir.yield
-// CIR:   } cleanup normal {
-// CIR:     cir.call @_ZdaPv(%[[VP]]) nothrow : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}) -> ()
+// CIR:   }
 
 // LLVM: define dso_local void @_Z23delete_array_incompleteP10Incomplete(ptr noundef %{{.*}})
 // LLVM:   call void @_ZdaPv(ptr allocptr noundef %{{.*}})

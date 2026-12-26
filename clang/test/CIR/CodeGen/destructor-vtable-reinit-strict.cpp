@@ -25,14 +25,15 @@ Derived::~Derived() { some_function(); }
 // CIR:        %[[THIS:.*]] = cir.load %[[THIS_ADDR]]
 // CIR-NEXT:   %[[LAUNDERED:.*]] = cir.launder %[[THIS]]
 // CIR-NEXT:   cir.cleanup.scope {
+// CIR-NEXT:     cir.cleanup normal {
+// CIR-NEXT:       %[[BASE_ADDR:.*]] = cir.base_class_addr nonnull %[[LAUNDERED]] [0] : !cir.ptr<!rec_Derived> -> !cir.ptr<!rec_Base>
+// CIR-NEXT:       cir.call @_ZN4BaseD2Ev(%[[BASE_ADDR]])
+// CIR-NEXT:       cir.yield
+// CIR-NEXT:     }
 // CIR-NEXT:     %[[DERIVED_VPTR:.*]] = cir.vtable.address_point(@_ZTV7Derived, address_point = <index = 0, offset = 2>) : !cir.vptr
 // CIR-NEXT:     %[[DERIVED_VPTR_ADDR:.*]] = cir.vtable.get_vptr %[[LAUNDERED]] : !cir.ptr<!rec_Derived> -> !cir.ptr<!cir.vptr>
 // CIR-NEXT:     cir.store{{.*}} %[[DERIVED_VPTR]], %[[DERIVED_VPTR_ADDR]] : !cir.vptr, !cir.ptr<!cir.vptr>
 // CIR-NEXT:     cir.call @_Z13some_functionv()
-// CIR-NEXT:     cir.yield
-// CIR-NEXT:   } cleanup normal {
-// CIR-NEXT:     %[[BASE_ADDR:.*]] = cir.base_class_addr nonnull %[[LAUNDERED]] [0] : !cir.ptr<!rec_Derived> -> !cir.ptr<!rec_Base>
-// CIR-NEXT:     cir.call @_ZN4BaseD2Ev(%[[BASE_ADDR]])
 // CIR-NEXT:     cir.yield
 // CIR-NEXT:   }
 // CIR-NEXT:   cir.return

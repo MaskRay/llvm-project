@@ -38,7 +38,7 @@ namespace {
 
 class CIRGenItaniumCXXABI : public CIRGenCXXABI {
 protected:
-  /// All the vtables which have been defined.
+  // All the vtables which have been defined.
   llvm::DenseMap<const CXXRecordDecl *, cir::GlobalOp> vtables;
 
 public:
@@ -61,11 +61,11 @@ public:
 
   void addImplicitStructorParams(CIRGenFunction &cgf, QualType &resTy,
                                  FunctionArgList &params) override;
-  mlir::Value getCXXDestructorImplicitParam(CIRGenFunction &cgf,
-                                            const CXXDestructorDecl *dd,
-                                            CXXDtorType type,
-                                            bool forVirtualBase,
-                                            bool delegating) override;
+  cir::Value getCXXDestructorImplicitParam(CIRGenFunction &cgf,
+                                           const CXXDestructorDecl *dd,
+                                           CXXDtorType type,
+                                           bool forVirtualBase,
+                                           bool delegating) override;
   void emitCXXConstructors(const clang::CXXConstructorDecl *d) override;
   void emitCXXDestructors(const clang::CXXDestructorDecl *d) override;
   void emitCXXStructor(clang::GlobalDecl gd) override;
@@ -75,7 +75,7 @@ public:
                           bool delegating, Address thisAddr,
                           QualType thisTy) override;
   void registerGlobalDtor(const VarDecl *vd, cir::FuncOp dtor,
-                          mlir::Value addr) override;
+                          cir::Value addr) override;
   void emitVirtualObjectDelete(CIRGenFunction &cgf, const CXXDeleteExpr *de,
                                Address ptr, QualType elementType,
                                const CXXDestructorDecl *dtor) override;
@@ -98,26 +98,26 @@ public:
                                 CharUnits vptrOffset) override;
   CIRGenCallee getVirtualFunctionPointer(CIRGenFunction &cgf,
                                          clang::GlobalDecl gd, Address thisAddr,
-                                         mlir::Type ty, SourceLocation loc,
+                                         cir::Type ty, SourceLocation loc,
                                          const CallExpr *ce) override;
-  mlir::Value emitVirtualDestructorCall(CIRGenFunction &cgf,
-                                        const CXXDestructorDecl *dtor,
-                                        CXXDtorType dtorType, Address thisAddr,
-                                        DeleteOrMemberCallExpr e) override;
+  cir::Value emitVirtualDestructorCall(CIRGenFunction &cgf,
+                                       const CXXDestructorDecl *dtor,
+                                       CXXDtorType dtorType, Address thisAddr,
+                                       DeleteOrMemberCallExpr e) override;
 
   bool canSpeculativelyEmitVTable(const CXXRecordDecl *RD) const override;
   bool canSpeculativelyEmitVTableAsBaseClass(const CXXRecordDecl *RD) const;
 
-  mlir::Value getVTableAddressPoint(BaseSubobject base,
-                                    const CXXRecordDecl *vtableClass) override;
+  cir::Value getVTableAddressPoint(BaseSubobject base,
+                                   const CXXRecordDecl *vtableClass) override;
   cir::GlobalViewAttr
   getVTableAddressPointAttr(BaseSubobject base,
                             const CXXRecordDecl *vtableClass) override;
-  mlir::Value getVTableAddressPointInStructorWithVTT(
+  cir::Value getVTableAddressPointInStructorWithVTT(
       CIRGenFunction &cgf, const CXXRecordDecl *vtableClass, BaseSubobject base,
       const CXXRecordDecl *nearestVBase);
 
-  mlir::Value getVTableAddressPointInStructor(
+  cir::Value getVTableAddressPointInStructor(
       CIRGenFunction &cgf, const clang::CXXRecordDecl *vtableClass,
       clang::BaseSubobject base,
       const clang::CXXRecordDecl *nearestVBase) override;
@@ -135,21 +135,21 @@ public:
 
   bool exportThunk() override { return true; }
 
-  mlir::Value performThisAdjustment(CIRGenFunction &cgf, Address thisAddr,
-                                    const CXXRecordDecl *unadjustedClass,
-                                    const ThunkInfo &ti) override;
+  cir::Value performThisAdjustment(CIRGenFunction &cgf, Address thisAddr,
+                                   const CXXRecordDecl *unadjustedClass,
+                                   const ThunkInfo &ti) override;
 
-  mlir::Value performReturnAdjustment(CIRGenFunction &cgf, Address ret,
-                                      const CXXRecordDecl *unadjustedClass,
-                                      const ReturnAdjustment &ra) override;
+  cir::Value performReturnAdjustment(CIRGenFunction &cgf, Address ret,
+                                     const CXXRecordDecl *unadjustedClass,
+                                     const ReturnAdjustment &ra) override;
 
   bool shouldTypeidBeNullChecked(QualType srcTy) override;
-  mlir::Value emitTypeid(CIRGenFunction &cgf, QualType SrcRecordTy,
-                         Address thisPtr, mlir::Type StdTypeInfoPtrTy) override;
-  void emitBadTypeidCall(CIRGenFunction &cgf, mlir::Location loc) override;
+  cir::Value emitTypeid(CIRGenFunction &cgf, QualType SrcRecordTy,
+                        Address thisPtr, cir::Type StdTypeInfoPtrTy) override;
+  void emitBadTypeidCall(CIRGenFunction &cgf, cir::Location loc) override;
 
-  mlir::Attribute getAddrOfRTTIDescriptor(mlir::Location loc,
-                                          QualType ty) override;
+  cir::Attribute getAddrOfRTTIDescriptor(cir::Location loc,
+                                         QualType ty) override;
 
   StringRef getPureVirtualCallName() override { return "__cxa_pure_virtual"; }
   StringRef getDeletedVirtualCallName() override {
@@ -157,7 +157,7 @@ public:
   }
 
   CatchTypeInfo
-  getAddrOfCXXCatchHandlerType(mlir::Location loc, QualType ty,
+  getAddrOfCXXCatchHandlerType(cir::Location loc, QualType ty,
                                QualType catchHandlerType) override {
     auto rtti = dyn_cast<cir::GlobalViewAttr>(getAddrOfRTTIDescriptor(loc, ty));
     assert(rtti && "expected GlobalViewAttr");
@@ -174,10 +174,10 @@ public:
     return args.size() - 1;
   }
 
-  void emitBadCastCall(CIRGenFunction &cgf, mlir::Location loc) override;
+  void emitBadCastCall(CIRGenFunction &cgf, cir::Location loc) override;
 
-  mlir::Value
-  getVirtualBaseClassOffset(mlir::Location loc, CIRGenFunction &cgf,
+  cir::Value
+  getVirtualBaseClassOffset(cir::Location loc, CIRGenFunction &cgf,
                             Address thisAddr, const CXXRecordDecl *classDecl,
                             const CXXRecordDecl *baseClassDecl) override;
 
@@ -186,16 +186,16 @@ public:
   // expressions are lowered to `cir.dyn_cast` ops instead of calls to runtime
   // functions. So during CIRGen we don't need the `emitDynamicCastCall`
   // function that clang CodeGen has.
-  mlir::Value emitDynamicCast(CIRGenFunction &cgf, mlir::Location loc,
-                              QualType srcRecordTy, QualType destRecordTy,
-                              cir::PointerType destCIRTy, bool isRefCast,
-                              Address src) override;
+  cir::Value emitDynamicCast(CIRGenFunction &cgf, cir::Location loc,
+                             QualType srcRecordTy, QualType destRecordTy,
+                             cir::PointerType destCIRTy, bool isRefCast,
+                             Address src) override;
 
   cir::MethodAttr buildVirtualMethodAttr(cir::MethodType methodTy,
                                          const CXXMethodDecl *md) override;
 
   Address initializeArrayCookie(CIRGenFunction &cgf, Address newPtr,
-                                mlir::Value numElements, const CXXNewExpr *e,
+                                cir::Value numElements, const CXXNewExpr *e,
                                 QualType elementType) override;
 
   bool isZeroInitializable(const MemberPointerType *MPT) override;
@@ -204,29 +204,29 @@ protected:
   CharUnits getArrayCookieSizeImpl(QualType elementType) override;
 
   /**************************** RTTI Uniqueness ******************************/
-  /// Returns true if the ABI requires RTTI type_info objects to be unique
-  /// across a program.
+  // Returns true if the ABI requires RTTI type_info objects to be unique
+  // across a program.
   virtual bool shouldRTTIBeUnique() const { return true; }
 
 public:
-  /// What sort of unique-RTTI behavior should we use?
+  // What sort of unique-RTTI behavior should we use?
   enum RTTIUniquenessKind {
-    /// We are guaranteeing, or need to guarantee, that the RTTI string
-    /// is unique.
+    // We are guaranteeing, or need to guarantee, that the RTTI string
+    // is unique.
     RUK_Unique,
 
-    /// We are not guaranteeing uniqueness for the RTTI string, so we
-    /// can demote to hidden visibility but must use string comparisons.
+    // We are not guaranteeing uniqueness for the RTTI string, so we
+    // can demote to hidden visibility but must use string comparisons.
     RUK_NonUniqueHidden,
 
-    /// We are not guaranteeing uniqueness for the RTTI string, so we
-    /// have to use string comparisons, but we also have to emit it with
-    /// non-hidden visibility.
+    // We are not guaranteeing uniqueness for the RTTI string, so we
+    // have to use string comparisons, but we also have to emit it with
+    // non-hidden visibility.
     RUK_NonUniqueVisible
   };
 
-  /// Return the required visibility status for the given type and linkage in
-  /// the current ABI.
+  // Return the required visibility status for the given type and linkage in
+  // the current ABI.
   RTTIUniquenessKind
   classifyRTTIUniqueness(QualType canTy, cir::GlobalLinkageKind linkage) const;
 
@@ -237,8 +237,8 @@ private:
   void emitFundamentalRTTIDescriptors(const CXXRecordDecl *rd);
 };
 
-/// The Fuchsia ABI is the Itanium ABI, except that constructors and destructors
-/// return `this`.
+// The Fuchsia ABI is the Itanium ABI, except that constructors and destructors
+// return `this`.
 class CIRGenFuchsiaCXXABI final : public CIRGenItaniumCXXABI {
 public:
   explicit CIRGenFuchsiaCXXABI(CIRGenModule &cgm) : CIRGenItaniumCXXABI(cgm) {}
@@ -257,7 +257,7 @@ public:
   CharUnits getArrayCookieElementAlign(QualType elementType) const override;
 
   Address initializeArrayCookie(CIRGenFunction &cgf, Address newPtr,
-                                mlir::Value numElements, const CXXNewExpr *e,
+                                cir::Value numElements, const CXXNewExpr *e,
                                 QualType elementType) override;
 
 protected:
@@ -284,11 +284,11 @@ void CIRGenItaniumCXXABI::emitInstanceFunctionProlog(SourceLocation loc,
   if (cgf.curFuncDecl && cgf.curFuncDecl->hasAttr<NakedAttr>())
     return;
 
-  /// Initialize the 'this' slot. In the Itanium C++ ABI, no prologue
-  /// adjustments are required, because they are all handled by thunks.
+  // Initialize the 'this' slot. In the Itanium C++ ABI, no prologue
+  // adjustments are required, because they are all handled by thunks.
   setCXXABIThisValue(cgf, loadIncomingCXXThis(cgf));
 
-  /// Initialize the 'vtt' slot if needed.
+  // Initialize the 'vtt' slot if needed.
   if (getStructorImplicitParamDecl(cgf)) {
     cir::LoadOp val = cgf.getBuilder().createLoad(
         cgf.getLoc(loc),
@@ -296,14 +296,14 @@ void CIRGenItaniumCXXABI::emitInstanceFunctionProlog(SourceLocation loc,
     setStructorImplicitParamValue(cgf, val);
   }
 
-  /// If this is a function that the ABI specifies returns 'this', initialize
-  /// the return slot to this' at the start of the function.
-  ///
-  /// Unlike the setting of return types, this is done within the ABI
-  /// implementation instead of by clients of CIRGenCXXBI because:
-  /// 1) getThisValue is currently protected
-  /// 2) in theory, an ABI could implement 'this' returns some other way;
-  ///    HasThisReturn only specifies a contract, not the implementation
+  // If this is a function that the ABI specifies returns 'this', initialize
+  // the return slot to this' at the start of the function.
+  //
+  // Unlike the setting of return types, this is done within the ABI
+  // implementation instead of by clients of CIRGenCXXBI because:
+  // 1) getThisValue is currently protected
+  // 2) in theory, an ABI could implement 'this' returns some other way;
+  //    HasThisReturn only specifies a contract, not the implementation
   if (hasThisReturn(cgf.curGD))
     cgf.getBuilder().createStore(cgf.getLoc(loc), cgf.cxxabiThisValue,
                                  cgf.returnValue);
@@ -419,7 +419,7 @@ void CIRGenItaniumCXXABI::emitCXXStructor(GlobalDecl gd) {
 
     if (cirGenType == StructorCIRGen::RAUW) {
       StringRef mangledName = cgm.getMangledName(gd);
-      mlir::Operation *aliasee = cgm.getAddrOfGlobal(baseDecl);
+      cir::Operation aliasee = cgm.getAddrOfGlobal(baseDecl);
       cgm.addReplacement(mangledName, aliasee);
       return;
     }
@@ -505,7 +505,7 @@ CIRGenCXXABI::AddedStructorArgs CIRGenItaniumCXXABI::getImplicitConstructorArgs(
   // Insert the implicit 'vtt' argument as the second argument. Make sure to
   // correctly reflect its address space, which can differ from generic on
   // some targets.
-  mlir::Value vtt =
+  cir::Value vtt =
       cgf.getVTTParameter(GlobalDecl(d, type), forVirtualBase, delegating);
   ASTContext &astContext = cgm.getASTContext();
   LangAS as = cgm.getGlobalVarAddressSpace(nullptr);
@@ -514,9 +514,9 @@ CIRGenCXXABI::AddedStructorArgs CIRGenItaniumCXXABI::getImplicitConstructorArgs(
   return AddedStructorArgs::withPrefix({{vtt, vttTy}});
 }
 
-/// Return whether the given global decl needs a VTT (virtual table table)
-/// parameter, which it does if it's a base constructor or destructor with
-/// virtual bases.
+// Return whether the given global decl needs a VTT (virtual table table)
+// parameter, which it does if it's a base constructor or destructor with
+// virtual bases.
 bool CIRGenItaniumCXXABI::needsVTTParameter(GlobalDecl gd) {
   auto *md = cast<CXXMethodDecl>(gd.getDecl());
 
@@ -544,7 +544,7 @@ void CIRGenItaniumCXXABI::emitVTableDefinitions(CIRGenVTables &cgvt,
   ItaniumVTableContext &vtContext = cgm.getItaniumVTableContext();
   const VTableLayout &vtLayout = vtContext.getVTableLayout(rd);
   cir::GlobalLinkageKind linkage = cgm.getVTableLinkage(rd);
-  mlir::Attribute rtti =
+  cir::Attribute rtti =
       cgm.getAddrOfRTTIDescriptor(cgm.getLoc(rd->getBeginLoc()),
                                   cgm.getASTContext().getCanonicalTagType(rd));
 
@@ -555,11 +555,11 @@ void CIRGenItaniumCXXABI::emitVTableDefinitions(CIRGenVTables &cgvt,
                                cir::isLocalLinkage(linkage));
 
   // Set the correct linkage. The global was created as a declaration, which
-  // MLIR requires to be private, so the visibility has to follow the linkage of
+  // has to be private, so the visibility has to follow the linkage of
   // the definition.
   vtable.setLinkage(linkage);
-  mlir::SymbolTable::setSymbolVisibility(
-      vtable, CIRGenModule::getMLIRVisibility(vtable));
+  cir::SymbolTable::setSymbolVisibility(
+      vtable, CIRGenModule::getSymbolVisibility(vtable));
 
   if (cgm.mayVTableBeDuplicated(linkage))
     vtable.setUnnamedAddr(true);
@@ -583,7 +583,7 @@ void CIRGenItaniumCXXABI::emitVTableDefinitions(CIRGenVTables &cgvt,
   }
 
   [[maybe_unused]] auto vtableAsGlobalValue =
-      dyn_cast<cir::CIRGlobalValueInterface>(*vtable);
+      dyn_cast<cir::CIRGlobalValueInterface>(vtable);
   assert(vtableAsGlobalValue && "VTable must support CIRGlobalValueInterface");
   // Always emit type metadata on non-available_externally definitions, and on
   // available_externally definitions if we are performing whole program
@@ -606,7 +606,7 @@ void CIRGenItaniumCXXABI::emitVTableDefinitions(CIRGenVTables &cgvt,
     cgvt.removeHwasanMetadata(vtable);
 }
 
-mlir::Value CIRGenItaniumCXXABI::emitVirtualDestructorCall(
+cir::Value CIRGenItaniumCXXABI::emitVirtualDestructorCall(
     CIRGenFunction &cgf, const CXXDestructorDecl *dtor, CXXDtorType dtorType,
     Address thisAddr, DeleteOrMemberCallExpr expr) {
   auto *callExpr = dyn_cast<const CXXMemberCallExpr *>(expr);
@@ -646,59 +646,59 @@ class CIRGenItaniumRTTIBuilder {
   CIRGenModule &cgm;                 // Per-module state.
   const CIRGenItaniumCXXABI &cxxABI; // Per-module state.
 
-  /// The fields of the RTTI descriptor currently being built.
-  SmallVector<mlir::Attribute, 16> fields;
+  // The fields of the RTTI descriptor currently being built.
+  SmallVector<cir::Attribute, 16> fields;
 
   // Returns the mangled type name of the given type.
-  cir::GlobalOp getAddrOfTypeName(mlir::Location loc, QualType ty,
+  cir::GlobalOp getAddrOfTypeName(cir::Location loc, QualType ty,
                                   cir::GlobalLinkageKind linkage);
 
-  /// descriptor of the given type.
-  mlir::Attribute getAddrOfExternalRTTIDescriptor(mlir::Location loc,
-                                                  QualType ty);
+  // descriptor of the given type.
+  cir::Attribute getAddrOfExternalRTTIDescriptor(cir::Location loc,
+                                                 QualType ty);
 
-  /// Build the vtable pointer for the given type.
-  void buildVTablePointer(mlir::Location loc, const Type *ty);
+  // Build the vtable pointer for the given type.
+  void buildVTablePointer(cir::Location loc, const Type *ty);
 
-  /// Build an abi::__si_class_type_info, used for single inheritance, according
-  /// to the Itanium C++ ABI, 2.9.5p6b.
-  void buildSIClassTypeInfo(mlir::Location loc, const CXXRecordDecl *rd);
+  // Build an abi::__si_class_type_info, used for single inheritance, according
+  // to the Itanium C++ ABI, 2.9.5p6b.
+  void buildSIClassTypeInfo(cir::Location loc, const CXXRecordDecl *rd);
 
-  /// Build an abi::__vmi_class_type_info, used for
-  /// classes with bases that do not satisfy the abi::__si_class_type_info
-  /// constraints, according ti the Itanium C++ ABI, 2.9.5p5c.
-  void buildVMIClassTypeInfo(mlir::Location loc, const CXXRecordDecl *rd);
+  // Build an abi::__vmi_class_type_info, used for
+  // classes with bases that do not satisfy the abi::__si_class_type_info
+  // constraints, according ti the Itanium C++ ABI, 2.9.5p5c.
+  void buildVMIClassTypeInfo(cir::Location loc, const CXXRecordDecl *rd);
 
-  /// Build an abi::__pointer_type_info, used for pointer types, according
-  /// to the Itanium C++ ABI, 2.9.4p7.
-  void buildPointerTypeInfo(mlir::Location loc, QualType ty);
+  // Build an abi::__pointer_type_info, used for pointer types, according
+  // to the Itanium C++ ABI, 2.9.4p7.
+  void buildPointerTypeInfo(cir::Location loc, QualType ty);
 
-  /// Build an abi::__pointer_to_member_type_info, used for pointer to member
-  /// types, according to the Itanium C++ ABI, 2.9.4p9.
+  // Build an abi::__pointer_to_member_type_info, used for pointer to member
+  // types, according to the Itanium C++ ABI, 2.9.4p9.
 
-  /// Build an abi::__pointer_to_member_type_info
-  /// struct, used for member pointer types.
-  void buildPointerToMemberTypeInfo(mlir::Location loc,
+  // Build an abi::__pointer_to_member_type_info
+  // struct, used for member pointer types.
+  void buildPointerToMemberTypeInfo(cir::Location loc,
                                     const MemberPointerType *ty);
 
 public:
   CIRGenItaniumRTTIBuilder(const CIRGenItaniumCXXABI &abi, CIRGenModule &cgm)
       : cgm(cgm), cxxABI(abi) {}
 
-  /// Build the RTTI type info struct for the given type, or
-  /// link to an existing RTTI descriptor if one already exists.
-  mlir::Attribute buildTypeInfo(mlir::Location loc, QualType ty);
+  // Build the RTTI type info struct for the given type, or
+  // link to an existing RTTI descriptor if one already exists.
+  cir::Attribute buildTypeInfo(cir::Location loc, QualType ty);
 
-  /// Build the RTTI type info struct for the given type.
-  mlir::Attribute buildTypeInfo(mlir::Location loc, QualType ty,
-                                cir::GlobalLinkageKind linkage,
-                                cir::VisibilityKind globalVisibility);
+  // Build the RTTI type info struct for the given type.
+  cir::Attribute buildTypeInfo(cir::Location loc, QualType ty,
+                               cir::GlobalLinkageKind linkage,
+                               cir::VisibilityKind globalVisibility);
 };
 
-/// ShouldUseExternalRTTIDescriptor - Returns whether the type information for
-/// the given type exists somewhere else, and that we should not emit the type
-/// information in this translation unit.  Assumes that it is not a
-/// standard-library type.
+// ShouldUseExternalRTTIDescriptor - Returns whether the type information for
+// the given type exists somewhere else, and that we should not emit the type
+// information in this translation unit.  Assumes that it is not a
+// standard-library type.
 static bool shouldUseExternalRttiDescriptor(CIRGenModule &cgm, QualType ty) {
   ASTContext &context = cgm.getASTContext();
 
@@ -842,8 +842,8 @@ const char *vTableClassNameForType(const CIRGenModule &cgm, const Type *ty) {
 }
 } // namespace
 
-/// Return the linkage that the type info and type info name constants
-/// should have for the given type.
+// Return the linkage that the type info and type info name constants
+// should have for the given type.
 static cir::GlobalLinkageKind getTypeInfoLinkage(CIRGenModule &cgm,
                                                  QualType ty) {
   //   In addition, it and all of the intermediate abi::__pointer_type_info
@@ -900,7 +900,7 @@ static cir::GlobalLinkageKind getTypeInfoLinkage(CIRGenModule &cgm,
 }
 
 cir::GlobalOp
-CIRGenItaniumRTTIBuilder::getAddrOfTypeName(mlir::Location loc, QualType ty,
+CIRGenItaniumRTTIBuilder::getAddrOfTypeName(cir::Location loc, QualType ty,
                                             cir::GlobalLinkageKind linkage) {
   CIRGenBuilderTy &builder = cgm.getBuilder();
   SmallString<256> name;
@@ -917,7 +917,7 @@ CIRGenItaniumRTTIBuilder::getAddrOfTypeName(mlir::Location loc, QualType ty,
   if (!isExternallyVisible(ty->getLinkage()))
     typeName += '*';
   typeName += StringRef(name).substr(4);
-  mlir::Attribute init = builder.getString(
+  cir::Attribute init = builder.getString(
       typeName, cgm.convertType(cgm.getASTContext().CharTy), std::nullopt);
 
   CharUnits align =
@@ -934,8 +934,8 @@ CIRGenItaniumRTTIBuilder::getAddrOfTypeName(mlir::Location loc, QualType ty,
   return gv;
 }
 
-mlir::Attribute
-CIRGenItaniumRTTIBuilder::getAddrOfExternalRTTIDescriptor(mlir::Location loc,
+cir::Attribute
+CIRGenItaniumRTTIBuilder::getAddrOfExternalRTTIDescriptor(cir::Location loc,
                                                           QualType ty) {
   // Mangle the RTTI name.
   SmallString<256> name;
@@ -966,7 +966,7 @@ CIRGenItaniumRTTIBuilder::getAddrOfExternalRTTIDescriptor(mlir::Location loc,
   return builder.getGlobalViewAttr(builder.getUInt8PtrTy(), gv);
 }
 
-void CIRGenItaniumRTTIBuilder::buildVTablePointer(mlir::Location loc,
+void CIRGenItaniumRTTIBuilder::buildVTablePointer(cir::Location loc,
                                                   const Type *ty) {
   CIRGenBuilderTy &builder = cgm.getBuilder();
   const char *vTableName = vTableClassNameForType(cgm, ty);
@@ -977,7 +977,7 @@ void CIRGenItaniumRTTIBuilder::buildVTablePointer(mlir::Location loc,
   auto vTable =
       dyn_cast_if_present<cir::GlobalOp>(cgm.getGlobalValue(vTableName));
   if (!vTable) {
-    mlir::Type vtableGlobalTy =
+    cir::Type vtableGlobalTy =
         cir::ArrayType::get(builder.getUInt8PtrTy(), /*size=*/0);
     llvm::Align align = cgm.getDataLayout().getABITypeAlign(vtableGlobalTy);
     vTable = cgm.createOrReplaceCXXRuntimeVariable(
@@ -991,41 +991,39 @@ void CIRGenItaniumRTTIBuilder::buildVTablePointer(mlir::Location loc,
     // instead. The same goes for the alignment, which classic codegen does not
     // give to a declaration.
     vTable.setConstant(false);
-    vTable.removeAlignmentAttr();
+    vTable.setAlignment(std::nullopt);
   }
 
   // The vtable address point is 2 entries into it. Whatever the type of the
   // global is, the entries are not what it says in the relative layout, so
   // address it with an offset in bytes.
   int64_t addressPoint =
-      2 * cir::getVTableEntrySize(&cgm.getMLIRContext(),
-                                  cgm.getDataLayout().layout);
+      2 * cir::getVTableEntrySize(&cgm.getCIRContext(), cgm.getDataLayout());
   fields.push_back(cir::GlobalOffsetAttr::get(
-      builder.getUInt8PtrTy(),
-      mlir::FlatSymbolRefAttr::get(vTable.getSymNameAttr()), addressPoint,
+      builder.getUInt8PtrTy(), cir::SymbolRefAttr::get(vTable.getSymNameAttr()),
+      addressPoint,
       /*inbounds=*/true));
 }
 
-/// Build an abi::__si_class_type_info, used for single inheritance, according
-/// to the Itanium C++ ABI, 2.95p6b.
-void CIRGenItaniumRTTIBuilder::buildSIClassTypeInfo(mlir::Location loc,
+// Build an abi::__si_class_type_info, used for single inheritance, according
+// to the Itanium C++ ABI, 2.95p6b.
+void CIRGenItaniumRTTIBuilder::buildSIClassTypeInfo(cir::Location loc,
                                                     const CXXRecordDecl *rd) {
   // Itanium C++ ABI 2.9.5p6b:
   // It adds to abi::__class_type_info a single member pointing to the
   // type_info structure for the base type,
-  mlir::Attribute baseTypeInfo =
+  cir::Attribute baseTypeInfo =
       CIRGenItaniumRTTIBuilder(cxxABI, cgm)
           .buildTypeInfo(loc, rd->bases_begin()->getType());
   fields.push_back(baseTypeInfo);
 }
 
-/// Build an abi::__vmi_class_type_info, used for
-/// classes with bases that do not satisfy the abi::__si_class_type_info
-/// constraints, according to the Itanium C++ ABI, 2.9.5p5c.
-void CIRGenItaniumRTTIBuilder::buildVMIClassTypeInfo(mlir::Location loc,
+// Build an abi::__vmi_class_type_info, used for
+// classes with bases that do not satisfy the abi::__si_class_type_info
+// constraints, according to the Itanium C++ ABI, 2.9.5p5c.
+void CIRGenItaniumRTTIBuilder::buildVMIClassTypeInfo(cir::Location loc,
                                                      const CXXRecordDecl *rd) {
-  mlir::Type unsignedIntLTy =
-      cgm.convertType(cgm.getASTContext().UnsignedIntTy);
+  cir::Type unsignedIntLTy = cgm.convertType(cgm.getASTContext().UnsignedIntTy);
 
   // Itanium C++ ABI 2.9.5p6c:
   //   __flags is a word with flags describing details about the class
@@ -1070,7 +1068,7 @@ void CIRGenItaniumRTTIBuilder::buildVMIClassTypeInfo(mlir::Location loc,
   if (ti.getTriple().isOSCygMing() &&
       ti.getPointerWidth(LangAS::Default) > ti.getLongWidth())
     offsetFlagsTy = cgm.getASTContext().LongLongTy;
-  mlir::Type offsetFlagsLTy = cgm.convertType(offsetFlagsTy);
+  cir::Type offsetFlagsLTy = cgm.convertType(offsetFlagsTy);
 
   for (const CXXBaseSpecifier &base : rd->bases()) {
     // The __base_type member points to the RTTI for the base type.
@@ -1106,7 +1104,7 @@ void CIRGenItaniumRTTIBuilder::buildVMIClassTypeInfo(mlir::Location loc,
   }
 }
 
-void CIRGenItaniumRTTIBuilder::buildPointerTypeInfo(mlir::Location loc,
+void CIRGenItaniumRTTIBuilder::buildPointerTypeInfo(cir::Location loc,
                                                     QualType ty) {
   //  Itanium C++ ABI 2.9.4p7:
   //    abi::__pbase_type_info is a base for both pointer types and
@@ -1130,17 +1128,17 @@ void CIRGenItaniumRTTIBuilder::buildPointerTypeInfo(mlir::Location loc,
   const unsigned int flags =
       CodeGenUtils::extractPBaseFlags(cgm.getASTContext(), ty);
 
-  mlir::Type unsignedIntTy = cgm.convertType(cgm.getASTContext().UnsignedIntTy);
-  mlir::Attribute flagsAttr = cir::IntAttr::get(unsignedIntTy, flags);
+  cir::Type unsignedIntTy = cgm.convertType(cgm.getASTContext().UnsignedIntTy);
+  cir::Attribute flagsAttr = cir::IntAttr::get(unsignedIntTy, flags);
   fields.push_back(flagsAttr);
 
-  mlir::Attribute pointeeTypeInfo =
+  cir::Attribute pointeeTypeInfo =
       CIRGenItaniumRTTIBuilder(cxxABI, cgm).buildTypeInfo(loc, ty);
   fields.push_back(pointeeTypeInfo);
 }
 
 void CIRGenItaniumRTTIBuilder::buildPointerToMemberTypeInfo(
-    mlir::Location loc, const MemberPointerType *ty) {
+    cir::Location loc, const MemberPointerType *ty) {
 
   //  The abi::__pointer_to_member_type_info type adds one field to
   //  abi::__pbase_type_info:
@@ -1158,22 +1156,22 @@ void CIRGenItaniumRTTIBuilder::buildPointerToMemberTypeInfo(
   if (!rd->hasDefinition())
     flags |= CodeGenUtils::PTI_ContainingClassIncomplete;
 
-  mlir::Type unsignedIntTy = cgm.convertType(cgm.getASTContext().UnsignedIntTy);
-  mlir::Attribute flagsAttr = cir::IntAttr::get(unsignedIntTy, flags);
+  cir::Type unsignedIntTy = cgm.convertType(cgm.getASTContext().UnsignedIntTy);
+  cir::Attribute flagsAttr = cir::IntAttr::get(unsignedIntTy, flags);
   fields.push_back(flagsAttr);
 
-  mlir::Attribute pointeeTypeInfo =
+  cir::Attribute pointeeTypeInfo =
       CIRGenItaniumRTTIBuilder(cxxABI, cgm).buildTypeInfo(loc, pointeeTy);
   fields.push_back(pointeeTypeInfo);
 
   CanQualType contextTy = cgm.getASTContext().getCanonicalTagType(rd);
-  mlir::Attribute classTypeInfo =
+  cir::Attribute classTypeInfo =
       CIRGenItaniumRTTIBuilder(cxxABI, cgm).buildTypeInfo(loc, contextTy);
   fields.push_back(classTypeInfo);
 }
 
-mlir::Attribute CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc,
-                                                        QualType ty) {
+cir::Attribute CIRGenItaniumRTTIBuilder::buildTypeInfo(cir::Location loc,
+                                                       QualType ty) {
   // We want to operate on the canonical type.
   ty = ty.getCanonicalType();
 
@@ -1215,8 +1213,8 @@ mlir::Attribute CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc,
   return buildTypeInfo(loc, ty, linkage, globalVisibility);
 }
 
-mlir::Attribute
-CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc, QualType ty,
+cir::Attribute
+CIRGenItaniumRTTIBuilder::buildTypeInfo(cir::Location loc, QualType ty,
                                         cir::GlobalLinkageKind linkage,
                                         cir::VisibilityKind globalVisibility) {
   CIRGenBuilderTy &builder = cgm.getBuilder();
@@ -1228,7 +1226,7 @@ CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc, QualType ty,
 
   // And the name.
   cir::GlobalOp typeName = getAddrOfTypeName(loc, ty, linkage);
-  mlir::Attribute typeNameField;
+  cir::Attribute typeNameField;
 
   // If we're supposed to demote the visibility, be sure to set a flag
   // to use a string comparison for type_info comparisons.
@@ -1239,7 +1237,7 @@ CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc, QualType ty,
     // for global pointers. This is very ARM64-specific.
     typeNameField = cir::GlobalOffsetAttr::get(
         builder.getUInt8PtrTy(),
-        mlir::FlatSymbolRefAttr::get(typeName.getSymNameAttr()), INT64_MIN);
+        cir::SymbolRefAttr::get(typeName.getSymNameAttr()), INT64_MIN);
   } else {
     typeNameField =
         builder.getGlobalViewAttr(builder.getUInt8PtrTy(), typeName);
@@ -1396,20 +1394,20 @@ CIRGenItaniumRTTIBuilder::buildTypeInfo(mlir::Location loc, QualType ty,
   // All of this is to say that it's important that both the type_info
   // object and the type_info name be uniqued when weakly emitted.
 
-  mlir::SymbolTable::setSymbolVisibility(
-      typeName, CIRGenModule::getMLIRVisibilityFromCIRLinkage(linkage));
+  cir::SymbolTable::setSymbolVisibility(
+      typeName, CIRGenModule::getSymbolVisibilityFromLinkage(linkage));
   typeName.setGlobalVisibility(globalVisibility);
   assert(!cir::MissingFeatures::setDLLStorageClass());
   cgm.setPartition(typeName);
-  cgm.setDSOLocal(static_cast<mlir::Operation *>(typeName));
+  cgm.setDSOLocal(static_cast<cir::Operation>(typeName));
 
-  mlir::SymbolTable::setSymbolVisibility(
-      gv, CIRGenModule::getMLIRVisibilityFromCIRLinkage(linkage));
+  cir::SymbolTable::setSymbolVisibility(
+      gv, CIRGenModule::getSymbolVisibilityFromLinkage(linkage));
   gv.setGlobalVisibility(globalVisibility);
   assert(!cir::MissingFeatures::setDLLStorageClass());
   cgm.setPartition(gv);
   CIRGenModule::setInitializer(gv, init);
-  cgm.setDSOLocal(static_cast<mlir::Operation *>(gv));
+  cgm.setDSOLocal(static_cast<cir::Operation>(gv));
   return builder.getGlobalViewAttr(builder.getUInt8PtrTy(), gv);
 }
 
@@ -1418,12 +1416,12 @@ bool CIRGenItaniumCXXABI::shouldTypeidBeNullChecked(QualType srcTy) {
 }
 
 void CIRGenItaniumCXXABI::emitBadTypeidCall(CIRGenFunction &cgf,
-                                            mlir::Location loc) {
+                                            cir::Location loc) {
   // void __cxa_bad_typeid();
   cir::FuncType fnTy =
       cgf.getBuilder().getFuncType({}, cgf.getBuilder().getVoidTy());
-  mlir::NamedAttrList attrs;
-  cgf.getBuilder().setUnitAttr(attrs, cir::UnitAttrKind::NoReturn);
+  cir::NamedAttrList attrs;
+  cgf.getBuilder().setUnitAttr(attrs, cir::AttrName::NoReturn);
 
   // FIXME: Classic codegen only puts the noreturn on the call or invoke, not
   // the declaration. However, when lowering this can become an llvm.invoke,
@@ -1438,18 +1436,18 @@ void CIRGenItaniumCXXABI::emitBadTypeidCall(CIRGenFunction &cgf,
   cir::UnreachableOp::create(cgf.getBuilder(), loc);
 }
 
-mlir::Value CIRGenItaniumCXXABI::emitTypeid(CIRGenFunction &cgf, QualType srcTy,
-                                            Address thisPtr,
-                                            mlir::Type typeInfoPtrTy) {
+cir::Value CIRGenItaniumCXXABI::emitTypeid(CIRGenFunction &cgf, QualType srcTy,
+                                           Address thisPtr,
+                                           cir::Type typeInfoPtrTy) {
   auto *classDecl = srcTy->castAsCXXRecordDecl();
-  mlir::Location loc = cgm.getLoc(classDecl->getSourceRange());
-  mlir::Value vptr = cgf.getVTablePtr(loc, thisPtr, classDecl);
+  cir::Location loc = cgm.getLoc(classDecl->getSourceRange());
+  cir::Value vptr = cgf.getVTablePtr(loc, thisPtr, classDecl);
   return cir::VTableGetTypeInfoOp::create(cgf.getBuilder(), loc, typeInfoPtrTy,
                                           vptr);
 }
 
-mlir::Attribute CIRGenItaniumCXXABI::getAddrOfRTTIDescriptor(mlir::Location loc,
-                                                             QualType ty) {
+cir::Attribute CIRGenItaniumCXXABI::getAddrOfRTTIDescriptor(cir::Location loc,
+                                                            QualType ty) {
   return CIRGenItaniumRTTIBuilder(*this, cgm).buildTypeInfo(loc, ty);
 }
 
@@ -1491,7 +1489,7 @@ void CIRGenItaniumCXXABI::emitFundamentalRTTIDescriptors(
   // 'shouldMapVisibilityToDLLExport'.
   assert(!cir::MissingFeatures::opGlobalDLLImportExport());
 
-  mlir::Location loc = cgm.getLoc(rd->getBeginLoc());
+  cir::Location loc = cgm.getLoc(rd->getBeginLoc());
   cir::VisibilityKind visibility =
       CIRGenModule::getCIRVisibilityKind(rd->getVisibility());
 
@@ -1506,8 +1504,8 @@ void CIRGenItaniumCXXABI::emitFundamentalRTTIDescriptors(
   }
 }
 
-/// What sort of uniqueness rules should we use for the RTTI for the
-/// given type?
+// What sort of uniqueness rules should we use for the RTTI for the
+// given type?
 CIRGenItaniumCXXABI::RTTIUniquenessKind
 CIRGenItaniumCXXABI::classifyRTTIUniqueness(
     QualType canTy, cir::GlobalLinkageKind linkage) const {
@@ -1538,7 +1536,7 @@ void CIRGenItaniumCXXABI::emitDestructorCall(
     CIRGenFunction &cgf, const CXXDestructorDecl *dd, CXXDtorType type,
     bool forVirtualBase, bool delegating, Address thisAddr, QualType thisTy) {
   GlobalDecl gd(dd, type);
-  mlir::Value vtt =
+  cir::Value vtt =
       getCXXDestructorImplicitParam(cgf, dd, type, forVirtualBase, delegating);
   ASTContext &astContext = cgm.getASTContext();
   QualType vttTy = astContext.getPointerType(astContext.VoidPtrTy);
@@ -1552,7 +1550,7 @@ void CIRGenItaniumCXXABI::emitDestructorCall(
 
 void CIRGenItaniumCXXABI::registerGlobalDtor(const VarDecl *vd,
                                              cir::FuncOp dtor,
-                                             mlir::Value addr) {
+                                             cir::Value addr) {
   if (vd->isNoDestroy(cgm.getASTContext()))
     return;
 
@@ -1566,37 +1564,22 @@ void CIRGenItaniumCXXABI::registerGlobalDtor(const VarDecl *vd,
   // prepare. Nothing to be done for CIR here.
 }
 
-mlir::Value CIRGenItaniumCXXABI::getCXXDestructorImplicitParam(
+cir::Value CIRGenItaniumCXXABI::getCXXDestructorImplicitParam(
     CIRGenFunction &cgf, const CXXDestructorDecl *dd, CXXDtorType type,
     bool forVirtualBase, bool delegating) {
   GlobalDecl gd(dd, type);
   return cgf.getVTTParameter(gd, forVirtualBase, delegating);
 }
 
-// The idea here is creating a separate block for the throw with an
-// `UnreachableOp` as the terminator. So, we branch from the current block
-// to the throw block and create a block for the remaining operations.
-static void insertThrowAndSplit(mlir::OpBuilder &builder, mlir::Location loc,
-                                mlir::Value exceptionPtr = {},
-                                mlir::FlatSymbolRefAttr typeInfo = {},
-                                mlir::FlatSymbolRefAttr dtor = {}) {
-  mlir::Block *currentBlock = builder.getInsertionBlock();
-  mlir::Region *region = currentBlock->getParent();
-
-  if (currentBlock->empty()) {
-    cir::ThrowOp::create(builder, loc, exceptionPtr, typeInfo, dtor);
-    cir::UnreachableOp::create(builder, loc);
-  } else {
-    mlir::Block *throwBlock = builder.createBlock(region);
-
-    cir::ThrowOp::create(builder, loc, exceptionPtr, typeInfo, dtor);
-    cir::UnreachableOp::create(builder, loc);
-
-    builder.setInsertionPointToEnd(currentBlock);
-    cir::BrOp::create(builder, loc, throwBlock);
-  }
-
-  (void)builder.createBlock(region);
+// Ends the current block with a throw, and starts one for what follows.
+static void emitThrowAndUnreachable(cir::OpBuilder &builder, cir::Location loc,
+                                    cir::Value exceptionPtr = {},
+                                    cir::SymbolRefAttr typeInfo = {},
+                                    cir::SymbolRefAttr dtor = {}) {
+  cir::Region region = builder.getInsertionBlock().getParent();
+  cir::ThrowOp::create(builder, loc, exceptionPtr, typeInfo, dtor);
+  cir::UnreachableOp::create(builder, loc);
+  builder.createBlock(region);
 }
 
 void CIRGenItaniumCXXABI::emitRethrow(CIRGenFunction &cgf, bool isNoReturn) {
@@ -1604,8 +1587,8 @@ void CIRGenItaniumCXXABI::emitRethrow(CIRGenFunction &cgf, bool isNoReturn) {
   if (isNoReturn) {
     CIRGenBuilderTy &builder = cgf.getBuilder();
     assert(cgf.currSrcLoc && "expected source location");
-    mlir::Location loc = cgf.getLoc(*cgf.currSrcLoc);
-    insertThrowAndSplit(builder, loc);
+    cir::Location loc = cgf.getLoc(*cgf.currSrcLoc);
+    emitThrowAndUnreachable(builder, loc);
   } else {
     cgm.errorNYI("emitRethrow with isNoReturn false");
   }
@@ -1624,20 +1607,20 @@ void CIRGenItaniumCXXABI::emitThrow(CIRGenFunction &cgf,
       builder.getPointerTo(cgf.convertType(clangThrowType));
   uint64_t typeSize =
       cgf.getContext().getTypeSizeInChars(clangThrowType).getQuantity();
-  mlir::Location subExprLoc = cgf.getLoc(e->getSubExpr()->getSourceRange());
+  cir::Location subExprLoc = cgf.getLoc(e->getSubExpr()->getSourceRange());
 
   // Defer computing allocation size to some later lowering pass.
-  mlir::TypedValue<cir::PointerType> exceptionPtr =
-      cir::AllocExceptionOp::create(builder, subExprLoc, throwTy,
-                                    builder.getI64IntegerAttr(typeSize))
+  cir::TypedValue<cir::PointerType> exceptionPtr =
+      cir::AllocExceptionOp::create(builder, subExprLoc, throwTy, typeSize)
           .getAddr();
 
   // Build expression and store its result into exceptionPtr.
   CharUnits exnAlign = cgf.getContext().getExnObjectAlignment();
-  cgf.emitAnyExprToExn(e->getSubExpr(), Address(exceptionPtr, exnAlign));
+  cgf.emitAnyExprToExn(e->getSubExpr(),
+                       Address(builder, exceptionPtr, exnAlign));
 
   // Get the RTTI symbol address.
-  auto typeInfo = mlir::cast<cir::GlobalViewAttr>(
+  auto typeInfo = cir::cast<cir::GlobalViewAttr>(
       cgm.getAddrOfRTTIDescriptor(subExprLoc, clangThrowType,
                                   /*forEH=*/true));
   assert(!typeInfo.getIndices() && "expected no indirection");
@@ -1650,21 +1633,22 @@ void CIRGenItaniumCXXABI::emitThrow(CIRGenFunction &cgf,
   // Lowering pass to skip passing the trivial function.
   //
   const auto *cxxrd = clangThrowType->getAsCXXRecordDecl();
-  mlir::FlatSymbolRefAttr dtor{};
+  cir::SymbolRefAttr dtor{};
   if (cxxrd && !cxxrd->hasTrivialDestructor()) {
     // __cxa_throw is declared to take its destructor as void (*)(void *). We
     // must match that if function pointers can be authenticated with a
     // discriminator based on their type.
     assert(!cir::MissingFeatures::pointerAuthentication());
     CXXDestructorDecl *dtorD = cxxrd->getDestructor();
-    dtor = mlir::FlatSymbolRefAttr::get(
+    dtor = cir::SymbolRefAttr::get(
         cgm.getAddrOfCXXStructor(GlobalDecl(dtorD, Dtor_Complete))
             .getSymNameAttr());
   }
 
   // Now throw the exception.
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
-  insertThrowAndSplit(builder, loc, exceptionPtr, typeInfo.getSymbol(), dtor);
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
+  emitThrowAndUnreachable(builder, loc, exceptionPtr, typeInfo.getSymbol(),
+                          dtor);
 }
 
 CIRGenCXXABI *clang::CIRGen::CreateCIRGenItaniumCXXABI(CIRGenModule &cgm) {
@@ -1708,7 +1692,7 @@ cir::GlobalOp CIRGenItaniumCXXABI::getAddrOfVTable(const CXXRecordDecl *rd,
 
   const VTableLayout &vtLayout =
       cgm.getItaniumVTableContext().getVTableLayout(rd);
-  mlir::Type vtableType = cgm.getVTables().getVTableType(vtLayout);
+  cir::Type vtableType = cgm.getVTables().getVTableType(vtLayout);
 
   // Use the alignment of an entry for the vtable. Otherwise we would align them
   // based on the size of the initializer which doesn't make sense as only
@@ -1737,16 +1721,16 @@ cir::GlobalOp CIRGenItaniumCXXABI::getAddrOfVTable(const CXXRecordDecl *rd,
 }
 
 CIRGenCallee CIRGenItaniumCXXABI::getVirtualFunctionPointer(
-    CIRGenFunction &cgf, clang::GlobalDecl gd, Address thisAddr, mlir::Type ty,
+    CIRGenFunction &cgf, clang::GlobalDecl gd, Address thisAddr, cir::Type ty,
     SourceLocation srcLoc, const CallExpr *ce) {
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::Location loc = cgf.getLoc(srcLoc);
+  cir::Location loc = cgf.getLoc(srcLoc);
   cir::PointerType tyPtr = builder.getPointerTo(ty);
   auto *methodDecl = cast<CXXMethodDecl>(gd.getDecl());
-  mlir::Value vtable = cgf.getVTablePtr(loc, thisAddr, methodDecl->getParent());
+  cir::Value vtable = cgf.getVTablePtr(loc, thisAddr, methodDecl->getParent());
 
   uint64_t vtableIndex = cgm.getItaniumVTableContext().getMethodVTableIndex(gd);
-  mlir::Value vfunc{};
+  cir::Value vfunc{};
   const CXXRecordDecl *typeTestClass = CodeGenUtils::getVCallTypeTestClass(
       cgm.getASTContext(), methodDecl, ce, cgf.sanOpts, cgm.getCodeGenOpts(),
       cgm.getTriple());
@@ -1771,11 +1755,11 @@ CIRGenCallee CIRGenItaniumCXXABI::getVirtualFunctionPointer(
     vfunc = vfuncOp;
   }
 
-  CIRGenCallee callee(gd, vfunc.getDefiningOp());
+  CIRGenCallee callee(gd, vfunc.getDefiningOp(builder));
   return callee;
 }
 
-mlir::Value CIRGenItaniumCXXABI::getVTableAddressPointInStructorWithVTT(
+cir::Value CIRGenItaniumCXXABI::getVTableAddressPointInStructorWithVTT(
     CIRGenFunction &cgf, const CXXRecordDecl *vtableClass, BaseSubobject base,
     const CXXRecordDecl *nearestVBase) {
   assert((base.getBase()->getNumVBases() || nearestVBase != nullptr) &&
@@ -1785,19 +1769,19 @@ mlir::Value CIRGenItaniumCXXABI::getVTableAddressPointInStructorWithVTT(
   uint64_t virtualPointerIndex =
       cgm.getVTables().getSecondaryVirtualPointerIndex(vtableClass, base);
 
-  /// Load the VTT.
-  mlir::Value vttPtr = cgf.loadCXXVTT();
-  mlir::Location loc = cgf.getLoc(vtableClass->getSourceRange());
+  // Load the VTT.
+  cir::Value vttPtr = cgf.loadCXXVTT();
+  cir::Location loc = cgf.getLoc(vtableClass->getSourceRange());
   // Calculate the address point from the VTT, and the offset may be zero.
-  vttPtr = cgf.getBuilder().createVTTAddrPoint(loc, vttPtr.getType(), vttPtr,
-                                               virtualPointerIndex);
+  vttPtr = cgf.getBuilder().createVTTAddrPoint(
+      loc, vttPtr.getType(cgf.getBuilder()), vttPtr, virtualPointerIndex);
   // And load the address point from the VTT.
   auto vptrType = cir::VPtrType::get(cgf.getBuilder().getContext());
   return cgf.getBuilder().createAlignedLoad(loc, vptrType, vttPtr,
                                             cgf.getPointerAlign());
 }
 
-mlir::Value
+cir::Value
 CIRGenItaniumCXXABI::getVTableAddressPoint(BaseSubobject base,
                                            const CXXRecordDecl *vtableClass) {
   cir::GlobalOp vtable = getAddrOfVTable(vtableClass, CharUnits());
@@ -1809,12 +1793,12 @@ CIRGenItaniumCXXABI::getVTableAddressPoint(BaseSubobject base,
           .getVTableLayout(vtableClass)
           .getAddressPoint(base);
 
-  mlir::OpBuilder &builder = cgm.getBuilder();
+  cir::OpBuilder &builder = cgm.getBuilder();
   auto vtablePtrTy = cir::VPtrType::get(builder.getContext());
 
   return cir::VTableAddrPointOp::create(
       builder, cgm.getLoc(vtableClass->getSourceRange()), vtablePtrTy,
-      mlir::FlatSymbolRefAttr::get(vtable.getSymNameAttr()),
+      cir::SymbolRefAttr::get(vtable.getSymNameAttr()),
       cir::AddressPointAttr::get(cgm.getBuilder().getContext(),
                                  addressPoint.VTableIndex,
                                  addressPoint.AddressPointIndex));
@@ -1832,16 +1816,16 @@ cir::GlobalViewAttr CIRGenItaniumCXXABI::getVTableAddressPointAttr(
           .getAddressPoint(base);
 
   CIRGenBuilderTy &builder = cgm.getBuilder();
-  mlir::ArrayAttr indices = builder.getArrayAttr(
+  cir::ArrayAttr indices = builder.getArrayAttr(
       {builder.getI32IntegerAttr(addressPoint.VTableIndex),
        builder.getI32IntegerAttr(addressPoint.AddressPointIndex)});
   return cir::GlobalViewAttr::get(
       cir::VPtrType::get(builder.getContext()),
-      mlir::FlatSymbolRefAttr::get(vtable.getSymNameAttr()), indices,
+      cir::SymbolRefAttr::get(vtable.getSymNameAttr()), indices,
       /*addressPoint=*/true);
 }
 
-mlir::Value CIRGenItaniumCXXABI::getVTableAddressPointInStructor(
+cir::Value CIRGenItaniumCXXABI::getVTableAddressPointInStructor(
     CIRGenFunction &cgf, const clang::CXXRecordDecl *vtableClass,
     clang::BaseSubobject base, const clang::CXXRecordDecl *nearestVBase) {
 
@@ -1861,17 +1845,17 @@ bool CIRGenItaniumCXXABI::isVirtualOffsetNeededForVTableField(
 }
 
 static int64_t getVTableEntryIndex(CIRGenModule &cgm, int64_t byteOffset) {
-  int64_t entrySize = cir::getVTableEntrySize(&cgm.getMLIRContext(),
-                                              cgm.getDataLayout().layout);
+  int64_t entrySize =
+      cir::getVTableEntrySize(&cgm.getCIRContext(), cgm.getDataLayout());
   assert(byteOffset % entrySize == 0 && "unaligned vtable entry offset");
   return byteOffset / entrySize;
 }
 
-mlir::Value CIRGenItaniumCXXABI::getVirtualBaseClassOffset(
-    mlir::Location loc, CIRGenFunction &cgf, Address thisAddr,
+cir::Value CIRGenItaniumCXXABI::getVirtualBaseClassOffset(
+    cir::Location loc, CIRGenFunction &cgf, Address thisAddr,
     const CXXRecordDecl *classDecl, const CXXRecordDecl *baseClassDecl) {
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value vtablePtr = cgf.getVTablePtr(loc, thisAddr, classDecl);
+  cir::Value vtablePtr = cgf.getVTablePtr(loc, thisAddr, classDecl);
   CharUnits vbaseOffsetOffset =
       cgm.getItaniumVTableContext().getVirtualBaseOffsetOffset(classDecl,
                                                                baseClassDecl);
@@ -1891,12 +1875,12 @@ static cir::FuncOp getBadCastFn(CIRGenFunction &cgf) {
   return cgf.cgm.createRuntimeFunction(fnTy, "__cxa_bad_cast");
 }
 
-static void emitCallToBadCast(CIRGenFunction &cgf, mlir::Location loc) {
+static void emitCallToBadCast(CIRGenFunction &cgf, cir::Location loc) {
   // TODO(cir): set the calling convention to the runtime function.
   assert(!cir::MissingFeatures::opFuncCallingConv());
 
-  mlir::NamedAttrList attrs;
-  cgf.getBuilder().setUnitAttr(attrs, cir::UnitAttrKind::NoReturn);
+  cir::NamedAttrList attrs;
+  cgf.getBuilder().setUnitAttr(attrs, cir::AttrName::NoReturn);
 
   cgf.emitRuntimeCall(loc, getBadCastFn(cgf), {}, attrs);
   cir::UnreachableOp::create(cgf.getBuilder(), loc);
@@ -1904,7 +1888,7 @@ static void emitCallToBadCast(CIRGenFunction &cgf, mlir::Location loc) {
 }
 
 void CIRGenItaniumCXXABI::emitBadCastCall(CIRGenFunction &cgf,
-                                          mlir::Location loc) {
+                                          cir::Location loc) {
   emitCallToBadCast(cgf, loc);
 }
 
@@ -1915,9 +1899,9 @@ static cir::FuncOp getItaniumDynamicCastFn(CIRGenFunction &cgf) {
   //                      global_as const abi::__class_type_info *dst,
   //                      std::ptrdiff_t src2dst_offset);
 
-  mlir::Type voidPtrTy = cgf.getBuilder().getVoidPtrTy();
-  mlir::Type rttiPtrTy = cgf.getBuilder().getUInt8PtrTy();
-  mlir::Type ptrDiffTy = cgf.convertType(cgf.getContext().getPointerDiffType());
+  cir::Type voidPtrTy = cgf.getBuilder().getVoidPtrTy();
+  cir::Type rttiPtrTy = cgf.getBuilder().getUInt8PtrTy();
+  cir::Type ptrDiffTy = cgf.convertType(cgf.getContext().getPointerDiffType());
 
   // TODO(cir): set the calling convention of the runtime function.
   assert(!cir::MissingFeatures::opFuncCallingConv());
@@ -1927,27 +1911,28 @@ static cir::FuncOp getItaniumDynamicCastFn(CIRGenFunction &cgf) {
   cir::FuncOp fn = cgf.cgm.createRuntimeFunction(FTy, "__dynamic_cast");
 
   // Mark the function as nounwind willreturn readonly.
-  mlir::MLIRContext *ctx = cgf.getBuilder().getContext();
-  cir::setUnitAttr(fn, cir::UnitAttrKind::NoThrow);
-  cir::setUnitAttr(fn, cir::UnitAttrKind::WillReturn);
+  cir::Context *ctx = cgf.getBuilder().getContext();
+  fn->setAttr(cir::AttrName::NoThrow);
+  fn->setAttr(cir::AttrName::WillReturn);
   fn.setMemoryEffectsAttr(cir::MemoryEffectsAttr::readOnly(ctx));
   return fn;
 }
 
-static Address emitDynamicCastToVoid(CIRGenFunction &cgf, mlir::Location loc,
+static Address emitDynamicCastToVoid(CIRGenFunction &cgf, cir::Location loc,
                                      QualType srcRecordTy, Address src) {
-  mlir::Value ptr = cgf.getBuilder().createDynCastToVoid(loc, src.getPointer());
-  cgf.decorateOperationWithTBAA(ptr.getDefiningOp<cir::DynamicCastOp>(),
-                                cgf.cgm.getTBAAVTablePtrAccessInfo());
-  return Address{ptr, src.getAlignment()};
+  cir::Value ptr = cgf.getBuilder().createDynCastToVoid(loc, src.getPointer());
+  cgf.decorateOperationWithTBAA(
+      ptr.getDefiningOp<cir::DynamicCastOp>(cgf.getBuilder()),
+      cgf.cgm.getTBAAVTablePtrAccessInfo());
+  return Address{cgf.getBuilder(), ptr, src.getAlignment()};
 }
 
-static mlir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
-                                        CIRGenFunction &cgf, mlir::Location loc,
-                                        QualType srcRecordTy,
-                                        QualType destRecordTy,
-                                        cir::PointerType destCIRTy,
-                                        bool isRefCast, Address src) {
+static cir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
+                                       CIRGenFunction &cgf, cir::Location loc,
+                                       QualType srcRecordTy,
+                                       QualType destRecordTy,
+                                       cir::PointerType destCIRTy,
+                                       bool isRefCast, Address src) {
   // Find all the inheritance paths from SrcRecordTy to DestRecordTy.
   const CXXRecordDecl *srcDecl = srcRecordTy->getAsCXXRecordDecl();
   const CXXRecordDecl *destDecl = destRecordTy->getAsCXXRecordDecl();
@@ -2001,14 +1986,14 @@ static mlir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
 
   if (!offset) {
     // If there are no public inheritance paths, the cast always fails.
-    mlir::Value nullPtrValue = builder.getNullPtr(destCIRTy, loc);
+    cir::Value nullPtrValue = builder.getNullPtr(destCIRTy, loc);
     if (isRefCast) {
-      mlir::Region *currentRegion = builder.getBlock()->getParent();
+      cir::Region currentRegion = builder.getBlock().getParent();
       emitCallToBadCast(cgf, loc);
 
       // The call to bad_cast will terminate the block. Create a new block to
       // hold any follow up code.
-      builder.createBlock(currentRegion, currentRegion->end());
+      builder.createBlock(currentRegion, currentRegion.end());
     }
 
     return nullPtrValue;
@@ -2019,14 +2004,15 @@ static mlir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
   // where the derived class multiply inherits from the base class so we can't
   // use getVTablePtr, so we load the vptr directly instead.
 
-  mlir::Value expectedVPtr =
+  cir::Value expectedVPtr =
       abi.getVTableAddressPoint(BaseSubobject(srcDecl, *offset), destDecl);
 
   // TODO(cir): handle address space here.
   assert(!cir::MissingFeatures::addressSpace());
-  mlir::Type vptrTy = expectedVPtr.getType();
-  mlir::Type vptrPtrTy = builder.getPointerTo(vptrTy);
-  Address srcVPtrPtr(builder.createBitcast(src.getPointer(), vptrPtrTy),
+  cir::Type vptrTy = expectedVPtr.getType(builder);
+  cir::Type vptrPtrTy = builder.getPointerTo(vptrTy);
+  Address srcVPtrPtr(builder,
+                     builder.createBitcast(src.getPointer(), vptrPtrTy),
                      src.getAlignment());
   cir::LoadOp srcVPtr = builder.createLoad(loc, srcVPtrPtr);
   // Classic CodeGen only tags the load when it goes through GetVTablePtr.
@@ -2034,7 +2020,7 @@ static mlir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
     cgf.decorateOperationWithTBAA(srcVPtr,
                                   cgf.cgm.getTBAAVTablePtrAccessInfo());
 
-  mlir::Value success =
+  cir::Value success =
       builder.createCompare(loc, cir::CmpOpKind::eq, srcVPtr, expectedVPtr);
 
   auto emitCastResult = [&] {
@@ -2043,70 +2029,69 @@ static mlir::Value emitExactDynamicCast(CIRGenItaniumCXXABI &abi,
 
     // TODO(cir): handle address space here.
     assert(!cir::MissingFeatures::addressSpace());
-    mlir::Type u8PtrTy = builder.getUInt8PtrTy();
+    cir::Type u8PtrTy = builder.getUInt8PtrTy();
 
-    mlir::Value strideToApply =
+    cir::Value strideToApply =
         builder.getConstInt(loc, builder.getUInt64Ty(), -offset->getQuantity());
-    mlir::Value srcU8Ptr = builder.createBitcast(src.getPointer(), u8PtrTy);
-    mlir::Value resultU8Ptr = cir::PtrStrideOp::create(
+    cir::Value srcU8Ptr = builder.createBitcast(src.getPointer(), u8PtrTy);
+    cir::Value resultU8Ptr = cir::PtrStrideOp::create(
         builder, loc, u8PtrTy, srcU8Ptr, strideToApply, /*in_bounds=*/true);
     return builder.createBitcast(resultU8Ptr, destCIRTy);
   };
 
   if (isRefCast) {
-    mlir::Value failed = builder.createNot(success);
-    cir::IfOp::create(builder, loc, failed, /*withElseRegion=*/false,
-                      [&](mlir::OpBuilder &, mlir::Location) {
-                        emitCallToBadCast(cgf, loc);
-                      });
+    cir::Value failed = builder.createNot(success);
+    cir::IfOp::create(
+        builder, loc, failed, /*withElseRegion=*/false,
+        [&](cir::OpBuilder &, cir::Location) { emitCallToBadCast(cgf, loc); });
     return emitCastResult();
   }
 
   return cir::TernaryOp::create(
              builder, loc, success,
-             [&](mlir::OpBuilder &, mlir::Location) {
+             [&](cir::OpBuilder &, cir::Location) {
                auto result = emitCastResult();
                builder.createYield(loc, result);
              },
-             [&](mlir::OpBuilder &, mlir::Location) {
-               mlir::Value nullPtrValue = builder.getNullPtr(destCIRTy, loc);
+             [&](cir::OpBuilder &, cir::Location) {
+               cir::Value nullPtrValue = builder.getNullPtr(destCIRTy, loc);
                builder.createYield(loc, nullPtrValue);
              })
       .getResult();
 }
 
 static cir::DynamicCastInfoAttr emitDynamicCastInfo(CIRGenFunction &cgf,
-                                                    mlir::Location loc,
+                                                    cir::Location loc,
                                                     QualType srcRecordTy,
                                                     QualType destRecordTy) {
-  auto srcRtti = mlir::cast<cir::GlobalViewAttr>(
+  auto srcRtti = cir::cast<cir::GlobalViewAttr>(
       cgf.cgm.getAddrOfRTTIDescriptor(loc, srcRecordTy.getUnqualifiedType()));
-  auto destRtti = mlir::cast<cir::GlobalViewAttr>(
+  auto destRtti = cir::cast<cir::GlobalViewAttr>(
       cgf.cgm.getAddrOfRTTIDescriptor(loc, destRecordTy.getUnqualifiedType()));
 
   cir::FuncOp runtimeFuncOp = getItaniumDynamicCastFn(cgf);
   cir::FuncOp badCastFuncOp = getBadCastFn(cgf);
-  auto runtimeFuncRef = mlir::FlatSymbolRefAttr::get(runtimeFuncOp);
-  auto badCastFuncRef = mlir::FlatSymbolRefAttr::get(badCastFuncOp);
+  auto runtimeFuncRef = cir::SymbolRefAttr::get(runtimeFuncOp);
+  auto badCastFuncRef = cir::SymbolRefAttr::get(badCastFuncOp);
 
   const CXXRecordDecl *srcDecl = srcRecordTy->getAsCXXRecordDecl();
   const CXXRecordDecl *destDecl = destRecordTy->getAsCXXRecordDecl();
   CharUnits offsetHint =
       CodeGenUtils::computeOffsetHint(cgf.getContext(), srcDecl, destDecl);
 
-  mlir::Type ptrdiffTy = cgf.convertType(cgf.getContext().getPointerDiffType());
+  cir::Type ptrdiffTy = cgf.convertType(cgf.getContext().getPointerDiffType());
   auto offsetHintAttr = cir::IntAttr::get(ptrdiffTy, offsetHint.getQuantity());
 
   return cir::DynamicCastInfoAttr::get(srcRtti, destRtti, runtimeFuncRef,
                                        badCastFuncRef, offsetHintAttr);
 }
 
-mlir::Value CIRGenItaniumCXXABI::emitDynamicCast(CIRGenFunction &cgf,
-                                                 mlir::Location loc,
-                                                 QualType srcRecordTy,
-                                                 QualType destRecordTy,
-                                                 cir::PointerType destCIRTy,
-                                                 bool isRefCast, Address src) {
+cir::Value CIRGenItaniumCXXABI::emitDynamicCast(CIRGenFunction &cgf,
+                                                cir::Location loc,
+                                                QualType srcRecordTy,
+                                                QualType destRecordTy,
+                                                cir::PointerType destCIRTy,
+                                                bool isRefCast, Address src) {
   bool isCastToVoid = destRecordTy.isNull();
   assert((!isCastToVoid || !isRefCast) && "cannot cast to void reference");
 
@@ -2120,15 +2105,15 @@ mlir::Value CIRGenItaniumCXXABI::emitDynamicCast(CIRGenFunction &cgf,
     CIRGenBuilderTy &builder = cgf.getBuilder();
     // If this isn't a reference cast, check the pointer to see if it's null.
     if (!isRefCast) {
-      mlir::Value srcPtrIsNull = builder.createPtrIsNull(src.getPointer());
+      cir::Value srcPtrIsNull = builder.createPtrIsNull(src.getPointer());
       return cir::TernaryOp::create(
                  builder, loc, srcPtrIsNull,
-                 [&](mlir::OpBuilder, mlir::Location) {
+                 [&](cir::OpBuilder, cir::Location) {
                    builder.createYield(
                        loc, builder.getNullPtr(destCIRTy, loc).getResult());
                  },
-                 [&](mlir::OpBuilder &, mlir::Location) {
-                   mlir::Value exactCast = emitExactDynamicCast(
+                 [&](cir::OpBuilder &, cir::Location) {
+                   cir::Value exactCast = emitExactDynamicCast(
                        *this, cgf, loc, srcRecordTy, destRecordTy, destCIRTy,
                        isRefCast, src);
                    builder.createYield(loc, exactCast);
@@ -2154,8 +2139,8 @@ CIRGenItaniumCXXABI::buildVirtualMethodAttr(cir::MethodType methodTy,
   uint64_t index = cgm.getItaniumVTableContext().getMethodVTableIndex(md);
   return cir::MethodAttr::get(methodTy, index);
 }
-/// The Itanium ABI always places an offset to the complete object
-/// at entry -2 in the vtable.
+// The Itanium ABI always places an offset to the complete object
+// at entry -2 in the vtable.
 void CIRGenItaniumCXXABI::emitVirtualObjectDelete(
     CIRGenFunction &cgf, const CXXDeleteExpr *delExpr, Address ptr,
     QualType elementType, const CXXDestructorDecl *dtor) {
@@ -2164,21 +2149,21 @@ void CIRGenItaniumCXXABI::emitVirtualObjectDelete(
     // Derive the complete-object pointer, which is what we need to pass to the
     // deallocation function.
     CIRGenBuilderTy &builder = cgf.getBuilder();
-    mlir::Location loc = cgf.getLoc(delExpr->getSourceRange());
+    cir::Location loc = cgf.getLoc(delExpr->getSourceRange());
 
     // Grab the vtable pointer as an intptr_t*.
     const CXXRecordDecl *classDecl = elementType->castAsCXXRecordDecl();
-    mlir::Value vtable = cgf.getVTablePtr(loc, ptr, classDecl);
+    cir::Value vtable = cgf.getVTablePtr(loc, ptr, classDecl);
 
     // Track back to entry -2 and pull out the offset there.
-    mlir::Value offset = cir::VTableGetOffsetOp::create(
+    cir::Value offset = cir::VTableGetOffsetOp::create(
         builder, loc, cgm.ptrDiffTy, vtable, /*index=*/-2,
         /*in_bounds=*/true);
 
     // Apply the offset.
-    mlir::Value bytePtr =
+    cir::Value bytePtr =
         builder.createPtrBitcast(ptr.getPointer(), builder.getUInt8Ty());
-    mlir::Value completePtr = builder.createPtrStride(
+    cir::Value completePtr = builder.createPtrStride(
         loc, bytePtr, offset, cir::PtrOffsetFlags::InBounds);
 
     // If we're supposed to call the global delete, make sure we do so even if
@@ -2206,7 +2191,7 @@ CharUnits CIRGenItaniumCXXABI::getArrayCookieSizeImpl(QualType elementType) {
 
 Address CIRGenItaniumCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
                                                    Address newPtr,
-                                                   mlir::Value numElements,
+                                                   cir::Value numElements,
                                                    const CXXNewExpr *e,
                                                    QualType elementType) {
   assert(requiresArrayCookie(e));
@@ -2217,22 +2202,22 @@ Address CIRGenItaniumCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
 
   ASTContext &ctx = cgm.getASTContext();
   CharUnits sizeSize = cgf.getSizeSize();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   // The size of the cookie.
   CharUnits cookieSize =
       std::max(sizeSize, ctx.getPreferredTypeAlignInChars(elementType));
   assert(cookieSize == getArrayCookieSizeImpl(elementType));
 
-  mlir::Type u8Ty = cgf.getBuilder().getUInt8Ty();
-  mlir::Value baseBytePtr =
+  cir::Type u8Ty = cgf.getBuilder().getUInt8Ty();
+  cir::Value baseBytePtr =
       cgf.getBuilder().createPtrBitcast(newPtr.getPointer(), u8Ty);
 
   // Compute an offset to the cookie.
   CharUnits cookieOffset = cookieSize - sizeSize;
-  mlir::Value cookiePtrValue = baseBytePtr;
+  cir::Value cookiePtrValue = baseBytePtr;
   if (!cookieOffset.isZero()) {
-    mlir::Value offsetOp = cgf.getBuilder().getSignedInt(
+    cir::Value offsetOp = cgf.getBuilder().getSignedInt(
         loc, cookieOffset.getQuantity(), /*width=*/32);
     cookiePtrValue = cgf.getBuilder().createPtrStride(
         loc, cookiePtrValue, offsetOp, cir::PtrOffsetFlags::InBounds);
@@ -2249,12 +2234,12 @@ Address CIRGenItaniumCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
 
   // Finally, compute a pointer to the actual data buffer by skipping
   // over the cookie completely.
-  mlir::Value dataOffset =
+  cir::Value dataOffset =
       cgf.getBuilder().getSignedInt(loc, cookieSize.getQuantity(),
                                     /*width=*/32);
-  mlir::Value dataPtr = cgf.getBuilder().createPtrStride(
+  cir::Value dataPtr = cgf.getBuilder().createPtrStride(
       loc, baseBytePtr, dataOffset, cir::PtrOffsetFlags::InBounds);
-  mlir::Value finalPtr =
+  cir::Value finalPtr =
       cgf.getBuilder().createPtrBitcast(dataPtr, newPtr.getElementType());
   CharUnits finalAlignment = baseAlignment.alignmentAtOffset(cookieSize);
   return Address(finalPtr, newPtr.getElementType(), finalAlignment);
@@ -2267,8 +2252,9 @@ void CIRGenARMCXXABI::emitReturnFromThunk(CIRGenFunction &cgf, RValue rv,
 
   // Destructor thunks in the ARM ABI have indeterminate results.
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Value undef = builder.getConstant(
-      rv.getValue().getLoc(), cir::UndefAttr::get(cgf.convertType(resultType)));
+  cir::Value undef =
+      builder.getConstant(rv.getValue().getLoc(builder),
+                          cir::UndefAttr::get(cgf.convertType(resultType)));
   CIRGenItaniumCXXABI::emitReturnFromThunk(cgf, RValue::get(undef), resultType);
 }
 
@@ -2292,7 +2278,7 @@ CharUnits CIRGenARMCXXABI::getArrayCookieSizeImpl(QualType elementType) {
 
 Address CIRGenARMCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
                                                Address newPtr,
-                                               mlir::Value numElements,
+                                               cir::Value numElements,
                                                const CXXNewExpr *e,
                                                QualType elementType) {
   assert(requiresArrayCookie(e));
@@ -2303,19 +2289,19 @@ Address CIRGenARMCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
   CharUnits sizeSize = cgf.getSizeSize();
-  mlir::Location loc = cgf.getLoc(e->getSourceRange());
+  cir::Location loc = cgf.getLoc(e->getSourceRange());
 
   // The cookie is always at the start of the buffer.
   // The first element is the element size.
   Address elementSizePtr = newPtr.withElementType(builder, cgf.sizeTy);
-  mlir::Value elementSize = builder.getConstantInt(
+  cir::Value elementSize = builder.getConstantInt(
       loc, cgf.sizeTy,
       cgm.getASTContext().getTypeSizeInChars(elementType).getQuantity());
   builder.createStore(loc, elementSize, elementSizePtr);
 
   // The second element is the element count, one size_t after the first.
-  mlir::Value one = builder.getSignedInt(loc, 1, /*width=*/32);
-  mlir::Value countPtr = builder.createPtrStride(
+  cir::Value one = builder.getSignedInt(loc, 1, /*width=*/32);
+  cir::Value countPtr = builder.createPtrStride(
       loc, elementSizePtr.getPointer(), one, cir::PtrOffsetFlags::InBounds);
   CharUnits baseAlignment = newPtr.getAlignment();
   Address numElementsPtr(countPtr, cgf.sizeTy,
@@ -2324,14 +2310,14 @@ Address CIRGenARMCXXABI::initializeArrayCookie(CIRGenFunction &cgf,
 
   // Finally, compute a pointer to the actual data buffer by skipping
   // over the cookie completely.
-  mlir::Type u8Ty = builder.getUInt8Ty();
-  mlir::Value baseBytePtr = builder.createPtrBitcast(newPtr.getPointer(), u8Ty);
+  cir::Type u8Ty = builder.getUInt8Ty();
+  cir::Value baseBytePtr = builder.createPtrBitcast(newPtr.getPointer(), u8Ty);
   CharUnits cookieSize = getArrayCookieSizeImpl(elementType);
-  mlir::Value dataOffset =
+  cir::Value dataOffset =
       builder.getSignedInt(loc, cookieSize.getQuantity(), /*width=*/32);
-  mlir::Value dataPtr = builder.createPtrStride(loc, baseBytePtr, dataOffset,
-                                                cir::PtrOffsetFlags::InBounds);
-  mlir::Value finalPtr =
+  cir::Value dataPtr = builder.createPtrStride(loc, baseBytePtr, dataOffset,
+                                               cir::PtrOffsetFlags::InBounds);
+  cir::Value finalPtr =
       builder.createPtrBitcast(dataPtr, newPtr.getElementType());
   return Address(finalPtr, newPtr.getElementType(),
                  baseAlignment.alignmentAtOffset(cookieSize));
@@ -2457,20 +2443,19 @@ bool CIRGenItaniumCXXABI::canSpeculativelyEmitVTable(
   return true;
 }
 
-static mlir::Value performTypeAdjustment(CIRGenFunction &cgf,
-                                         Address initialPtr,
-                                         const CXXRecordDecl *unadjustedClass,
-                                         int64_t nonVirtualAdjustment,
-                                         int64_t virtualAdjustment,
-                                         bool isReturnAdjustment) {
+static cir::Value performTypeAdjustment(CIRGenFunction &cgf, Address initialPtr,
+                                        const CXXRecordDecl *unadjustedClass,
+                                        int64_t nonVirtualAdjustment,
+                                        int64_t virtualAdjustment,
+                                        bool isReturnAdjustment) {
   if (!nonVirtualAdjustment && !virtualAdjustment)
     return initialPtr.getPointer();
 
   CIRGenBuilderTy &builder = cgf.getBuilder();
-  mlir::Location loc = builder.getUnknownLoc();
-  mlir::Value v =
+  cir::Location loc = builder.getUnknownLoc();
+  cir::Value v =
       builder.createPtrBitcast(initialPtr.getPointer(), builder.getUInt8Ty());
-  auto i8PtrTy = mlir::cast<cir::PointerType>(v.getType());
+  auto i8PtrTy = cir::cast<cir::PointerType>(v.getType(builder));
   CharUnits vAlign = initialPtr.getAlignment();
 
   // In a base-to-derived cast, the non-virtual adjustment is applied first.
@@ -2483,12 +2468,12 @@ static mlir::Value performTypeAdjustment(CIRGenFunction &cgf,
   }
 
   // Perform the virtual adjustment if we have one.
-  mlir::Value resultPtr;
+  cir::Value resultPtr;
   if (virtualAdjustment) {
-    mlir::Value vtablePtr =
-        cgf.getVTablePtr(loc, Address(v, vAlign), unadjustedClass);
+    cir::Value vtablePtr =
+        cgf.getVTablePtr(loc, Address(builder, v, vAlign), unadjustedClass);
 
-    mlir::Value offset = cir::VTableGetOffsetOp::create(
+    cir::Value offset = cir::VTableGetOffsetOp::create(
         builder, loc, cgf.ptrDiffTy, vtablePtr,
         getVTableEntryIndex(cgf.cgm, virtualAdjustment), /*in_bounds=*/true);
 
@@ -2507,10 +2492,10 @@ static mlir::Value performTypeAdjustment(CIRGenFunction &cgf,
   }
 
   // Cast back to original pointer type.
-  return builder.createBitcast(resultPtr, initialPtr.getType());
+  return builder.createBitcast(resultPtr, initialPtr.getType(builder));
 }
 
-mlir::Value CIRGenItaniumCXXABI::performThisAdjustment(
+cir::Value CIRGenItaniumCXXABI::performThisAdjustment(
     CIRGenFunction &cgf, Address thisAddr, const CXXRecordDecl *unadjustedClass,
     const ThunkInfo &ti) {
   return performTypeAdjustment(cgf, thisAddr, unadjustedClass,
@@ -2519,7 +2504,7 @@ mlir::Value CIRGenItaniumCXXABI::performThisAdjustment(
                                /*isReturnAdjustment=*/false);
 }
 
-mlir::Value CIRGenItaniumCXXABI::performReturnAdjustment(
+cir::Value CIRGenItaniumCXXABI::performReturnAdjustment(
     CIRGenFunction &cgf, Address ret, const CXXRecordDecl *unadjustedClass,
     const ReturnAdjustment &ra) {
   return performTypeAdjustment(cgf, ret, unadjustedClass, ra.NonVirtual,

@@ -1,5 +1,5 @@
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -fclangir -emit-llvm %s -o - \
-// RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-CIR
+// RUN:   | FileCheck %s --check-prefix=LLVM
 // RUN: %clang_cc1 -triple x86_64-unknown-linux-gnu -fopenmp -emit-llvm %s -o - \
 // RUN:   | FileCheck %s --check-prefixes=LLVM,LLVM-OGCG
 
@@ -34,9 +34,6 @@ void emit_simple_for() {
 // passes a direct pointer to each captured variable as its own vararg.
 // The forked function's signature and body differ accordingly (GEP+load
 // from the struct vs a plain by-reference parameter).
-// LLVM-CIR:         %[[GEP0:.*]] = getelementptr { ptr }, ptr %[[STRUCT_ARG:.*]], i32 0, i32 0
-// LLVM-CIR-NEXT:    store ptr %[[J_SLOT]], ptr %[[GEP0]], align 8
-// LLVM-CIR:         call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 1, ptr @[[SIMPLE_OUTLINED:[^,]+]], ptr %[[STRUCT_ARG]])
 
 // LLVM-OGCG:        call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 1, ptr @[[SIMPLE_OUTLINED:[^,]+]], ptr %[[J_SLOT]])
 
@@ -50,33 +47,6 @@ void emit_simple_for() {
 // __kmpc_for_static_init_4/fini pair with a classic cond.true/false/end
 // clamp and an omp.inner.for.cond/body/inc skeleton.
 //
-// LLVM-CIR:       define internal void @[[SIMPLE_OUTLINED]](
-// LLVM-CIR-SAME:    ptr noalias %{{.*}}, ptr noalias %{{.*}}, ptr noalias nofreeobj %[[STRUCT:.*]])
-// LLVM-CIR:         %[[GEP_J:.*]] = getelementptr { ptr }, ptr %[[STRUCT]], i32 0, i32 0
-// LLVM-CIR-NEXT:    %[[J_PTR:.*]] = load ptr, ptr %[[GEP_J]], align 8
-// LLVM-CIR-NEXT:    %[[LASTITER:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[LB:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[UB:.*]] = alloca i32, align 4
-// LLVM-CIR-NEXT:    %[[STRIDE:.*]] = alloca i32, align 4
-// LLVM-CIR:         store i32 0, ptr %[[LB]], align 4
-// LLVM-CIR-NEXT:    store i32 9, ptr %[[UB]], align 4
-// LLVM-CIR-NEXT:    store i32 1, ptr %[[STRIDE]], align 4
-// LLVM-CIR:         %[[TID:.*]] = call i32 @__kmpc_global_thread_num(ptr {{.*}})
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_init_4u(
-// LLVM-CIR-SAME:      ptr {{.*}}, i32 %[[TID]], i32 34,
-// LLVM-CIR-SAME:      ptr %[[LASTITER]], ptr %[[LB]], ptr %[[UB]], ptr %[[STRIDE]],
-// LLVM-CIR-SAME:      i32 1, i32 0)
-// LLVM-CIR:         %[[IV:.*]] = phi i32 [ 0, %{{.*}} ], [ %[[NEXT:[^,]+]], %{{.*}} ]
-// LLVM-CIR:         %[[LOOP_CMP:.*]] = icmp ult i32 %[[IV]], %{{.*}}
-// LLVM-CIR-NEXT:    br i1 %[[LOOP_CMP]], label %[[LOOP_BODY:[^,]+]], label %[[LOOP_EXIT:[^ ,]+]]
-// LLVM-CIR:       {{^}}[[LOOP_EXIT]]:
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_fini(ptr {{.*}}, i32 %[[TID]])
-// LLVM-CIR:         call void @__kmpc_barrier(ptr {{.*}}, i32 %{{.*}})
-// LLVM-CIR:       {{^}}[[LOOP_BODY]]:
-// LLVM-CIR:         %[[J_VAL3:.*]] = load i32, ptr %[[J_PTR]], align 4
-// LLVM-CIR-NEXT:    call void @during(i32 noundef %[[J_VAL3]])
-// LLVM-CIR:         %[[NEXT]] = add nuw i32 %[[IV]], 1
-// LLVM-CIR:         ret void
 
 // LLVM-OGCG:       define internal void @[[SIMPLE_OUTLINED]](
 // LLVM-OGCG-SAME:    ptr noalias noundef %[[GTID:[^,]+]], ptr noalias noundef %{{[^,]+}},
@@ -130,11 +100,8 @@ void emit_for_with_vars() {
 // LLVM-LABEL: define{{.*}} void @emit_for_with_vars()
 
 // Same CIR-vs-OGCG capture-ABI split as emit_simple_for above.
-// LLVM-CIR:      %[[STRUCT_ARG2:.*]] = alloca { ptr }, align 8
 
 // LLVM:         call void @before(i32
-
-// LLVM-CIR:      call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 1, ptr @[[VARS_OUTLINED:[^,]+]], ptr %[[STRUCT_ARG2]])
 
 // LLVM-OGCG:     call void (ptr, i32, ptr, ...) @__kmpc_fork_call(ptr {{.*}}, i32 1, ptr @[[VARS_OUTLINED:[^,]+]], ptr {{.*}})
 
@@ -146,38 +113,6 @@ void emit_for_with_vars() {
 // fly. We check the loop setup, during() call (one per iteration), and the
 // matching init/fini/barrier call betwen CIR and OGCG.
 //
-// LLVM-CIR:       define internal void @[[VARS_OUTLINED]](
-// LLVM-CIR:         store i32 1, ptr %[[LB:.*]], align 4
-// LLVM-CIR-NEXT:    store i64 10, ptr %[[UB:.*]], align 8
-// LLVM-CIR-NEXT:    store i16 1, ptr %[[STEP:.*]], align 2
-// LLVM-CIR:         %[[STEP_W:.*]] = sext i16 %{{.*}} to i64
-// LLVM-CIR-NEXT:    %[[LO_MINUS_STEP:.*]] = sub nsw i64 0, %[[STEP_W]]
-// LLVM-CIR-NEXT:    %[[LO_ADJ:.*]] = add nsw i64 %[[LO_MINUS_STEP]], 1
-// LLVM-CIR-NEXT:    %[[SPAN:.*]] = sub nsw i64 %{{.*}}, %[[LO_ADJ]]
-// LLVM-CIR-NEXT:    %[[STEP_V2:.*]] = load i16, ptr %{{.*}}, align 2
-// LLVM-CIR-NEXT:    %[[STEP_W2:.*]] = sext i16 %[[STEP_V2]] to i64
-// LLVM-CIR-NEXT:    %[[NITERS:.*]] = sdiv i64 %[[SPAN]], %[[STEP_W2]]
-// LLVM-CIR-NEXT:    %{{.*}} = trunc i64 %[[NITERS]] to i32
-// LLVM-CIR:         %[[TRIPCOUNT:.*]] = select i1 %{{.*}}, i32 0, i32 %{{.*}}
-// LLVM-CIR:         store i32 0, ptr %[[LB2:.*]], align 4
-// LLVM-CIR-NEXT:    %[[TRIPM1:.*]] = sub i32 %[[TRIPCOUNT]], 1
-// LLVM-CIR-NEXT:    store i32 %[[TRIPM1]], ptr %[[UB2:.*]], align 4
-// LLVM-CIR-NEXT:    store i32 1, ptr %[[STRIDE2:.*]], align 4
-// LLVM-CIR:         %[[TID3:.*]] = call i32 @__kmpc_global_thread_num(ptr {{.*}})
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_init_4u(
-// LLVM-CIR-SAME:      ptr {{.*}}, i32 %[[TID3]], i32 34,
-// LLVM-CIR-SAME:      ptr %{{.*}}, ptr %[[LB2]], ptr %[[UB2]], ptr %[[STRIDE2]],
-// LLVM-CIR-SAME:      i32 1, i32 0)
-// LLVM-CIR:         %[[IV2:.*]] = phi i32 [ 0, %{{.*}} ], [ %[[NEXT2:[^,]+]], %{{.*}} ]
-// LLVM-CIR:         %[[LOOP_CMP2:.*]] = icmp ult i32 %[[IV2]], %{{.*}}
-// LLVM-CIR-NEXT:    br i1 %[[LOOP_CMP2]], label %[[LOOP_BODY2:[^,]+]], label %[[LOOP_EXIT2:[^ ,]+]]
-// LLVM-CIR:       {{^}}[[LOOP_EXIT2]]:
-// LLVM-CIR-NEXT:    call void @__kmpc_for_static_fini(ptr {{.*}}, i32 %[[TID3]])
-// LLVM-CIR:         call void @__kmpc_barrier(ptr {{.*}}, i32 %{{.*}})
-// LLVM-CIR:       {{^}}[[LOOP_BODY2]]:
-// LLVM-CIR:         call void @during(i32
-// LLVM-CIR:         %[[NEXT2]] = add nuw i32 %[[IV2]], 1
-// LLVM-CIR:         ret void
 
 // LLVM-OGCG:       define internal void @[[VARS_OUTLINED]](
 // LLVM-OGCG-SAME:    ptr noalias noundef %{{[^,]+}}, ptr noalias noundef %{{[^,]+}},

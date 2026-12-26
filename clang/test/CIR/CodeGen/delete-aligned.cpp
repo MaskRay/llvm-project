@@ -25,12 +25,13 @@ void a2(A *p) { delete p; }
 // CIR:   %[[NOT_NULL:.*]] = cir.cmp ne %[[P]], %[[NULL]]
 // CIR:   cir.if %[[NOT_NULL]] {
 // CIR:     cir.cleanup.scope {
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[P_CAST:.*]] = cir.cast bitcast %[[P]] : !cir.ptr<!rec_A> -> !cir.ptr<!void>
-// CIR:       %[[OBJ_SIZE:.*]] = cir.const #cir.int<512> : !u64i
-// CIR:       %[[ALIGNMENT:.*]] = cir.const #cir.int<32> : !u64i
-// CIR:       cir.call @_ZdlPvmSt11align_val_t(%[[P_CAST]], %[[OBJ_SIZE]], %[[ALIGNMENT]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR:       cir.cleanup normal {
+// CIR:         %[[P_CAST:.*]] = cir.cast bitcast %[[P]] : !cir.ptr<!rec_A> -> !cir.ptr<!void>
+// CIR:         %[[OBJ_SIZE:.*]] = cir.const #cir.int<512> : !u64i
+// CIR:         %[[ALIGNMENT:.*]] = cir.const #cir.int<32> : !u64i
+// CIR:         cir.call @_ZdlPvmSt11align_val_t(%[[P_CAST]], %[[OBJ_SIZE]], %[[ALIGNMENT]]) nothrow {builtin} : (!cir.ptr<!void> {llvm.allocptr, llvm.noundef}, !u64i {llvm.noundef}, !u64i {llvm.noundef}) -> ()
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }
@@ -67,11 +68,12 @@ void b2(B *p) { delete p; }
 // CIR:   %[[NOT_NULL:.*]] = cir.cmp ne %[[P]], %[[NULL]]
 // CIR:   cir.if %[[NOT_NULL]] {
 // CIR:     cir.cleanup.scope {
-// CIR:       cir.yield
-// CIR:     } cleanup normal {
-// CIR:       %[[P_CAST:.*]] = cir.cast bitcast %[[P]] : !cir.ptr<!rec_B> -> !cir.ptr<!void>
-// CIR:       %[[ALIGNMENT:.*]] = cir.const #cir.int<32> : !u64i
-// CIR:       cir.call @_ZN1BdlEPvSt11align_val_t(%[[P_CAST]], %[[ALIGNMENT]])
+// CIR:       cir.cleanup normal {
+// CIR:         %[[P_CAST:.*]] = cir.cast bitcast %[[P]] : !cir.ptr<!rec_B> -> !cir.ptr<!void>
+// CIR:         %[[ALIGNMENT:.*]] = cir.const #cir.int<32> : !u64i
+// CIR:         cir.call @_ZN1BdlEPvSt11align_val_t(%[[P_CAST]], %[[ALIGNMENT]])
+// CIR:         cir.yield
+// CIR:       }
 // CIR:       cir.yield
 // CIR:     }
 // CIR:   }

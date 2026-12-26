@@ -51,7 +51,7 @@ Derived *ptr_cast(Base *b) {
 // LLVM: [[NULL]]:
 // LLVM:   br label %[[DONE]]
 // LLVM: [[DONE]]:
-// LLVM:   %[[RET:.*]] = phi ptr [ null, %[[NULL]] ], [ %[[RESULT]], %[[NOT_NULL]] ]
+// LLVM:   %[[RET:.*]] = phi ptr [ %[[RESULT]], %[[NOT_NULL]] ], [ null, %[[NULL]] ]
 // LLVM: declare{{.*}} ptr @__dynamic_cast(ptr, ptr, ptr, i64) [[FN_ATTRS:#[0-9]+]]
 
 // OGCG: define {{.*}} @_Z8ptr_castP4Base
@@ -141,7 +141,7 @@ void *ptr_cast_to_complete(Base *ptr) {
 // LLVM: [[NULL]]:
 // LLVM:   br label %[[DONE]]
 // LLVM: [[DONE]]:
-// LLVM:   %[[RET:.*]] = phi ptr [ null, %[[NULL]] ], [ %[[RESULT]], %[[NOT_NULL]] ]
+// LLVM:   %[[RET:.*]] = phi ptr [ %[[RESULT]], %[[NOT_NULL]] ], [ null, %[[NULL]] ]
 
 // OGCG: define {{.*}} @_Z20ptr_cast_to_completeP4Base
 // OGCG:   %[[IS_NULL:.*]] = icmp eq ptr %[[PTR:.*]], null

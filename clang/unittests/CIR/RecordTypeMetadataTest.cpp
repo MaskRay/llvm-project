@@ -10,25 +10,18 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/MLIRContext.h"
 #include "clang/CIR/Dialect/IR/CIRAttrs.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
 #include "clang/CIR/Dialect/IR/CIRTypes.h"
 #include "gtest/gtest.h"
 
-using namespace mlir;
 using namespace cir;
 
 class RecordLayoutAttrTest : public ::testing::Test {
 protected:
-  RecordLayoutAttrTest() { context.loadDialect<cir::CIRDialect>(); }
+  Context context;
 
-  MLIRContext context;
-
-  mlir::StringAttr getName(llvm::StringRef name) {
-    return mlir::StringAttr::get(&context, name);
-  }
+  StringAttr getName(StringRef name) { return StringAttr::get(&context, name); }
 };
 
 TEST_F(RecordLayoutAttrTest, CanPassInRegs) {
@@ -79,26 +72,24 @@ TEST_F(RecordLayoutAttrTest, UnadjustedAlignDistinct) {
 TEST_F(RecordLayoutAttrTest, RecordTypeUnchanged) {
   IntType i32 = IntType::get(&context, 32, true);
   auto ty = StructType::get(&context, getName("Foo"), /*is_class=*/false);
-  mlir::Type members[] = {i32, i32};
+  Type members[] = {i32, i32};
   ty.complete(members, /*packed=*/false, RecordType::getAllDataKinds(members));
   EXPECT_TRUE(ty.isComplete());
   EXPECT_EQ(ty.getMembers().size(), 2u);
 }
 
 TEST_F(RecordLayoutAttrTest, ModuleLevelLookup) {
-  mlir::OpBuilder builder(&context);
-  auto loc = builder.getUnknownLoc();
-  auto module = mlir::ModuleOp::create(loc);
+  auto module = Module::create(UnknownLoc::get(&context));
 
   auto layoutAttr =
       RecordLayoutAttr::get(&context, ArgPassingKind::CanPassInRegs, true, 8);
 
-  llvm::SmallVector<mlir::NamedAttribute> entries;
-  entries.push_back(mlir::NamedAttribute(getName("TestRecord"), layoutAttr));
-  module->setAttr(CIRDialect::getRecordLayoutsAttrName(),
-                  mlir::DictionaryAttr::get(&context, entries));
+  SmallVector<NamedAttribute> entries;
+  entries.push_back(NamedAttribute(getName("TestRecord"), layoutAttr));
+  module->setAttr(AttrName::RecordLayouts,
+                  DictionaryAttr::get(&context, entries));
 
-  RecordLayoutAttr result = cir::getRecordLayout(module, getName("TestRecord"));
+  RecordLayoutAttr result = getRecordLayout(module, getName("TestRecord"));
   EXPECT_EQ(result.getArgPassingKind(), ArgPassingKind::CanPassInRegs);
   EXPECT_TRUE(result.getHasTrivialDtor());
   EXPECT_EQ(result.getRecordAlign(), 8u);

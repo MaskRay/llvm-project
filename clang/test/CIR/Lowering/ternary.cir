@@ -42,7 +42,5 @@ module attributes {cir.triple = "x86_64-unknown-linux-gnu"} {
 // LLVM: [[B2]]:
 // LLVM:   br label %[[M]]
 // LLVM: [[M]]:
-// LLVM:   [[R:%[[:alnum:]]+]] = phi i32 [ 1, %[[B2]] ], [ 0, %[[B1]] ]
-// LLVM:   br label %[[B3:[[:alnum:]]+]]
-// LLVM: [[B3]]:
+// LLVM:   [[R:%[[:alnum:]]+]] = phi i32 [ 0, %[[B1]] ], [ 1, %[[B2]] ]
 // LLVM:   ret i32 [[R]]

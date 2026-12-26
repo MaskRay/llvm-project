@@ -44,9 +44,7 @@ unsigned char test_BitScanForward(unsigned LONG *Index, unsigned LONG Mask) {
 // LLVM-LABEL: define{{.*}} @test_BitScanForward(
 // LLVM:       [[COND_FWD:%.*]] = icmp eq i32 [[MASK_FWD:%.*]], 0
 
-// LLVMCIR:   br i1 [[COND_FWD]], label %[[ZERO_FWD:.*]], label %[[NOT_ZERO_FWD:.*]]
-// LLVMCIR:       [[ZERO_FWD]]:
-// LLVMCIR:   br label %[[END_FWD:.*]]
+// LLVMCIR:   br i1 [[COND_FWD]], label %[[END_FWD:.*]], label %[[NOT_ZERO_FWD:.*]]
 // LLVMCIR:     [[NOT_ZERO_FWD]]:
 // LLVMCIR:   [[COUNT_FWD:%.*]] = call i32 @llvm.cttz.i32(i32 [[MASK_FWD]], i1 true)
 // LLVMCIR:   store i32 [[COUNT_FWD]], ptr [[INDEX_FWD:%.*]], align 4
@@ -85,9 +83,7 @@ unsigned char test_BitScanReverse(unsigned LONG *Index, unsigned LONG Mask) {
 // LLVM-LABEL: define{{.*}} @test_BitScanReverse(
 // LLVM:       [[COND_REV:%.*]] = icmp eq i32 [[MASK_REV:%.*]], 0
 
-// LLVMCIR:   br i1 [[COND_REV]], label %[[ZERO_REV:.*]], label %[[NOT_ZERO_REV:.*]]
-// LLVMCIR:       [[ZERO_REV]]:
-// LLVMCIR:   br label %[[END_REV:.*]]
+// LLVMCIR:   br i1 [[COND_REV]], label %[[END_REV:.*]], label %[[NOT_ZERO_REV:.*]]
 // LLVMCIR:       [[NOT_ZERO_REV]]:
 // LLVMCIR:   [[CLZ_REV:%.*]] = call i32 @llvm.ctlz.i32(i32 [[MASK_REV]], i1 true)
 // LLVMCIR:   [[INDEX_REV:%.*]] = sub nsw i32 31, [[CLZ_REV]]
@@ -128,9 +124,7 @@ unsigned char test_BitScanForward64(unsigned LONG *Index, unsigned __int64 Mask)
 // LLVM-LABEL: define{{.*}} @test_BitScanForward64(
 // LLVM:       [[COND_FWD64:%.*]] = icmp eq i64 [[MASK_FWD64:%.*]], 0
 
-// LLVMCIR:   br i1 [[COND_FWD64]], label %[[ZERO_FWD64:.*]], label %[[NOT_ZERO_FWD64:.*]]
-// LLVMCIR:       [[ZERO_FWD64]]:
-// LLVMCIR:   br label %[[END_FWD64:.*]]
+// LLVMCIR:   br i1 [[COND_FWD64]], label %[[END_FWD64:.*]], label %[[NOT_ZERO_FWD64:.*]]
 // LLVMCIR:       [[NOT_ZERO_FWD64]]:
 // LLVMCIR:   [[COUNT_FWD64:%.*]] = call i64 @llvm.cttz.i64(i64 [[MASK_FWD64]], i1 true)
 // LLVMCIR:   [[TRUNC_FWD64:%.*]] = trunc i64 [[COUNT_FWD64]] to i32
@@ -172,9 +166,7 @@ unsigned char test_BitScanReverse64(unsigned LONG *Index, unsigned __int64 Mask)
 // LLVM-LABEL: define{{.*}} @test_BitScanReverse64(
 // LLVM:       [[COND_REV64:%.*]] = icmp eq i64 [[MASK_REV64:%.*]], 0
 
-// LLVMCIR:   br i1 [[COND_REV64]], label %[[ZERO_REV64:.*]], label %[[NOT_ZERO_REV64:.*]]
-// LLVMCIR:       [[ZERO_REV64]]:
-// LLVMCIR:   br label %[[END_REV64:.*]]
+// LLVMCIR:   br i1 [[COND_REV64]], label %[[END_REV64:.*]], label %[[NOT_ZERO_REV64:.*]]
 // LLVMCIR:       [[NOT_ZERO_REV64]]:
 // LLVMCIR:   [[CLZ_REV64:%.*]] = call i64 @llvm.ctlz.i64(i64 [[MASK_REV64]], i1 true)
 // LLVMCIR:   [[TRUNC_REV64:%.*]] = trunc i64 [[CLZ_REV64]] to i32

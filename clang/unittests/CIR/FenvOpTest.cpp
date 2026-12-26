@@ -1,4 +1,4 @@
-//===- FenvOpTest.cpp - Unit tests for CIR fenv operations ----------------===//
+//===----------------------------------------------------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,43 +6,37 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "mlir/IR/BuiltinOps.h"
-#include "mlir/IR/MLIRContext.h"
-#include "mlir/IR/OwningOpRef.h"
-#include "mlir/Interfaces/SideEffectInterfaces.h"
-#include "mlir/Parser/Parser.h"
 #include "clang/CIR/Dialect/IR/CIRDialect.h"
+#include "clang/CIR/IR/Hooks.h"
+#include "clang/CIR/IR/SideEffects.h"
 
 #include <gtest/gtest.h>
 
-using namespace mlir;
+using namespace cir;
 
 namespace {
 
 class CIRFenvOpTest : public ::testing::Test {
 protected:
-  CIRFenvOpTest() { context.loadDialect<cir::CIRDialect>(); }
-
-  OwningOpRef<ModuleOp> parse(StringRef ir) {
-    OwningOpRef<ModuleOp> module = parseSourceString<ModuleOp>(ir, &context);
+  Owning<Module> parse(StringRef ir) {
+    Owning<Module> module = parseModule(ir, &context);
     EXPECT_TRUE(module) << "failed to parse IR";
     return module;
   }
 
-  template <typename OpTy> SmallVector<OpTy> findOps(ModuleOp module) {
+  template <typename OpTy> SmallVector<OpTy> findOps(Module module) {
     SmallVector<OpTy> ops;
     module.walk([&](OpTy op) { ops.push_back(op); });
     return ops;
   }
 
-  static SmallVector<MemoryEffects::EffectInstance> getEffects(Operation *op) {
-    MemoryEffectOpInterface effectsOp = cast<MemoryEffectOpInterface>(op);
+  static SmallVector<MemoryEffects::EffectInstance> getEffects(Operation op) {
     SmallVector<MemoryEffects::EffectInstance> effects;
-    effectsOp.getEffects(effects);
+    EXPECT_TRUE(getMemoryEffects(op, effects));
     return effects;
   }
 
-  static void expectFenvReadAndWrite(Operation *op) {
+  static void expectFenvReadAndWrite(Operation op) {
     SmallVector<MemoryEffects::EffectInstance> effects = getEffects(op);
     ASSERT_EQ(effects.size(), 2u);
 
@@ -50,7 +44,7 @@ protected:
     unsigned writes = 0;
     for (const MemoryEffects::EffectInstance &effect : effects) {
       EXPECT_EQ(effect.getResource(),
-                cir::FloatingPointEnvironmentResource::get());
+                SideEffects::FloatingPointEnvironmentResource::get());
       reads += isa<MemoryEffects::Read>(effect.getEffect());
       writes += isa<MemoryEffects::Write>(effect.getEffect());
     }
@@ -58,11 +52,11 @@ protected:
     EXPECT_EQ(writes, 1u);
   }
 
-  MLIRContext context;
+  Context context;
 };
 
 TEST_F(CIRFenvOpTest, MemoryEffects) {
-  OwningOpRef<ModuleOp> module = parse(R"CIR(
+  Owning<Module> module = parse(R"CIR(
     !s32i = !cir.int<s, 32>
     cir.func @f(%a: !cir.float, %b: !cir.float, %c: !cir.float,
                 %va: !cir.vector<4 x !cir.float>,
@@ -86,50 +80,50 @@ TEST_F(CIRFenvOpTest, MemoryEffects) {
   )CIR");
   ASSERT_TRUE(module);
 
-  SmallVector<cir::FAddOp> faddOps = findOps<cir::FAddOp>(*module);
+  SmallVector<FAddOp> faddOps = findOps<FAddOp>(*module);
   ASSERT_EQ(faddOps.size(), 2u);
   EXPECT_TRUE(getEffects(faddOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(faddOps[0]));
   expectFenvReadAndWrite(faddOps[1]);
   EXPECT_FALSE(isMemoryEffectFree(faddOps[1]));
 
-  SmallVector<cir::SqrtOp> sqrtOps = findOps<cir::SqrtOp>(*module);
+  SmallVector<SqrtOp> sqrtOps = findOps<SqrtOp>(*module);
   ASSERT_EQ(sqrtOps.size(), 1u);
   expectFenvReadAndWrite(sqrtOps[0]);
 
-  SmallVector<cir::PowOp> powOps = findOps<cir::PowOp>(*module);
+  SmallVector<PowOp> powOps = findOps<PowOp>(*module);
   ASSERT_EQ(powOps.size(), 1u);
   expectFenvReadAndWrite(powOps[0]);
 
-  SmallVector<cir::FMAOp> fmaOps = findOps<cir::FMAOp>(*module);
+  SmallVector<FMAOp> fmaOps = findOps<FMAOp>(*module);
   ASSERT_EQ(fmaOps.size(), 2u);
   EXPECT_TRUE(getEffects(fmaOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(fmaOps[0]));
   expectFenvReadAndWrite(fmaOps[1]);
   EXPECT_FALSE(isMemoryEffectFree(fmaOps[1]));
 
-  SmallVector<cir::LroundOp> lroundOps = findOps<cir::LroundOp>(*module);
+  SmallVector<LroundOp> lroundOps = findOps<LroundOp>(*module);
   ASSERT_EQ(lroundOps.size(), 2u);
   EXPECT_TRUE(getEffects(lroundOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(lroundOps[0]));
   expectFenvReadAndWrite(lroundOps[1]);
   EXPECT_FALSE(isMemoryEffectFree(lroundOps[1]));
 
-  SmallVector<cir::CastOp> castOps = findOps<cir::CastOp>(*module);
+  SmallVector<CastOp> castOps = findOps<CastOp>(*module);
   ASSERT_EQ(castOps.size(), 2u);
   EXPECT_TRUE(getEffects(castOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(castOps[0]));
   expectFenvReadAndWrite(castOps[1]);
   EXPECT_FALSE(isMemoryEffectFree(castOps[1]));
 
-  SmallVector<cir::CmpOp> cmpOps = findOps<cir::CmpOp>(*module);
+  SmallVector<CmpOp> cmpOps = findOps<CmpOp>(*module);
   ASSERT_EQ(cmpOps.size(), 2u);
   EXPECT_TRUE(getEffects(cmpOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(cmpOps[0]));
   expectFenvReadAndWrite(cmpOps[1]);
   EXPECT_FALSE(isMemoryEffectFree(cmpOps[1]));
 
-  SmallVector<cir::VecFCmpOp> vecCmpOps = findOps<cir::VecFCmpOp>(*module);
+  SmallVector<VecFCmpOp> vecCmpOps = findOps<VecFCmpOp>(*module);
   ASSERT_EQ(vecCmpOps.size(), 2u);
   EXPECT_TRUE(getEffects(vecCmpOps[0]).empty());
   EXPECT_TRUE(isMemoryEffectFree(vecCmpOps[0]));
@@ -138,7 +132,7 @@ TEST_F(CIRFenvOpTest, MemoryEffects) {
 }
 
 TEST_F(CIRFenvOpTest, Speculatability) {
-  OwningOpRef<ModuleOp> module = parse(R"CIR(
+  Owning<Module> module = parse(R"CIR(
     cir.func @f(%a: !cir.float, %b: !cir.float) {
       %0 = cir.fadd %a, %b : !cir.float
       %1 = cir.fadd %a, %b : !cir.float fenv<>
@@ -152,7 +146,7 @@ TEST_F(CIRFenvOpTest, Speculatability) {
   )CIR");
   ASSERT_TRUE(module);
 
-  SmallVector<cir::FAddOp> ops = findOps<cir::FAddOp>(*module);
+  SmallVector<FAddOp> ops = findOps<FAddOp>(*module);
   ASSERT_EQ(ops.size(), 7u);
 
   // Missing fenv fields use the defaults: masked exceptions and non-strict
@@ -165,10 +159,9 @@ TEST_F(CIRFenvOpTest, Speculatability) {
 
   // An empty attribute is the default floating-point environment, and
   // spelling a default value gives the same attribute.
-  cir::FenvAttr fenv = ops[1].getFenvAttr();
-  EXPECT_EQ(fenv.getDynamicRoundingMode(),
-            cir::FPDynamicRoundingMode::ToNearest);
-  EXPECT_EQ(fenv.getExceptMode(), cir::FPExceptionMode::Masked);
+  FenvAttr fenv = ops[1].getFenvAttr();
+  EXPECT_EQ(fenv.getDynamicRoundingMode(), FPDynamicRoundingMode::ToNearest);
+  EXPECT_EQ(fenv.getExceptMode(), FPExceptionMode::Masked);
   EXPECT_FALSE(fenv.getStrictExcept());
   EXPECT_EQ(fenv, ops[2].getFenvAttr());
   EXPECT_EQ(fenv, ops[3].getFenvAttr());

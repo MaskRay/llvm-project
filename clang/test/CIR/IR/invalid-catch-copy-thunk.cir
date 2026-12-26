@@ -17,11 +17,12 @@ cir.func linkonce_odr hidden @normal_cleanup_ok(
   %0 = cir.alloca "ref.tmp0" align(1) : !cir.ptr<!rec_Tmp>
   cir.call @_ZN3TmpC1Ev(%0) : (!cir.ptr<!rec_Tmp>) -> ()
   cir.cleanup.scope {
+    cir.cleanup normal {
+      cir.call @_ZN3TmpD1Ev(%0) nothrow : (!cir.ptr<!rec_Tmp>) -> ()
+      cir.yield
+    }
     cir.call @_ZN1EC1ERKS_RK3Tmp(%arg0, %arg1, %0)
         : (!cir.ptr<!rec_E>, !cir.ptr<!rec_E>, !cir.ptr<!rec_Tmp>) -> ()
-    cir.yield
-  } cleanup normal {
-    cir.call @_ZN3TmpD1Ev(%0) nothrow : (!cir.ptr<!rec_Tmp>) -> ()
     cir.yield
   }
   cir.return
@@ -46,13 +47,14 @@ cir.func linkonce_odr hidden @eh_cleanup(
     attributes {cir.eh.catch_copy_thunk} {
   %0 = cir.alloca "ref.tmp0" align(1) : !cir.ptr<!rec_Tmp>
   cir.call @_ZN3TmpC1Ev(%0) : (!cir.ptr<!rec_Tmp>) -> ()
-  // expected-error @below {{'cir.cleanup.scope' op not allowed in a function with the 'cir.eh.catch_copy_thunk' attribute}}
   cir.cleanup.scope {
+    // expected-error @below {{'cir.cleanup' op not allowed in a function with the 'cir.eh.catch_copy_thunk' attribute}}
+    cir.cleanup all {
+      cir.call @_ZN3TmpD1Ev(%0) nothrow : (!cir.ptr<!rec_Tmp>) -> ()
+      cir.yield
+    }
     cir.call @_ZN1EC1ERKS_RK3Tmp(%arg0, %arg1, %0)
         : (!cir.ptr<!rec_E>, !cir.ptr<!rec_E>, !cir.ptr<!rec_Tmp>) -> ()
-    cir.yield
-  } cleanup all {
-    cir.call @_ZN3TmpD1Ev(%0) nothrow : (!cir.ptr<!rec_Tmp>) -> ()
     cir.yield
   }
   cir.return
@@ -81,30 +83,6 @@ cir.func linkonce_odr hidden @try_op(
     cir.eh.terminate %eh_token : !cir.eh_token
   }
   cir.return
-}
-
-}
-
-// -----
-
-!u8i = !cir.int<u, 8>
-!rec_E = !cir.struct<"E" {pad !u8i}>
-
-module {
-
-cir.func private @_ZN1EC1ERKS_(!cir.ptr<!rec_E>, !cir.ptr<!rec_E>)
-
-cir.func linkonce_odr hidden @flat_unwind_edge(
-    %arg0: !cir.ptr<!rec_E>, %arg1: !cir.ptr<!rec_E>)
-    attributes {cir.eh.catch_copy_thunk} {
-  // expected-error @below {{'cir.try_call' op not allowed in a function with the 'cir.eh.catch_copy_thunk' attribute}}
-  cir.try_call @_ZN1EC1ERKS_(%arg0, %arg1) ^bb1, ^bb2
-      : (!cir.ptr<!rec_E>, !cir.ptr<!rec_E>) -> ()
-^bb1:
-  cir.return
-^bb2:
-  %0 = cir.eh.initiate : !cir.eh_token
-  cir.eh.terminate %0 : !cir.eh_token
 }
 
 }

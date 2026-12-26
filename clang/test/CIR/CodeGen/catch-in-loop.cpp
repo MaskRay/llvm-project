@@ -6,10 +6,8 @@
 // RUN: FileCheck --input-file=%t-ogcg.ll --check-prefix=OGCG %s
 
 // Regression test: try/catch inside a do-while loop with a conditional
-// return in the catch handler was triggering an assertion in
-// flattenCatchHandler.  The assertion required end_catch to be
-// reachable through only cir.br predecessors, but flattened cir.if
-// produces conditional branches on the path.
+// return in the catch handler, so that cir.end_catch is reached through
+// conditional branches.
 
 namespace std { class bad_alloc {}; }
 void may_throw();
@@ -36,9 +34,9 @@ int test_catch_in_loop() {
 // CIR: cir.call @_Z9may_throwv
 // CIR: cir.begin_catch
 // CIR: cir.cleanup.scope
+// CIR: cir.end_catch
 // CIR: cir.if
 // CIR: cir.return
-// CIR: cir.end_catch
 
 // LLVM: define {{.*}} @_Z18test_catch_in_loopv()
 // LLVM: invoke void @_Z9may_throwv()
