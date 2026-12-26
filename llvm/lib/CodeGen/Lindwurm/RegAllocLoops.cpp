@@ -215,30 +215,6 @@ void Allocator::placeLoopLiveIn(Block &B, AllocState &State, Value *V,
         slotServesLoop(State, V, V, L, Reg))
       Reg = 0;
   }
-  // A simple inner loop can restore a hot invariant once at its entry by
-  // turning out a value that is only needed behind it.
-  if (!Reg && Class != NoClass && Distance < FlowInfo::LoopExitPenalty &&
-      all_of(
-          L->Members,
-          [&](Loop::Member M) {
-            auto *Member = dyn_cast<Block *>(M);
-            if (!Member)
-              return false;
-            return Member == &B ||
-                   (Member->Operations.size() == 1 &&
-                    Member->getTerminator()->Name->Shape == ControlFlow::Jump);
-          })) {
-    if (auto Displaced = displacedLiveIn(
-            State, NextUses, Class, Assigned,
-            AvoidUnits | ReservedUnits, Distance)) {
-      auto [Victim, Freed] = *Displaced;
-      if (nextUseDistance(NextUses, Victim) >= FlowInfo::LoopExitPenalty) {
-        State.Register.erase(Victim);
-        yieldRegister(State, Victim);
-        Reg = Freed;
-      }
-    }
-  }
   if (!Reg) {
     if (!State.InMemory.contains(V))
       yieldRegister(State, V);
@@ -369,44 +345,25 @@ Allocator::displacedLiveIn(AllocState &State, const FlowCursor &NextUses,
   return Victim;
 }
 
-// How often V, passed to Argument on an edge of Weight, has to be stored
-// into the slot of the argument were the argument kept in memory. Passing
-// the argument itself stores nothing, nor does a value that arrives in the
-// slot it shares. A join of the loop that is not allocated yet stores only
-// on those of its edges that bring something new.
-double Allocator::memoryWrites(Block &B, Value *Argument, Value *V,
-                               double Weight, unsigned Depth) {
-  if (V == Argument)
-    return 0.0;
-  auto CarriedIt = Carried.find(Argument);
-  if (CarriedIt != Carried.end() && V == CarriedIt->second.V)
-    return 0.0;
-  auto *Owner = dyn_cast<Block>(V->Owner);
-  if (Owner && Owner != &B && !exitState(*Owner) && Depth > 0) {
-    double Writes = 0.0;
-    for (BlockEdge *Edge : Owner->Ins)
-      Writes += memoryWrites(B, Argument, Edge->Operands[V->Number]->get(),
-                             edgeWeight(*Edge), Depth - 1);
-    return std::min(Weight, Writes);
-  }
-  return Weight;
-}
-
 // The stores into the slot of a loop header argument and the reloads at its
-// next uses, in weighted instructions, were it kept in memory.
+// next uses, in weighted instructions, were it kept in memory. Passing the
+// argument itself stores nothing, nor does a value that arrives in the slot it
+// shares.
 double Allocator::argumentMemoryCost(Block &B, Value *Argument,
                                      const FlowCursor &NextUses) {
+  auto CarriedIt = Carried.find(Argument);
   double Writes = 0.0;
   for (BlockEdge *Edge : B.Ins) {
     Value *Passed = Edge->Operands[Argument->Number]->get();
-    if (isArbitrary(Passed))
+    if (isArbitrary(Passed) || Passed == Argument ||
+        (CarriedIt != Carried.end() && Passed == CarriedIt->second.V))
       continue;
     AllocState *Exit = exitState(*Edge->Source);
     if (Exit && Exit->InMemory.contains(Passed) &&
         !Exit->Register.contains(Passed) &&
         leaderOf(Passed) == leaderOf(Argument))
       continue;
-    Writes += memoryWrites(B, Argument, Passed, edgeWeight(*Edge), 4);
+    Writes += edgeWeight(*Edge);
   }
   return 2.0 * (Writes + NextUses.lookahead(*Argument).UseWeight);
 }

@@ -327,8 +327,7 @@ bool Allocator::lostBeforeUse(Block &B, Value *V, unsigned Reg,
     double Share = dispatchReads(B).lookup(V);
     UseWeight = std::max(UseWeight, Share * weight(B));
   }
-  return 4 * UseWeight < weight(B) && clobbered(Ahead.MayClobber, Reg) &&
-         !headerKeeps(B, L, V, Reg);
+  return 4 * UseWeight < weight(B) && clobbered(Ahead.MayClobber, Reg);
 }
 
 // Whether it is cheaper to recreate V where it is read behind the join B than
@@ -347,67 +346,6 @@ bool Allocator::recreatesBehindJoin(Block &B, Value *V, unsigned Reg,
     return false;
   FutureReloads Behind = entryReloads(V).lookup(B.Number);
   return Behind.InMemory - Behind.InRegister < OnEdges;
-}
-
-// Whether a block of L, nested loops included, calls.
-bool Allocator::loopCalls(const Loop *L) {
-  for (Block *Member : Loops.getBlocks(*L))
-    for (Operation *Op : Member->Operations)
-      if (Op->hasTrait(Trait::Call))
-        return true;
-  return false;
-}
-
-// Whether the header of L, the innermost loop of the join B, holds V in Reg
-// already and nothing between the join and the back edges takes that
-// register: for a value with a home in memory, in a loop that calls, where
-// some edge into the join has its stack copy; for a rematerializable value,
-// where every edge into the join brings it in Reg. Turning it out at the
-// join then only moves the restore to the back edges.
-bool Allocator::headerKeeps(Block &B, const Loop *L, Value *V, unsigned Reg) {
-  constexpr unsigned HeaderWalkBlocks = 32;
-  Block *Header = L->getHeader();
-  AllocState *Boundary = entryState(*Header);
-  if (!Boundary || Boundary->getRegister(V) != Reg)
-    return false;
-  bool Recipe = isRematerializable(V);
-  if (!Recipe && !loopCalls(L))
-    return false;
-  bool EveryEdgeInRegister = true, SomeEdgeInMemory = false;
-  for (BlockEdge *Edge : B.Ins) {
-    AllocState *Incoming = exitState(*Edge->Source);
-    if (!Incoming)
-      continue;
-    if (Incoming->getRegister(V) != Reg)
-      EveryEdgeInRegister = false;
-    if (Incoming->InMemory.contains(V))
-      SomeEdgeInMemory = true;
-  }
-  // An edge that lost the register would recreate the value on every round;
-  // without a stack copy to fall back on the join rule decides.
-  if (Recipe ? !EveryEdgeInRegister : !SomeEdgeInMemory)
-    return false;
-  DenseSet<Block *> Seen = {&B};
-  std::vector<Block *> Work = {&B};
-  while (!Work.empty()) {
-    Block *Current = Work.back();
-    Work.pop_back();
-    for (Operation *Op : Current->Operations)
-      if (clobbered(operationClobbers(*Op), Reg))
-        return false;
-    for (BlockEdge *Edge : Current->Outs) {
-      Block *Successor = Edge->Dest;
-      // Paths that leave the loop take the value along as it is.
-      if (Successor == Header || Seen.contains(Successor) ||
-          !Loops.contains(*L, *Successor))
-        continue;
-      if (Seen.size() == HeaderWalkBlocks)
-        return false;
-      Seen.insert(Successor);
-      Work.push_back(Successor);
-    }
-  }
-  return true;
 }
 
 // Of Clobbers, those in the loop of B: survival counts across the hazards

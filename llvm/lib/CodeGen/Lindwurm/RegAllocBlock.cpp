@@ -308,21 +308,9 @@ void Allocator::emitDeferredSpills() {
       if (EdgesIt != DisplacedEdges.end())
         Edges = EdgesIt->second;
     }
-    std::vector<SpillPoint> Available, Unavailable;
-    for (const SpillPoint &Point : Points)
-      (pointAvailable(V, Point) ? Available : Unavailable).push_back(Point);
-    bool Lifted = false;
-    if (!Unavailable.empty() &&
-        all_of(Unavailable, [&](const SpillPoint &Point) {
-          return enteredFilled(V, *Point.B, Edges);
-        })) {
-      // Their blocks are entered with the slot filled: the needs on the way
-      // in stand for them.
-      Points = Available;
-      Unavailable.clear();
-      Lifted = true;
-    }
-    bool AvailablePoints = Unavailable.empty();
+    bool AvailablePoints = all_of(Points, [&](const SpillPoint &Point) {
+      return pointAvailable(V, Point);
+    });
     std::vector<Choice> Choices;
     Choices.push_back({weight(*V->getBlock()), 3, {{&afterDefinition(V), V}}});
     // A carried argument and its entering value have the same bits: where
@@ -359,12 +347,6 @@ void Allocator::emitDeferredSpills() {
     if (!Needs.empty())
       if (auto Top = dominatingTop(V, Needs))
         Choices.push_back({Top->Weight, 2, {{Top->At, Top->V}}});
-    // Stores below the definition and the dominating top only where they
-    // are strictly cheaper.
-    if (Lifted)
-      for (Choice &C : Choices)
-        if (C.Preference == 0 || C.Preference == 1 || C.Preference == 4)
-          C.Weight *= 1 + 1e-9;
     const Choice *Best = &Choices.front();
     for (const Choice &C : Choices)
       if (std::make_pair(C.Weight, C.Preference) <
@@ -383,34 +365,6 @@ bool Allocator::pointAvailable(Value *V, const SpillPoint &Point) {
   auto *B = dyn_cast<Block>(Representative->Owner);
   return !Origin.lookup(Representative) || !B ||
          entryState(*B)->Register.contains(V);
-}
-
-// Whether every edge into B brings V with its slot filled: from a
-// predecessor that has it in memory, or across an edge whose need the
-// placement of stores serves. A block made for an edge after the walk stands
-// for its one predecessor.
-bool Allocator::enteredFilled(Value *V, Block &B, ArrayRef<SpillPoint> Edges) {
-  auto IsNeed = [&](Block *Candidate) {
-    return any_of(Edges,
-                  [&](const SpillPoint &Need) { return Need.B == Candidate; });
-  };
-  for (BlockEdge *Edge : B.Ins) {
-    Block *Source = Edge->Source;
-    if (!exitState(*Source)) {
-      if (Source->Ins.size() != 1)
-        return false;
-      if (IsNeed(Source))
-        continue;
-      Source = Source->Ins[0]->Source;
-    }
-    AllocState *Exit = exitState(*Source);
-    if (!Exit)
-      return false;
-    if (Exit->InMemory.contains(V) || IsNeed(Source))
-      continue;
-    return false;
-  }
-  return !B.Ins.empty();
 }
 
 AllocState Allocator::snapshot(const RegAllocState &S) {

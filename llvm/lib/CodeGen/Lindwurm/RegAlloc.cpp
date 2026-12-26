@@ -151,26 +151,13 @@ void Allocator::assignRegister(RegAllocState &S, Value *V, unsigned Reg) {
   if (Type.Kind == Constraint::RegClass) {
     // A value keeps one register for its whole life.
     assert(Type.Reg == 0 || Type.Reg == Reg);
-    if (Original != V) {
-      keepClass(Type, Original, Reg);
+    if (Original != V)
       setRegister(V, Reg);
-    } else {
+    else
       Type.Reg = Reg;
-    }
   } else {
     assert(Type.Kind == Constraint::FixedReg && Type.Reg == Reg);
   }
-}
-
-// A restore or copy of a value that was narrowed to a smaller class stays in
-// that class where its register lies in it.
-void Allocator::keepClass(Constraint &Type, Value *Original, unsigned Reg) {
-  const Constraint &OriginalType = Original->Type;
-  if (OriginalType.Kind == Constraint::RegClass &&
-      OriginalType.Class != Type.Class &&
-      Regs.contains(OriginalType.Class, Reg) &&
-      Regs.isSubClass(OriginalType.Class, Type.Class))
-    Type.Class = OriginalType.Class;
 }
 
 // Where an operand of Class reloads Original: in the value's own class where
@@ -382,32 +369,6 @@ void Allocator::inheritTiedPreferences(RegAllocState &S) {
       }
     }
   }
-}
-
-// The ways to commute Op, one that puts an operand dying in the desired
-// register in place of the tied operand Index first.
-SmallVector<Commutation, 4>
-Allocator::commutations(RegAllocState &S, Operation &Op, unsigned Index,
-                        unsigned DesiredReg) {
-  SmallVector<Commutation, 4> Swaps;
-  Target.getCommutations(Op, Swaps);
-  if (!DesiredReg || Swaps.size() < 2)
-    return Swaps;
-  SmallVector<Commutation, 4> Preferred;
-  for (const Commutation &Swap : Swaps) {
-    unsigned Other = Swap.Index0 == Index ? Swap.Index1 : Swap.Index0;
-    Operand *O = Op.Operands[Other];
-    Value *Current =
-        (Index == Swap.Index0 || Index == Swap.Index1) && O->LastUse
-            ? currentValue(S, O->get())
-            : nullptr;
-    if (Current && Current->Type.Reg == DesiredReg)
-      Preferred.push_back(Swap);
-  }
-  for (const Commutation &Swap : Swaps)
-    if (!is_contained(Preferred, Swap))
-      Preferred.push_back(Swap);
-  return Preferred;
 }
 
 // Whether a tied result can just take over the register of its operand, which

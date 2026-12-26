@@ -128,8 +128,9 @@ void Allocator::pinFixedAndTied(
     // value that dies here and is only in its slot: restored into the
     // register of the result, it needs no copy.
     bool Commuted = false, Rebuilt = false;
-    for (const Commutation &Swap :
-         commutations(S, Op, Index, DesiredReg)) {
+    SmallVector<Commutation, 4> Swaps;
+    Target.getCommutations(Op, Swaps);
+    for (const Commutation &Swap : Swaps) {
       unsigned Other;
       if (Swap.Index0 == Index)
         Other = Swap.Index1;

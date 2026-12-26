@@ -287,7 +287,6 @@ struct Allocator {
   // RegAlloc.cpp
   bool readLater(Value *Original, Operation &Op);
   void assignRegister(RegAllocState &S, Value *V, unsigned Reg);
-  void keepClass(Constraint &Type, Value *Original, unsigned Reg);
   unsigned reloadClass(Value *Original, unsigned Class);
   std::pair<Value *, unsigned>
   copyIntoClass(RegAllocState &S, Operation &Op, ArrayRef<Operand *> Operands,
@@ -309,8 +308,6 @@ struct Allocator {
   unsigned desiredRegister(RegAllocState &S, Value *Result);
   std::pair<unsigned, double> desire(RegAllocState &S, Value *Result);
   void inheritTiedPreferences(RegAllocState &S);
-  SmallVector<Commutation, 4> commutations(RegAllocState &S, Operation &Op,
-                                           unsigned Index, unsigned DesiredReg);
   bool tieCoalesces(RegAllocState &S, const Constraint &Tied,
                     const RegUnits &TiedAvoidUnits, unsigned CurrentReg,
                     unsigned DesiredReg, double DesiredWeight = Infinity);
@@ -455,8 +452,6 @@ struct Allocator {
                      const FlowSummary &Ahead);
   bool recreatesBehindJoin(Block &B, Value *V, unsigned Reg,
                            const FlowSummary &Ahead);
-  bool loopCalls(const Loop *L);
-  bool headerKeeps(Block &B, const Loop *L, Value *V, unsigned Reg);
   RegUnits loopEntryClobbers(Block &B, const RegUnits &Clobbers);
   std::tuple<int64_t, bool, unsigned>
   loopEntryPriority(const FlowCursor &NextUses, const RegUnits &Assigned,
@@ -487,8 +482,6 @@ struct Allocator {
                   const RegUnits &AssignedUnits, const RegUnits &AvoidUnits,
                   int64_t Distance,
                   const RegUnits &PreferredUnits = RegUnits());
-  double memoryWrites(Block &B, Value *Argument, Value *V, double Weight,
-                      unsigned Depth);
   double argumentMemoryCost(Block &B, Value *Argument,
                             const FlowCursor &NextUses);
   double dormantEvictionCost(Block &B, AllocState &State,
@@ -529,7 +522,6 @@ struct Allocator {
   std::vector<SpillPoint> firstNeeds(ArrayRef<SpillPoint> Needs);
   void emitDeferredSpills();
   bool pointAvailable(Value *V, const SpillPoint &Point);
-  bool enteredFilled(Value *V, Block &B, ArrayRef<SpillPoint> Edges);
   AllocState snapshot(const RegAllocState &S);
   void foldAllocatedReloads();
   bool foldAllocatedConstants();
