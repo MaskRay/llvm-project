@@ -1113,35 +1113,33 @@ StringTableSection::StringTableSection(Ctx &ctx, StringRef name, bool dynamic)
                        1),
       dynamic(dynamic) {
   // ELF string tables start with a NUL byte.
-  strings.push_back("");
   stringMap.try_emplace(CachedHashStringRef(""), 0);
   size = 1;
 }
 
-// Adds a string to the string table. If `hashIt` is true we hash and check for
-// duplicates. It is optional because the name of global symbols are already
-// uniqued and hashing them again has a big cost for a small value: uniquing
-// them with some other string that happens to be the same.
-unsigned StringTableSection::addString(StringRef s, bool hashIt) {
-  if (hashIt) {
-    auto r = stringMap.try_emplace(CachedHashStringRef(s), size);
-    if (!r.second)
-      return r.first->second;
+// Add a string to the string table unless it is a duplicate.
+unsigned StringTableSection::addString(StringRef s) {
+  auto r = stringMap.try_emplace(CachedHashStringRef(s), size);
+  if (r.second) {
+    strings.emplace_back(s, size);
+    size += s.size() + 1;
   }
-  if (s.empty())
-    return 0;
-  unsigned ret = this->size;
-  this->size = this->size + s.size() + 1;
-  strings.push_back(s);
-  return ret;
+  return r.first->second;
 }
 
 void StringTableSection::writeTo(uint8_t *buf) {
-  for (StringRef s : strings) {
-    memcpy(buf, s.data(), s.size());
-    buf[s.size()] = '\0';
-    buf += s.size() + 1;
-  }
+  auto write = [=](StringRef s, size_t offset) {
+    memcpy(buf + offset, s.data(), s.size());
+    buf[offset + s.size()] = '\0';
+  };
+  buf[0] = '\0';
+  for (auto [s, offset] : strings)
+    write(s, offset);
+  if (symTab)
+    parallelForEach(symTab->getSymbols(), [=](const SymbolTableEntry &ent) {
+      if (ent.strTabOffset)
+        write(ent.sym->getName(), ent.strTabOffset);
+    });
 }
 
 // Returns the number of entries in .gnu.version_d: the number of
@@ -1973,7 +1971,9 @@ SymbolTableBaseSection::SymbolTableBaseSection(Ctx &ctx,
                        strTabSec.isDynamic() ? SHT_DYNSYM : SHT_SYMTAB,
                        strTabSec.isDynamic() ? (uint64_t)SHF_ALLOC : 0,
                        ctx.arg.wordsize),
-      strTabSec(strTabSec) {}
+      strTabSec(strTabSec) {
+  strTabSec.symTab = this;
+}
 
 // Orders symbols according to their positions in the GOT,
 // in compliance with MIPS ABI rules.
@@ -2032,31 +2032,39 @@ void SymbolTableBaseSection::finalizeContents() {
 // global, or a thunk/errata patch added later). Move these after the per-file
 // groups, behind the synthetic STT_FILE synthSttFileSym.
 void SymbolTableBaseSection::sortSymTabSymbols() {
-  MapVector<InputFile *, SmallVector<SymbolTableEntry, 0>> fileToLocals;
-  SmallVector<SymbolTableEntry, 0> localized, globals;
-  SymbolTableEntry fileEntry{};
-  for (size_t i = 0, e = symbols.size(); i != e; ++i) {
-    const SymbolTableEntry &s = symbols[i];
-    if (!s.sym->isLocal())
-      globals.push_back(s);
-    else if (s.sym == synthSttFileSym)
-      fileEntry = s;
-    else if (synthSttFileSym && i >= firstGlobalIdx)
-      localized.push_back(s);
-    else
-      fileToLocals[s.sym->file].push_back(s);
+  using Entries = SmallVector<SymbolTableEntry, 0>;
+  auto filter = [&](bool local) {
+    return parallelFlatMap<SymbolTableEntry>(
+        ArrayRef(symbols).drop_front(firstGlobalIdx), 4096,
+        [=](const SymbolTableEntry &s, Entries &out) {
+          if (s.sym->isLocal() == local)
+            out.push_back(s);
+        });
+  };
+  Entries localized = filter(true), globals = filter(false);
+  symbols.truncate(firstGlobalIdx);
+  if (synthSttFileSym) {
+    auto it = llvm::find_if(localized, [&](const SymbolTableEntry &s) {
+      return s.sym == synthSttFileSym;
+    });
+    std::rotate(localized.begin(), it, it + 1);
+  } else {
+    symbols.append(localized);
+    localized.clear();
   }
 
-  auto i = symbols.begin();
-  for (auto &p : fileToLocals)
-    for (SymbolTableEntry &entry : p.second)
-      *i++ = entry;
-  if (synthSttFileSym) {
-    *i++ = fileEntry;
-    i = std::copy(localized.begin(), localized.end(), i);
+  // The first numFileLocals symbols have been added file by file.
+  if (symbols.size() != numFileLocals) {
+    MapVector<InputFile *, Entries> fileToLocals;
+    for (const SymbolTableEntry &s : symbols)
+      fileToLocals[s.sym->file].push_back(s);
+    symbols.clear();
+    for (auto &p : fileToLocals)
+      symbols.append(p.second);
   }
-  getParent()->info = i - symbols.begin() + 1;
-  std::copy(globals.begin(), globals.end(), i);
+  symbols.append(localized);
+  getParent()->info = symbols.size() + 1;
+  symbols.append(globals);
 }
 
 // A symbol converted to STB_LOCAL cannot be reliably attributed to a file:
@@ -2078,10 +2086,31 @@ void SymbolTableBaseSection::maybeAddSttFile() {
   }
 }
 
-void SymbolTableBaseSection::addSymbol(Symbol *b) {
-  // Adding a local symbol to a .dynsym is a bug.
-  assert(this->type != SHT_DYNSYM || !b->isLocal());
-  symbols.push_back({b, strTabSec.addString(b->getName(), false)});
+void SymbolTableBaseSection::addSymbols(ArrayRef<Symbol *> syms) {
+  constexpr size_t chunkSize = 4096;
+  const size_t begin = symbols.size();
+  symbols.resize_for_overwrite(begin + syms.size());
+
+  // Allocate the names of chunk c from off in the string table and return the
+  // end offset.
+  auto addChunk = [&](size_t c, uint64_t off) {
+    for (size_t i = c * chunkSize, e = std::min(i + chunkSize, syms.size());
+         i != e; ++i) {
+      Symbol *sym = syms[i];
+      // Adding a local symbol to a .dynsym is a bug.
+      assert(this->type != SHT_DYNSYM || !sym->isLocal());
+      const size_t len = sym->getName().size();
+      symbols[begin + i] = {sym, len ? off : 0};
+      off += len ? len + 1 : 0;
+    }
+    return off;
+  };
+  SmallVector<uint64_t> offsets(divideCeil(syms.size(), chunkSize));
+  parallelFor(0, offsets.size(),
+              [&](size_t c) { offsets[c] = addChunk(c, 0); });
+  for (uint64_t &off : offsets)
+    strTabSec.size += std::exchange(off, strTabSec.size);
+  parallelFor(0, offsets.size(), [&](size_t c) { addChunk(c, offsets[c]); });
 }
 
 size_t SymbolTableBaseSection::getSymbolIndex(const Symbol &sym) {
@@ -2140,10 +2169,11 @@ template <class ELFT> void SymbolTableSection::writeToImpl(uint8_t *buf) {
 
   auto *eSym = reinterpret_cast<Elf_Sym *>(buf);
   bool relocatable = ctx.arg.relocatable;
-  for (SymbolTableEntry &ent : symbols) {
-    Symbol *sym = ent.sym;
+  parallelFor(0, symbols.size(), [&, syms = eSym](size_t i) {
+    Elf_Sym *eSym = syms + i;
+    Symbol *sym = symbols[i].sym;
     // Set st_name, st_info and st_other.
-    eSym->st_name = ent.strTabOffset;
+    eSym->st_name = symbols[i].strTabOffset;
     eSym->setBindingAndType(sym->binding, sym->type);
     eSym->st_other = sym->stOther;
 
@@ -2164,9 +2194,7 @@ template <class ELFT> void SymbolTableSection::writeToImpl(uint8_t *buf) {
       // input files that differ only in undefined symbol size in DSOs.
       eSym->st_size = shndx != SHN_UNDEF ? cast<Defined>(sym)->size : 0;
     }
-
-    ++eSym;
-  }
+  });
 
   // On MIPS we need to mark symbol which has a PLT entry and requires
   // pointer equality by STO_MIPS_PLT flag. That is necessary to help

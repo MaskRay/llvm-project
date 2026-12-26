@@ -389,19 +389,30 @@ private:
   SmallVector<const Symbol *, 0> entries;
 };
 
+struct SymbolTableEntry {
+  Symbol *sym;
+  size_t strTabOffset;
+};
+
 class StringTableSection final : public SyntheticSection {
 public:
   StringTableSection(Ctx &, StringRef name, bool dynamic);
-  unsigned addString(StringRef s, bool hashIt = true);
+  unsigned addString(StringRef s);
   void writeTo(uint8_t *buf) override;
   size_t getSize() const override { return size; }
   bool isDynamic() const { return dynamic; }
+
+  // The symbol table that allocates its names in this section, if any. The
+  // names are not checked for duplicates: global symbol names are unique, and
+  // others are rarely worth the hashing.
+  SymbolTableBaseSection *symTab = nullptr;
 
 private:
   const bool dynamic;
 
   llvm::DenseMap<llvm::CachedHashStringRef, unsigned> stringMap;
-  SmallVector<StringRef, 0> strings;
+  // The strings added by addString and their offsets.
+  SmallVector<std::pair<StringRef, size_t>, 0> strings;
 };
 
 class DynamicReloc {
@@ -606,18 +617,15 @@ private:
   SmallVector<uint64_t, 0> relrRelocs;
 };
 
-struct SymbolTableEntry {
-  Symbol *sym;
-  size_t strTabOffset;
-};
-
 class SymbolTableBaseSection : public SyntheticSection {
 public:
   SymbolTableBaseSection(Ctx &ctx, StringTableSection &strTabSec);
   void finalizeContents() override;
   size_t getSize() const override { return getNumSymbols() * entsize; }
-  void addSymbol(Symbol *sym);
+  void addSymbol(Symbol *sym) { addSymbols(sym); }
+  void addSymbols(ArrayRef<Symbol *> syms);
   void maybeAddSttFile();
+  void markFileLocals() { numFileLocals = symbols.size(); }
   void markGlobalPart() { firstGlobalIdx = symbols.size(); }
   size_t getNumSymbols() const { return symbols.size() + 1; }
   size_t getSymbolIndex(const Symbol &sym);
@@ -632,6 +640,9 @@ protected:
   // Synthetic STT_FILE with an empty name, added by maybeAddSttFile and placed
   // by sortSymTabSymbols before all locals that cannot be attributed to a file.
   Defined *synthSttFileSym = nullptr;
+
+  // The number of leading symbols that are grouped by file.
+  size_t numFileLocals = 0;
 
   // symbols.size() before the global loop. Locals from here on are not
   // file-attributable and move behind synthSttFileSym.

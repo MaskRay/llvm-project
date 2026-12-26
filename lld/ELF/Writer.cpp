@@ -458,40 +458,42 @@ bool elf::includeInSymtab(Ctx &ctx, const Symbol &b) {
 // - copy eligible symbols to .symTab
 static void demoteAndCopyLocalSymbols(Ctx &ctx) {
   llvm::TimeTraceScope timeScope("Add local symbols");
-  auto symsVec =
-      std::make_unique<SmallVector<Symbol *, 0>[]>(ctx.objectFiles.size());
-  parallelForFineGrained(ctx.objectFiles.size(), [&](size_t i) {
-    DenseMap<InputSection *, size_t> sectionIndexMap;
-    for (Symbol *b : ctx.objectFiles[i]->getLocalSymbols()) {
-      assert(b->isLocal() && "should have been caught in initializeSymbols()");
-      auto *dr = dyn_cast<Defined>(b);
-      if (!dr)
-        continue;
+  auto locals = parallelFlatMap<Symbol *>(
+      ctx.objectFiles, 16,
+      [&](ELFFileBase *file, SmallVectorImpl<Symbol *> &out) {
+        const size_t begin = out.size();
+        DenseMap<InputSection *, size_t> sectionIndexMap;
+        for (Symbol *b : file->getLocalSymbols()) {
+          assert(b->isLocal() &&
+                 "should have been caught in initializeSymbols()");
+          auto *dr = dyn_cast<Defined>(b);
+          if (!dr)
+            continue;
 
-      if (dr->section && !dr->section->isLive())
-        demoteDefined(*dr, sectionIndexMap);
-      else if (ctx.in.symTab && includeInSymtab(ctx, *b) &&
-               shouldKeepInSymtab(ctx, *dr))
-        symsVec[i].push_back(b);
-    }
-  });
-  for (size_t i = 0, e = ctx.objectFiles.size(); i != e; ++i) {
-    // For -r, synthesize an STT_FILE named after the input file for an input
-    // that contributes local symbols but no STT_FILE, so that its symbols are
-    // not attributed to another file's STT_FILE (matching GNU ld).
-    // --discard-all discards STT_FILE symbols.
-    auto &syms = symsVec[i];
-    if (ctx.arg.relocatable && ctx.arg.discard != DiscardPolicy::All &&
-        !syms.empty() &&
-        llvm::none_of(syms, [](Symbol *s) { return s->isFile(); })) {
-      InputFile *file = ctx.objectFiles[i];
-      ctx.in.symTab->addSymbol(
-          makeDefined(file, sys::path::filename(file->getName()), STB_LOCAL,
-                      /*stOther=*/0, STT_FILE, /*value=*/0,
-                      /*size=*/0, nullptr));
-    }
-    for (Symbol *sym : syms)
-      ctx.in.symTab->addSymbol(sym);
+          if (dr->section && !dr->section->isLive())
+            demoteDefined(*dr, sectionIndexMap);
+          else if (ctx.in.symTab && includeInSymtab(ctx, *b) &&
+                   shouldKeepInSymtab(ctx, *dr))
+            out.push_back(b);
+        }
+
+        // For -r, synthesize an STT_FILE named after the input file for an
+        // input that contributes local symbols but no STT_FILE, so that its
+        // symbols are not attributed to another file's STT_FILE (matching GNU
+        // ld). --discard-all discards STT_FILE symbols.
+        if (ctx.arg.relocatable && ctx.arg.discard != DiscardPolicy::All &&
+            out.size() != begin &&
+            llvm::none_of(ArrayRef(out).drop_front(begin),
+                          [](Symbol *s) { return s->isFile(); }))
+          out.insert(out.begin() + begin,
+                     makeThreadLocal<Defined>(
+                         file, sys::path::filename(file->getName()), STB_LOCAL,
+                         /*stOther=*/0, STT_FILE, /*value=*/0, /*size=*/0,
+                         nullptr));
+      });
+  if (ctx.in.symTab) {
+    ctx.in.symTab->addSymbols(locals);
+    ctx.in.symTab->markFileLocals();
   }
 }
 
@@ -2024,30 +2026,45 @@ void Writer::finalizeSections() {
 
   {
     llvm::TimeTraceScope timeScope("Add symbols to symtabs");
-    if (ctx.in.symTab)
-      ctx.in.symTab->markGlobalPart();
+    using Symbols = SmallVector<Symbol *, 0>;
     // Now that we have defined all possible global symbols including linker-
     // synthesized ones. Visit all symbols to give the finishing touches.
-    for (Symbol *sym : ctx.symtab->getSymbols()) {
-      if (!sym->isUsedInRegularObj || !includeInSymtab(ctx, *sym))
-        continue;
-      if (!ctx.arg.relocatable)
-        sym->binding = sym->computeBinding(ctx);
-      if (ctx.in.symTab &&
-          (!ctx.arg.retainSymbols || retainKeepsInSymtab(ctx, *sym)))
-        ctx.in.symTab->addSymbol(sym);
+    Symbols syms = parallelFlatMap<Symbol *>(
+        ctx.symtab->getSymbols(), 4096, [&](Symbol *sym, Symbols &out) {
+          if (!sym->isUsedInRegularObj || !includeInSymtab(ctx, *sym))
+            return;
+          if (!ctx.arg.relocatable)
+            sym->binding = sym->computeBinding(ctx);
+          out.push_back(sym);
+        });
 
-      // computeBinding might localize a symbol that was considered exported
-      // but then synthesized as hidden (e.g. _DYNAMIC).
-      if ((sym->isExported || sym->isPreemptible) && !sym->isLocal()) {
-        ctx.in.dynSymTab->addSymbol(sym);
-        if (auto *file = dyn_cast<SharedFile>(sym->file))
-          if (file->isNeeded && !sym->isUndefined())
-            addVerneed(ctx, *sym);
-      }
+    // computeBinding might localize a symbol that was considered exported
+    // but then synthesized as hidden (e.g. _DYNAMIC).
+    ctx.in.dynSymTab->addSymbols(
+        parallelFlatMap<Symbol *>(syms, 4096, [](Symbol *sym, Symbols &out) {
+          if ((sym->isExported || sym->isPreemptible) && !sym->isLocal())
+            out.push_back(sym);
+        }));
+    auto needed = parallelFlatMap<SymbolTableEntry>(
+        ctx.in.dynSymTab->getSymbols(), 4096,
+        [](const SymbolTableEntry &ent,
+           SmallVectorImpl<SymbolTableEntry> &out) {
+          auto *file = dyn_cast<SharedFile>(ent.sym->file);
+          if (file && file->isNeeded && !ent.sym->isUndefined())
+            out.push_back(ent);
+        });
+    for (const SymbolTableEntry &ent : needed)
+      addVerneed(ctx, *ent.sym);
+
+    if (ctx.in.symTab) {
+      if (ctx.arg.retainSymbols)
+        llvm::erase_if(
+            syms, [&](Symbol *sym) { return !retainKeepsInSymtab(ctx, *sym); });
+      ctx.in.symTab->markGlobalPart();
+      ctx.in.symTab->addSymbols(syms);
+      if (!ctx.arg.relocatable)
+        ctx.in.symTab->maybeAddSttFile();
     }
-    if (ctx.in.symTab && !ctx.arg.relocatable)
-      ctx.in.symTab->maybeAddSttFile();
   }
 
   if (ctx.in.mipsGot)
