@@ -117,8 +117,7 @@ static bool readsSpillSlot(const Operation &Op) {
 bool lindwurm::isRematerializable(const Value *V) {
   const Operation *Op = V->getDefiningOperation();
   if (!Op || V->Type.Kind != Constraint::RegClass ||
-      Op->hasTrait(Trait::Clobbers | Trait::Distinct |
-                   Trait::SlowerThanReload))
+      Op->hasTrait(Trait::Clobbers | Trait::Distinct | Trait::SlowerThanReload))
     return false;
   for (Value *Result : Op->Results) {
     if (Result == V)

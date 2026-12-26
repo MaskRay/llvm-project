@@ -91,7 +91,8 @@ struct Placement {
 // unspillable register stays because that value cannot follow it across a
 // block boundary; its definition is brought to it instead.
 bool Placement::isPinned(const Operation &Op) const {
-  if (Op.hasTrait(Trait::Terminator | Trait::Unscheduled) || Parked.contains(&Op))
+  if (Op.hasTrait(Trait::Terminator | Trait::Unscheduled) ||
+      Parked.contains(&Op))
     return true;
   for (Operand *O : Op.Operands) {
     Value *V = O->get();
@@ -364,8 +365,8 @@ class PlacementCSE : public CSEPolicy {
 
 public:
   PlacementCSE(Placement &P, CSEPolicy &Policy, PathMinimum &Paths)
-      : P(P), Policy(Policy), Paths(Paths),
-        Previews(P.F.getNumOperationIds()) {}
+      : P(P), Policy(Policy), Paths(Paths), Previews(P.F.getNumOperationIds()) {
+  }
   bool getKey(const Operation &Op, CSEKey &Key) const override {
     return Policy.getKey(Op, Key);
   }

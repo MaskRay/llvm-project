@@ -530,9 +530,8 @@ bool Parser::resolveReferences() {
   for (SlotReference &Reference : SlotReferences) {
     StackObject *Slot = Slots.lookup(Reference.Name);
     if (!Slot)
-      return failAt(Reference.Line,
-                    "unknown stack slot '" + Reference.Name +
-                        "'; globals require @");
+      return failAt(Reference.Line, "unknown stack slot '" + Reference.Name +
+                                        "'; globals require @");
     Reference.Address->SymbolKind = ConstantAddress::Slot;
     Reference.Address->Object = Slot;
     Reference.Address->Reloc = Relocation::StackAddress;

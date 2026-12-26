@@ -180,7 +180,8 @@ BranchProbabilities::BranchProbabilities(const LoopTree &LT) {
   // The weights of LLVM's BranchProbabilityInfo.
   constexpr uint64_t Default = 0xFFFFF, Lowest = 1, TripCount = 124 / 4;
   SmallVector<uint64_t, 8> Weights;
-  Probabilities.resize(LT.getRoot().getHeader()->getFunction().getNumBlockNumbers());
+  Probabilities.resize(
+      LT.getRoot().getHeader()->getFunction().getNumBlockNumbers());
   for (Block *B : LT.getBlocks(LT.getRoot())) {
     std::vector<double> &Result = Probabilities[B->Number];
     unsigned NumOuts = B->Outs.size();
@@ -223,8 +224,8 @@ BlockFrequencies::BlockFrequencies(const LoopTree &LT,
   // First per run of the innermost loop around each block, starting at its
   // header, and for each loop per run of the one around it. An entry anywhere
   // else in an irreducible loop counts as one at the header.
-  Frequencies.assign(LT.getRoot().getHeader()->getFunction().getNumBlockNumbers(),
-                     0.0);
+  Frequencies.assign(
+      LT.getRoot().getHeader()->getFunction().getNumBlockNumbers(), 0.0);
   std::vector<double> LoopFrequencies(LT.getNumLoops(), 0.0);
   std::vector<SmallVector<std::pair<Block *, double>, 2>> Exits(
       LT.getNumLoops());

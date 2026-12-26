@@ -260,9 +260,9 @@ void EdgeMoveMotion::updateSave() {
   }
   Block *Restore = nullptr;
   for (Block *B : F.Blocks)
-    if (Save && DT.dominates(Save, B) &&
-        any_of(B->successors(),
-               [&](Block *S) { return !DT.dominates(Save, S); })) {
+    if (Save && DT.dominates(Save, B) && any_of(B->successors(), [&](Block *S) {
+          return !DT.dominates(Save, S);
+        })) {
       if (Restore)
         Save = nullptr;
       Restore = B;
@@ -548,9 +548,8 @@ bool EdgeMoveMotion::hoist(Block &B, SmallVectorImpl<Block *> &Changed) {
     // fall through into the join.
     const Block &Join = *B.Outs[0]->Dest;
     const Loop *L = Loops.getLoopFor(Join);
-    if (Reloads > 1 || L->getHeader() != &Join ||
-        !Loops.contains(*L, B) || getWeight(B) < OtherWeight ||
-        fallsIntoLoop(B, Join))
+    if (Reloads > 1 || L->getHeader() != &Join || !Loops.contains(*L, B) ||
+        getWeight(B) < OtherWeight || fallsIntoLoop(B, Join))
       return false;
   }
 

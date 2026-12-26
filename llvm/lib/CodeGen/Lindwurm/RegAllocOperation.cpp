@@ -23,7 +23,8 @@ static bool isRegisterOperand(const Constraint &C) {
 
 // Pin the operands in fixed registers and the tied operands.
 void Allocator::pinFixedAndTied(
-    RegAllocState &S, Operation &Op, unsigned NumConstraints, SortedValueSet &Pinned,
+    RegAllocState &S, Operation &Op, unsigned NumConstraints,
+    SortedValueSet &Pinned,
     const SmallMapVector<unsigned, unsigned, 2> &EarlyFixedTies) {
   ArrayRef<Operand *> Operands = Op.Operands;
   RegUnits FixedUnits, ExclusiveUnits;
@@ -284,8 +285,10 @@ void Allocator::placeArbitraryTie(RegAllocState &S, Operation &Op,
 // result. Returns the dying operands with the registers they gave up, in
 // operand order, for the results to prefer; with KeepDying the caller frees
 // them.
-std::vector<std::pair<Value *, unsigned>> Allocator::resolveOperands(
-    RegAllocState &S, Operation &Op, unsigned NumConstraints, SortedValueSet &Pinned, bool KeepDying, const RegUnits &ExclusiveUnits) {
+std::vector<std::pair<Value *, unsigned>>
+Allocator::resolveOperands(RegAllocState &S, Operation &Op,
+                           unsigned NumConstraints, SortedValueSet &Pinned,
+                           bool KeepDying, const RegUnits &ExclusiveUnits) {
   ArrayRef<Operand *> Operands = Op.Operands;
   std::vector<std::pair<Value *, unsigned>> Dying;
   // Values whose register a tied operand at its last use passed to the
@@ -424,8 +427,7 @@ void Allocator::findCarriedHomes(Block &B) {
                 Header ? Header->getRegister(Edge->Dest->Arguments[Use.Number])
                        : 0)
           CarriedHomes.push_back(
-              {Next, std::max<int64_t>(Flow->getPosition(*Op), 0),
-               units(Reg)});
+              {Next, std::max<int64_t>(Flow->getPosition(*Op), 0), units(Reg)});
       }
     }
 }
@@ -530,9 +532,8 @@ void Allocator::claimDesired(RegAllocState &S, Operation &Op, Value *Result,
                  }));
       }))
     return;
-  if (all_of(Occupants, [&](Value *V) {
-        return S.InMemory.contains(V) || doomed(S, V);
-      }))
+  if (all_of(Occupants,
+             [&](Value *V) { return S.InMemory.contains(V) || doomed(S, V); }))
     displaceRegister(S, Reg, Op);
 }
 
@@ -626,9 +627,10 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
     }
     if (!Reg) {
       auto Remat = LoopRematerialization.find(Result);
-      const Loop *L = Remat == LoopRematerialization.end() || Remat->second.empty()
-                    ? nullptr
-                    : Remat->second.front().first;
+      const Loop *L =
+          Remat == LoopRematerialization.end() || Remat->second.empty()
+              ? nullptr
+              : Remat->second.front().first;
       Reg = takeRegister(S, Type.Class, Op, Pinned, AvoidUnits,
                          nextUseDistance(S.NextUses, Result), L, Result);
     }
@@ -637,8 +639,7 @@ void Allocator::assignResults(RegAllocState &S, Operation &Op,
   }
 }
 
-void Allocator::allocateOperation(RegAllocState &S,
-                                  Operation &Op) {
+void Allocator::allocateOperation(RegAllocState &S, Operation &Op) {
   unsigned NumConstraints = Op.Operands.size();
   // Never live, so it gets no register.
   if (Op.Name == &GenericOp::Arbitrary && isArbitrary(Op.Results[0]))
@@ -713,7 +714,8 @@ void Allocator::allocateOperation(RegAllocState &S,
 // the Fixed results still to be placed write. The results of a call come
 // back after its clobbers, in any of their registers.
 void Allocator::reservedAssign(RegAllocState &S, Operation &Op,
-                               ArrayRef<Value *> Results, SortedValueSet &Pinned,
+                               ArrayRef<Value *> Results,
+                               SortedValueSet &Pinned,
                                ArrayRef<std::pair<Value *, unsigned>> Vacated,
                                ArrayRef<Value *> Fixed) {
   if (Results.empty())

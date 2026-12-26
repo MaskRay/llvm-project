@@ -254,8 +254,8 @@ static bool foldReads(Value &V, const BlockSet &Members,
 
 bool lindwurm::carryLoopInvariants(
     MIFunction &F, const Liveness &Live, const RegisterPressure &Pressure,
-    const LoopTree &Loops,
-    const BlockFrequencies &Frequencies, RegAllocTarget &Target,
+    const LoopTree &Loops, const BlockFrequencies &Frequencies,
+    RegAllocTarget &Target,
     function_ref<bool(const Value &)> IsRematerializable,
     MapVector<Value *, CarriedValue> &Carried) {
   const RegisterTable &Regs = F.Tgt.getRegisters();

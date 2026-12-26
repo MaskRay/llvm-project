@@ -149,8 +149,7 @@ void unfoldX86TiedReads(MIFunction &F, const X86Target &Tgt,
                         const Liveness &Live);
 
 // hoistEdgeMoves() with the pairs the processor fuses kept adjacent.
-void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt,
-                       const CFGInfo &CFG);
+void hoistX86EdgeMoves(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG);
 
 // What comes before register allocation proper: the classes with xmm16 to xmm31
 // where AVX-512 has them, each value in the class its readers accept, block
@@ -182,9 +181,9 @@ void widenSignExtendedX86Arguments(MIFunction &F);
 // null-terminated list CalleeSaved allocation weighs what it costs to use one
 // of the general purpose registers in it. False if F is of no use then, which
 // is not to happen.
-[[nodiscard]] bool
-allocateX86Registers(MIFunction &F, const X86Target &Tgt, const CFGInfo &CFG,
-                     const MCPhysReg *CalleeSaved = nullptr);
+[[nodiscard]] bool allocateX86Registers(MIFunction &F, const X86Target &Tgt,
+                                        const CFGInfo &CFG,
+                                        const MCPhysReg *CalleeSaved = nullptr);
 
 // Let spill slots of the allocated F share memory where they are not live at
 // the same time.

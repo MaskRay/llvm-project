@@ -127,9 +127,7 @@ struct EdgeReconciler {
       : A(A), Source(Source), Target(Target), At(At),
         ReservedUnits(ReservedUnits) {}
 
-  Value *leader(Value *V) const {
-    return A.leaderOf(V);
-  }
+  Value *leader(Value *V) const { return A.leaderOf(V); }
   SpillPoint pointInFront() const {
     unsigned Index = indexOf(At);
     return {At.Parent, Index ? At.Parent->Operations[Index - 1] : nullptr,

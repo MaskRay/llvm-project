@@ -167,8 +167,7 @@ bool BlockReads::isReadIn(const Value &V, const Loop &L) const {
   if (V.Id + 1 >= Begin.size())
     return false;
   auto Last = Positions.begin() + Begin[V.Id + 1];
-  auto First =
-      std::lower_bound(Positions.begin() + Begin[V.Id], Last, L.Begin);
+  auto First = std::lower_bound(Positions.begin() + Begin[V.Id], Last, L.Begin);
   return First != Last && *First < L.End;
 }
 
@@ -349,8 +348,7 @@ unsigned Allocator::evictRegister(RegAllocState &S, unsigned Class,
       WaitingReg = Reg;
       WaitingCost = SaveCost;
     }
-    bool Dormant = L && L->Depth > 0 &&
-                   !ReadsBefore.isReadIn(*Occupant, *L) &&
+    bool Dormant = L && L->Depth > 0 && !ReadsBefore.isReadIn(*Occupant, *L) &&
                    !is_contained(DemotedArguments, Occupant) &&
                    !Loops.contains(*L, *Occupant->getBlock());
     double Cost = Doomed  ? 0.0
@@ -636,9 +634,11 @@ unsigned Allocator::countSaves(Value *Added) const {
     unsigned Partner = Target.SavedTogether.lookup(V->Type.Reg);
     if (!Partner)
       ++InBank[Target.getWidestCopyClass(*V)];
-    else if (V->Type.Reg < Partner || none_of(Saved, [&](const Value *Other) {
-               return Other->Type.Reg == Partner;
-             }))
+    else if (V->Type.Reg < Partner || none_of(
+                                          Saved,
+                                          [&](const Value *Other) {
+                                            return Other->Type.Reg == Partner;
+                                          }))
       ++Count;
   }
   for (auto &[Bank, Values] : InBank)
@@ -677,8 +677,8 @@ double Allocator::laterReloads(RegAllocState &S, Value *V, Operation &Op) {
              : reloadsBehindCalls(S.B, V, Position, Entries);
 }
 
-// What the reloads of V cost behind the calls of B at Position or later, of which
-// there is at least one, and from there on.
+// What the reloads of V cost behind the calls of B at Position or later, of
+// which there is at least one, and from there on.
 double Allocator::reloadsBehindCalls(
     Block &B, Value *V, unsigned Position,
     const DenseMap<unsigned, FutureReloads> &Entries) {
@@ -702,9 +702,9 @@ double Allocator::reloadsBehindCalls(
 
 // What the reloads behind B cost, where the value is in a register at the end
 // of B or in memory only.
-double Allocator::successorReloads(
-    Block &B, bool InRegister,
-    const DenseMap<unsigned, FutureReloads> &Entries) {
+double
+Allocator::successorReloads(Block &B, bool InRegister,
+                            const DenseMap<unsigned, FutureReloads> &Entries) {
   double Result = 0.0;
   for (BlockEdge *Edge : B.Outs) {
     FutureReloads Behind = Entries.lookup(Edge->Dest->Number);

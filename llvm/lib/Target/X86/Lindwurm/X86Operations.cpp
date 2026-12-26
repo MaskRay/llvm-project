@@ -667,9 +667,9 @@ bool X86Target::lookupConditionCode(StringRef Name, unsigned &CC) const {
 
 // As X86TargetMachine makes it: "x86-64", the default of many front ends,
 // asks for generic tuning unless a tune-cpu says otherwise.
-const MCSubtargetInfo &
-X86Target::getSubtargetInfo(StringRef CPU, StringRef TuneCPU,
-                            StringRef Features) const {
+const MCSubtargetInfo &X86Target::getSubtargetInfo(StringRef CPU,
+                                                   StringRef TuneCPU,
+                                                   StringRef Features) const {
   if (CPU.empty())
     CPU = "x86-64";
   if (TuneCPU.empty())

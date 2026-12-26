@@ -966,7 +966,6 @@ Operation *lindwurm::foldX86Lea(const X86Target &Tgt, Operation &Op,
   return &New;
 }
 
-
 bool lindwurm::isX86IntegerComparison(unsigned Opcode) {
   switch (Opcode) {
   case X86::CMP8rr:

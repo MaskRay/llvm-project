@@ -23,8 +23,7 @@ using namespace llvm::lindwurm;
 // has a memory form. A tied operand has none; where the operation commutes
 // it with an untied operand whose value dies here, the two swap. Returns the
 // operation that stands in the block now.
-Operation &Allocator::foldReload(RegAllocState &S,
-                                 Operation &Op) {
+Operation &Allocator::foldReload(RegAllocState &S, Operation &Op) {
   if (Op.hasTrait(Trait::Unscheduled) || Op.Name == &GenericOp::Arbitrary)
     return Op;
   for (unsigned Index = 0, E = Op.Operands.size(); Index != E; ++Index) {
@@ -71,8 +70,8 @@ void Allocator::commuteReload(const Commutation &Swap, Operation &Op) {
 }
 
 // Op with operand Index read from its slot, or null.
-Operation *Allocator::foldOperandReload(RegAllocState &S,
-                                        Operation &Op, unsigned Index) {
+Operation *Allocator::foldOperandReload(RegAllocState &S, Operation &Op,
+                                        unsigned Index) {
   Value *V = Op.Operands[Index]->get();
   if (isArbitrary(V))
     return nullptr;
@@ -123,8 +122,8 @@ Operation *Allocator::foldOperandReload(RegAllocState &S,
 
 // The registers whose values live on past Op: everything in a register now
 // but what Op reads last.
-SmallVector<unsigned, 16>
-Allocator::registersLivingOn(RegAllocState &S, Operation &Op) {
+SmallVector<unsigned, 16> Allocator::registersLivingOn(RegAllocState &S,
+                                                       Operation &Op) {
   SortedValueSet Dying;
   for (Operand *O : Op.Operands)
     if (O->LastUse)
@@ -218,8 +217,7 @@ Operation &Allocator::afterDefinition(Value *V) {
 // dominates all of them, lies below the definition of V and has V in its
 // register on entry. Of equally frequent ones the deepest.
 std::optional<Allocator::StorePlace>
-Allocator::dominatingTop(Value *V,
-                         ArrayRef<SpillPoint> Needs) {
+Allocator::dominatingTop(Value *V, ArrayRef<SpillPoint> Needs) {
   Block *Definition = V->getBlock();
   Block *B = Needs[0].B;
   for (const SpillPoint &Need : Needs.drop_front())
@@ -274,9 +272,10 @@ void Allocator::emitDeferredSpills() {
         !FilledOnEntry.contains(V))
       Values.push_back(V);
   }
-  llvm::sort(Values.begin() + NumSpilled, Values.end(), [&](Value *L, Value *R) {
-    return ValueOrder.lookup(L) < ValueOrder.lookup(R);
-  });
+  llvm::sort(Values.begin() + NumSpilled, Values.end(),
+             [&](Value *L, Value *R) {
+               return ValueOrder.lookup(L) < ValueOrder.lookup(R);
+             });
 
   using Positions = std::vector<std::pair<Operation *, Value *>>;
   struct Choice {

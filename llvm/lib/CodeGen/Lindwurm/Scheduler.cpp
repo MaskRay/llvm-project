@@ -53,7 +53,8 @@ uint64_t PressureBank::domain(const RegisterTable &Regs,
     Domains.resize(Index + 1);
   std::optional<uint64_t> &Domain = Domains[Index];
   if (!Domain)
-    Domain = mask(Regs, Fixed ? Regs.getUnits(Index) : Regs.getClassUnits(Index));
+    Domain =
+        mask(Regs, Fixed ? Regs.getUnits(Index) : Regs.getClassUnits(Index));
   return *Domain;
 }
 
@@ -968,9 +969,8 @@ void BlockScheduler::run(Block &Current) {
            any_of(Operations[Op]->Results,
                   [&](const Value *R) { return holdsRegister(*R); });
   };
-  stable_sort(Roots, [&](unsigned A, unsigned C) {
-    return RootRank(A) < RootRank(C);
-  });
+  stable_sort(
+      Roots, [&](unsigned A, unsigned C) { return RootRank(A) < RootRank(C); });
   append_range(Roots, All);
   std::vector<unsigned> Schedule = postOrder(Roots);
   stable_partition(Schedule.begin(), Schedule.end(), [&](unsigned Op) {

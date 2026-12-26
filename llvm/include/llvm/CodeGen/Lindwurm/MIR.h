@@ -284,7 +284,6 @@ public:
   // The slots that have a name, in naming order.
   std::vector<StackObject *> StackObjects;
 
-
   MIFunction(const Target &Tgt, const MCSubtargetInfo &STI)
       : Tgt(Tgt), STI(&STI) {}
   MIFunction(const MIFunction &) = delete;
@@ -379,9 +378,9 @@ public:
   virtual StringRef getConditionCodeName(unsigned CC) const = 0;
   virtual bool lookupConditionCode(StringRef Name, unsigned &CC) const = 0;
   // Made once per combination; empty strings are the defaults.
-  virtual const MCSubtargetInfo &
-  getSubtargetInfo(StringRef CPU, StringRef TuneCPU,
-                   StringRef Features) const = 0;
+  virtual const MCSubtargetInfo &getSubtargetInfo(StringRef CPU,
+                                                  StringRef TuneCPU,
+                                                  StringRef Features) const = 0;
 };
 
 } // namespace llvm::lindwurm

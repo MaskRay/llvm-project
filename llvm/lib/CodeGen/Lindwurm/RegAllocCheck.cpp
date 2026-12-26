@@ -90,9 +90,7 @@ static const Contents &unknown() {
   return Nothing;
 }
 
-static Contents only(Value *V) {
-  return Contents{Held{V}};
-}
+static Contents only(Value *V) { return Contents{Held{V}}; }
 
 static bool contains(const Contents &C, Held H) {
   return std::binary_search(C.begin(), C.end(), H);
@@ -854,10 +852,9 @@ struct Checker {
           Transfer.Kind != ValueTransfer::Move)
         return;
       for (auto [Operand, Result] : Transfer.Moves) {
-        Contents Moved =
-            narrowMoved(truncate(get(State, Op.Operands[Operand]->get()),
-                                 Transfer.Bits),
-                        Transfer.Bits, Op.Name);
+        Contents Moved = narrowMoved(
+            truncate(get(State, Op.Operands[Operand]->get()), Transfer.Bits),
+            Transfer.Bits, Op.Name);
         for (Held H : Moved) {
           add(State.Values[Op.Results[Result]], H);
           Present.insert(H.V);

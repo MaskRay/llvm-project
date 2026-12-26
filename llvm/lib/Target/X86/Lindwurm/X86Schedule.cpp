@@ -200,7 +200,8 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   Options.SingleRegisters = Reserved;
   Options.Recompute = Recompute;
   Options.Prepare = Prepare;
-  if (std::string Problem = scheduleFunction(F, CFG.Dominators, Options); !Problem.empty())
+  if (std::string Problem = scheduleFunction(F, CFG.Dominators, Options);
+      !Problem.empty())
     return Problem;
 
   const MCSubtargetInfo &STI = *F.STI;

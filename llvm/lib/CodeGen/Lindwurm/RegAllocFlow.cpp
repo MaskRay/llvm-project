@@ -241,8 +241,7 @@ void FlowInfo::Collector::run(const Block &B, const Liveness &Live) {
         unsigned Slot = getSlot(R);
         end(Slot);
         Flow.Slots[Slot].Defined = true;
-        Flow.Events.push_back(
-            {Slot, Position + 3, Event::Define, 0, 0, -1});
+        Flow.Events.push_back({Slot, Position + 3, Event::Define, 0, 0, -1});
       }
     clobber(Position + 2, getClobberedUnits(*Op, Flow.Regs));
     SmallVector<std::pair<const Value *, unsigned>, 4> FixedReads;
@@ -334,10 +333,10 @@ int FlowInfo::findSlot(const Block &B, const Value &V) const {
                          SlotRefsBegin[V.Id + 1] - SlotRefsBegin[V.Id]);
   // By the order in which the blocks were collected.
   unsigned Order = Blocks[B.Number].SlotsBegin;
-  const SlotRef *It = Refs.size() == 1 ? Refs.begin()
-                                       : partition_point(Refs, [&](SlotRef R) {
-                                           return R.Slot < Order;
-                                         });
+  const SlotRef *It =
+      Refs.size() == 1
+          ? Refs.begin()
+          : partition_point(Refs, [&](SlotRef R) { return R.Slot < Order; });
   return It != Refs.end() && It->Block == B.Number ? int(It->Slot) : -1;
 }
 
@@ -404,8 +403,7 @@ void FlowInfo::propagate(
     function_ref<void(unsigned Block, unsigned Slot)> Changed) {
   bool IsArgument = V.Owner == &B;
   for (const BlockEdge *Edge : B.Ins) {
-    const Value *Incoming =
-        IsArgument ? Edge->Operands[V.Number]->get() : &V;
+    const Value *Incoming = IsArgument ? Edge->Operands[V.Number]->get() : &V;
     if (isArbitrary(Incoming))
       continue;
     const Block &Source = *Edge->Source;
@@ -590,9 +588,8 @@ FlowSummary FlowInfo::summarize(const Ahead &A, int64_t Position) const {
   auto Distance = [&](int64_t At) {
     return At >= FlowSummary::Never ? FlowSummary::Never : At - Position;
   };
-  return {Distance(A.NextUse), Distance(A.Transfer),
-          A.UseWeight,         Sets[A.MayClobber],
-          Sets[A.Affinity],    Sets[A.Local],
+  return {Distance(A.NextUse),       Distance(A.Transfer), A.UseWeight,
+          Sets[A.MayClobber],        Sets[A.Affinity],     Sets[A.Local],
           A.Hints.shifted(-Position)};
 }
 

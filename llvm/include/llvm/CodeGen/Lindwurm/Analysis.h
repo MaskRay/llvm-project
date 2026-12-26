@@ -154,8 +154,9 @@ public:
   }
 };
 
-// The probability of each outgoing edge of each block: from the block's own numerators where it has them, else an estimate from the kind of
-// each successor and from which edges leave the block's loop. Never zero.
+// The probability of each outgoing edge of each block: from the block's own
+// numerators where it has them, else an estimate from the kind of each
+// successor and from which edges leave the block's loop. Never zero.
 class BranchProbabilities {
   std::vector<std::vector<double>> Probabilities;
 

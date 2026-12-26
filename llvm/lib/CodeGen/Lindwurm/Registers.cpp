@@ -63,9 +63,8 @@ RegisterTable::RegisterTable(const MCRegisterInfo &MRI,
 
   std::vector<unsigned> ByName(NumRegs);
   std::iota(ByName.begin(), ByName.end(), 0);
-  sort(ByName, [&](unsigned A, unsigned B) {
-    return Regs[A].Name < Regs[B].Name;
-  });
+  sort(ByName,
+       [&](unsigned A, unsigned B) { return Regs[A].Name < Regs[B].Name; });
   for (unsigned I = 0; I != NumRegs; ++I)
     Regs[ByName[I]].NameRank = I;
 

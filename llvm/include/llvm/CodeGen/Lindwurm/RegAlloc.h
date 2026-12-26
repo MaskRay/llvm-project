@@ -17,8 +17,8 @@
 #ifndef LLVM_CODEGEN_LINDWURM_REGALLOC_H
 #define LLVM_CODEGEN_LINDWURM_REGALLOC_H
 
-#include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/Hashing.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/CodeGen/Lindwurm/Analysis.h"
 #include "llvm/CodeGen/Lindwurm/IdMap.h"
 #include "llvm/CodeGen/Lindwurm/Passes.h"
@@ -77,9 +77,8 @@ public:
     return FlowHints(Data, Size, Shift + N);
   }
   bool operator==(const FlowHints &RHS) const {
-    return Size == RHS.Size &&
-           ((Data == RHS.Data && Shift == RHS.Shift) ||
-            std::equal(begin(), end(), RHS.begin()));
+    return Size == RHS.Size && ((Data == RHS.Data && Shift == RHS.Shift) ||
+                                std::equal(begin(), end(), RHS.begin()));
   }
 };
 

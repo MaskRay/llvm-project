@@ -256,8 +256,9 @@ class ReadCursor {
   unsigned Next = 0;
 
   ArrayRef<Operand *> operands() const {
-    return Edge == 0 ? ArrayRef<Operand *>(Op->Operands)
-                     : ArrayRef<Operand *>(Op->Parent->Outs[Edge - 1]->Operands);
+    return Edge == 0
+               ? ArrayRef<Operand *>(Op->Operands)
+               : ArrayRef<Operand *>(Op->Parent->Outs[Edge - 1]->Operands);
   }
 
 public:

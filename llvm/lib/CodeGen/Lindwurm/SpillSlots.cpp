@@ -178,8 +178,7 @@ void SpillSlots::merge() {
 }
 
 void lindwurm::shareSpillSlots(
-    MIFunction &F,
-    function_ref<unsigned(const Operation &)> GetStoredBytes) {
+    MIFunction &F, function_ref<unsigned(const Operation &)> GetStoredBytes) {
   SpillSlots S(F);
   S.find();
   if (S.Slots.size() < 2)

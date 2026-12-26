@@ -232,8 +232,8 @@ struct Allocator {
   IdMap<SmallVector<Read, 2>> Reads;
   // The position of each operation, -1 for one that allocation added.
   IdMap<int> Positions;
-  // What the reloads of a value from some place on cost, if it is only in memory
-  // there or also in a register that the next call clobbers.
+  // What the reloads of a value from some place on cost, if it is only in
+  // memory there or also in a register that the next call clobbers.
   struct FutureReloads {
     double InMemory = 0.0, InRegister = 0.0;
   };
@@ -506,8 +506,7 @@ struct Allocator {
   // RegAllocBlock.cpp
   Operation &foldReload(RegAllocState &S, Operation &Op);
   void commuteReload(const Commutation &Swap, Operation &Op);
-  Operation *foldOperandReload(RegAllocState &S,
-                               Operation &Op, unsigned Index);
+  Operation *foldOperandReload(RegAllocState &S, Operation &Op, unsigned Index);
   SmallVector<unsigned, 16> registersLivingOn(RegAllocState &S, Operation &Op);
   void allocateBlock(RegAllocState &S, Block &B);
   void seedState(RegAllocState &S, AllocState &Entry);
@@ -517,8 +516,7 @@ struct Allocator {
     double Weight;
     Value *V;
   };
-  std::optional<StorePlace> dominatingTop(Value *V,
-                                          ArrayRef<SpillPoint> Needs);
+  std::optional<StorePlace> dominatingTop(Value *V, ArrayRef<SpillPoint> Needs);
   std::vector<SpillPoint> firstNeeds(ArrayRef<SpillPoint> Needs);
   void emitDeferredSpills();
   bool pointAvailable(Value *V, const SpillPoint &Point);

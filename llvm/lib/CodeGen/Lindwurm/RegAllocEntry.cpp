@@ -168,8 +168,7 @@ AllocState Allocator::computeEntryState(Block &B, const FlowCursor &NextUses) {
     stable_sort(Sorted, [&](Value *L, Value *R) {
       return std::make_pair(nextUseDistance(NextUses, L),
                             ValueOrder.lookup(L)) <
-             std::make_pair(nextUseDistance(NextUses, R),
-                            ValueOrder.lookup(R));
+             std::make_pair(nextUseDistance(NextUses, R), ValueOrder.lookup(R));
     });
   }
   auto Next = [&]() -> Value * {

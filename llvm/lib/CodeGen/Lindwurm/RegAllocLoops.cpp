@@ -564,13 +564,16 @@ Allocator::carriedPreferences(Block &B, Value *Argument) {
       Operation *SourceDefinition = Source->getDefiningOperation();
       int64_t At = Flow->getPosition(Op);
       if (!SourceDefinition || SourceDefinition->Parent != Op.Parent ||
-          At < 0 || any_of(Source->uses(), [&](Operand &Use) {
-            Operation *Reader = Use.getOperation();
-            if (!Reader || Reader->Parent != Op.Parent)
-              return true;
-            int64_t ReadAt = Flow->getPosition(*Reader);
-            return ReadAt < 0 || ReadAt > At;
-          }))
+          At < 0 ||
+          any_of(
+              Source->uses(),
+              [&](Operand &Use) {
+                Operation *Reader = Use.getOperation();
+                if (!Reader || Reader->Parent != Op.Parent)
+                  return true;
+                int64_t ReadAt = Flow->getPosition(*Reader);
+                return ReadAt < 0 || ReadAt > At;
+              }))
         break;
       while (Operations[--Index] != SourceDefinition &&
              !Operations[Index]->hasTrait(Trait::Clobbers))

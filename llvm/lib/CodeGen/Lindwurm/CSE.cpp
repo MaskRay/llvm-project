@@ -87,8 +87,7 @@ void CSEKey::addProperties(const Operation &Op) {
   for (unsigned I = 0, E = Op.Name->Fields.size(); I != E; ++I) {
     const Property &P = Op.Props[I];
     add(P.Int);
-    add(P.IsAddress | P.Address.HasAddress << 1 |
-        unsigned(P.Address.Seg) << 8 |
+    add(P.IsAddress | P.Address.HasAddress << 1 | unsigned(P.Address.Seg) << 8 |
         unsigned(P.Address.Address.Reloc) << 16 |
         unsigned(P.Address.Address.SymbolKind) << 24 |
         uint64_t(P.Address.Scale) << 32 | uint64_t(P.Reg) << 40);
@@ -127,8 +126,9 @@ void lindwurm::replaceOperation(Operation &Op, Operation &Replacement) {
   removeOperation(Op);
 }
 
-void lindwurm::eliminateCommonSubexpressions(
-    const DomTree &DT, ArrayRef<Block *> Preorder, CSEPolicy &Policy) {
+void lindwurm::eliminateCommonSubexpressions(const DomTree &DT,
+                                             ArrayRef<Block *> Preorder,
+                                             CSEPolicy &Policy) {
   StringMap<TinyPtrVector<Operation *>> Table;
   CSEKey Key;
   IdSet Seen;

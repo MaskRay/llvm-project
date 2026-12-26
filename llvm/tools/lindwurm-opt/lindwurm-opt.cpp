@@ -47,7 +47,8 @@ static cl::opt<bool> DumpAnalysis(
 
 static cl::opt<bool> CheckRegAlloc(
     "check-regalloc",
-    cl::desc("Check that allocate, and hoist-edge-moves behind it, keep the value that every register operand and block "
+    cl::desc("Check that allocate, and hoist-edge-moves behind it, keep the "
+             "value that every register operand and block "
              "argument receives"));
 // For testing --check-regalloc: `operand:N` makes the N-th register operand
 // of the allocated function read what the one before it reads, `edge:N` does
@@ -246,7 +247,8 @@ int main(int argc, char **argv) {
                << " idom=" << (IDom ? IDom->getBlock()->Name : "-")
                << " depth=" << L->Depth
                << " header=" << (L->Depth ? L->getHeader()->Name : "-")
-               << " frequency=" << format("%.17g", CFG.Frequencies.get(*B)) << '\n';
+               << " frequency=" << format("%.17g", CFG.Frequencies.get(*B))
+               << '\n';
       }
     }
     return 0;

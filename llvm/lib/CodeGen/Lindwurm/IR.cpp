@@ -50,7 +50,8 @@ Operand &BlockEdge::addOperand(Value *V) {
 }
 
 Value &Block::addArgument(Constraint Type) {
-  auto *V = new (Fn.Alloc) Value(Fn.takeValueId(), this, Arguments.size(), Type);
+  auto *V =
+      new (Fn.Alloc) Value(Fn.takeValueId(), this, Arguments.size(), Type);
   Arguments.push_back(Fn.Alloc, V);
   return *V;
 }
@@ -129,8 +130,8 @@ void lindwurm::removeOperation(Operation &Op) {
   Op.Results.clear();
 }
 
-void lindwurm::removeBlockArguments(
-    Block &B, function_ref<bool(const Value &)> Remove) {
+void lindwurm::removeBlockArguments(Block &B,
+                                    function_ref<bool(const Value &)> Remove) {
   SmallVector<unsigned, 16> Kept;
   for (Value *Argument : B.Arguments)
     if (!Remove(*Argument))

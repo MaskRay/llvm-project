@@ -1522,8 +1522,7 @@ struct X86ValueFlowCheck::Impl {
   X86RegAllocTarget Target;
   ValueFlowCheck Check;
   Impl(MIFunction &F, const X86Target &Tgt)
-      : STI(*F.STI), Target(Tgt, F, STI),
-        Check(F, Target) {}
+      : STI(*F.STI), Target(Tgt, F, STI), Check(F, Target) {}
 };
 
 X86ValueFlowCheck::X86ValueFlowCheck(MIFunction &F, const X86Target &Tgt)

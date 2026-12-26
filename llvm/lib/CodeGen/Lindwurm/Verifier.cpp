@@ -441,8 +441,7 @@ void Verifier::checkControlFlow(const Block &B) {
     return NumEdges == Expected;
   };
   const Block *Exit = &F.getExit();
-  auto NoEdgeTo = [&](function_ref<bool(const Block &)> Is,
-                      const Twine &What) {
+  auto NoEdgeTo = [&](function_ref<bool(const Block &)> Is, const Twine &What) {
     for (const Block *Dest : B.successors())
       if (Is(*Dest))
         error("an edge of the terminator must not lead to " + What);
