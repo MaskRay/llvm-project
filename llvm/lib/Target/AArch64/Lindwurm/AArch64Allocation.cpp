@@ -607,7 +607,6 @@ std::string AArch64Allocation::schedule() {
   ScheduleOptions Options;
   Options.Unspillable = Flags;
   Options.Recompute = Recompute;
-  Options.CarriedReaderBanks = Impl->Banks;
   if (std::string Problem = scheduleFunction(F, Impl->CFG.Dominators, Options);
       !Problem.empty())
     return Problem;

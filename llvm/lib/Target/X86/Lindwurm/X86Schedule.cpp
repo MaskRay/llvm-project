@@ -293,7 +293,6 @@ std::string lindwurm::scheduleOperations(MIFunction &F, const X86Target &Tgt,
   Options.SingleRegisters = Reserved;
   Options.Recompute = Recompute;
   Options.Prepare = Prepare;
-  Options.CarriedReaderBanks = Banks;
   if (std::string Problem = scheduleFunction(F, CFG.Dominators, Options); !Problem.empty())
     return Problem;
 

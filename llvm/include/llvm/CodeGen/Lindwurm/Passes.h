@@ -168,10 +168,6 @@ struct ScheduleOptions {
   // and redirect the uses of the old results; the new value of Result, or
   // null with nothing changed.
   function_ref<Value *(Value &Result)> Prepare;
-  // If given, a reader of a loop-carried value that its next value depends on
-  // already stays where the order puts it when reading it first would leave
-  // more values waiting than a bank holds.
-  ArrayRef<PressureBank> CarriedReaderBanks;
 };
 
 // Order the operations of each block of the placed F so that register
@@ -187,11 +183,10 @@ struct ScheduleOptions {
 // the processor fuses.
 using ShouldScheduleAdjacent =
     function_ref<bool(const Operation &First, const Operation &Second)>;
-// Make First, the first operation of such a pair or a reader of the old value
-// of a carried update, read the result of Mover in place of the value Mover
-// computes it from, so that First can come behind Mover, where the target can
-// express the same access that way. Returns what undoes it, or null with
-// nothing changed.
+// Make First, a reader of the old value of a carried update, read the result
+// of Mover in place of the value Mover computes it from, so that First can
+// come behind Mover, where the target can express the same access that way.
+// Returns what undoes it, or null with nothing changed.
 using RebaseRead =
     function_ref<std::function<void()>(Operation &First, Operation &Mover)>;
 // The pairs of operands of an operation that register allocation may swap.

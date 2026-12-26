@@ -7,7 +7,8 @@
 // chain, rather than starting the next chain while flags are live.
 //
 // shared_first_link: the sums of one i66 with two constants of the same low
-// limb, whose chains share the first `add` after CSE. Each chain gets its own.
+// limb, whose chains share the first `add` after CSE. Comparisons make the
+// flags of the chain that is interrupted again.
 func @dependent_chains {
   ^entry(%0:state, %1:x.rdi, %2:x.rsi, %3:x.rdx, %4:x.rcx, %5:x.r8, %6:x.r9, %7:x.rsp, %8:x.rbx, %9:x.rbp, %10:x.r12, %11:x.r13, %12:x.r14, %13:x.r15):
     %15:state = g.frame_setup %0:state
@@ -118,30 +119,32 @@ func @shared_first_link {
 //     %18:x.gr64, %19:x.eflags = x.SAR64ri [63] %16:x.gr64
 //     %20:x.gr64, %21:x.eflags = x.AND64ri32 [3] %18:x.gr64
 //     %22:x.gr64, %23:x.eflags = x.ADD64ri32 [-1] %1:x.gr64
-//     %24:state = x.MOV64mr [(#2)] %0:state, %22:x.gr64, %3:x.gr64
-//     %25:x.gr64, %26:x.eflags = x.ADC64ri32 [1023] %23:x.eflags, %16:x.gr64
-//     %27:state = x.MOV64mr [8(#2)] %24:state, %25:x.gr64, %3:x.gr64
-//     %28:x.gr64, %29:x.eflags = x.ADC64ri32 [0] %26:x.eflags, %18:x.gr64
-//     %30:state = x.MOV64mr [16(#2)] %27:state, %28:x.gr64, %3:x.gr64
-//     %31:x.gr64, %32:x.eflags = x.ADC64ri32 [0] %29:x.eflags, %20:x.gr64
-//     %33:x.gr64, %34:x.eflags = x.AND64ri32 [3] %31:x.gr64
-//     %35:state = x.MOV8mr [24(#2)] %30:state, %33:x.gr64<sub_8bit>, %3:x.gr64
-//     %36:state = x.MOV64mr [(#2)] %35:state, %22:x.gr64, %4:x.gr64
-//     %37:x.gr64 = x.MOV64ri [274877906943]
-//     %38:x.gr64, %39:x.eflags = x.AND64rr %18:x.gr64, %37:x.gr64
-//     %40:x.gr64, %41:x.eflags = x.ADD64ri32 [-1] %1:x.gr64
-//     %42:x.gr64, %43:x.eflags = x.ADC64ri32 [-1] %41:x.eflags, %16:x.gr64
-//     %44:state = x.MOV64mr [8(#2)] %36:state, %42:x.gr64, %4:x.gr64
-//     %45:x.gr64, %46:x.eflags = x.ADC64ri32 [-1] %43:x.eflags, %18:x.gr64
-//     %47:state = x.MOV64mr [16(#2)] %44:state, %45:x.gr64, %4:x.gr64
-//     %48:x.gr64 = x.MOV64ri [137438953471]
-//     %49:x.gr64, %50:x.eflags = x.ADC64rr %46:x.eflags, %38:x.gr64, %48:x.gr64
-//     %51:x.gr64, %52:x.eflags = x.AND64rr %49:x.gr64, %37:x.gr64
-//     %53:state = x.MOV32mr [24(#2)] %47:state, %51:x.gr64<sub_32bit>, %4:x.gr64
-//     %54:x.gr64, %55:x.eflags = x.SHR64ri [32] %51:x.gr64
-//     %56:state = x.MOV8mr [28(#2)] %53:state, %54:x.gr64<sub_8bit>, %4:x.gr64
+//     %24:x.gr64, %25:x.eflags = x.ADC64ri32 [-1] %23:x.eflags, %16:x.gr64
+//     %26:x.gr64<sub_8bit> = x.SETCCr [$x.above_equal] %25:x.eflags
+//     %27:x.eflags = x.CMP64ri32 [-1] %22:x.gr64
+//     %28:x.gr64, %29:x.eflags = x.ADC64ri32 [1023] %27:x.eflags, %16:x.gr64
+//     %30:x.gr64, %31:x.eflags = x.ADC64ri32 [0] %29:x.eflags, %18:x.gr64
+//     %32:x.gr64, %33:x.eflags = x.ADC64ri32 [0] %31:x.eflags, %20:x.gr64
+//     %34:x.gr64 = x.MOV64ri [274877906943]
+//     %35:x.gr64, %36:x.eflags = x.AND64rr %18:x.gr64, %34:x.gr64
+//     %37:x.eflags = x.CMP8ri [1] %26:x.gr64<sub_8bit>
+//     %38:x.gr64 = x.MOV64ri [137438953471]
+//     %39:x.gr64, %40:x.eflags = x.ADC64ri32 [-1] %37:x.eflags, %18:x.gr64
+//     %41:x.gr64, %42:x.eflags = x.ADC64rr %40:x.eflags, %35:x.gr64, %38:x.gr64
+//     %43:state = x.MOV64mr [(#2)] %0:state, %22:x.gr64, %3:x.gr64
+//     %44:state = x.MOV64mr [8(#2)] %43:state, %28:x.gr64, %3:x.gr64
+//     %45:state = x.MOV64mr [16(#2)] %44:state, %30:x.gr64, %3:x.gr64
+//     %46:x.gr64, %47:x.eflags = x.AND64ri32 [3] %32:x.gr64
+//     %48:state = x.MOV8mr [24(#2)] %45:state, %46:x.gr64<sub_8bit>, %3:x.gr64
+//     %49:state = x.MOV64mr [(#2)] %48:state, %22:x.gr64, %4:x.gr64
+//     %50:state = x.MOV64mr [8(#2)] %49:state, %24:x.gr64, %4:x.gr64
+//     %51:state = x.MOV64mr [16(#2)] %50:state, %39:x.gr64, %4:x.gr64
+//     %52:x.gr64, %53:x.eflags = x.AND64rr %41:x.gr64, %34:x.gr64
+//     %54:state = x.MOV32mr [24(#2)] %51:state, %52:x.gr64<sub_32bit>, %4:x.gr64
+//     %55:x.gr64, %56:x.eflags = x.SHR64ri [32] %52:x.gr64
+//     %57:state = x.MOV8mr [28(#2)] %54:state, %55:x.gr64<sub_8bit>, %4:x.gr64
 //     x.RET64
-//     > ^exit %56, %5, %6, %7, %8, %9, %10, %11
-//   ^exit(%57:state, %58:x.rsp, %59:x.rbx, %60:x.rbp, %61:x.r12, %62:x.r13, %63:x.r14, %64:x.r15):
+//     > ^exit %57, %5, %6, %7, %8, %9, %10, %11
+//   ^exit(%58:state, %59:x.rsp, %60:x.rbx, %61:x.rbp, %62:x.r12, %63:x.r13, %64:x.r14, %65:x.r15):
 // }
 // ```

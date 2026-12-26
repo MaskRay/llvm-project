@@ -391,8 +391,6 @@ public:
 
   BlockProblem(PressureContext &Ctx, const Block &B,
                ShouldScheduleAdjacent Policy, CanCommute Commute);
-  // Number the block again after another problem was made.
-  void activate();
   unsigned size() const { return Operations.size(); }
 
   // The number of the operation of the block that defines V, or -1.
@@ -508,14 +506,6 @@ requestedPairs(ArrayRef<Operation *> Operations,
   return Result;
 }
 
-// The place of Op in Operations, close to and in front of End.
-static int findBefore(ArrayRef<Operation *> Operations, const Operation *Op,
-                      int End) {
-  while (--End >= 0 && Operations[End] != Op)
-    ;
-  return End;
-}
-
 // Whether no instruction is between First and the one at End.
 static bool areAdjacent(ArrayRef<Operation *> Operations,
                         const Operation *First, unsigned End) {
@@ -528,40 +518,6 @@ static bool areAdjacent(ArrayRef<Operation *> Operations,
   return false;
 }
 
-// The order with First delayed past the instructions that do not depend on
-// it, to Second at End. What depends on it and emits no code travels with it;
-// an instruction that reads it in between makes the pair impossible.
-static bool clusteredOrder(ArrayRef<Operation *> Operations, Operation *First,
-                           unsigned End, std::vector<Operation *> &Result) {
-  int Start = findBefore(Operations, First, End);
-  if (Start < 0)
-    return false;
-  SmallVector<Operation *, 4> Cluster = {First};
-  SmallVector<Operation *, 8> Earlier;
-  for (Operation *Op : Operations.slice(Start + 1, End - Start - 1)) {
-    if (none_of(Op->Operands, [&](const Operand *O) {
-          return O->get() &&
-                 is_contained(Cluster, O->get()->getDefiningOperation());
-        })) {
-      Earlier.push_back(Op);
-      continue;
-    }
-    if (emitsInstruction(*Op))
-      return false;
-    Cluster.push_back(Op);
-  }
-  Result.assign(Operations.begin(), Operations.begin() + Start);
-  append_range(Result, Earlier);
-  append_range(Result, Cluster);
-  Result.insert(Result.end(), Operations.begin() + End, Operations.end());
-  return true;
-}
-
-void BlockProblem::activate() {
-  for (unsigned I = 0, E = Operations.size(); I != E; ++I)
-    Ctx.Numbers.Positions[Operations[I]] = I;
-}
-
 BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
                            ShouldScheduleAdjacent Policy, CanCommute Commute)
     : Ctx(Ctx), B(B), Banks(Ctx.Banks) {
@@ -569,12 +525,12 @@ BlockProblem::BlockProblem(PressureContext &Ctx, const Block &B,
   for (Operation *Op : B.Operations)
     if (!Op->hasTrait(Trait::Unscheduled))
       Operations.push_back(Op);
-  activate();
   unsigned Size = Operations.size();
   Infos.resize(Size);
   SmallVector<std::pair<unsigned, unsigned>, 2> Commutations;
   for (unsigned I = 0; I != Size; ++I) {
     Operation &Op = *Operations[I];
+    Ctx.Numbers.Positions[&Op] = I;
     OperationInfo &Info = Infos[I];
     for (Operand *O : Op.Operands)
       if (int Index = valueIndex(*O->get());
@@ -901,75 +857,6 @@ static bool isAcceptable(const std::optional<Score> &New, const Score &Baseline,
          !exceeds(*New, Limits);
 }
 
-// Move the first operation of each pair that Policy requests down to the
-// second where no instruction between them reads it and the register demand
-// allows: a bank that fits may fill up, one beyond its capacity keeps its peak,
-// and no loop edge gets a copy.
-static void scheduleAdjacent(MIFunction &F, PressureContext &Ctx,
-                             ShouldScheduleAdjacent Policy, RebaseRead Rebase) {
-  bool Rebased = false;
-  std::vector<Operation *> Candidate;
-  for (Block *B : F.Blocks) {
-    std::optional<BlockProblem> Problem;
-    std::optional<Score> Baseline;
-    SmallVector<unsigned, MaxBanks> Limits;
-    for (auto [First, Second] : requestedPairs(B->Operations, Policy)) {
-      // Most are adjacent already and ask for no model of the block.
-      unsigned End = findBefore(B->Operations, Second, B->Operations.size());
-      if (areAdjacent(B->Operations, First, End))
-        continue;
-      if (!Problem) {
-        Problem.emplace(Ctx, *B, nullptr, nullptr);
-        Baseline = Problem->evaluate(B->Operations);
-        if (!Baseline)
-          report_fatal_error("adjacency scheduling requires repaired "
-                             "unspillable lifetimes");
-        Limits = getLimits(Ctx.Banks, *Baseline);
-      }
-      if (!clusteredOrder(B->Operations, First, End, Candidate))
-        continue;
-      std::optional<Score> New = Problem->evaluate(Candidate);
-      if (isAcceptable(New, *Baseline, Limits)) {
-        setOperations(*B, Candidate);
-        Baseline = New;
-        continue;
-      }
-      if (!Rebase)
-        continue;
-      // Let First read the result of an instruction between the pair in place
-      // of what that computes it from, and cluster the pair behind it: the
-      // first rewrite whose order passes the checks stays.
-      std::vector<Operation *> Operations(B->Operations.begin(),
-                                          B->Operations.end());
-      unsigned Start = findBefore(Operations, First, End);
-      for (unsigned I = Start + 1; I < End; ++I) {
-        Operation *Mover = Operations[I];
-        if (!emitsInstruction(*Mover))
-          continue;
-        std::function<void()> Undo = Rebase(*First, *Mover);
-        if (!Undo)
-          continue;
-        if (clusteredOrder(Operations, First, End, Candidate)) {
-          setOperations(*B, Candidate);
-          BlockProblem Other(Ctx, *B, nullptr, nullptr);
-          New = Other.evaluate(Candidate);
-          if (isAcceptable(New, *Baseline, Limits)) {
-            Problem.emplace(std::move(Other));
-            Baseline = New;
-            Rebased = true;
-            break;
-          }
-          setOperations(*B, Operations);
-          Problem->activate();
-        }
-        Undo();
-      }
-    }
-  }
-  if (Rebased)
-    Ctx.Live = Liveness(F);
-}
-
 // Where a carried update must come in front of readers of the old value, as
 // the `inc` of an index in front of the comparison that loads through it, let
 // them read the new value: the update then overwrites the old one in place and
@@ -1290,8 +1177,6 @@ void lindwurm::schedulePressure(MIFunction &F, Liveness &Live,
   }
   if (Rebased)
     Live = Liveness(F);
-  if (Policy)
-    scheduleAdjacent(F, Ctx, Policy, Rebase);
 }
 
 // The order with the operation at End moved up behind the one at Start, along

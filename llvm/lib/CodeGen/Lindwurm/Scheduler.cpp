@@ -596,14 +596,11 @@ namespace {
 class BlockScheduler {
   Block *B = nullptr;
   const RegisterSet &Set;
-  ArrayRef<PressureBank> Banks;
   Positions &Pos;
   std::vector<Operation *> Operations;
   // What each operation waits for, in the order to compute it. Lists beyond
   // the operations of the block are left from others.
   std::vector<SmallVector<unsigned, 4>> Before;
-  // What computing an operation, and what it waits for, comes behind.
-  DenseMap<unsigned, BitVector> ReachedCache;
 
   // Whether V takes an allocatable register while it lives.
   bool holdsRegister(const Value &V) const {
@@ -618,19 +615,15 @@ class BlockScheduler {
   BitVector reached(unsigned Op) const;
   SmallVector<unsigned, 4> readers(const Value &V) const;
   bool readsFirst(unsigned Reader, unsigned Definition) const;
-  bool skipReached(const Value &Old, unsigned Reader, unsigned Definition);
   void putFirst(const Value &Old, unsigned Definition);
   void addTiedChainOrder(unsigned Definition, const Value &Argument);
   void addLoopCarriedOrder();
   Operation *flagInput(const Operation &Op) const;
   void addFlagChainOrder();
   std::vector<unsigned> postOrder(ArrayRef<unsigned> Roots) const;
-  void splitFlagChains();
 
 public:
-  BlockScheduler(const RegisterSet &Set, ArrayRef<PressureBank> Banks,
-                 Positions &Pos)
-      : Set(Set), Banks(Banks), Pos(Pos) {}
+  BlockScheduler(const RegisterSet &Set, Positions &Pos) : Set(Set), Pos(Pos) {}
   void run(Block &Current);
 };
 } // namespace
@@ -713,45 +706,11 @@ bool BlockScheduler::readsFirst(unsigned Reader, unsigned Definition) const {
          !reached(Reader).test(Definition);
 }
 
-// Whether to leave Reader of the old value where the walk puts it: one of a
-// register value that the next value depends on already and that, put first,
-// would compute more values for later readers than a bank holds.
-bool BlockScheduler::skipReached(const Value &Old, unsigned Reader,
-                                 unsigned Definition) {
-  if (Banks.empty() || Old.Type.isState())
-    return false;
-  auto [It, New] = ReachedCache.try_emplace(Definition);
-  if (New)
-    It->second = reached(Definition);
-  if (!It->second.test(Reader))
-    return false;
-  // The register values that computing Reader and what it needs leaves for
-  // operations of the block, or its edges, that come later.
-  BitVector Needed = reached(Reader);
-  const RegisterTable &Regs = Set.getRegisters();
-  SmallVector<unsigned, 4> Waiting(Banks.size(), 0);
-  for (unsigned Op : Needed.set_bits())
-    for (const Value *R : Operations[Op]->Results) {
-      if (!holdsRegister(*R) || none_of(R->uses(), [&](const Operand &Use) {
-            const Operation *User = Use.getOperation();
-            return !User || (User->Parent == B && Pos[*User] != Reader &&
-                             !Needed.test(Pos[*User]));
-          }))
-        continue;
-      for (unsigned I = 0, E = Banks.size(); I != E; ++I)
-        Waiting[I] += Banks[I].domain(Regs, R->Type) != 0;
-    }
-  for (unsigned I = 0, E = Banks.size(); I != E; ++I)
-    if (Waiting[I] > Banks[I].Registers.size())
-      return true;
-  return false;
-}
-
 // Put the readers of Old in front of Definition, which computes its next
 // value, where that makes no cycle.
 void BlockScheduler::putFirst(const Value &Old, unsigned Definition) {
   for (unsigned Reader : readers(Old))
-    if (readsFirst(Reader, Definition) && !skipReached(Old, Reader, Definition))
+    if (readsFirst(Reader, Definition))
       Before[Definition].insert(Before[Definition].begin(), Reader);
 }
 
@@ -777,8 +736,7 @@ void BlockScheduler::addTiedChainOrder(unsigned Definition,
     if (!V || V == &Argument)
       return;
     for (unsigned Reader : readers(*V))
-      if (tiedInput(*Operations[Reader]) == V && readsFirst(Reader, Link) &&
-          !skipReached(*V, Reader, Link))
+      if (tiedInput(*Operations[Reader]) == V && readsFirst(Reader, Link))
         Before[Link].insert(Before[Link].begin(), Reader);
     Operation *Def = V->getDefiningOperation();
     if (isOutside(Def))
@@ -844,56 +802,6 @@ Operation *BlockScheduler::flagInput(const Operation &Op) const {
       return Def;
   }
   return nullptr;
-}
-
-// Give every chain of flags links of its own. Two chains that start alike
-// share their first links once CSE has run. The links behind a shared one
-// each read its flags and overwrite them, so no order keeps both chains
-// together: all but the first get a copy of the links in front of them.
-void BlockScheduler::splitFlagChains() {
-  SmallVector<Operation *, 32> Operations(B->Operations.begin(),
-                                          B->Operations.end());
-  for (Operation *Producer : Operations) {
-    SmallVector<Value *, 2> Results(Producer->Results.begin(),
-                                    Producer->Results.end());
-    for (Value *Result : Results) {
-      if (!Set.holds(Result->Type))
-        continue;
-      SmallVector<Operand *, 4> Links;
-      for (Operand &Use : Result->uses()) {
-        Operation *User = Use.getOperation();
-        if (!isOutside(User) &&
-            any_of(User->Results, [&](const Value *R) {
-              return R->hasUses() && Set.holds(R->Type);
-            }))
-          Links.push_back(&Use);
-      }
-      if (Links.size() < 2)
-        continue;
-      SmallVector<Operation *, 4> Shared = {Producer};
-      while (Operation *Link = flagInput(*Shared.back()))
-        Shared.push_back(Link);
-      if (!all_of(Shared,
-                  [](Operation *Link) { return isRepeatableLink(*Link); }))
-        continue;
-      Pos.setBlock(*B);
-      stable_sort(Links, [&](const Operand *A, const Operand *C) {
-        return Pos[*A->getOperation()] < Pos[*C->getOperation()];
-      });
-      for (Operand *Use : drop_begin(Links)) {
-        Operand *Reader = Use;
-        for (Operation *Link : Shared) {
-          Operation &Clone = cloneBefore(*Link, *Reader->getOperation());
-          Reader->set(Clone.Results[Reader->get()->Number]);
-          for (Operand *O : Clone.Operands)
-            if (Set.holds(O->get()->Type)) {
-              Reader = O;
-              break;
-            }
-        }
-      }
-    }
-  }
 }
 
 // Keep a chain of flags together where a link reads them and defines them
@@ -1024,8 +932,6 @@ void BlockScheduler::orderDefinitions(unsigned Index, ArrayRef<unsigned> Need) {
 
 void BlockScheduler::run(Block &Current) {
   B = &Current;
-  if (!Set.empty())
-    splitFlagChains();
   if (B->Operations.empty())
     return;
   if (any_of(B->Outs, [](const BlockEdge *E) { return !E->Operands.empty(); }))
@@ -1037,7 +943,6 @@ void BlockScheduler::run(Block &Current) {
     Before.resize(Size);
   for (unsigned I = 0; I != Size; ++I)
     findLocalDefinitions(*Operations[I], Before[I]);
-  ReachedCache.clear();
   std::vector<unsigned> All(Size), Need(Size);
   std::iota(All.begin(), All.end(), 0);
   for (unsigned Op : postOrder(All))
@@ -1091,7 +996,7 @@ std::string lindwurm::scheduleFunction(MIFunction &F, const DomTree &DT,
   // pass left an operation in its block says nothing.
   sortIntoDefinitionOrder(F);
   Positions Pos(F);
-  BlockScheduler Scheduler(Unspillable, Options.CarriedReaderBanks, Pos);
+  BlockScheduler Scheduler(Unspillable, Pos);
   for (Block *B : F.Blocks) {
     Scheduler.run(*B);
     fixRanges(*B, Unspillable, Pos);
