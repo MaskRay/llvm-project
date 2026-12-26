@@ -15,6 +15,7 @@
 #include "Target.h"
 #include "lld/Common/Arrays.h"
 #include "lld/Common/Memory.h"
+#include "lld/Common/Parallel.h"
 #include "llvm/BinaryFormat/Dwarf.h"
 #include "llvm/Config/llvm-config.h" // LLVM_ENABLE_ZLIB, LLVM_ENABLE_ZSTD
 #include "llvm/Support/Compression.h"
@@ -215,13 +216,32 @@ void OutputSection::finalizeInputSections() {
     auto *isd = dyn_cast<InputSectionDescription>(cmd);
     if (!isd)
       continue;
-    isd->sections.reserve(isd->sectionBases.size());
-    for (InputSection *s : isd->sectionBases) {
+
+    // In parallel, select the sections to be visited serially:
+    // MergeInputSections, and the first of each run of sections that are the
+    // same to commitSection.
+    SmallVector<InputSection *, 0> &bases = isd->sectionBases;
+    auto selected = parallelFlatMap<InputSection **>(
+        MutableArrayRef(bases), 4096,
+        [&](InputSection *&s, SmallVectorImpl<InputSection **> &out) {
+          assert(s->parent == this);
+          if (&s != bases.begin() && !isa<MergeInputSection>(s)) {
+            InputSection *prev = (&s)[-1];
+            if (!isa<MergeInputSection>(prev) && s->type == prev->type &&
+                s->flags == prev->flags && s->entsize == prev->entsize &&
+                s->p2align <= prev->p2align)
+              return;
+          }
+          out.push_back(&s);
+        });
+
+    bool hasMerge = false;
+    for (InputSection *&s : llvm::make_pointee_range(selected)) {
       MergeInputSection *ms = dyn_cast<MergeInputSection>(s);
-      if (!ms) {
-        isd->sections.push_back(s);
+      if (!ms)
         continue;
-      }
+      hasMerge = true;
+      s = nullptr;
 
       // We do not want to handle sections that are not alive, so just remove
       // them instead of trying to merge.
@@ -244,11 +264,11 @@ void OutputSection::finalizeInputSections() {
       });
       if (i == mergeSections.end()) {
         MergeSyntheticSection *syn = createMergeSynthetic(
-            ctx, s->name(), ms->type, ms->flags, ms->addralign());
+            ctx, ms->name(), ms->type, ms->flags, ms->addralign());
         mergeSections.push_back(syn);
         i = std::prev(mergeSections.end());
         syn->entsize = ms->entsize;
-        isd->sections.push_back(syn);
+        s = syn;
         // The merge synthetic section inherits the potential spill locations of
         // its first contained section.
         auto it = script->potentialSpillLists.find(ms);
@@ -260,13 +280,22 @@ void OutputSection::finalizeInputSections() {
       (*i)->addSection(ms);
     }
 
-    // sectionBases should not be used from this point onwards. Clear it to
-    // catch misuses.
-    isd->sectionBases.clear();
-
-    // Some input sections may be removed from the list after ICF.
-    for (InputSection *s : isd->sections)
+    selected.push_back(bases.end());
+    for (size_t i = 0; i + 1 != selected.size(); ++i) {
+      InputSection *s = *selected[i];
+      if (!s)
+        continue;
       commitSection(s);
+      // commitSection may report each incompatible section of the run.
+      if (type != s->type || ((flags ^ s->flags) & SHF_TLS))
+        for (InputSection *next : ArrayRef(selected[i] + 1, selected[i + 1]))
+          commitSection(next);
+    }
+
+    // sectionBases should not be used from this point onwards.
+    if (hasMerge)
+      llvm::erase(bases, nullptr);
+    isd->sections = std::move(bases);
   }
   for (auto *ms : mergeSections) {
     // Merging may have increased the alignment of a spillable section. Update
