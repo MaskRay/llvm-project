@@ -1093,17 +1093,55 @@ static OutputDesc *addInputSec(Ctx &ctx,
   return osd;
 }
 
+// Without -r, --emit-relocs or --unique, the name of an orphan alone decides
+// its output section. Group each chunk of orphans by name in parallel, so that
+// the serial part visits groups instead of sections. Append new output sections
+// to newSecs.
+void LinkerScript::placeOrphansByName(SmallVectorImpl<OutputDesc *> &newSecs) {
+  constexpr size_t chunkSize = 4096;
+  using Groups = MapVector<CachedHashStringRef, SmallVector<InputSection *, 0>>;
+  SmallVector<Groups, 0> chunks(
+      divideCeil(ctx.inputSections.size(), chunkSize));
+  parallelForFineGrained(chunks.size(), [&](size_t i) {
+    for (InputSection *s : ArrayRef(ctx.inputSections)
+                               .drop_front(i * chunkSize)
+                               .take_front(chunkSize))
+      if (s->isLive() && !s->parent)
+        chunks[i][CachedHashStringRef(getOutputSectionName(s))].push_back(s);
+  });
+
+  DenseMap<CachedHashStringRef, OutputSection *> nameToOsec;
+  for (Groups &groups : chunks) {
+    for (auto &[name, sections] : groups) {
+      OutputSection *&osec = nameToOsec[name];
+      if (!osec && !(osec = findByName(sectionCommands, name.val()))) {
+        newSecs.push_back(createOutputSection(name.val(), "<internal>"));
+        osec = &newSecs.back()->osec;
+      }
+      osec->recordSection(sections[0]);
+      cast<InputSectionDescription>(osec->commands.back())
+          ->sectionBases.append(sections.begin() + 1, sections.end());
+    }
+  }
+  parallelForEachFineGrained(chunks, [&](Groups &groups) {
+    for (auto &[name, sections] : groups) {
+      OutputSection *osec = nameToOsec.lookup(name);
+      for (InputSection *s : sections)
+        s->parent = osec;
+    }
+  });
+}
+
 // Add sections that didn't match any sections command.
 void LinkerScript::addOrphanSections() {
   StringMap<TinyPtrVector<OutputSection *>> map;
   SmallVector<OutputDesc *, 0> v;
 
-  auto add = [&](InputSection *s, StringRef name = {}) {
+  auto add = [&](InputSection *s) {
     if (s->isLive() && !s->parent) {
       orphanSections.push_back(s);
 
-      if (name.empty())
-        name = getOutputSectionName(s);
+      StringRef name = getOutputSectionName(s);
       if (ctx.arg.unique) {
         v.push_back(createSection(ctx, s, name));
       } else if (OutputSection *sec = findByName(sectionCommands, name)) {
@@ -1118,23 +1156,13 @@ void LinkerScript::addOrphanSections() {
 
   const bool copyRelocs = ctx.arg.copyRelocs;
   const bool relocatable = ctx.arg.relocatable;
-  // Under --emit-relocs/-r, getOutputSectionName derives the name from the
-  // relocated section, and saving it is not thread-safe. Otherwise, the names
-  // can be precomputed in parallel.
-  SmallVector<StringRef, 0> names(ctx.inputSections.size());
-  if (!copyRelocs) {
-    parallelFor(0, ctx.inputSections.size(), [&](size_t i) {
-      InputSection *s = ctx.inputSections[i];
-      if (s->isLive() && !s->parent)
-        names[i] = getOutputSectionName(s);
-    });
+  ArrayRef<InputSection *> remaining = ctx.inputSections;
+  if (!copyRelocs && !ctx.arg.unique &&
+      ctx.arg.orphanHandling == OrphanHandlingPolicy::Place) {
+    placeOrphansByName(v);
+    remaining = {};
   }
-  size_t n = 0;
-  for (auto [i, isec] : llvm::enumerate(ctx.inputSections)) {
-    // Process direct sections and MergeInputSections.
-    if (LLVM_LIKELY(isec->isDirectToOS()))
-      ctx.inputSections[n++] = isec;
-
+  for (InputSection *isec : remaining) {
     if (LLVM_UNLIKELY(copyRelocs)) {
       // In -r links, SHF_LINK_ORDER sections are added while adding their
       // parent sections because we need to know the parent's output section
@@ -1153,14 +1181,18 @@ void LinkerScript::addOrphanSections() {
       }
     }
 
-    add(isec, names[i]);
+    add(isec);
     if (LLVM_UNLIKELY(relocatable))
       for (InputSection *depSec : isec->dependentSections())
         if (depSec->flags & SHF_LINK_ORDER)
           add(depSec);
   }
   // Keep just direct sections.
-  ctx.inputSections.resize(n);
+  ctx.inputSections = parallelFlatMap<InputSection *>(
+      ctx.inputSections, 4096, [](InputSection *s, auto &out) {
+        if (s->isDirectToOS())
+          out.push_back(s);
+      });
 
   // If no SECTIONS command was given, we should insert sections commands
   // before others, so that we can handle scripts which refers them,

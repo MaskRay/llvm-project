@@ -318,6 +318,7 @@ class LinkerScript final {
   llvm::DenseMap<const SectionPattern *, SmallVector<uint32_t, 0>> candidates;
 
   StringRef getOutputSectionName(const InputSection *s) const;
+  void placeOrphansByName(llvm::SmallVectorImpl<OutputDesc *> &newSecs);
   void addSymbol(SymbolAssignment *cmd);
   void declareSymbol(SymbolAssignment *cmd);
   void assignSymbol(SymbolAssignment *cmd, bool inSec);
