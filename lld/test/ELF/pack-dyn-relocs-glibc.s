@@ -8,12 +8,17 @@
 # RUN: ld.lld -shared --soname=libc.so.6 --version-script=%t/glibc.ver %t/libc.o -o %t/libc.so.6
 
 # RUN: ld.lld -pie %t/a.o %t/libc.so.6 -z pack-relative-relocs -o %t/glibc 2>&1 | count 0
-# RUN: llvm-readelf -r -V %t/glibc | FileCheck %s --check-prefix=GLIBC
+# RUN: llvm-readelf -r -V -x .data -x .data1 %t/glibc | FileCheck %s --check-prefix=GLIBC
 ## Arbitrarily let -z pack-relative-relocs win.
 # RUN: ld.lld -pie %t/a.o %t/libc.so.6 -z pack-relative-relocs --pack-dyn-relocs=relr -o %t/glibc2
 # RUN: cmp %t/glibc %t/glibc2
 
 # GLIBC:      Relocation section '.relr.dyn' at offset {{.*}} contains 1 entries:
+## Unaligned relative relocations stay in .rela.dyn and don't write the addend.
+# GLIBC:      Hex dump of section '.data':
+# GLIBC-NEXT: d0340000 00000000 00000000 00000000
+# GLIBC:      Hex dump of section '.data1':
+# GLIBC-NEXT: 00000000 00000000
 # GLIBC:      Version needs section '.gnu.version_r' contains 1 entries:
 # GLIBC-NEXT:  Addr: {{.*}}
 # GLIBC-NEXT:   0x0000: Version: 1  File: libc.so.6  Cnt: 2
@@ -48,6 +53,11 @@ _start:
 
 .data
 .balign 8
+.dc.a .data
+.byte 0
+.dc.a .data
+
+.section .data1,"aw"
 .dc.a .data
 
 #--- libc.s

@@ -26,6 +26,13 @@
 
 # DUMP:  0x00000000 [[ADDEND]] fc0f0000
 
+## Check SHT_REL.
+# RUN: llvm-mc -filetype=obj -triple=x86_64 %t/rel.s | obj2yaml | sed 's/\.rela/.rel/; s/SHT_RELA/SHT_REL/' | yaml2obj -o %t/rel.o
+# RUN: ld.lld --image-base=0 --section-start=.text=0x0 %t/rel.o -o %t/relout
+# RUN: llvm-readelf --hex-dump=.text %t/relout | FileCheck %s --check-prefix=REL
+
+# REL:   0x00000000 04000000
+
 #--- shared.s
 .data
  .byte 0xe8
@@ -40,3 +47,9 @@ _start:
     ## Symbol index 0
     .reloc ., R_X86_64_PC32, 0x1000
     .space 4
+
+#--- rel.s
+.globl _start
+_start:
+    .reloc ., R_X86_64_PC32, .text
+    .long 4

@@ -58,6 +58,9 @@
 // IREL1-REL3-NOT: R_X86_64_
 
 // Make sure the static relocations look right, both with and without headers.
+// The GOTPCRELX relocation is not relaxed.
+// DUMP: Contents of section .text:
+// DUMP-NEXT: 2011e0 488b1d19 100000c3
 // DUMP: Contents of section .iplt:
 // DUMP-NEXT: 2011f0
 // DUMP: Contents of section .got:
@@ -72,7 +75,7 @@
 // DUMP2: Contents of section .data:
 // DUMP2-NEXT: 203248 20122000 00000000 21122000 00000000
 
-lea ifunc@gotpcrel(%rip), %rbx
+mov ifunc@gotpcrel(%rip), %rbx
 
 .type ifunc STT_GNU_IFUNC
 .globl ifunc
