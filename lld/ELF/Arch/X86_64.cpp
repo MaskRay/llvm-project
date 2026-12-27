@@ -57,6 +57,8 @@ public:
                        unsigned shard) override;
 
 private:
+  RelExpr getExpr(RelType type, const Symbol &sym, int64_t addend,
+                  const uint8_t *loc) const;
   void relaxTlsGdToLe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
   void relaxTlsGdToIe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
   void relaxTlsLdToLe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
@@ -638,6 +640,84 @@ RelType X86_64::getDynRel(RelType type) const {
   return R_X86_64_NONE;
 }
 
+static bool isGotPcRel(RelType type) {
+  return type == R_X86_64_GOTPCREL || type == R_X86_64_GOTPCRELX ||
+         type == R_X86_64_REX_GOTPCRELX || type == R_X86_64_CODE_4_GOTPCRELX;
+}
+
+// Return the expression after GOT, PLT, and TLS optimizations.
+RelExpr X86_64::getExpr(RelType type, const Symbol &sym, int64_t addend,
+                        const uint8_t *loc) const {
+  const bool indirect = sym.isPreemptible || sym.isGnuIFunc();
+  // TLS optimization for executables.
+  const RelExpr tlsExpr = sym.isPreemptible ? R_GOT_PC : R_TPREL;
+  const bool shared = ctx.arg.shared;
+  switch (type) {
+  case R_X86_64_8:
+  case R_X86_64_16:
+  case R_X86_64_32:
+  case R_X86_64_32S:
+  case R_X86_64_64:
+    return R_ABS;
+  case R_X86_64_PC8:
+  case R_X86_64_PC16:
+  case R_X86_64_PC32:
+  case R_X86_64_PC64:
+    return R_PC;
+  case R_X86_64_PLT32:
+    return indirect ? R_PLT_PC : R_PC;
+  case R_X86_64_GOTPC32:
+  case R_X86_64_GOTPC64:
+    return R_GOTPLTONLY_PC;
+  case R_X86_64_GOTOFF64:
+    return R_GOTPLTREL;
+  case R_X86_64_GOT32:
+  case R_X86_64_GOT64:
+    return R_GOTPLT;
+  case R_X86_64_PLTOFF64:
+    return indirect ? R_PLT_GOTPLT : R_GOTPLTREL;
+  case R_X86_64_GOTPCREL:
+  case R_X86_64_GOTPCRELX:
+  case R_X86_64_REX_GOTPCRELX:
+  case R_X86_64_CODE_4_GOTPCRELX:
+    return indirect || isAbsolute(sym) || sym.isTls()
+               ? R_GOT_PC
+               : adjustGotPcExpr(type, addend, loc);
+  case R_X86_64_TPOFF32:
+  case R_X86_64_TPOFF64:
+    return R_TPREL;
+  case R_X86_64_GOTTPOFF:
+  case R_X86_64_CODE_4_GOTTPOFF:
+  case R_X86_64_CODE_6_GOTTPOFF:
+    return shared ? R_GOT_PC : tlsExpr;
+  case R_X86_64_TLSGD:
+    return shared ? R_TLSGD_PC : tlsExpr;
+  case R_X86_64_GOTPC32_TLSDESC:
+  case R_X86_64_CODE_4_GOTPC32_TLSDESC:
+    return shared ? R_TLSDESC_PC : tlsExpr;
+  case R_X86_64_TLSLD:
+    return shared ? R_TLSLD_PC : R_TPREL;
+  case R_X86_64_DTPOFF32:
+  case R_X86_64_DTPOFF64:
+    return shared ? R_DTPREL : R_TPREL;
+  case R_X86_64_TLSDESC_CALL:
+    // For executables, TLSDESC is optimized to IE or LE. Use R_TPREL as the
+    // rewrites for this relocation are identical.
+    return shared ? R_NONE : R_TPREL;
+  case R_X86_64_SIZE32:
+  case R_X86_64_SIZE64:
+    return R_SIZE;
+  default:
+    return R_NONE;
+  }
+}
+
+// True if the relocation is optimized along with the following call of
+// __tls_get_addr.
+static bool isTlsPair(Ctx &ctx, RelType type) {
+  return !ctx.arg.shared && (type == R_X86_64_TLSGD || type == R_X86_64_TLSLD);
+}
+
 void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
                              unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
@@ -653,112 +733,66 @@ void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
         rs.maybeReportUndefined(cast<Undefined>(sym), offset))
       continue;
     int64_t addend = rel.r_addend;
-    RelExpr expr;
-    // Relocation types that only need a RelExpr set `expr` and break out of
-    // the switch to reach rs.process(). Types that need special handling
-    // (fast-path helpers, TLS) call a handler and use `continue`.
-    switch (type) {
-    case R_X86_64_NONE:
-      continue;
-
-      // Absolute relocations:
-    case R_X86_64_8:
-    case R_X86_64_16:
-    case R_X86_64_32:
-    case R_X86_64_32S:
-    case R_X86_64_64:
-      expr = R_ABS;
-      break;
-
-      // PC-relative relocations:
-    case R_X86_64_PC8:
-    case R_X86_64_PC16:
-    case R_X86_64_PC32:
-    case R_X86_64_PC64:
+    // Inline the most common types.
+    if (type == R_X86_64_PC32) {
       rs.processR_PC(type, offset, addend, sym);
       continue;
-
-      // GOT-generating relocations:
-    case R_X86_64_GOTPC32:
-    case R_X86_64_GOTPC64:
-      ctx.in.gotPlt->hasGotPltOffRel.store(true, std::memory_order_relaxed);
-      expr = R_GOTPLTONLY_PC;
-      break;
-    case R_X86_64_GOTOFF64:
-      ctx.in.gotPlt->hasGotPltOffRel.store(true, std::memory_order_relaxed);
-      expr = R_GOTPLTREL;
-      break;
-    case R_X86_64_GOT32:
-    case R_X86_64_GOT64:
-      ctx.in.gotPlt->hasGotPltOffRel.store(true, std::memory_order_relaxed);
-      expr = R_GOTPLT;
-      break;
-    case R_X86_64_PLTOFF64:
-      ctx.in.gotPlt->hasGotPltOffRel.store(true, std::memory_order_relaxed);
-      expr = R_PLT_GOTPLT;
-      break;
-    case R_X86_64_GOTPCREL:
-    case R_X86_64_GOTPCRELX:
-    case R_X86_64_REX_GOTPCRELX:
-    case R_X86_64_CODE_4_GOTPCRELX:
-      expr = R_GOT_PC;
-      break;
-
-      // PLT-generating relocation:
-    case R_X86_64_PLT32:
+    }
+    if (type == R_X86_64_PLT32) {
       rs.processR_PLT_PC(type, offset, addend, sym);
       continue;
-
-      // TLS relocations:
-    case R_X86_64_TPOFF32:
-    case R_X86_64_TPOFF64:
-      if (rs.checkTlsLe(offset, sym, type))
-        continue;
-      expr = R_TPREL;
-      break;
-    case R_X86_64_GOTTPOFF:
-    case R_X86_64_CODE_4_GOTTPOFF:
-    case R_X86_64_CODE_6_GOTTPOFF:
-      rs.handleTlsIe(R_GOT_PC, type, offset, addend, sym);
-      continue;
-    case R_X86_64_TLSGD:
-      if (rs.handleTlsGd(R_TLSGD_PC, R_GOT_PC, R_TPREL, type, offset, addend,
-                         sym))
-        ++it;
-      continue;
-    case R_X86_64_TLSLD:
-      if (rs.handleTlsLd(R_TLSLD_PC, type, offset, addend, sym))
-        ++it;
-      continue;
-    case R_X86_64_DTPOFF32:
-    case R_X86_64_DTPOFF64:
-      sec.addReloc(
-          {ctx.arg.shared ? R_DTPREL : R_TPREL, type, offset, addend, &sym});
-      continue;
-    case R_X86_64_TLSDESC_CALL:
-      // For executables, TLSDESC is optimized to IE or LE. Use R_TPREL as the
-      // rewrites for this relocation are identical.
-      if (!ctx.arg.shared)
-        sec.addReloc({R_TPREL, type, offset, addend, &sym});
-      continue;
-    case R_X86_64_GOTPC32_TLSDESC:
-    case R_X86_64_CODE_4_GOTPC32_TLSDESC:
-      rs.handleTlsDesc(R_TLSDESC_PC, R_GOT_PC, type, offset, addend, sym);
-      continue;
-
-      // Misc relocations:
-    case R_X86_64_SIZE32:
-    case R_X86_64_SIZE64:
-      expr = R_SIZE;
-      break;
-
-    default:
-      Err(ctx) << getErrorLoc(ctx, sec.content().data() + offset)
-               << "unknown relocation (" << type.v << ") against symbol "
-               << &sym;
-      continue;
     }
-    rs.process(expr, type, offset, sym, addend);
+
+    const uint8_t *loc = sec.content().data() + offset;
+    const RelExpr expr = getExpr(type, sym, addend, loc);
+    switch (expr) {
+    case R_NONE:
+      if (type != R_X86_64_NONE && type != R_X86_64_TLSDESC_CALL)
+        Err(ctx) << getErrorLoc(ctx, loc) << "unknown relocation (" << type.v
+                 << ") against symbol " << &sym;
+      continue;
+    case R_GOTPLTONLY_PC:
+    case R_GOTPLTREL:
+    case R_GOTPLT:
+    case R_PLT_GOTPLT:
+      ctx.in.gotPlt->hasGotPltOffRel.store(true, std::memory_order_relaxed);
+      [[fallthrough]];
+    default:
+      rs.process(expr, type, offset, sym, addend);
+      continue;
+    case R_RELAX_GOT_PC:
+    case R_RELAX_GOT_PC_NOPIC:
+      // relaxOnce may add a GOT entry.
+      ctx.in.got->hasDeferredEntries.store(true, std::memory_order_relaxed);
+      break;
+    case R_GOT_PC:
+      if (isGotPcRel(type)) {
+        rs.process(expr, type, offset, sym, addend);
+        continue;
+      }
+      sym.setFlags(NEEDS_TLSIE);
+      break;
+    case R_TPREL:
+      if (type == R_X86_64_TPOFF32 || type == R_X86_64_TPOFF64) {
+        if (!rs.checkTlsLe(offset, sym, type))
+          rs.process(expr, type, offset, sym, addend);
+        continue;
+      }
+      break;
+    case R_DTPREL:
+      break;
+    case R_TLSGD_PC:
+      sym.setFlags(NEEDS_TLSGD);
+      break;
+    case R_TLSDESC_PC:
+      sym.setFlags(NEEDS_TLSDESC);
+      break;
+    case R_TLSLD_PC:
+      ctx.needsTlsLd.store(true, std::memory_order_relaxed);
+      break;
+    }
+    sec.addReloc({expr, type, offset, addend, &sym});
+    it += isTlsPair(ctx, type);
   }
 
   if (ctx.arg.branchToBranch)
