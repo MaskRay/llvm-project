@@ -55,7 +55,8 @@ enum {
   NEEDS_GOT_DTPREL = 1 << 7,
   NEEDS_TLSIE = 1 << 8,
   NEEDS_GOT_AUTH = 1 << 9,
-  // 1 << 10 unused
+  // True if isAbsolute() during relocation scanning. Layout may change it.
+  ABSOLUTE = 1 << 10,
   NEEDS_TLSDESC_AUTH = 1 << 11,
   // 1 << 12 unused
 };

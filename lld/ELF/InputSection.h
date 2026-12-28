@@ -158,6 +158,11 @@ public:
   LLVM_PREFERRED_TYPE(bool)
   mutable uint8_t compressed : 1;
 
+  // Whether relocateAlloc computes Relocations from the input relocations if
+  // relocs() is empty. See TargetInfo::storeRelocs.
+  LLVM_PREFERRED_TYPE(bool)
+  uint8_t rawRelocs : 1;
+
   // Whether ICF folded this section into `keptSec`.
   LLVM_PREFERRED_TYPE(bool)
   uint8_t folded : 1;
@@ -262,7 +267,10 @@ public:
   // This vector contains such "cooked" relocations.
   SmallVector<Relocation, 0> relocations;
 
-  void addReloc(const Relocation &r) { relocations.push_back(r); }
+  void addReloc(const Relocation &r) {
+    if (!rawRelocs)
+      relocations.push_back(r);
+  }
   MutableArrayRef<Relocation> relocs() { return relocations; }
   ArrayRef<Relocation> relocs() const { return relocations; }
 

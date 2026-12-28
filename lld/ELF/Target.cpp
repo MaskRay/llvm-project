@@ -146,15 +146,19 @@ RelExpr TargetInfo::adjustGotPcExpr(RelType type, int64_t addend,
   return R_GOT_PC;
 }
 
-// Call `scanSectionImpl` with the relocations of `sec`, REL implicit addends
-// included.
-void TargetInfo::scanSection(InputSection &sec, unsigned shard) {
-  SmallVector<Elf_Rela, 0> storage;
+ArrayRef<Elf_Rela>
+TargetInfo::getRelas(const InputSection &sec,
+                     SmallVectorImpl<Elf_Rela> &storage) const {
   ArrayRef<Elf_Rela> rels = sec.relas(storage);
   if (sec.implicitAddends)
     for (Elf_Rela &r : storage)
       r.r_addend = getAddend(ctx, sec, r);
-  scanSectionImpl(sec, rels, shard);
+  return rels;
+}
+
+void TargetInfo::scanSection(InputSection &sec, unsigned shard) {
+  SmallVector<Elf_Rela, 0> storage;
+  scanSectionImpl(sec, getRelas(sec, storage), shard);
 }
 
 static void relocateImpl(const TargetInfo &target, InputSection &sec,

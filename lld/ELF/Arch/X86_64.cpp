@@ -55,10 +55,14 @@ public:
   void applyBranchToBranchOpt() const override;
   void scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
                        unsigned shard) override;
+  void storeRelocs(InputSection &sec) const override;
 
 private:
   RelExpr getExpr(RelType type, const Symbol &sym, int64_t addend,
                   const uint8_t *loc) const;
+  Relocation getRelocation(InputSection &sec, const Elf_Rela &r,
+                           const uint8_t *loc) const;
+  uint64_t getRelaxedGotVA(InputSection &sec, Relocation rel) const;
   void relaxTlsGdToLe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
   void relaxTlsGdToIe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
   void relaxTlsLdToLe(uint8_t *loc, const Relocation &rel, uint64_t val) const;
@@ -250,19 +254,18 @@ bool X86_64::deleteFallThruJmpInsn(InputSection &is,
   if (is.getSize() < sizeOfDirectJmpInsn)
     return false;
 
-  // If this jmp insn can be removed, it is the last insn and the
-  // relocation is 4 bytes before the end.
+  // If the last instruction is not a direct jmp, there is nothing to do here.
+  const uint8_t *secContents = is.content().data();
+  if (!secContents || secContents[is.getSize() - sizeOfDirectJmpInsn] != 0xe9)
+    return false;
+
+  // The relocation is 4 bytes before the end.
+  storeRelocs(is);
   unsigned rIndex = getRelocationWithOffset(is, is.getSize() - 4);
   if (rIndex == is.relocs().size())
     return false;
 
   Relocation &r = is.relocs()[rIndex];
-
-  // Check if the relocation corresponds to a direct jmp.
-  const uint8_t *secContents = is.content().data();
-  // If it is not a direct jmp instruction, there is nothing to do here.
-  if (*(secContents + r.offset - 1) != 0xe9)
-    return false;
 
   if (isFallThruRelocation(is, nextIS, r)) {
     // This is a fall thru and can be deleted.
@@ -473,6 +476,7 @@ void X86_64::relaxCFIJumpTables() const {
       // Everything from the original section has been recreated, so delete the
       // original contents.
       sec->relocations.clear();
+      sec->relSecIdx = 0;
       sec->size = 0;
     }
   }
@@ -502,6 +506,18 @@ void X86_64::relaxCFIJumpTables() const {
   }
 }
 
+static bool isGotPcRel(RelType type) {
+  return type == R_X86_64_GOTPCREL || type == R_X86_64_GOTPCRELX ||
+         type == R_X86_64_REX_GOTPCRELX || type == R_X86_64_CODE_4_GOTPCRELX;
+}
+
+// Return the value that a relaxed GOTPCRELX writes.
+uint64_t X86_64::getRelaxedGotVA(InputSection &sec, Relocation rel) const {
+  rel.addend = rel.expr == R_RELAX_GOT_PC_NOPIC ? 0 : -4;
+  return sec.getRelocTargetVA(
+      ctx, rel, sec.getOutputSection()->addr + sec.outSecOff + rel.offset);
+}
+
 bool X86_64::relaxOnce(int pass) const {
   uint64_t minVA = UINT64_MAX, maxVA = 0;
   for (OutputSection *osec : ctx.outputSections) {
@@ -517,29 +533,23 @@ bool X86_64::relaxOnce(int pass) const {
     return false;
 
   SmallVector<InputSection *, 0> storage;
+  SmallVector<Elf_Rela, 0> rels;
   bool changed = false;
   for (OutputSection *osec : ctx.outputSections) {
     if (!(osec->flags & SHF_EXECINSTR))
       continue;
     for (InputSection *sec : getInputSections(*osec, storage)) {
-      for (Relocation &rel : sec->relocs()) {
-        if (rel.expr != R_RELAX_GOT_PC && rel.expr != R_RELAX_GOT_PC_NOPIC)
+      for (const Elf_Rela &r : getRelas(*sec, rels)) {
+        if (!isGotPcRel(r.getType(false)))
           continue;
-        assert(rel.addend == -4);
-
-        Relocation rel1 = rel;
-        rel1.addend = rel.expr == R_RELAX_GOT_PC_NOPIC ? 0 : -4;
-        uint64_t v = sec->getRelocTargetVA(ctx, rel1,
-                                           sec->getOutputSection()->addr +
-                                               sec->outSecOff + rel.offset);
-        if (isInt<32>(v))
-          continue;
-        if (rel.sym->auxIdx == 0) {
+        Relocation rel =
+            getRelocation(*sec, r, sec->content().data() + r.r_offset);
+        if ((rel.expr == R_RELAX_GOT_PC || rel.expr == R_RELAX_GOT_PC_NOPIC) &&
+            rel.sym->auxIdx == 0 && !isInt<32>(getRelaxedGotVA(*sec, rel))) {
           rel.sym->allocateAux(ctx);
           addGotEntry(ctx, *rel.sym);
           changed = true;
         }
-        rel.expr = R_GOT_PC;
       }
     }
   }
@@ -640,15 +650,12 @@ RelType X86_64::getDynRel(RelType type) const {
   return R_X86_64_NONE;
 }
 
-static bool isGotPcRel(RelType type) {
-  return type == R_X86_64_GOTPCREL || type == R_X86_64_GOTPCRELX ||
-         type == R_X86_64_REX_GOTPCRELX || type == R_X86_64_CODE_4_GOTPCRELX;
-}
-
-// Return the expression after GOT, PLT, and TLS optimizations.
+// Return the expression after GOT, PLT, and TLS optimizations. The result is
+// the same during the scan and in relocateAlloc.
 RelExpr X86_64::getExpr(RelType type, const Symbol &sym, int64_t addend,
                         const uint8_t *loc) const {
-  const bool indirect = sym.isPreemptible || sym.isGnuIFunc();
+  // postScanRelocations may change the type of an ifunc.
+  const bool indirect = sym.isPreemptible || sym.isGnuIFunc() || sym.isInIplt;
   // TLS optimization for executables.
   const RelExpr tlsExpr = sym.isPreemptible ? R_GOT_PC : R_TPREL;
   const bool shared = ctx.arg.shared;
@@ -680,7 +687,7 @@ RelExpr X86_64::getExpr(RelType type, const Symbol &sym, int64_t addend,
   case R_X86_64_GOTPCRELX:
   case R_X86_64_REX_GOTPCRELX:
   case R_X86_64_CODE_4_GOTPCRELX:
-    return indirect || isAbsolute(sym) || sym.isTls()
+    return indirect || sym.hasFlag(ABSOLUTE) || sym.isTls()
                ? R_GOT_PC
                : adjustGotPcExpr(type, addend, loc);
   case R_X86_64_TPOFF32:
@@ -721,7 +728,7 @@ static bool isTlsPair(Ctx &ctx, RelType type) {
 void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
                              unsigned shard) {
   RelocScan rs(ctx, &sec, shard);
-  sec.relocations.reserve(rels.size());
+  sec.rawRelocs = true;
 
   for (auto it = rels.begin(); it != rels.end(); ++it) {
     const Elf_Rela &rel = *it;
@@ -743,6 +750,8 @@ void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
       continue;
     }
 
+    if (isAbsolute(sym))
+      sym.setFlags(ABSOLUTE);
     const uint8_t *loc = sec.content().data() + offset;
     const RelExpr expr = getExpr(type, sym, addend, loc);
     switch (expr) {
@@ -791,13 +800,55 @@ void X86_64::scanSectionImpl(InputSection &sec, ArrayRef<Elf_Rela> rels,
       ctx.needsTlsLd.store(true, std::memory_order_relaxed);
       break;
     }
-    sec.addReloc({expr, type, offset, addend, &sym});
     it += isTlsPair(ctx, type);
   }
+}
 
-  if (ctx.arg.branchToBranch)
-    llvm::stable_sort(sec.relocs(),
-                      [](auto &l, auto &r) { return l.offset < r.offset; });
+// Return the relocation to apply for an input relocation.
+Relocation X86_64::getRelocation(InputSection &sec, const Elf_Rela &r,
+                                 const uint8_t *loc) const {
+  Symbol &sym = sec.file->getSymbol(r.getSymbol(false));
+  const RelType type = r.getType(false);
+  Relocation rel{getExpr(type, sym, r.r_addend, loc), type, r.r_offset,
+                 r.r_addend, &sym};
+  if (LLVM_UNLIKELY(ctx.arg.zIfuncNoplt) && sym.isGnuIFunc())
+    return {ctx.arg.writeAddends && r.r_addend ? R_ADDEND : R_NONE, type,
+            r.r_offset, r.r_addend, &sym};
+  if (rel.expr != R_ABS && rel.expr != R_SIZE)
+    return rel;
+  // See RelocScan::processAux.
+  const bool dynamic = sym.isPreemptible
+                           ? ctx.arg.isPic || !sym.isUndefined()
+                           : ctx.arg.isPic && rel.expr == R_ABS &&
+                                 !sym.hasFlag(ABSOLUTE) && !sym.isTls();
+  if (!dynamic || getDynRel(type) == R_X86_64_NONE ||
+      (ctx.arg.zText && !(sec.flags & SHF_WRITE)))
+    return rel;
+  if (type == symbolicRel && !sym.isPreemptible) {
+    // .relr.dyn has no addend.
+    if (!ctx.arg.writeAddends &&
+        !(ctx.in.relrDyn && sec.p2align >= 1 && r.r_offset % 2 == 0))
+      rel.expr = R_NONE;
+  } else {
+    rel.expr = ctx.arg.writeAddends && r.r_addend ? R_ADDEND : R_NONE;
+  }
+  return rel;
+}
+
+void X86_64::storeRelocs(InputSection &sec) const {
+  if (!sec.rawRelocs || !sec.relocs().empty())
+    return;
+  SmallVector<Elf_Rela, 0> storage;
+  ArrayRef<Elf_Rela> rels = getRelas(sec, storage);
+  const uint8_t *data = sec.content().data();
+  for (size_t i = 0; i < rels.size(); ++i) {
+    Relocation rel = getRelocation(sec, rels[i], data + rels[i].r_offset);
+    if (rel.expr != R_NONE)
+      sec.relocations.push_back(rel);
+    i += isTlsPair(ctx, rel.type);
+  }
+  llvm::stable_sort(sec.relocs(),
+                    [](auto &l, auto &r) { return l.offset < r.offset; });
 }
 
 static bool isPltOff64Tls(const uint8_t *loc) {
@@ -1528,12 +1579,48 @@ bool X86_64::adjustPrologueForCrossSplitStack(uint8_t *loc, uint8_t *end,
 
 void X86_64::relocateAlloc(InputSection &sec, uint8_t *buf) const {
   uint64_t secAddr = sec.getOutputSection()->addr + sec.outSecOff;
-  for (const Relocation &rel : sec.relocs()) {
-    if (rel.expr == R_NONE) // See deleteFallThruJmpInsn
-      continue;
+  auto apply = [&](const Relocation &rel) {
+    if (rel.expr == R_NONE)
+      return;
     uint8_t *loc = buf + rel.offset;
-    const uint64_t val = sec.getRelocTargetVA(ctx, rel, secAddr + rel.offset);
-    relocate(loc, rel, val);
+    const uint64_t p = secAddr + rel.offset;
+    if ((rel.expr == R_RELAX_GOT_PC || rel.expr == R_RELAX_GOT_PC_NOPIC) &&
+        !isInt<32>(getRelaxedGotVA(sec, rel))) {
+      // relaxOnce has added a GOT entry.
+      Relocation got = rel;
+      got.expr = R_GOT_PC;
+      relocate(loc, got, sec.getRelocTargetVA(ctx, got, p));
+      return;
+    }
+    relocate(loc, rel, sec.getRelocTargetVA(ctx, rel, p));
+  };
+  for (const Relocation &rel : sec.relocs())
+    apply(rel);
+
+  SmallVector<Elf_Rela, 0> storage;
+  ArrayRef<Elf_Rela> rels;
+  if (sec.rawRelocs && sec.relocs().empty())
+    rels = getRelas(sec, storage);
+  for (size_t i = 0; i < rels.size(); ++i) {
+    const Elf_Rela &r = rels[i];
+    const RelType type = r.getType(false);
+    uint8_t *loc = buf + r.r_offset;
+    // Inline the common case: a non-preemptible symbol in a regular section.
+    if (type == R_X86_64_PC32 || type == R_X86_64_PLT32) {
+      auto *d = dyn_cast<Defined>(&sec.file->getSymbol(r.getSymbol(false)));
+      InputSection *s = d ? d->section : nullptr;
+      if (s && s->kind() == InputSection::Regular && s->parent &&
+          !d->isPreemptible && !d->isTls() && !d->isGnuIFunc()) {
+        const uint64_t val = s->parent->addr + s->outSecOff + d->value +
+                             r.r_addend - secAddr - r.r_offset;
+        if (LLVM_LIKELY(isInt<32>(val))) {
+          write32le(loc, val);
+          continue;
+        }
+      }
+    }
+    apply(getRelocation(sec, r, loc));
+    i += isTlsPair(ctx, type);
   }
   if (RelaxAux *aux = sec.relaxAux()) {
     applyJumpInstrMod(buf + aux->jumpInstrMod.offset,
@@ -1602,6 +1689,11 @@ static void redirectControlTransferRelocations(Relocation &r1,
 }
 
 void X86_64::applyBranchToBranchOpt() const {
+  parallelForEach(ctx.objectFiles, [&](ELFFileBase *f) {
+    for (InputSection *s : f->getSections())
+      if (s)
+        storeRelocs(*s);
+  });
   applyBranchToBranchOptImpl(ctx, getControlTransferAddend,
                              getBranchInfoAtTarget,
                              redirectControlTransferRelocations);

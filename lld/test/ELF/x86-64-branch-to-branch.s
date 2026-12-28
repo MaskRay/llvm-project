@@ -7,6 +7,7 @@
 # RUN: ld.lld %t.o -o %t --branch-to-branch --emit-relocs
 # RUN: llvm-objdump -d -s %t | FileCheck --check-prefixes=CHECK,B2B %s
 # RUN: llvm-objdump -r %t | FileCheck --check-prefixes=RELOC,B2B-RELOC %s
+# RUN: llvm-objdump --no-show-raw-insn -d -j tlsgd %t | FileCheck --check-prefix=TLSGD %s
 # RUN: ld.lld %t.o -o %t -O2 --emit-relocs
 # RUN: llvm-objdump -d -s %t | FileCheck --check-prefixes=CHECK,B2B %s
 # RUN: llvm-objdump -r %t | FileCheck --check-prefixes=RELOC,B2B-RELOC %s
@@ -133,3 +134,22 @@ jmp f3
 
 # B2B: <.iplt>:
 # B2B-NEXT: [[IPLT]]:
+
+## The call of __tls_get_addr is optimized out in a section with a redirected
+## branch.
+# TLSGD:      <f8>:
+# TLSGD-NEXT:   movq %fs:0x0, %rax
+# TLSGD-NEXT:   leaq -0x4(%rax), %rax
+# TLSGD-NEXT:   jmp {{.*}} <f3>
+.section tlsgd,"ax"
+f8:
+.byte 0x66
+leaq tls@tlsgd(%rip), %rdi
+.value 0x6666
+rex64
+call __tls_get_addr@PLT
+jmp f1
+
+.section .tbss,"awT",@nobits
+tls:
+.long 0

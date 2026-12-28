@@ -49,8 +49,8 @@ InputSection::InputSection(InputFile *file, StringRef name, uint32_t type,
                            ArrayRef<uint8_t> data, Kind sectionKind)
     : file(file), size(data.size()), content_(data.data()), flags(flags),
       type(type), sectionKind(sectionKind), bss(0), keepUnique(0), nopFiller(0),
-      implicitAddends(0), compressed(0), folded(0), nameData(name.data()),
-      entsize(entsize), nameSize(name.size()) {
+      implicitAddends(0), compressed(0), rawRelocs(0), folded(0),
+      nameData(name.data()), entsize(entsize), nameSize(name.size()) {
   // In order to reduce memory allocation, we assume that mergeable and
   // .eh_frame sections are smaller than 4 GiB.
   if ((sectionKind == Merge || sectionKind == EHFrame) &&
@@ -1315,6 +1315,7 @@ void InputSection::adjustSplitStackFunctionPrologues(Ctx &ctx, uint8_t *buf,
   DenseSet<Defined *> prologues;
   SmallVector<Relocation *, 0> morestackCalls;
 
+  ctx.target->storeRelocs(*this);
   for (Relocation &rel : relocs()) {
     // Ignore calls into the split-stack api.
     if (rel.sym->getName().starts_with("__morestack")) {

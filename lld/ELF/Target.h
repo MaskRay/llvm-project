@@ -92,6 +92,11 @@ public:
   // Scan the relocations of a section. `shard` selects the `relocsVec` shard
   // that discovered dynamic relocations are appended to.
   void scanSection(InputSection &, unsigned shard);
+  // Return the relocations of a section, REL implicit addends included.
+  ArrayRef<Elf_Rela> getRelas(const InputSection &,
+                              llvm::SmallVectorImpl<Elf_Rela> &storage) const;
+  // Make relocs() complete for a pass that reads or modifies it.
+  virtual void storeRelocs(InputSection &) const {}
   virtual void scanSectionImpl(InputSection &, ArrayRef<Elf_Rela>,
                                unsigned shard) = 0;
 

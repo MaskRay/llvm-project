@@ -550,10 +550,12 @@ private:
 
 struct RelativeReloc {
   uint64_t getOffset() const {
-    return inputSec->getRelocVA(inputSec->relocs()[relocIdx].offset);
+    return inputSec->getRelocVA(
+        inputSec->rawRelocs ? relocIdx : inputSec->relocs()[relocIdx].offset);
   }
 
   InputSection *inputSec;
+  // The offset if inputSec->rawRelocs.
   size_t relocIdx;
 };
 
@@ -572,10 +574,11 @@ public:
                         unsigned shard = 0) {
     assert(expr != R_ADDEND && "expected non-addend relocation expression");
     isec.addReloc({expr, addendRelType, offsetInSec, addend, &sym});
+    size_t idx = isec.rawRelocs ? offsetInSec : isec.relocs().size() - 1;
     if constexpr (concurrent)
-      relocsVec[shard].push_back({&isec, isec.relocs().size() - 1});
+      relocsVec[shard].push_back({&isec, idx});
     else
-      relocs.push_back({&isec, isec.relocs().size() - 1});
+      relocs.push_back({&isec, idx});
   }
   bool isNeeded() const override {
     return !relocs.empty() ||
